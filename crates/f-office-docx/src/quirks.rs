@@ -151,7 +151,7 @@ pub enum FormatBalloons {
     Hidden,
     /// A balloon in the markup area for each change of a run's, a paragraph mark's or a
     /// paragraph's properties that changes what the text shows: the label "Formatted:" in the
-    /// bold face of the balloon font and Word's words for the change in its regular face, or
+    /// bold face of the labels' font ([`CommentLabel`]) and Word's words for the change in its regular face, or
     /// the bare label "Formatted" where Word has no words for it. Adjacent runs with the same
     /// change share one balloon; the change of removed text has none. The paragraph's balloon
     /// stands at its first line, before the runs' balloons of that line, a run's at the line of
@@ -162,6 +162,41 @@ pub enum FormatBalloons {
     Shown,
 }
 quirk!(FormatBalloons: Hidden, Shown);
+
+/// The language and the unit of measurement of Word's words for a tracked change of formatting,
+/// which are those of the machine that prints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FormatWords {
+    /// English (United Kingdom) and centimetres.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    #[default]
+    UnitedKingdom,
+    /// English (United States) and inches, with two spaces before most values.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    UnitedStates,
+}
+quirk!(FormatWords: UnitedKingdom, UnitedStates);
+
+/// Where a print with all markup shows the text that a tracked change deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeletionBalloons {
+    /// In its place in the text, with a line through it.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    InText,
+    /// In a balloon in the markup area with the label "Deleted:", at the line where the text
+    /// stood, which the lines leave out, as with Word's choice "Show Revisions in Balloons".
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Shown,
+}
+quirk!(DeletionBalloons: InText, Shown);
 
 /// How a print with markup draws its markup area, its balloons and the lines from their anchors
 /// in the text to them.
@@ -12471,6 +12506,10 @@ pub struct Quirks {
     pub(crate) markup_paper: MarkupPaper,
     /// See [`FormatBalloons`].
     pub(crate) format_balloons: FormatBalloons,
+    /// See [`FormatWords`].
+    pub(crate) format_words: FormatWords,
+    /// See [`DeletionBalloons`].
+    pub(crate) deletion_balloons: DeletionBalloons,
     /// See [`BalloonShape`].
     pub(crate) balloon_shape: BalloonShape,
     /// See [`TextOutlineColor`].
@@ -12974,6 +13013,8 @@ pub const NAMES: &[&str] = &[
     MoveMarks::NAME,
     MarkupPaper::NAME,
     FormatBalloons::NAME,
+    FormatWords::NAME,
+    DeletionBalloons::NAME,
     BalloonShape::NAME,
     TextOutlineColor::NAME,
     FloatingBreakTop::NAME,
@@ -13499,6 +13540,8 @@ impl Quirks {
             move_marks: one(variant)?,
             markup_paper: one(variant)?,
             format_balloons: one(variant)?,
+            format_words: one(variant)?,
+            deletion_balloons: one(variant)?,
             balloon_shape: one(variant)?,
             text_outline_color: one(variant)?,
             floating_break_top: one(variant)?,
@@ -13992,6 +14035,8 @@ impl Quirks {
             |quirks| chosen(quirks.move_marks),
             |quirks| chosen(quirks.markup_paper),
             |quirks| chosen(quirks.format_balloons),
+            |quirks| chosen(quirks.format_words),
+            |quirks| chosen(quirks.deletion_balloons),
             |quirks| chosen(quirks.balloon_shape),
             |quirks| chosen(quirks.text_outline_color),
             |quirks| chosen(quirks.floating_break_top),

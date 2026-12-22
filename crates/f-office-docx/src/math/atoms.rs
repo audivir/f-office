@@ -569,6 +569,7 @@ pub(super) fn run_with_style(style: Option<String>, props: RunProps, content: Co
         links: Vec::new(),
         display_align: None,
         format_change: None,
+        deletion: None,
         comments: Vec::new(),
         label: false,
         nested_paragraph: None,

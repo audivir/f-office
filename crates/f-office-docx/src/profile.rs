@@ -622,6 +622,32 @@ fn parse_proofing_languages(
     Ok((Some(langs), sea))
 }
 
+/// Sets the quirks of the balloons that `configuration` decides.
+fn balloon_quirks(configuration: &crate::Configuration, quirks: &mut crate::quirks::Quirks) {
+    use crate::configuration::FormatLanguage;
+    use crate::quirks::{DeletionBalloons, FormatBalloons, FormatWords};
+    if let Some(shown) = configuration.format_balloons {
+        quirks.format_balloons = if shown {
+            FormatBalloons::Shown
+        } else {
+            FormatBalloons::Hidden
+        };
+    }
+    if let Some(language) = configuration.format_words {
+        quirks.format_words = match language {
+            FormatLanguage::UnitedKingdom => FormatWords::UnitedKingdom,
+            FormatLanguage::UnitedStates => FormatWords::UnitedStates,
+        };
+    }
+    if let Some(shown) = configuration.deletion_balloons {
+        quirks.deletion_balloons = if shown {
+            DeletionBalloons::Shown
+        } else {
+            DeletionBalloons::InText
+        };
+    }
+}
+
 impl Profile {
     /// The profile of a target with its own defaults, merged along its chain, once in a process.
     ///
@@ -714,13 +740,7 @@ impl Profile {
         let own = &merged.layer;
         let (layout, writer) = (&own.layout, &own.writer);
         let mut quirks = quirks(own)?;
-        if let Some(shown) = own.configuration.format_balloons {
-            quirks.format_balloons = if shown {
-                crate::quirks::FormatBalloons::Shown
-            } else {
-                crate::quirks::FormatBalloons::Hidden
-            };
-        }
+        balloon_quirks(&own.configuration, &mut quirks);
         let printer = own.configuration.printer;
         let dots = printer
             .dots_per_inch

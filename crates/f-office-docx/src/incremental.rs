@@ -232,6 +232,7 @@ fn collect_balloon_needs(parsed: &ParsedDocx, shaper: &Shaper<'_>, needs: &mut V
         labels: !parsed.raw_comments.is_empty() || holds_deleted_cells(&parsed.body.blocks),
         formats: (parsed.revisions.iter())
             .any(|revision| revision.kind == RevisionKind::FormatChange),
+        deletions: (parsed.revisions.iter()).any(|revision| revision.kind == RevisionKind::Delete),
     };
     for props in balloon_text_props(&parsed.styles, &parsed.quirks, kinds) {
         shaper.collect_run_needs(&props, BALLOON_LABEL, needs);

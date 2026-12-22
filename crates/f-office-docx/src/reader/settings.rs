@@ -97,6 +97,7 @@ pub(crate) struct ReaderSettings {
     nary_limits: NaryLimits,
     author_colors: AuthorColors,
     move_marks: MoveMarks,
+    deletion_balloons: crate::quirks::DeletionBalloons,
 }
 
 /// Word's built-in list as a target numbers with it: decimal labels such as "1." and a tab,
@@ -153,6 +154,7 @@ impl ReaderSettings {
             nary_limits: NaryLimits::of(quirks),
             author_colors: quirks.author_colors,
             move_marks: quirks.move_marks,
+            deletion_balloons: quirks.deletion_balloons,
         }
     }
 
@@ -656,6 +658,12 @@ impl ReaderSettings {
                 },
             },
         }
+    }
+
+    /// Whether the balloons of the body show its deleted text (`DeletionBalloons::Shown`).
+    pub(crate) fn deletions_in_balloons(self) -> bool {
+        // quirk: DeletionBalloons::Shown (src/quirks.rs)
+        self.prints_comments() && self.deletion_balloons == crate::quirks::DeletionBalloons::Shown
     }
 
     /// Whether the layout prints comments in balloons (`MarkupMode::AllMarkup`).

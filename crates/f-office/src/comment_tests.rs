@@ -86,7 +86,12 @@ fn prints_a_page_without_comment_references_at_full_size() {
 fn two_comments() -> Page {
     let body = paragraph("text", Some("0")) + &paragraph("more", Some("1"));
     let comments = comment("0", "first") + &comment("1", "second");
-    let document = Document::open(&docx(&body, Some(&comments)), &carlito(), &Options::base())
+    // the places below are those of the square balloons.
+    let options = Options {
+        overrides: crate::suite::profile::Overrides::default().with_quirk("BalloonShape", "Square"),
+        ..Options::base()
+    };
+    let document = Document::open(&docx(&body, Some(&comments)), &carlito(), &options)
         .unwrap()
         .value;
     document.pages()[0].clone()

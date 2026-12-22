@@ -853,6 +853,9 @@ fn collect_wrapped(
     if let RunWrapper::Change(change) = wrapper {
         let author = doc.attribute(node, Some(W), "author").unwrap_or("");
         mark_slots_change(slots, start, reader.change_mark(change, author));
+        if change == InlineChange::Deleted {
+            mark_slots_deletion(slots, start, author);
+        }
     }
     mark_hyperlink_edges(doc, (node, local), start, slots);
     if control {
@@ -877,6 +880,20 @@ fn mark_slots_change(slots: &mut ParagraphSlots, start: usize, mark: ChangeMark)
                 }
             }
             ParagraphSlot::Equation(eq) => eq.changes.push(mark),
+        }
+    }
+}
+
+/// Notes the deletion by `author` on the runs of the slots from `start`.
+fn mark_slots_deletion(slots: &mut ParagraphSlots, start: usize, author: &str) {
+    for slot in slots.items.get(start..).unwrap_or_default() {
+        if let ParagraphSlot::Run(index) = slot
+            && let Some(run) = slots.runs.get_mut(*index)
+        {
+            run.deletion = Some(Box::new(super::Deletion {
+                author: author.to_owned(),
+                text: String::new(),
+            }));
         }
     }
 }

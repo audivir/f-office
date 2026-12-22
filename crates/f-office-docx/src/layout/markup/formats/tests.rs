@@ -115,3 +115,37 @@ fn shows_balloons_as_the_configuration_says_before_the_target() {
         }
     }
 }
+
+#[test]
+fn shows_deleted_text_in_a_balloon_and_not_in_its_line_as_the_configuration_says() {
+    let run = |text: &str, tag: &str| format!("<w:r><w:{tag}>{text}</w:{tag}></w:r>");
+    let deleted = |text: &str, author: &str| {
+        format!(
+            r#"<w:del w:id="1" w:author="{author}" w:date="2026-01-01T00:00:00Z">{}</w:del>"#,
+            run(text, "delText")
+        )
+    };
+    let body = format!(
+        "<w:p>{}{}{}{}</w:p><w:p>{}{}</w:p>",
+        run("before", "t"),
+        deleted("one", "Ann") + &deleted("two", "Ann"),
+        run("between", "t"),
+        deleted("three", "Ann"),
+        deleted("four", "Ann"),
+        deleted("five", "Ben"),
+    );
+    for target in crate::Target::all() {
+        for (shown, count) in [(None, 0), (Some(false), 0), (Some(true), 4)] {
+            let configuration = crate::Configuration {
+                deletion_balloons: shown,
+                ..crate::Configuration::of(target)
+            };
+            let overrides = crate::profile::Overrides::default();
+            assert_eq!(
+                balloons_with(&body, configuration, overrides),
+                count,
+                "{target:?}"
+            );
+        }
+    }
+}

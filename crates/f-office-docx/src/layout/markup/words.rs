@@ -1,6 +1,5 @@
 //! Word's words for a tracked change of formatting in its balloon (**Format words**), in the
-//! language and the unit of measurement of Word for Windows on the machine that prints:
-//! English (United Kingdom) and centimetres.
+//! language and the unit of measurement of Word on the machine that prints ([`FormatWords`]).
 //!
 //! Word names a property where the change sets it directly on one side and the text shows it
 //! otherwise after the change, and a change of style by the style's name alone, without the
@@ -16,6 +15,7 @@ use crate::props::{
     Alignment, Color, Highlight, LineSpacing, ParaProps, RunProps, Strike, TabKind, TabStop,
     Underline, VerticalAlign,
 };
+use crate::quirks::FormatWords;
 
 /// The family that Word takes for text whose font no property names.
 const UNNAMED_FONT: &str = "Times New Roman";
@@ -53,9 +53,19 @@ pub(super) struct Description {
     pub(super) changed: bool,
     /// Word's words for the properties that it changes, in Word's order.
     pub(super) words: Vec<String>,
+    /// The language and the unit of the words.
+    pub(super) language: FormatWords,
 }
 
 impl Description {
+    /// A description without a change yet, in `language`.
+    pub(super) fn of(language: FormatWords) -> Self {
+        Self {
+            language,
+            ..Self::default()
+        }
+    }
+
     /// Notes a change, with its words if Word has any for it.
     pub(super) fn note(&mut self, words: Option<String>) {
         self.changed = true;
@@ -87,11 +97,42 @@ fn changed<P, T: PartialEq + Clone>(
     (shown(old) != after).then_some(after)
 }
 
-/// A length in centimetres as Word writes it: to the hundredth below, without trailing zeros.
-fn centimetres(length: Length) -> String {
-    // A hundredth of a centimetre is a tenth of a millimetre.
-    let hundredth = Length::UNITS_PER_INCH / TENTHS_OF_MM_PER_INCH;
-    format!("{} cm", hundredths(length.units() / hundredth))
+/// The words of `language`: `british` or `american`.
+const fn either(
+    language: FormatWords,
+    british: &'static str,
+    american: &'static str,
+) -> &'static str {
+    match language {
+        FormatWords::UnitedKingdom => british,
+        // quirk: FormatWords::UnitedStates (src/quirks.rs)
+        FormatWords::UnitedStates => american,
+    }
+}
+
+/// A label and its value as Word writes them: a machine in the United States puts one more
+/// space between them.
+fn labeled(language: FormatWords, label: &str, value: &str) -> String {
+    format!("{label}{}{value}", either(language, " ", "  "))
+}
+
+/// A length as Word writes it, without trailing zeros: in centimetres to the hundredth below, or
+/// in inches to the nearest hundredth.
+fn measure(language: FormatWords, length: Length) -> String {
+    match language {
+        FormatWords::UnitedKingdom => {
+            // A hundredth of a centimetre is a tenth of a millimetre.
+            let hundredth = Length::UNITS_PER_INCH / TENTHS_OF_MM_PER_INCH;
+            format!("{} cm", hundredths(length.units() / hundredth))
+        }
+        FormatWords::UnitedStates => format!(
+            "{}\"",
+            hundredths(f_office_units::div_round(
+                length.units() * PERCENT,
+                Length::UNITS_PER_INCH
+            ))
+        ),
+    }
 }
 
 /// A length in points as Word writes it: to the hundredth, without trailing zeros.
@@ -150,28 +191,31 @@ pub(super) fn style_name(written: &str) -> String {
 }
 
 /// Word's name of a color.
-fn color(color: Color) -> String {
-    match color {
-        Color::Auto => "Auto".to_owned(),
-        Color::Rgb(rgb) => crate::params::FORMAT_WORD_COLORS
-            .iter()
-            .find(|(named, _)| *named == rgb)
-            .map_or_else(
-                || format!("Custom Colour (RGB({},{},{}))", rgb[0], rgb[1], rgb[2]),
-                |(_, name)| (*name).to_owned(),
-            ),
+fn color(language: FormatWords, color: Color) -> String {
+    match (color, named_color(language, color)) {
+        (_, Some(name)) => name.to_owned(),
+        (Color::Auto, None) => "Auto".to_owned(),
+        (Color::Rgb([red, green, blue]), None) => format!(
+            "{}(RGB({red},{green},{blue}))",
+            either(language, "Custom Colour ", "Custom Color")
+        ),
     }
 }
 
 /// Word's name of a color in a pattern's words, which it gives for named colors only.
-fn named_color(color: Color) -> Option<&'static str> {
-    match color {
-        Color::Auto => None,
-        Color::Rgb(rgb) => crate::params::FORMAT_WORD_COLORS
-            .iter()
-            .find(|(named, _)| *named == rgb)
-            .map(|(_, name)| *name),
-    }
+fn named_color(language: FormatWords, color: Color) -> Option<&'static str> {
+    let Color::Rgb(rgb) = color else {
+        return None;
+    };
+    let more: &[([u8; 3], &str)] = match language {
+        FormatWords::UnitedKingdom => &[],
+        FormatWords::UnitedStates => &crate::params::FORMAT_WORD_COLORS_UNITED_STATES,
+    };
+    crate::params::FORMAT_WORD_COLORS
+        .iter()
+        .chain(more)
+        .find(|(named, _)| *named == rgb)
+        .map(|(_, name)| *name)
 }
 
 /// The words of a change of a run's or a paragraph mark's properties, after those of
@@ -182,6 +226,7 @@ pub(super) fn run_words(
     mut description: Description,
     family: &dyn Fn(&crate::props::FontRef) -> Option<String>,
 ) -> Description {
+    let language = description.language;
     if let Some(font) = font_words(sides, family) {
         description.note(Some(if font.is_empty() {
             "Font:".to_owned()
@@ -190,7 +235,11 @@ pub(super) fn run_words(
         }));
     }
     if let Some(after) = changed(sides, |p| p.color, &Color::Auto) {
-        description.note(Some(format!("Font colour: {}", color(after))));
+        description.note(Some(format!(
+            "{}: {}",
+            either(language, "Font colour", "Font color"),
+            color(language, after)
+        )));
     }
     if let Some(after) = changed(sides, |p| p.underline, &Underline::None) {
         description.note(underline(after).map(str::to_owned));
@@ -266,6 +315,7 @@ const fn underline(underline: Underline) -> Option<&'static str> {
 /// The words of the effects of a run, after its font group, its color and its underline: the
 /// strikethrough, the capitals, the superscript and the spacing of its characters.
 fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &mut Description) {
+    let language = description.language;
     if let Some(after) = changed(sides, |p| p.strike, &Strike::None) {
         description.note(match after {
             Strike::Single => Some("Strikethrough".to_owned()),
@@ -288,7 +338,8 @@ fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &m
         description.note((after == VerticalAlign::Superscript).then(|| "Superscript".to_owned()));
     }
     if let Some(after) = changed(sides, |p| p.spacing, &Length::ZERO) {
-        description.note((after > Length::ZERO).then(|| format!("Expanded by {}", points(after))));
+        description
+            .note((after > Length::ZERO).then(|| labeled(language, "Expanded by", &points(after))));
     }
 }
 
@@ -297,18 +348,23 @@ fn fill_and_language_words(
     sides: (Side<'_, RunProps>, Side<'_, RunProps>),
     description: &mut Description,
 ) {
+    let language = description.language;
     if let Some(after) = changed(sides, |p| p.highlight, &Highlight::None) {
         description.note((after != Highlight::None).then(|| "Highlight".to_owned()));
     }
     if let Some(after) = changed(sides, |p| p.shading, &Color::Auto) {
-        description.note(named_color(after).map(|name| format!("Pattern: Clear ({name})")));
+        description
+            .note(named_color(language, after).map(|name| format!("Pattern: Clear ({name})")));
     }
     if let Some(after) = changed(sides, |p| p.lang.clone(), &Box::from("")) {
         description.note(
             LANGUAGES
                 .iter()
                 .find(|(tag, _)| tag.eq_ignore_ascii_case(&after))
-                .map(|(_, name)| (*name).to_owned()),
+                .map(|(tag, name)| match (language, *tag) {
+                    (FormatWords::UnitedStates, "en-GB") => "English (UK)".to_owned(),
+                    _ => (*name).to_owned(),
+                }),
         );
     }
 }
@@ -342,15 +398,17 @@ pub(super) fn paragraph_words(
     sides: (Side<'_, ParaProps>, Side<'_, ParaProps>),
     mut description: Description,
 ) -> Description {
+    let language = description.language;
     if let Some(after) = changed(sides, |p| p.alignment, &Alignment::Start) {
-        description.note(alignment(after).map(str::to_owned));
+        description.note(alignment(language, after).map(str::to_owned));
     }
     indent_words(sides, &mut description);
     spacing_words(sides, &mut description);
     flag_words(sides, &mut description);
     tab_words(sides, &mut description);
     if let Some(after) = changed(sides, |p| p.shading, &Color::Auto) {
-        description.note(named_color(after).map(|name| format!("Pattern: Clear ({name})")));
+        description
+            .note(named_color(language, after).map(|name| format!("Pattern: Clear ({name})")));
     }
     let any = [
         changed(sides, |p| p.borders.clone().map(Some), &None).is_some(),
@@ -377,10 +435,10 @@ pub(super) fn paragraph_words(
 }
 
 /// Word's words for an alignment, where it has some.
-const fn alignment(alignment: Alignment) -> Option<&'static str> {
+const fn alignment(language: FormatWords, alignment: Alignment) -> Option<&'static str> {
     match alignment {
         Alignment::Start => Some("Left"),
-        Alignment::Center => Some("Centred"),
+        Alignment::Center => Some(either(language, "Centred", "Centered")),
         Alignment::End => Some("Right"),
         Alignment::Both => Some("Justified"),
         Alignment::ThaiDistribute => None,
@@ -390,6 +448,9 @@ const fn alignment(alignment: Alignment) -> Option<&'static str> {
 /// The words of the indents: "Indent:" with the start of the first line, the first line's or
 /// the hanging indent, and the right indent on its own.
 fn indent_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mut Description) {
+    let language = description.language;
+    let measured =
+        |label: &str, length: Length| labeled(language, label, &measure(language, length));
     let first = |p: &ParaProps| p.indent_first.unwrap_or(Length::ZERO);
     let set = |p: &ParaProps| p.indent_left.or(p.indent_first);
     // Word's left indent of a paragraph with a hanging indent is the start of its first line.
@@ -398,48 +459,61 @@ fn indent_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: 
     };
     let mut words = Vec::new();
     if let Some(after) = changed(sides, left, &Length::ZERO) {
-        words.push(format!("Left: {}", centimetres(after)));
+        words.push(measured("Left:", after));
     }
     let line = |p: &ParaProps| set(p).map(|_| first(p).max(Length::ZERO));
     if let Some(after) = changed(sides, line, &Length::ZERO) {
-        words.push(format!("First line: {}", centimetres(after)));
+        words.push(measured("First line:", after));
     }
     let hanging = |p: &ParaProps| set(p).map(|_| (-first(p)).max(Length::ZERO));
     if let Some(after) = changed(sides, hanging, &Length::ZERO) {
-        words.push(format!("Hanging: {}", centimetres(after)));
+        words.push(measured("Hanging:", after));
     }
     if !words.is_empty() {
         description.note(Some(format!("Indent: {}", words.join(", "))));
     }
     if let Some(after) = changed(sides, |p| p.indent_right, &Length::ZERO) {
-        description.note(Some(format!("Right: {}", centimetres(after))));
+        description.note(Some(measured("Right:", after)));
     }
 }
 
 /// The words of the space before and after the paragraph and of its line spacing.
 fn spacing_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mut Description) {
-    if let Some(after) = changed(sides, |p| p.before, &Length::ZERO) {
-        description.note(Some(format!("Space Before: {}", points(after))));
+    let language = description.language;
+    let before = changed(sides, |p| p.before, &Length::ZERO);
+    if let Some(before) = before {
+        description.note(Some(labeled(language, "Space Before:", &points(before))));
     }
     if let Some(after) = changed(sides, |p| p.after, &Length::ZERO) {
-        description.note(Some(format!("Space After: {}", points(after))));
+        // Word names the space once for both sides.
+        let label = if before.is_some() {
+            "After:"
+        } else {
+            "Space After:"
+        };
+        description.note(Some(labeled(language, label, &points(after))));
     }
     if let Some(after) = changed(sides, |p| p.line, &LineSpacing::SINGLE) {
-        description.note(line_spacing(after).map(|words| format!("Line spacing: {words}")));
+        description.note(Some(labeled(
+            language,
+            "Line spacing:",
+            &line_spacing(after),
+        )));
     }
 }
 
-/// Word's words for a line spacing, where it has some.
-fn line_spacing(line: LineSpacing) -> Option<String> {
+/// Word's words for a line spacing.
+fn line_spacing(line: LineSpacing) -> String {
     match line {
-        LineSpacing::Auto(n) if n == LINE + LINE / 2 => Some("1.5 lines".to_owned()),
-        LineSpacing::Auto(n) if n == LINE || n == LINE * 2 => None,
-        LineSpacing::Auto(n) => Some(format!(
+        LineSpacing::Auto(n) if n == LINE + LINE / 2 => "1.5 lines".to_owned(),
+        LineSpacing::Auto(n) if n == LINE => "single".to_owned(),
+        LineSpacing::Auto(n) if n == LINE * 2 => "Double".to_owned(),
+        LineSpacing::Auto(n) => format!(
             "Multiple {} li",
             hundredths(f_office_units::div_round(n * PERCENT, LINE))
-        )),
-        LineSpacing::Exact(height) => Some(format!("Exactly {}", points(height))),
-        LineSpacing::AtLeast(height) => Some(format!("At least {}", points(height))),
+        ),
+        LineSpacing::Exact(height) => format!("Exactly {}", points(height)),
+        LineSpacing::AtLeast(height) => format!("At least {}", points(height)),
     }
 }
 
@@ -490,6 +564,7 @@ fn flag_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &m
 /// The words of the tab stops: "Tab stops:" with each stop that the change adds, and "Not at"
 /// each that it removes, joined by "+".
 fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mut Description) {
+    let language = description.language;
     let (old, new) = sides;
     if old.direct.tabs.is_empty() && new.direct.tabs.is_empty() {
         return;
@@ -504,7 +579,7 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
     let mut words = Vec::new();
     let mut known = true;
     for stop in after.iter().filter(|stop| !before.contains(stop)) {
-        match stop_words(*stop) {
+        match stop_words(language, *stop) {
             Some(text) => words.push(text),
             None => known = false,
         }
@@ -513,7 +588,11 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
         .iter()
         .filter(|stop| !after.iter().any(|s| s.position == stop.position))
     {
-        words.push(format!("Not at {}", centimetres(stop.position)));
+        words.push(labeled(
+            language,
+            "Not at",
+            &measure(language, stop.position),
+        ));
     }
     if words.is_empty() && known {
         return;
@@ -523,10 +602,10 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
 }
 
 /// Word's words for a tab stop, where it has some.
-fn stop_words(stop: TabStop) -> Option<String> {
+fn stop_words(language: FormatWords, stop: TabStop) -> Option<String> {
     let kind = match stop.kind {
         TabKind::Left => "Left",
-        TabKind::Center => "Centred",
+        TabKind::Center => either(language, "Centred", "Centered"),
         TabKind::Right => "Right",
         TabKind::Decimal => "Decimal aligned",
     };
@@ -535,19 +614,23 @@ fn stop_words(stop: TabStop) -> Option<String> {
         Some('.') => ",Leader: \u{2026}".to_owned(),
         Some(_) => return None,
     };
-    Some(format!("{}, {kind}{leader}", centimetres(stop.position)))
+    Some(format!(
+        "{}{}, {kind}{leader}",
+        either(language, "", " "),
+        measure(language, stop.position)
+    ))
 }
 
 /// The words of a list's level: numbers with their style, their start and their alignment, or
 /// bullets, and where the number and the text start; or none where Word's words for the level
 /// are not known.
-pub(super) fn list_words(level: &Level, index: usize) -> Option<String> {
+pub(super) fn list_words(language: FormatWords, level: &Level, index: usize) -> Option<String> {
     let left = level.para.indent_left.unwrap_or(Length::ZERO);
     let first = level.para.indent_first.unwrap_or(Length::ZERO);
     let places = format!(
-        "Aligned at: {} + Indent at: {}",
-        centimetres(left + first),
-        centimetres(left)
+        "{} + {}",
+        labeled(language, "Aligned at:", &measure(language, left + first)),
+        labeled(language, "Indent at:", &measure(language, left))
     );
     let level_number = index + 1;
     match level.format {

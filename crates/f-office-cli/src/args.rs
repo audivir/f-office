@@ -332,6 +332,10 @@ The keys:
   format_balloons         false to print tracked changes of formatting without balloons, as
                           Word does with \"Show All Revisions Inline\"; without it, the target
                           decides
+  format_words            the language and the unit of those balloons' words: en-GB with
+                          centimetres or en-US with inches
+  deletion_balloons       true to show deleted text in balloons, as Word does with \"Show
+                          Revisions in Balloons\"
   fonts.installed.FAMILY  true when Word's machine has the family, as Word has the family of a
                           face that a document carries; false when it lacks the family
   fonts.use.FAMILY        the family that draws FAMILY where this computer has no face of

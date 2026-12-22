@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **Formatting changes without balloons**: `format_balloons = false` (`--set format_balloons=false`) prints tracked changes of formatting without their "Formatted:" balloons, as Word does with "Show All Revisions Inline".
+- **Balloons in American English**: `format_words = "en-US"` words the balloons of formatting changes as Word does on a machine in the United States, in inches, and the balloons name more colors and line spacings in both languages.
+- **Balloons of Word for Mac**: on `word-mac`, tracked changes of formatting show balloons, with round corners and dotted lines as on `word-win`, in Times New Roman.
+- **Deleted text in balloons**: `deletion_balloons = true` shows deleted text in balloons and leaves it out of the text, as Word does with "Show Revisions in Balloons".
 
 ## [0.13.2] - 2026-12-22
 
