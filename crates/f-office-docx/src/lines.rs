@@ -1263,16 +1263,17 @@ pub enum CompoundSymbols {
     /// Every such symbol.
     All,
     /// Every such symbol but the em dash, after which a line may end before digits as before
-    /// ideographs.
+    /// ideographs. An em dash still joins the em dash after it, so that a double dash stays
+    /// whole.
     ExceptEmDash,
 }
 
 impl CompoundSymbols {
-    /// Whether the glyph `ch`, a symbol of the East Asian side, joins the glyphs after it.
-    const fn joins(self, ch: char) -> bool {
+    /// Whether the glyph `ch`, a symbol of the East Asian side, joins the glyph `next` after it.
+    const fn joins(self, ch: char, next: char) -> bool {
         match self {
             Self::All => true,
-            Self::ExceptEmDash => ch != '\u{2014}',
+            Self::ExceptEmDash => ch != '\u{2014}' || next == '\u{2014}',
         }
     }
 }
@@ -5013,8 +5014,8 @@ fn ea_symbol_token_boundary(
         return false;
     };
     is_ea_slot_symbol(left)
-        && matches!(left, Piece::Glyph(g) if compound.joins(g.ch))
         && is_non_fullwidth_token_glyph(right)
+        && matches!((left, right), (Piece::Glyph(l), Piece::Glyph(r)) if compound.joins(l.ch, r.ch))
 }
 
 /// The full width and the width without trailing spaces, each with what the fit test counts
@@ -10146,6 +10147,19 @@ mod tests {
             texts(&break_lines(&build_q3(), &dash_ends_word(75))),
             ["（一）甲，1\u{2014}", "2"]
         );
+
+        // Q4: "（一）甲，1——甲" at width 75: the first em dash still joins the second, so the
+        // double dash runs 15 past the width and wraps whole under either choice.
+        let mut q4 = build_q3();
+        q4.pop();
+        q4.push(mk_glyph('\u{2014}', 12, true));
+        q4.push(mk_glyph('甲', 12, false));
+        for frame in [line_cap(75), dash_ends_word(75)] {
+            assert_eq!(
+                texts(&break_lines(&q4, &frame)),
+                ["（一）甲，1", "\u{2014}\u{2014}甲"]
+            );
+        }
     }
 
     #[test]

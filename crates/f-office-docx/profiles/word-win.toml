@@ -2810,7 +2810,8 @@ value = "EveryLine"
 value = "LikeLineStart"
 
 # Under compressPunctuation before mode 15 an em dash drawn with the East Asian font may end a line
-# before digits, as before ideographs, when it fits by compression within its reach.
+# before digits, as before ideographs, when it fits by compression within its reach; a double dash
+# stays whole.
 [quirks.EmDashCompound]
 value = "EndsWord"
 

@@ -10054,8 +10054,9 @@ pub enum EmDashCompound {
     /// - class: undocumented
     /// - status: derived
     Joins,
-    /// It joins nothing: a line may end after the dash before digits, as before ideographs, when
-    /// the dash fits by compression within its reach.
+    /// It joins only an em dash after it: a line may end after the dash before digits, as before
+    /// ideographs, when the dash fits by compression within its reach, and a double dash stays
+    /// whole.
     ///
     /// - class: undocumented
     /// - status: measured
