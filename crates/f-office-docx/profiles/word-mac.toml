@@ -207,6 +207,10 @@ value = "InText"
 [quirks.BalloonShape]
 value = "RoundOnDots"
 
+# The letters of a balloon step by the dots of the page, as in the body.
+[quirks.BalloonSteps]
+value = "PageDots"
+
 # A print with all markup fills a comment's range over the box of each of its lines.
 [quirks.CommentFill]
 value = "LineBox"

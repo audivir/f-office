@@ -2276,6 +2276,24 @@ impl<'a> Shaper<'a> {
         Some(i64::from(self.fonts.device_width(face.font, glyph, ppem)?))
     }
 
+    /// The width of `glyph` of the font `font` at `per_em` dots per em in whole dots: the one
+    /// that the instructions of the target's own face give, else the advance rounded.
+    pub(crate) fn width_in_dots(&self, font: FontId, glyph: u32, per_em: i64) -> Option<i64> {
+        let own = (self.own_faces.contains(&font))
+            .then(|| {
+                self.fonts
+                    .device_width(font, glyph, u16::try_from(per_em).ok()?)
+            })
+            .flatten();
+        if let Some(own) = own {
+            return Some(i64::from(own));
+        }
+        let face = self.faces.iter().find(|face| face.font == font)?;
+        let em = i64::from(face.metrics.units_per_em.max(1));
+        let units = i64::from(self.fonts.advance(font, glyph)?);
+        Some(f_office_units::div_round(units * per_em, em))
+    }
+
     /// The advance that a glyph's font gives it at its face's size, in half-EMUs, which the
     /// shaper takes away from a mark: nothing for a glyph whose font gives none.
     pub(crate) fn own_advance(&self, glyph: &Glyph) -> Option<Length> {
