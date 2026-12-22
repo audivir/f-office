@@ -4751,7 +4751,8 @@ fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
     let nor = |t: &str| {
         format!(r#"<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve">{t}</m:t></m:r>"#)
     };
-    let frac = "<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>";
+    let frac =
+        "<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>";
     // Before a fraction, non-empty m:nor always acts as an operand and requests a thin space,
     // even when ending in '=', '(', ',', or space-only.
     for prefix in ["Ratio = ", "Ratio =", "Ratio(", "Ratio,", " "] {

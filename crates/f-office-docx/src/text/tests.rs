@@ -10186,13 +10186,19 @@ fn normal_math_text_suppresses_ssty_script_glyphs() {
             ..RunProps::default()
         };
         let math_face = shaper.face(&math_props, true).unwrap();
-        assert_eq!(shaper.faces().get(math_face).unwrap().math.script_level, expected);
+        assert_eq!(
+            shaper.faces().get(math_face).unwrap().math.script_level,
+            expected
+        );
 
         let nor_props = RunProps {
             math: Some(false),
             ..math_props
         };
         let nor_face = shaper.face(&nor_props, true).unwrap();
-        assert_eq!(shaper.faces().get(nor_face).unwrap().math.script_level, None);
+        assert_eq!(
+            shaper.faces().get(nor_face).unwrap().math.script_level,
+            None
+        );
     }
 }

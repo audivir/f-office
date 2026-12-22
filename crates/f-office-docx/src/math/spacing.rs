@@ -2726,10 +2726,7 @@ fn first_non_space_pair_non_space(text: &str) -> Option<(char, bool)> {
     Some((first, non_space.next().is_some()))
 }
 
-fn fraction_space_before_run_char(
-    tail: &[MathItem],
-    (ch, more_in_run): (char, bool),
-) -> bool {
+fn fraction_space_before_run_char(tail: &[MathItem], (ch, more_in_run): (char, bool)) -> bool {
     if is_close_fence(ch) || ch.is_whitespace() {
         return false;
     }
