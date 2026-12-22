@@ -160,7 +160,7 @@ pub fn play_with_span(file: &[u8], frame: Frame, span: FrameSpan) -> Option<Warn
             if !crate::emfplus::gdi_stands_in(file) =>
         {
             fill_whole_pixels(&first, &mut header);
-            Strokes::Direct
+            Strokes::Direct { pixel_lines: true }
         }
         // The span alone, also for GDI records that stand in for EMF+ records that draw.
         FrameSpan::Frame | FrameSpan::WholePixels | FrameSpan::InclusivePlain => Strokes::Plain,

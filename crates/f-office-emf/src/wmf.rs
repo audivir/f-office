@@ -24,7 +24,7 @@ use crate::command::{
 use crate::emf::{self, FrameSpan};
 use crate::geometry::{Part, Point, Rectangle, Size};
 use crate::map::{Header, MapMode, Mapping, units_f64};
-use crate::player::{Grid, Player};
+use crate::player::{Grid, Player, Strokes};
 use crate::read::{Record, color};
 use crate::{Drawing, Frame, RecordType, Warned, Warnings, dib};
 
@@ -314,7 +314,7 @@ pub fn play_wmf_with_span(
     {
         return Some(played);
     }
-    play_wmf_body(&whole, placeable, body, frame, window)
+    play_wmf_body(&whole, placeable, body, frame, emf_span, window)
 }
 
 /// Plays the native WMF records in `body` into `frame` after `META_HEADER` validation, with the
@@ -324,6 +324,7 @@ fn play_wmf_body(
     placeable: bool,
     body: &[u8],
     frame: Frame,
+    span: FrameSpan,
     window: WindowShare,
 ) -> Option<Warned<Vec<Drawing>>> {
     let pixel = units_f64(PIXEL);
@@ -366,7 +367,11 @@ fn play_wmf_body(
     let grid = window
         .screen
         .map(|screen| Grid::new(screen, mapping.viewport_origin, mapping.viewport_extent));
-    let mut player = Player::new(header, frame, mapping);
+    let strokes = match span {
+        FrameSpan::WholePixels => Strokes::Direct { pixel_lines: false },
+        FrameSpan::Frame | FrameSpan::InclusivePlain => Strokes::Plain,
+    };
+    let mut player = Player::with_strokes(header, frame, mapping, strokes);
     if let Some(grid) = grid {
         player.draw_on(grid);
     }

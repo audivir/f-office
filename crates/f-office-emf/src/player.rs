@@ -111,15 +111,18 @@ pub(crate) enum Strokes {
     /// natural size, scaled with the picture, which is also the least width of a pen, and a pen
     /// that states no end style draws round ends.
     Plain,
-    /// The GDI records of an EMF file that Word plays directly through GDI rather than GDI+ (a
-    /// VML picture, or a DrawingML picture with text, a palette or an `EMF+` comment that does
-    /// not stand in for drawing `EMF+` records): a pen that states no end style draws flat ends
-    /// and round joins; a `CreatePen` or stock pen of logical width at most one draws one logical
-    /// unit wide and strokes open lines outside a path through device pixel centers (with square
-    /// ends and last-logical-unit exclusion on single-segment `LineTo`, and flat ends on
-    /// polylines); and `TA_CENTER` with explicit logical advances truncates the half-advance to
-    /// whole logical units.
-    Direct,
+    /// The GDI records of a metafile that Word plays directly through GDI rather than GDI+ (a
+    /// VML picture, or a DrawingML EMF with text, a palette or an `EMF+` comment that does not
+    /// stand in for drawing `EMF+` records): a pen that states no end style draws flat ends and
+    /// round joins; strokes are built in natural Form space using the X-axis logical scale
+    /// (`lopnWidth.x`) and stretched onto the display frame; a `CreatePen(0)` or stock pen draws
+    /// at least one logical unit wide (clamped to the natural 0.14 pt hairline); and when
+    /// `pixel_lines` holds (direct EMF), thin open lines outside a path run through device pixel
+    /// centers and `TA_CENTER` with explicit logical advances truncates the half-advance.
+    Direct {
+        /// Whether direct EMF device-pixel open lines and `TA_CENTER` truncation apply.
+        pixel_lines: bool,
+    },
     /// The GDI records of an EMF+ file, which draw on its canvas: every stroke is drawn where a
     /// pixel of the canvas is square and then stretched with the canvas onto its box, so that a
     /// pen without a width draws one pixel of the canvas on each axis, which is also the least
@@ -161,12 +164,8 @@ pub(crate) struct Player {
 }
 
 impl Player {
-    /// A player of a file with `header` into `frame`, which starts with `mapping`.
-    pub(crate) fn new(header: Header, frame: Frame, mapping: Mapping) -> Self {
-        Self::with_strokes(header, frame, mapping, Strokes::Plain)
-    }
-
-    /// A player as [`Player::new`] that strokes as `strokes` says.
+    /// A player of a file with `header` into `frame`, which starts with `mapping` and strokes as
+    /// `strokes` says.
     pub(crate) fn with_strokes(
         header: Header,
         frame: Frame,
@@ -459,8 +458,8 @@ impl Player {
     fn draws_pixel_lines(&self) -> bool {
         self.path.is_none()
             && match self.strokes {
-                Strokes::Plain => false,
-                Strokes::Direct => {
+                Strokes::Plain | Strokes::Direct { pixel_lines: false } => false,
+                Strokes::Direct { pixel_lines: true } => {
                     self.dc.pen.kind == PenKind::Basic && self.dc.pen.width.is_none_or(|w| w <= 1.0)
                 }
                 Strokes::Section { .. } => self.dc.pen.width.is_none(),
@@ -475,7 +474,7 @@ impl Player {
     fn pixel_line(&self, logical: &[Point], segment: bool) -> Vec<Point> {
         let device = self.dc.mapping.device_transform(&self.header);
         let centers: Vec<Point> = match self.strokes {
-            Strokes::Direct => {
+            Strokes::Direct { pixel_lines: true } => {
                 let mut pts = logical.to_vec();
                 if segment && let [from, to] = pts.as_mut_slice() {
                     let (dx, dy) = (to.x - from.x, to.y - from.y);
@@ -499,7 +498,9 @@ impl Player {
                     })
                     .collect()
             }
-            Strokes::Plain | Strokes::Section { .. } => {
+            Strokes::Plain
+            | Strokes::Direct { pixel_lines: false }
+            | Strokes::Section { .. } => {
                 let mut centers: Vec<Point> = logical
                     .iter()
                     .map(|&p| {
@@ -668,7 +669,9 @@ impl Player {
         match (self.dc.pen.ends, self.strokes) {
             (PenEnds::Stated(ends), _) => ends,
             (PenEnds::Unstated, Strokes::Plain) => StrokeCap::Round,
-            (PenEnds::Unstated, Strokes::Direct | Strokes::Section { .. }) => StrokeCap::Flat,
+            (PenEnds::Unstated, Strokes::Direct { .. } | Strokes::Section { .. }) => {
+                StrokeCap::Flat
+            }
         }
     }
 
@@ -679,36 +682,91 @@ impl Player {
         match (self.dc.pen.join, self.strokes) {
             (PenJoin::Stated(join), _) => join,
             (PenJoin::Unstated, Strokes::Plain) => Join::Miter,
-            (PenJoin::Unstated, Strokes::Direct | Strokes::Section { .. }) => Join::Round,
+            (PenJoin::Unstated, Strokes::Direct { .. } | Strokes::Section { .. }) => Join::Round,
         }
     }
 
-    /// How much taller than wide the stroke space is stretched onto the page: the pixel aspect
-    /// ratio of the canvas under [`Strokes::Section`], the ratio `(frame.height / nat_h) /
-    /// (frame.width / nat_w)` when the header carries a natural size, or `scale_y / scale_x` for
-    /// an axis-aligned non-placeable WMF; 1 otherwise.
-    fn stretch(&self, transform: Affine) -> f64 {
+    /// How much taller than wide the metafile's natural Form space is stretched onto the display
+    /// frame: `(frame.height / nat_h) / (frame.width / nat_w)` when the header carries a natural
+    /// size, or `scale_y / scale_x` for an axis-aligned non-placeable WMF; 1 otherwise.
+    fn form_stretch(&self, transform: Affine) -> f64 {
+        if let Some((nat_w, nat_h)) = self.header.natural_size
+            && nat_w > 0.0
+            && nat_h > 0.0
+        {
+            let sx = units_f64(self.frame.width) / nat_w;
+            let sy = units_f64(self.frame.height) / nat_h;
+            if sx > 0.0 && sy > 0.0 {
+                return sy / sx;
+            }
+        } else if transform.0[1] == 0.0 && transform.0[2] == 0.0 {
+            let sx = transform.scale_x();
+            let sy = transform.scale_y();
+            if sx > 0.0 && sy > 0.0 {
+                return sy / sx;
+            }
+        }
+        1.0
+    }
+
+    /// The isotropic-space stroke width `w`, the logical-to-isotropic scale `scale`, and the Y
+    /// stretch factor `stretch` for the current pen under `transform`.
+    ///
+    /// - Under [`Strokes::Section`], strokes are built where a canvas pixel is square and
+    ///   stretched by the canvas pixel aspect ratio.
+    /// - Under [`Strokes::Direct`], GDI computes one stroke width in natural Form space from
+    ///   `lopnWidth.x` along the X axis (at least one logical unit for `CreatePen(0)`/stock pens,
+    ///   clamped to the natural 0.14 pt hairline) and the PDF Form XObject stretches by
+    ///   [`Self::form_stretch`].
+    /// - Under [`Strokes::Plain`], GDI+ strokes explicit pen widths in logical space and maps the
+    ///   outline through the full axis-aligned `transform` (`scale_y / scale_x`), while hairlines
+    ///   (and pens clamped to the natural 0.14 pt hairline) stroke at 0.14 pt in Form space and
+    ///   stretch by [`Self::form_stretch`].
+    fn stroke_metrics(&self, transform: Affine) -> (f64, f64, f64) {
         match self.strokes {
-            Strokes::Section { across, down } if across > 0.0 && down > 0.0 => down / across,
-            Strokes::Section { .. } => 1.0,
-            Strokes::Plain | Strokes::Direct => {
-                if let Some((nat_w, nat_h)) = self.header.natural_size
-                    && nat_w > 0.0
-                    && nat_h > 0.0
-                {
-                    let sx = units_f64(self.frame.width) / nat_w;
-                    let sy = units_f64(self.frame.height) / nat_h;
-                    if sx > 0.0 && sy > 0.0 {
-                        return sy / sx;
-                    }
-                } else if transform.0[1] == 0.0 && transform.0[2] == 0.0 {
-                    let sx = transform.scale_x();
-                    let sy = transform.scale_y();
-                    if sx > 0.0 && sy > 0.0 {
-                        return sy / sx;
+            Strokes::Section { across, down } => {
+                let stretch = if across > 0.0 && down > 0.0 {
+                    down / across
+                } else {
+                    1.0
+                };
+                let scale = f64::midpoint(transform.scale_x(), transform.scale_y() / stretch);
+                let hairline = self.hairline(scale);
+                (self.pen_width(scale, hairline), scale, stretch)
+            }
+            Strokes::Direct { .. } => {
+                let stretch = self.form_stretch(transform);
+                let iso = transform.then(Affine([1.0, 0.0, 0.0, 1.0 / stretch, 0.0, 0.0]));
+                let scale = iso.scale_x();
+                let hairline = self.hairline(scale);
+                (self.pen_width(scale, hairline), scale, stretch)
+            }
+            Strokes::Plain => {
+                let form_stretch = self.form_stretch(transform);
+                let form_iso = transform.then(Affine([1.0, 0.0, 0.0, 1.0 / form_stretch, 0.0, 0.0]));
+                let form_scale = form_iso.scale_x();
+                let hairline = self.hairline(form_scale);
+                if let Some(width) = self.dc.pen.width {
+                    let logical_stretch = if transform.0[1] == 0.0 && transform.0[2] == 0.0 {
+                        let sx = transform.scale_x();
+                        let sy = transform.scale_y();
+                        if sx > 0.0 && sy > 0.0 {
+                            sy / sx
+                        } else {
+                            form_stretch
+                        }
+                    } else {
+                        form_stretch
+                    };
+                    let iso =
+                        transform.then(Affine([1.0, 0.0, 0.0, 1.0 / logical_stretch, 0.0, 0.0]));
+                    let scale = iso.scale_x();
+                    let w = width * scale;
+                    if w >= hairline {
+                        return (w, scale, logical_stretch);
                     }
                 }
-                1.0
+                (hairline, form_scale, form_stretch)
             }
         }
     }
@@ -719,7 +777,7 @@ impl Player {
             (Some(width), _, _) => width * scale,
             // Under `Strokes::Direct`, `CreatePen(0)` and stock pens draw one logical unit wide,
             // while `ExtCreatePen(PS_COSMETIC)` keeps the natural 0.14 pt hairline.
-            (None, Strokes::Direct, PenKind::Basic) => scale,
+            (None, Strokes::Direct { .. }, PenKind::Basic) => scale,
             (None, _, _) => hairline,
         };
         width.max(hairline)
@@ -728,26 +786,14 @@ impl Player {
     /// The stroke of figures with the pen, its open ends and its corners joined as `shape` says:
     /// one item, or none when the pen has no color or the figures no outline, and under the mix
     /// mode that draws nothing; `None` for a place or a pen width beyond the range of a length.
-    /// The figures are stroked in isotropic Form space (`y / stretch`) using the X-axis logical
-    /// scale (`lopnWidth.x`), and the stroked outline is stretched back onto the display frame
-    /// (`y * stretch`).
+    /// The figures are stroked in isotropic stroke space (`y / stretch`), and the stroked outline
+    /// is stretched back onto the display frame (`y * stretch`).
     fn stroke(&self, figures: &[Figure], shape: (StrokeCap, Join)) -> Option<Vec<PathItem>> {
         let Some(color) = self.dc.pen.color.filter(|_| self.dc.mix == MixMode::Draws) else {
             return Some(Vec::new());
         };
         let transform = self.transform();
-        let stretch = self.stretch(transform);
-        let scale = match self.strokes {
-            Strokes::Section { .. } => {
-                f64::midpoint(transform.scale_x(), transform.scale_y() / stretch)
-            }
-            Strokes::Plain | Strokes::Direct => {
-                let iso = transform.then(Affine([1.0, 0.0, 0.0, 1.0 / stretch, 0.0, 0.0]));
-                iso.scale_x()
-            }
-        };
-        let hairline = self.hairline(scale);
-        let w = self.pen_width(scale, hairline);
+        let (w, scale, stretch) = self.stroke_metrics(transform);
         let half = w / 2.0;
         let pattern = dash_pattern(&self.dc.pen.style, w, scale);
         let mut commands = Vec::new();
@@ -985,7 +1031,7 @@ impl Player {
         text: &str,
         advances: Option<&[f64]>,
     ) -> Point {
-        if self.strokes == Strokes::Direct
+        if self.strokes == (Strokes::Direct { pixel_lines: true })
             && self.dc.text_align.align.horizontal == Horizontal::Center
             && let Some(list) = advances
             && list.len() >= text.chars().count()

@@ -593,18 +593,21 @@ fn gives_the_size_of_a_placeable_file() {
     );
 }
 
-/// Placeable and non-placeable WMF strokes are built in isotropic Form space using the X-axis
-/// logical scale (`lopnWidth.x`) and stretched anisotropically onto the display frame.
+/// Placeable and non-placeable WMF strokes match Word's GDI (`FrameSpan::WholePixels`, VML) and
+/// GDI+ (`FrameSpan::InclusivePlain` / `FrameSpan::Frame`, DrawingML) anisotropic stretch and
+/// hairline rules.
 #[test]
 fn wmf_strokes_stretch_anisotropically_with_frame_and_use_x_axis_pen_width() {
-    let measure_vh = |bytes: &[u8], w_pt: i64, h_pt: i64| -> (f64, f64) {
+    let measure_vh = |bytes: &[u8], w_pt: i64, h_pt: i64, span: crate::FrameSpan| -> (f64, f64) {
         let f = crate::Frame {
             x: Length::ZERO,
             y: Length::ZERO,
             width: Length::from_units(w_pt * 25_400),
             height: Length::from_units(h_pt * 25_400),
         };
-        let drawings = crate::play_wmf(bytes, f).unwrap().value;
+        let drawings = crate::play_wmf_with_span(bytes, f, span, crate::WindowShare::WHOLE)
+            .unwrap()
+            .value;
         let mut thicknesses = drawings.iter().filter_map(|d| match d {
             Drawing::Item(Item::Path(path)) => {
                 let xs: Vec<i64> = path
@@ -640,36 +643,51 @@ fn wmf_strokes_stretch_anisotropically_with_frame_and_use_x_axis_pen_width() {
             wmf_record(0x02FA, &[0, pen_w, 0, 0, 0]),
             wmf_record(0x012D, &[0]),
             wmf_record(0x0214, &[win.1 / 2, win.0 / 10]),
-            wmf_record(0x0213, &[win.1 / 2, (win.0 * 9) / 10]),
+            wmf_record(0x0213, &[win.1 / 2, (win.0 / 10) * 9]),
             wmf_record(0x0214, &[win.1 / 10, win.0 / 2]),
-            wmf_record(0x0213, &[(win.1 * 9) / 10, win.0 / 2]),
+            wmf_record(0x0213, &[(win.1 / 10) * 9, win.0 / 2]),
         ]
     };
+    let vml = crate::FrameSpan::WholePixels;
+    let dml = crate::FrameSpan::InclusivePlain;
 
-    // Placeable 2x2 in (144x144 pt) stretched to 144x288 pt: V = 2.88 pt, H = 5.76 pt (2:1).
+    // VML placeable 2x2 in (144x144 pt) stretched to 144x288 pt: V = 2.88 pt, H = 5.76 pt (2:1).
     let place_tall = placeable_wmf((1_000, 1_000), 500, &lines((1_000, 1_000), 20));
-    let (v, h) = measure_vh(&place_tall, 144, 288);
+    let (v, h) = measure_vh(&place_tall, 144, 288, vml);
     assert!((v - 2.88).abs() < 0.01 && (h - 5.76).abs() < 0.01, "got ({v}, {h})");
 
-    // Placeable 2x2 in at natural 144x144 pt with anisotropic window 1000x2000:
-    // lopnWidth.x = 20 maps along X (20/1000*144 = 2.88 pt) on BOTH axes, not midpoint 2.16 pt.
+    // VML placeable 2x2 in at natural 144x144 pt with anisotropic window 1000x2000:
+    // GDI maps lopnWidth.x = 20 along X (2.88 pt) in Form space -> BOTH axes 2.88 pt.
+    // DrawingML (GDI+) strokes in logical space -> V = 2.88 pt, H = 1.44 pt.
     let aniso_win = placeable_wmf((1_000, 1_000), 500, &lines((1_000, 2_000), 20));
-    let (v, h) = measure_vh(&aniso_win, 144, 144);
-    assert!((v - 2.88).abs() < 0.01 && (h - 2.88).abs() < 0.01, "got ({v}, {h})");
+    let (v, h) = measure_vh(&aniso_win, 144, 144, vml);
+    assert!((v - 2.88).abs() < 0.01 && (h - 2.88).abs() < 0.01, "vml aniso: ({v}, {h})");
+    let (v, h) = measure_vh(&aniso_win, 144, 144, dml);
+    assert!((v - 2.88).abs() < 0.01 && (h - 1.44).abs() < 0.01, "dml aniso: ({v}, {h})");
 
-    // Placeable hairline (pen_w = 0) stretched 1:2: V = 0.14 pt, H = 0.28 pt.
-    let place_hair = placeable_wmf((1_000, 1_000), 500, &lines((1_000, 1_000), 0));
-    let (v, h) = measure_vh(&place_hair, 144, 288);
-    assert!((v - 0.14).abs() < 0.005 && (h - 0.28).abs() < 0.005, "got ({v}, {h})");
+    // Small-window hairline (nat 90x90, win 100x100 -> 1 lu = 0.90 pt, box 270x90):
+    // VML (GDI) uses 1 logical unit -> V = 2.70 pt, H = 0.90 pt.
+    // DrawingML (GDI+) uses 0.14 pt Form hairline -> V = 0.42 pt, H = 0.14 pt.
+    let small_hair = placeable_wmf((900, 900), 720, &lines((100, 100), 0));
+    let (v, h) = measure_vh(&small_hair, 270, 90, vml);
+    assert!((v - 2.70).abs() < 0.01 && (h - 0.90).abs() < 0.01, "vml hair: ({v}, {h})");
+    let (v, h) = measure_vh(&small_hair, 270, 90, dml);
+    assert!((v - 0.42).abs() < 0.005 && (h - 0.14).abs() < 0.005, "dml hair: ({v}, {h})");
+
+    // VML sub-hairline (nat 72x72, win 5000x5000 -> 1 lu = 0.0144 pt < 0.14 pt, box 72x144):
+    // clamps to natural 0.14 pt hairline -> V = 0.14 pt, H = 0.28 pt.
+    let sub_hair = placeable_wmf((720, 720), 720, &lines((5_000, 5_000), 0));
+    let (v, h) = measure_vh(&sub_hair, 72, 144, vml);
+    assert!((v - 0.14).abs() < 0.005 && (h - 0.28).abs() < 0.005, "vml subhair: ({v}, {h})");
 
     // Non-placeable WMF (strip 22-byte placeable header), win 1000x2000 in 100x300 pt box:
     // stretch = (300/2000)/(100/1000) = 1.5 -> pen_w = 20 gives V = 2.0 pt, H = 3.0 pt.
     let nonplace = &placeable_wmf((1_000, 2_000), 500, &lines((1_000, 2_000), 20))[22..];
-    let (v, h) = measure_vh(nonplace, 100, 300);
+    let (v, h) = measure_vh(nonplace, 100, 300, vml);
     assert!((v - 2.0).abs() < 0.01 && (h - 3.0).abs() < 0.01, "got ({v}, {h})");
 
     // Non-placeable hairline (pen_w = 0) in 100x300 pt box: 1 logical unit -> V = 0.10, H = 0.15.
     let nonplace_hair = &placeable_wmf((1_000, 2_000), 500, &lines((1_000, 2_000), 0))[22..];
-    let (v, h) = measure_vh(nonplace_hair, 100, 300);
+    let (v, h) = measure_vh(nonplace_hair, 100, 300, vml);
     assert!((v - 0.10).abs() < 0.005 && (h - 0.15).abs() < 0.005, "got ({v}, {h})");
 }
