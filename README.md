@@ -26,6 +26,8 @@
   ·
   <a href="#roadmap-and-status">Roadmap</a>
   ·
+  <a href="https://f-office.org/dev/features">Features</a>
+  ·
   <a href="BENCHMARKING.md">Benchmarking</a>
   ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -250,18 +252,21 @@ Uploaded files auto-delete after 30 days and can be erased immediately at any ti
 
 ## Roadmap and status
 
-F-Office is early work (`0.x`), and its public API may evolve before `1.0`.
+F-Office is early work (`0.x`), and its public API may evolve before `1.0`. See the [full feature coverage matrix](https://f-office.org/dev/features) for exact support across Word features, charts, equations, and scripts.
 
-|  #  | Milestone                                                                        | Status |
-| :-: | -------------------------------------------------------------------------------- | :----: |
-|  1  | Text, lists, tables, sections, columns, headers, footers, footnotes, and fields  |   ✅   |
-|  2  | Pixel output, PDF export, CLI (`foffice`), and JS/WASM engine (`@f-office/core`) |   ✅   |
-|  3  | Floating pictures, text boxes, shapes, and text wrapping                         |   ✅   |
-|  4  | Charts (column, bar, line, pie, doughnut, scatter, combo)                        |   ⚠️   |
-|  5  | Comments and tracked changes                                                     |   ⚠️   |
-|  6  | East Asian text layout                                                           |   ⚠️   |
-|  7  | Drop-in `<f-office-docs>` Web Component (`@f-office/docs`)                       |   ✅   |
-|  8  | Other suite products (F-Office Sheets / XLSX, F-Office Slides / PPTX)            | <abbr title="Because the author does not have AI psychosis and chooses quality over quantity">Not a priority</abbr> |
+|  #  | Milestone                                                                                             | Status |
+| :-: | ----------------------------------------------------------------------------------------------------- | :----: |
+|  1  | Text, lists, tables, sections, columns, headers, footers, footnotes, endnotes, and fields             |   ✅   |
+|  2  | Pixel output, PDF export, CLI (`foffice`), MCP server, and JS/WASM engine (`@f-office/core`)          |   ✅   |
+|  3  | Floating pictures, text boxes, shapes, and text wrapping                                              |   ✅   |
+|  4  | Comments and tracked changes (reading, redlining, and Word markup balloons)                           |   ✅   |
+|  5  | Charts (column, bar, line, pie, doughnut, scatter, combo)                                             |   ⚠️   |
+|  6  | Equations (OMML)                                                                                      |   ⚠️   |
+|  7  | East Asian, BiDi, Thai, and Indic text layout                                                         |   ⚠️   |
+|  8  | Legacy binary Word (`.doc`) reading and conversion                                                    |   ✅   |
+|  9  | Web components and browser editor (`@f-office/docs`, `@f-office/docs-react`, `@f-office/docs-editor`) |   ✅   |
+| 10  | Native desktop editor (macOS and Linux) with local agent integration                                  |   ✅   |
+| 11  | Other suite products (F-Office Sheets / XLSX, F-Office Slides / PPTX)                                 | <abbr title="Because the author does not have AI psychosis and chooses quality over quantity">Not a priority</abbr> |
 
 ## License
 
