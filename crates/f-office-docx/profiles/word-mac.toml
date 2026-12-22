@@ -403,9 +403,10 @@ value = "HidesEmptyParagraph"
 [quirks.CellFrames]
 value = "Framed"
 
-# A part of a display's fraction takes the room of its font's lines.
+# A part of a display's fraction in a math font takes the room of its ink, with MathLeading at
+# the equation's size above it.
 [quirks.DisplayFractionRoom]
-value = "FontLines"
+value = "Ink"
 
 # A run of an equation with the room of its ink takes that ink at its drawn baseline.
 [quirks.InkRoomShift]
@@ -459,9 +460,10 @@ value = "Text"
 [quirks.GrownLimitRest]
 value = "Kept"
 
-# A delimiter that grows around a tall content draws its base glyph on the content's baseline.
+# A delimiter that grows around a tall content draws the first MATH variant that reaches the
+# content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]
-value = "BaseGlyph"
+value = "Variant"
 
 # The base of a pre-script is a box by a structure in it or by delimiters that end it only; a
 # base of normal text is no box.
@@ -1249,9 +1251,10 @@ value = "FromLineStart"
 [quirks.CellTextRoom]
 value = "Margins"
 
-# A cell side that nothing gives a margin has none: the text starts after the whole left line.
+# A left or right cell margin that nothing sets is 10 twips, and the cell is placed as one whose
+# margins are set.
 [quirks.UnsetCellMargins]
-value = "AfterLeftLine"
+value = "DefaultSides"
 
 [quirks.RowBelowHeaders]
 value = "RowBefore"
@@ -1406,8 +1409,10 @@ value = "WholeLines"
 [quirks.MergedCellLines]
 value = "MovedAsBlock"
 
+# Before mode 15, an explicit indent fixes the first cell's text start, also in a table with
+# cell spacing, and a floating table's frame edge fixes the text start of its first or last cell.
 [quirks.TableIndent]
-value = "FirstMargin"
+value = "SpacedTextStart"
 
 # Where an explicit indent fixes the first cell's text start before mode 15, half the first
 # cell's left line takes exactly half the line left of the indent.

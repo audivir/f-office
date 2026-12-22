@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Text after columns**: a continuous section after columns starts below the longest column, and the last column's space after no longer comes on top of a longer one.
 - **Emoji on `word-mac`**: an emoji without a color glyph in its own font is drawn with Apple Color Emoji, as Word for Mac does, and no longer looked up in Segoe UI Emoji. A font with an empty win line, such as this one, takes its `hhea` line.
 - **Width of emoji without Segoe UI Emoji**: an emoji that another font draws on `word-win` takes the advance of Segoe UI Emoji, so that the text after it stands where Word puts it.
+- **Word for Mac layout of tables and equations**: on `word-mac`, a table without an indent starts at the edge of the column, a cell margin that nothing sets is 0.5 pt, and fractions and grown delimiters of display equations take the room of their ink, all as on `word-win`.
 
 ## [0.13.2] - 2026-12-22
 

@@ -234,6 +234,18 @@ value = "CombinedBorderMinimum"
 [quirks.TurnedLineRoom]
 value = "SizeShare"
 
+# A part of a display's fraction takes the room of its font's lines.
+[quirks.DisplayFractionRoom]
+value = "FontLines"
+
+# A delimiter that grows around a tall content draws its base glyph on the content's baseline.
+[quirks.GrownDelimiters]
+value = "BaseGlyph"
+
+# A cell side that nothing gives a margin has none: the text starts after the whole left line.
+[quirks.UnsetCellMargins]
+value = "AfterLeftLine"
+
 [quirks.TableIndent]
 value = "ExplicitTextStart"
 

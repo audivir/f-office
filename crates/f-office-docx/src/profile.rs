@@ -813,6 +813,16 @@ impl Profile {
         Self::of(Target::base()).expect("the base profile reads")
     }
 
+    /// The base target's profile with the places of tables that the layout's tests compute by
+    /// hand: a table without an indent hangs its first margin out, and a cell without margins
+    /// starts its text right after its line.
+    #[cfg(test)]
+    pub(crate) fn base_for_layout() -> Self {
+        Self::base()
+            .with_variant(crate::quirks::TableIndent::FirstMargin)
+            .with_variant(crate::quirks::UnsetCellMargins::AfterLeftLine)
+    }
+
     /// The profile with the quirk `Q` at `variant`, in an override's layer after this one's,
     /// for a test that names the variant that it means.
     #[cfg(test)]
