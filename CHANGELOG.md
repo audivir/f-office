@@ -19,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Space above the first line of a page**: honored `w:compat/w:suppressTopSpacing`, which takes away the room that at-least and exact line spacing puts above the first line of each page and column, and cuts pictures on that line off at the top margin.
 - **Shading of paragraphs with at-least spacing**: the fill starts at the text's single line, as in Word, and no longer covers the room that at-least spacing puts above it.
-- **References to text**: a `REF` field without `\* MERGEFORMAT` shows a copy of the text or the equation part that its bookmark holds, with its formatting, as Word updates it, and with `\* MERGEFORMAT` the bookmark's text in the formatting of the stored result.
+- **References to text**: a `REF` field without `\* MERGEFORMAT` shows a copy of the text or the equation part that its bookmark holds, with its formatting, as Word updates it, and with `\* MERGEFORMAT` the bookmark's text in the formatting of the stored result, or with `\* CHARFORMAT` in that of the field's code; `\* Upper`, `Lower`, `FirstCap` and `Caps` change its letters, and the last of several format switches counts.
 - **Mathematical letters in text**: a letter of Mathematical Alphanumeric Symbols, such as `𝑎`, that its font lacks is drawn with Cambria Math, as in Word.
 - **Numbered equations**: an equation array with `m:maxDist` fills its column, with the equation in the middle and the number after its `#` at the right edge, and references find bookmarks inside equations.
 - **Matrices alone on a line**: a line with a matrix or an equation array is at least as high as a line of the equation's font, so the text after it no longer moves up.
@@ -34,7 +34,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Emoji on `word-mac`**: an emoji without a color glyph in its own font is drawn with Apple Color Emoji, as Word for Mac does, and no longer looked up in Segoe UI Emoji. A font with an empty win line, such as this one, takes its `hhea` line.
 - **Width of emoji without Segoe UI Emoji**: an emoji that another font draws on `word-win` takes the advance of Segoe UI Emoji, so that the text after it stands where Word puts it.
 - **Word for Mac layout of tables and equations**: on `word-mac`, a table without an indent starts at the edge of the column, a cell margin that nothing sets is 0.5 pt, and fractions and grown delimiters of display equations take the room of their ink. The fills of two shaded paragraphs, one right after the other, meet. A character that its font lacks, such as ✓, takes the font of its block, and references show the current numbers. All of this is as on `word-win`.
-
 ## [0.13.2] - 2026-12-22
 
 ### Fixed
