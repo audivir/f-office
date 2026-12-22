@@ -2112,6 +2112,12 @@ fn emit_grid(control: &ControlStyle, g: &GridAtom, state: &mut PrevState, runs: 
             state.on_closed_mark(false);
         }
         emit_grid_row(control, g, row, state, runs);
+        if let Some(number) = g.numbers.get(row_idx).and_then(Option::as_ref) {
+            runs.push(control.mark(Content::Matrix(MatrixMark::Number)));
+            state.on_closed_mark(false);
+            let ctx = PartEmitContext::closed(control.script);
+            emit_part(number, &ctx, state, None, runs);
+        }
     }
     runs.push(control.mark(Content::Matrix(MatrixMark::End)));
     state.on_closed_mark(true);

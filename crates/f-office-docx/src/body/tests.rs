@@ -2078,6 +2078,26 @@ fn shows_macrobutton_and_gotobutton_display_text_with_per_run_formatting() {
 }
 
 #[test]
+fn keeps_a_bookmark_of_a_part_of_an_equation_for_the_references_to_it() {
+    let parsed = body_with(
+        &format!(
+            concat!(
+                r#"<w:p><m:oMathPara xmlns:m="{}"><m:oMath><m:d><m:e>"#,
+                r#"<w:bookmarkStart w:id="0" w:name="number"/><m:r><m:t>7</m:t></m:r>"#,
+                r#"<w:bookmarkEnd w:id="0"/></m:e></m:d></m:oMath></m:oMathPara></w:p>"#,
+            ),
+            crate::ns::M
+        ),
+        BodyFieldResults::ComputesFieldsAndReferences,
+    );
+    let paragraph = first_paragraph(&parsed.blocks);
+    assert!(paragraph.props.internal.display_equation());
+    let bookmarks = (paragraph.runs.iter().flat_map(|run| &run.content))
+        .filter(|item| matches!(item, Content::Bookmark(name) if name == "number"));
+    assert_eq!(bookmarks.count(), 1);
+}
+
+#[test]
 fn makes_a_paragraph_of_equations_alone_a_centered_display() {
     let fraction = "<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>";
     let read = |props: &str, after: &str| {

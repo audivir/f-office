@@ -1404,6 +1404,7 @@ fn parse_matrix(reader: &mut PartReader, node: NodeId, script: MathScript) -> St
             placeholder_empty: true,
             aligned: false,
             rows,
+            numbers: Vec::new(),
         }),
     }
 }
@@ -1424,15 +1425,17 @@ fn parse_equation_array(
     let mut settings = matrix_settings(reader, settings_node);
     settings.kind = GridKind::EquationArray;
     settings.aligned = aligned;
+    settings.fills_column = flag(doc, settings_node, "maxDist").unwrap_or(false);
     let jc = if aligned {
         CellJustification::Right
     } else {
         CellJustification::Center
     };
-    let rows = row_nodes
+    let (rows, numbers) = row_nodes
         .into_iter()
-        .map(|row| vec![(jc, parse_part(reader, row, script, None, false))])
-        .collect();
+        .map(|row| split_at_number(parse_part(reader, row, script, None, false)))
+        .map(|(equation, number)| (vec![(jc, equation)], number))
+        .unzip();
     StructureAtom {
         control,
         kind: StructureKind::Grid(GridAtom {
@@ -1440,8 +1443,74 @@ fn parse_equation_array(
             placeholder_empty: false,
             aligned,
             rows,
+            numbers,
         }),
     }
+}
+
+/// Splits a row of an equation array at its first `#`, which is not drawn, into the equation
+/// and the equation number after it. A `#` of normal text (`m:nor`) splits nothing.
+fn split_at_number(part: MathPart) -> (MathPart, Option<MathPart>) {
+    let Some((at, before, after)) = (part.items.iter().enumerate()).find_map(|(at, item)| {
+        let MathItem::MathRun(run) = item else {
+            return None;
+        };
+        let (before, after) = run.text.split_once('#')?;
+        Some((
+            at,
+            run_piece(run, before, true),
+            run_piece(run, after, false),
+        ))
+    }) else {
+        return (part, None);
+    };
+    let mut equation = part;
+    let cut = at + usize::from(before.is_some());
+    let pieces = usize::from(before.is_some()) + usize::from(after.is_some());
+    equation
+        .items
+        .splice(at..=at, before.into_iter().chain(after));
+    let mut number = MathPart {
+        items: equation.items.split_off(cut),
+        changes: Vec::new(),
+    };
+    // a change around the split run holds both of its pieces.
+    let moved = |index: usize| {
+        if index > at {
+            index + pieces - 1
+        } else {
+            index
+        }
+    };
+    for ChangeSpan { start, end, mark } in std::mem::take(&mut equation.changes) {
+        let (start, end) = (moved(start), moved(end));
+        for (part, start, end) in [
+            (&mut equation, start, end.min(cut)),
+            (
+                &mut number,
+                start.saturating_sub(cut),
+                end.saturating_sub(cut),
+            ),
+        ] {
+            if start < end {
+                part.changes.push(ChangeSpan { start, end, mark });
+            }
+        }
+    }
+    (equation, Some(number))
+}
+
+/// The part `text` of the math run `run`, at its start (`first`) or after it, unless it is empty.
+fn run_piece(run: &MathRunAtom, text: &str, first: bool) -> Option<MathItem> {
+    (!text.is_empty()).then(|| {
+        MathItem::MathRun(Box::new(MathRunAtom {
+            text: text.to_owned(),
+            letters: run.letters,
+            props: run.props.clone(),
+            script: run.script,
+            unary_leading_sign: run.unary_leading_sign && first,
+        }))
+    })
 }
 
 fn is_normal_run(doc: &Document, run: NodeId) -> bool {
@@ -1521,6 +1590,7 @@ fn matrix_settings(reader: &mut PartReader, settings: Option<NodeId>) -> MatrixS
         columns,
         column_width,
         aligned: false,
+        fills_column: false,
     }
 }
 

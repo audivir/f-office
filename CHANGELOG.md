@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Numbered equations**: an equation array with `m:maxDist` fills its column, with the equation in the middle and the number after its `#` at the right edge, and references find bookmarks inside equations.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed

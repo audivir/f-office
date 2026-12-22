@@ -612,6 +612,18 @@ pub(super) fn bookmark_run(doc: &Document, node: NodeId) -> Option<Run> {
     })
 }
 
+/// Puts the bookmarks that start inside the equation `node` before it, where they leave the
+/// spacing of its parts as it is and a reference still finds them on its line.
+fn push_inner_bookmarks(doc: &Document, node: NodeId, slots: &mut ParagraphSlots) {
+    for child in doc.child_elements(node) {
+        if doc.is(child, W, "bookmarkStart") {
+            slots.extend_runs(bookmark_run(doc, child));
+        } else {
+            push_inner_bookmarks(doc, child, slots);
+        }
+    }
+}
+
 /// How a paragraph sets the equations directly in it.
 #[derive(Clone, Copy)]
 enum Equations {
@@ -751,6 +763,7 @@ fn collect_slot_child(
         equations,
         alone_segments,
     ) {
+        push_inner_bookmarks(doc, child, slots);
         slots.push_equation(eq);
         return;
     }
