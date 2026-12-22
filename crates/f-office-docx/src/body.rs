@@ -1126,6 +1126,9 @@ pub struct Run {
     /// The hyperlinks whose text starts or ends at the run, in order (**Link mark**). Only the
     /// text map reads them; layout does not.
     pub links: Vec<links::LinkMark>,
+    /// For the run that starts a bookmark: the text and the equation parts that the bookmark holds,
+    /// which an updated reference to it shows; none where it holds anything else.
+    pub(crate) bookmarked: Vec<Self>,
     /// Per-line display alignment when this run belongs to an equation standing alone on a
     /// `w:br`-delimited line inside a mixed paragraph.
     pub(crate) display_align: Option<crate::props::DisplayLineAlign>,
@@ -1331,6 +1334,7 @@ impl Run {
             record: self.record.clone(),
             code_format: None,
             links: Vec::new(),
+            bookmarked: Vec::new(),
             display_align: self.display_align,
             format_change: self.format_change.clone(),
             comments: self.comments.clone(),

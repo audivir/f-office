@@ -393,7 +393,13 @@ pub(super) fn resolve_fields_asking(
         false
     });
     let mut paragraphs = paragraphs_mut(blocks);
+    let references = if updates == Updates::References {
+        updated_references(paragraphs.iter().flat_map(|p| &p.runs))
+    } else {
+        BTreeMap::new()
+    };
     let mut fields = Fields {
+        references,
         stored: stored_results(paragraphs.iter().flat_map(|p| &p.runs)),
         bookmarks,
         updates,
@@ -613,6 +619,141 @@ fn stored_results<'r>(runs: impl Iterator<Item = &'r Run>) -> Vec<String> {
     stored
 }
 
+/// A field on the way through [`updated_references`].
+#[derive(Default)]
+struct ReadField<'r> {
+    index: usize,
+    code: String,
+    locked: bool,
+    /// Whether the stored result has begun.
+    result: bool,
+    /// Whether the field or its result holds another field.
+    nested: bool,
+    /// The text of the stored result by its runs.
+    stored: Vec<(&'r Run, &'r str)>,
+}
+
+/// The runs that each `REF` field of text shows when Word updates it, by the order in which the
+/// fields begin: a copy of what the bookmark holds, with its direct formatting. With
+/// `\* MERGEFORMAT` the text has the formatting of the stored result. A field whose stored
+/// result is the same, and a locked one, keep that result.
+fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize, Vec<Run>> {
+    let mut texts: BTreeMap<&str, &[Run]> = BTreeMap::new();
+    let mut read: Vec<ReadField> = Vec::new();
+    let mut open: Vec<ReadField> = Vec::new();
+    let mut begun = 0usize;
+    for run in runs {
+        for item in &run.content {
+            match item {
+                Content::Bookmark(name) if !run.bookmarked.is_empty() => {
+                    texts.entry(name).or_insert(&run.bookmarked);
+                }
+                Content::FieldBegin => {
+                    if let Some(outer) = open.last_mut() {
+                        outer.nested = true;
+                    }
+                    open.push(ReadField {
+                        index: begun,
+                        ..ReadField::default()
+                    });
+                    begun += 1;
+                }
+                Content::FieldEnd => read.extend(open.pop()),
+                item => {
+                    let Some(field) = open.last_mut() else {
+                        continue;
+                    };
+                    match item {
+                        Content::FieldLock => field.locked = true,
+                        Content::FieldCode(code) => field.code.push_str(code),
+                        Content::FieldSeparate => field.result = true,
+                        Content::Text(text) if field.result => field.stored.push((run, text)),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    read.iter()
+        .filter(|field| field.result && !field.locked && !field.nested)
+        .filter_map(|field| {
+            let Some(Content::NumberRef(reference)) = computed_field(&field.code, None) else {
+                return None;
+            };
+            if reference.kind.is_some() {
+                return None;
+            }
+            let held = *texts.get(reference.bookmark.as_str())?;
+            Some((field.index, updated_reference(field, held)?))
+        })
+        .collect()
+}
+
+/// The runs of the reference `field` to a bookmark that holds the runs `held`, or none where they
+/// are those of its stored result.
+fn updated_reference(field: &ReadField, held: &[Run]) -> Option<Vec<Run>> {
+    let text_of = |run: &Run| -> Option<String> {
+        run.content
+            .iter()
+            .map(|item| match item {
+                Content::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    };
+    let texts: Option<Vec<String>> = held.iter().map(text_of).collect();
+    if merges_format(&field.code) {
+        let (first, _) = field.stored.first()?;
+        let text = texts?.concat();
+        let in_equation = held.iter().any(|run| run.props.math == Some(true));
+        let stored: String = field.stored.iter().map(|(_, text)| *text).collect();
+        return (!in_equation && text != stored).then(|| {
+            vec![Run {
+                style: first.style.clone(),
+                props: first.props.clone(),
+                content: vec![Content::Text(text)],
+                ..Run::default()
+            }]
+        });
+    }
+    let same = texts.is_some_and(|texts| {
+        joined(held.iter().zip(texts.iter().map(String::as_str)))
+            == joined(field.stored.iter().copied())
+    });
+    (!same).then(|| held.to_vec())
+}
+
+/// The text of `runs` by its formatting, with neighbors of the same formatting as one.
+fn joined<'r>(
+    runs: impl Iterator<Item = (&'r Run, &'r str)>,
+) -> Vec<(Option<&'r str>, &'r RunProps, String)> {
+    let mut joined: Vec<(Option<&str>, &RunProps, String)> = Vec::new();
+    for (run, text) in runs {
+        match joined.last_mut() {
+            Some((style, props, before))
+                if *style == run.style.as_deref() && *props == &run.props =>
+            {
+                before.push_str(text);
+            }
+            _ => joined.push((run.style.as_deref(), &run.props, text.to_owned())),
+        }
+    }
+    joined
+}
+
+/// `runs` as the text of the hyperlink that the field code `code` makes, if it makes one.
+fn linked_runs(mut runs: Vec<Run>, code: &str) -> Vec<Run> {
+    if let Some(link) = Hyperlink::of_code(code) {
+        let edge = |mark| Run {
+            links: vec![mark],
+            ..Run::default()
+        };
+        runs.insert(0, edge(LinkMark::Start(Box::new(link))));
+        runs.push(edge(LinkMark::End));
+    }
+    runs
+}
+
 /// The fields that are open at a point of a story.
 #[derive(Default)]
 struct Fields {
@@ -629,6 +770,9 @@ struct Fields {
     stored: Vec<String>,
     /// The names of the bookmarks of the story.
     bookmarks: BookmarkNames,
+    /// The runs that each reference to a bookmark's text shows in place of its stored result
+    /// ([`updated_references`]), by the order in which the fields begin.
+    references: BTreeMap<usize, Vec<Run>>,
     /// The characters of the stored results that computed values replaced in the current run.
     stored_characters: usize,
     /// The characters of `MACROBUTTON`/`GOTOBUTTON` field codes that became visible display text
@@ -1021,7 +1165,12 @@ impl Fields {
         // field with one shows it.
         let updates = self.updates;
         if let Some(field) = self.open.last_mut() {
-            if !field.eq_chunks.is_empty()
+            if let Some(runs) = self.references.remove(&field.index) {
+                // the reference depends on the bookmark's text, which another block may hold.
+                self.bookmarks.asked.set(true);
+                field.eq_runs = Some(linked_runs(runs, &field.code));
+                field.state = FieldState::Replaced;
+            } else if !field.eq_chunks.is_empty()
                 && let Some(runs) = eq_field::parse_eq_runs(&field.eq_chunks)
             {
                 field.eq_runs = Some(runs);

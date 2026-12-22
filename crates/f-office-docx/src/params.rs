@@ -5239,6 +5239,15 @@ pub const MAX_GRID_COLUMNS: usize = 1_000;
 /// - status: limit
 pub const MAX_FIELD_DEPTH: usize = 64;
 
+/// The most nodes after the start of a bookmark among which the reader looks for its end to
+/// give its text to the references to it; a reference to a longer bookmark shows its stored
+/// result. Without the limit, many bookmarks around one another would each copy the paragraph's
+/// text. A bound of the work, not a measure of Word.
+///
+/// - unit: nodes
+/// - status: limit
+pub const MAX_REFERENCE_NODES: usize = 256;
+
 /// The most nested tables (`w:tbl`) that the reader descends into from one root story: a nested
 /// table that starts while this many enclosing tables are open is skipped. Without the limit, a
 /// small DOCX file can nest dozens of tables inside XML's depth limit and overflow the call stack

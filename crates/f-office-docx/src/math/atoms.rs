@@ -571,6 +571,7 @@ pub(super) fn run_with_style(style: Option<String>, props: RunProps, content: Co
         record: RunRecord::default(),
         code_format: None,
         links: Vec::new(),
+        bookmarked: Vec::new(),
         display_align: None,
         format_change: None,
         comments: Vec::new(),
