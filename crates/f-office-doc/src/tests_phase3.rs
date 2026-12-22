@@ -3056,3 +3056,84 @@ fn always_emits_split_pg_break_and_para_mark_across_dop_versions_and_copts_bits(
         );
     }
 }
+
+#[test]
+fn emits_wrap_tight_and_through_with_default_and_custom_odraw_wrap_polygon() -> Result<(), String> {
+    let build_wrap_doc = |wr: u16, poly_raw: Option<&[u8]>| -> Vec<u8> {
+        let mut fopt_body = Vec::new();
+        let mut count = 1u16;
+        // Simple shape with fill color so it takes the DrawingML anchor path.
+        fopt_body.extend_from_slice(&0x0181u16.to_le_bytes());
+        fopt_body.extend_from_slice(&0x00EE_EEEEu32.to_le_bytes());
+        if let Some(raw) = poly_raw {
+            count += 1;
+            let opid = 0x8000u16 | 0x0383u16;
+            fopt_body.extend_from_slice(&opid.to_le_bytes());
+            fopt_body.extend_from_slice(&u32::try_from(raw.len()).unwrap_or(0).to_le_bytes());
+            fopt_body.extend_from_slice(raw);
+        }
+        let mut sp_body = Vec::new();
+        let mut fsp = Vec::new();
+        fsp.extend_from_slice(&1025u32.to_le_bytes());
+        fsp.extend_from_slice(&0x0A00u32.to_le_bytes());
+        sp_body.extend_from_slice(&odraw_record(2, 1, 0xF00A, &fsp));
+        sp_body.extend_from_slice(&odraw_record(3, count, 0xF00B, &fopt_body));
+        let sp = odraw_record(0x0F, 0, 0xF004, &sp_body);
+        let spgr = odraw_record(0x0F, 0, 0xF003, &sp);
+        let dg = odraw_record(0x0F, 0, 0xF002, &spgr);
+        let mut dgg_info = vec![0x00u8];
+        dgg_info.extend_from_slice(&dg);
+
+        let fspa = build_fspa(1025, (360, 0, 2880, 1800), wr << 5);
+        let plc_spa = build_plc(&[0, 2], &[fspa]);
+        let mut b = DocBuilder::default();
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\r".to_vec()),
+            prc_grpprl: None,
+        });
+        b.sections = vec![SectionSpec {
+            cp_end: 2,
+            grpprl: Vec::new(),
+        }];
+        b.extra = ExtraStories {
+            raw_tables: vec![(40, plc_spa), (50, dgg_info)],
+            ..Default::default()
+        };
+        b.build()
+    };
+
+    // wr=4 without pWrapPolygonVertices -> default 0..21600 wrapTight polygon.
+    let docx_tight = to_docx(&build_wrap_doc(4, None)).map_err(|e| e.to_string())?;
+    let xml_tight = read_part(&docx_tight, "word/document.xml")?;
+    assert!(
+        xml_tight.contains(
+            "<wp:wrapTight wrapText=\"bothSides\"><wp:wrapPolygon edited=\"0\">\
+             <wp:start x=\"0\" y=\"0\"/><wp:lineTo x=\"0\" y=\"21600\"/>\
+             <wp:lineTo x=\"21600\" y=\"21600\"/><wp:lineTo x=\"21600\" y=\"0\"/>\
+             <wp:lineTo x=\"0\" y=\"0\"/></wp:wrapPolygon></wp:wrapTight>"
+        ),
+        "missing default wrapTight polygon in {xml_tight}"
+    );
+
+    // wr=5 with custom 8-byte (i32, i32) pWrapPolygonVertices -> wrapThrough with closed vertices.
+    let mut poly8 = Vec::new();
+    poly8.extend_from_slice(&3u16.to_le_bytes());
+    poly8.extend_from_slice(&3u16.to_le_bytes());
+    poly8.extend_from_slice(&8u16.to_le_bytes());
+    for (x, y) in [(100i32, 200i32), (21500, 200), (10800, 21400)] {
+        poly8.extend_from_slice(&x.to_le_bytes());
+        poly8.extend_from_slice(&y.to_le_bytes());
+    }
+    let docx_through = to_docx(&build_wrap_doc(5, Some(&poly8))).map_err(|e| e.to_string())?;
+    let xml_through = read_part(&docx_through, "word/document.xml")?;
+    assert!(
+        xml_through.contains(
+            "<wp:wrapThrough wrapText=\"bothSides\"><wp:wrapPolygon edited=\"0\">\
+             <wp:start x=\"100\" y=\"200\"/><wp:lineTo x=\"21500\" y=\"200\"/>\
+             <wp:lineTo x=\"10800\" y=\"21400\"/><wp:lineTo x=\"100\" y=\"200\"/>\
+             </wp:wrapPolygon></wp:wrapThrough>"
+        ),
+        "missing custom wrapThrough polygon in {xml_through}"
+    );
+    Ok(())
+}
