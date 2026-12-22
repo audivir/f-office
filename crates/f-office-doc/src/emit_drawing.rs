@@ -159,7 +159,7 @@ fn emit_anchor_open(
         "<wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>",
         anchor.cx_emu, anchor.cy_emu
     );
-    emit_wrap_element(xml, anchor.wrap_mode, anchor.wrap_side);
+    emit_wrap_element(xml, anchor.wrap_mode, anchor.wrap_side, &s.wrap_polygon);
     let _ = write!(
         xml,
         "<wp:docPr id=\"{doc_pr_id}\" name=\"{name}\"/><wp:cNvGraphicFramePr/>"
@@ -340,14 +340,51 @@ fn find_textbox_story<'a>(
     list.iter().find(|t| t.index_1based == idx)
 }
 
-fn emit_wrap_element(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
+fn emit_wrap_element(
+    xml: &mut String,
+    wrap_mode: u8,
+    wrap_side: &str,
+    wrap_polygon: &[(i32, i32)],
+) {
     match wrap_mode {
         1 => xml.push_str("<wp:wrapTopAndBottom/>"),
-        0 | 2 | 4 | 5 => {
+        0 | 2 => {
             let _ = write!(xml, "<wp:wrapSquare wrapText=\"{wrap_side}\"/>");
+        }
+        4 => {
+            let _ = write!(xml, "<wp:wrapTight wrapText=\"{wrap_side}\">");
+            emit_wrap_polygon(xml, wrap_polygon);
+            xml.push_str("</wp:wrapTight>");
+        }
+        5 => {
+            let _ = write!(xml, "<wp:wrapThrough wrapText=\"{wrap_side}\">");
+            emit_wrap_polygon(xml, wrap_polygon);
+            xml.push_str("</wp:wrapThrough>");
         }
         _ => xml.push_str("<wp:wrapNone/>"),
     }
+}
+
+fn emit_wrap_polygon(xml: &mut String, vertices: &[(i32, i32)]) {
+    xml.push_str("<wp:wrapPolygon edited=\"0\">");
+    if let Some((&(x0, y0), rest)) = vertices.split_first()
+        && rest.len() >= 2
+    {
+        let _ = write!(xml, "<wp:start x=\"{x0}\" y=\"{y0}\"/>");
+        for &(x, y) in rest {
+            let _ = write!(xml, "<wp:lineTo x=\"{x}\" y=\"{y}\"/>");
+        }
+        if rest.last() != Some(&(x0, y0)) {
+            let _ = write!(xml, "<wp:lineTo x=\"{x0}\" y=\"{y0}\"/>");
+        }
+    } else {
+        xml.push_str(
+            "<wp:start x=\"0\" y=\"0\"/><wp:lineTo x=\"0\" y=\"21600\"/>\
+             <wp:lineTo x=\"21600\" y=\"21600\"/><wp:lineTo x=\"21600\" y=\"0\"/>\
+             <wp:lineTo x=\"0\" y=\"0\"/>",
+        );
+    }
+    xml.push_str("</wp:wrapPolygon>");
 }
 
 fn emit_pic_graphic(
@@ -634,18 +671,27 @@ fn emit_floating_wmf_vml(
         }
     }
     xml.push_str("/>");
-    match anchor.wrap_mode {
+    emit_vml_wrap(xml, anchor.wrap_mode, anchor.wrap_side);
+    xml.push_str("</v:shape></w:pict></w:r>");
+}
+
+fn emit_vml_wrap(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
+    match wrap_mode {
         1 => xml.push_str("<w10:wrap type=\"topAndBottom\"/>"),
         0 | 2 | 4 | 5 => {
-            let side = match anchor.wrap_side {
+            let wrap_type = match wrap_mode {
+                4 => "tight",
+                5 => "through",
+                _ => "square",
+            };
+            let side = match wrap_side {
                 "bothSides" => "both",
                 other => other,
             };
-            let _ = write!(xml, "<w10:wrap type=\"square\" side=\"{side}\"/>");
+            let _ = write!(xml, "<w10:wrap type=\"{wrap_type}\" side=\"{side}\"/>");
         }
         _ => {}
     }
-    xml.push_str("</v:shape></w:pict></w:r>");
 }
 
 fn emit_plain_wordart_vml(

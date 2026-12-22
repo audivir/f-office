@@ -2876,6 +2876,13 @@ value = "WithinWidth"
 [quirks.UnhungMarkReach]
 value = "HalfBefore"
 
+# In a left-to-right paragraph that compresses the punctuation at the start of its lines
+# (w:topLinePunct), an opening mark that starts a line gives up its blank left half: the line starts
+# half the mark's advance before its place and is as much wider, on the first line and on later
+# lines, with and without compressPunctuation.
+[quirks.TopLinePunct]
+value = "HalfBefore"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation only when the document uses that
 # font: a run of a story takes it, or the font table has an entry for it that is not of the Western

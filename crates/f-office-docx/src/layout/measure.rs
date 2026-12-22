@@ -2693,8 +2693,22 @@ impl Layout<'_> {
                 &self.context.quirks,
                 props.flags().overflow_punct,
             ),
+            line_start_mark: self.line_start_mark(props),
             word_overflow: self.frame_word_overflow(),
         }
+    }
+
+    /// What an opening mark that starts a line of the paragraph whose properties are `props`
+    /// does with its blank left half: from its `w:topLinePunct` and `w:bidi`, and what the
+    /// document defaults declare in their East Asian font slot.
+    fn line_start_mark(&self, props: &ParaProps) -> crate::lines::LineStartMark {
+        decisions::line_start_mark(
+            &self.context.quirks,
+            props.flags().top_line_punct,
+            props.flags().bidi,
+            self.shaper
+                .east_asian_default_kind(self.styles.default_run()),
+        )
     }
 
     /// What the target's line breaking does in this story: the document's rules, where in the
@@ -4572,9 +4586,20 @@ impl Layout<'_> {
         } else {
             crate::cascade::run(self.styles, &self.context.quirks, run, base_run)
         };
+        let eq_half_points = match props.math_space_size.as_deref() {
+            Some(crate::props::MathSpaceSize::CharacterStyle(style)) => {
+                let mut styled = base_run.clone();
+                self.styles.apply_character(&mut styled, style);
+                styled.drawn_half_points()
+            }
+            _ => base_run.drawn_half_points(),
+        };
         props.math_script = props
             .math_script
-            .map(|script| script.at_paragraph_size(base_run.drawn_half_points()));
+            .map(|script| script.at_paragraph_size(eq_half_points));
+        props.math_space_size = props
+            .math_space_size
+            .map(|size| (*size).resolve(eq_half_points).boxed());
         props
     }
 
