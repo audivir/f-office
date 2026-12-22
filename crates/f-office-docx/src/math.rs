@@ -1647,6 +1647,7 @@ fn run_piece(run: &MathRunAtom, text: &str, first: bool) -> Option<MathItem> {
         MathItem::MathRun(Box::new(MathRunAtom {
             text: text.to_owned(),
             letters: run.letters,
+            style: run.style.clone(),
             props: run.props.clone(),
             script: run.script,
             unary_leading_sign: run.unary_leading_sign && first,
