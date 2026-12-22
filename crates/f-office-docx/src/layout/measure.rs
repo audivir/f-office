@@ -4572,9 +4572,13 @@ impl Layout<'_> {
         } else {
             crate::cascade::run(self.styles, &self.context.quirks, run, base_run)
         };
+        let para_half_points = base_run.drawn_half_points();
         props.math_script = props
             .math_script
-            .map(|script| script.at_paragraph_size(base_run.drawn_half_points()));
+            .map(|script| script.at_paragraph_size(para_half_points));
+        props.math_space_size = props
+            .math_space_size
+            .map(|size| size.or(Some(para_half_points)));
         props
     }
 

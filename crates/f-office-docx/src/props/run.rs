@@ -111,6 +111,10 @@ pub struct RunProps {
     /// The scripts of an equation that the run of the equation is in, which set its size and
     /// rise in place of `vertical`.
     pub math_script: Option<MathScript>,
+    /// The equation's outermost control size in half-points (from the first drawing child of
+    /// `m:oMath`, or `Some(None)` when that child gives no `w:sz` so the paragraph's default
+    /// size governs automatic math spaces); `None` outside an equation or when unset.
+    pub(crate) math_space_size: Option<Option<i64>>,
     /// Whether the run is text of an equation: `Some(true)` for a math run other than normal text
     /// (`m:nor`) or a character that a structure draws itself (which asks for the upright face
     /// whatever its italic, as the italic of math is the mathematical italic letters), and
@@ -957,13 +961,21 @@ pub enum MathDelimiter {
 
 /// Whether a part of an equation lies in a structure, and the size in half-points that the
 /// control properties (`m:ctrlPr`) of the outermost structure that holds it give, if any.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OutermostStructure {
-    /// The part lies in no structure.
-    #[default]
-    Outside,
+    /// The part lies in no structure, optionally carrying the equation's outermost control size
+    /// from the first drawing child of `m:oMath`.
+    Outside { equation_size: Option<Option<i64>> },
     /// The part lies in a structure.
     Inside { control_size: Option<i64> },
+}
+
+impl Default for OutermostStructure {
+    fn default() -> Self {
+        Self::Outside {
+            equation_size: None,
+        }
+    }
 }
 
 impl MathScript {
@@ -1055,11 +1067,26 @@ impl MathScript {
     /// size stays with every structure further in.
     #[must_use]
     pub fn in_structure(self, control_size: Option<i64>) -> Self {
-        if self.outermost != OutermostStructure::Outside {
+        if !self.in_no_structure() {
             return self;
         }
         Self {
             outermost: OutermostStructure::Inside { control_size },
+            ..self
+        }
+    }
+
+    /// Records the equation-level outermost control size `equation_size` on a top-level part
+    /// outside any structure, so automatic math spaces in top-level runs take that size.
+    #[must_use]
+    pub(crate) fn with_equation_size(self, equation_size: Option<i64>) -> Self {
+        if !self.in_no_structure() {
+            return self;
+        }
+        Self {
+            outermost: OutermostStructure::Outside {
+                equation_size: Some(equation_size),
+            },
             ..self
         }
     }
@@ -1069,7 +1096,7 @@ impl MathScript {
     #[must_use]
     pub fn without_outermost(self) -> Self {
         Self {
-            outermost: OutermostStructure::Outside,
+            outermost: OutermostStructure::default(),
             ..self
         }
     }
@@ -1077,7 +1104,7 @@ impl MathScript {
     /// Whether the part lies in no structure of its equation: at the equation's top level.
     #[must_use]
     pub fn in_no_structure(self) -> bool {
-        self.outermost == OutermostStructure::Outside
+        matches!(self.outermost, OutermostStructure::Outside { .. })
     }
 
     /// The size in half-points that the control properties of the outermost structure of the
@@ -1085,8 +1112,19 @@ impl MathScript {
     #[must_use]
     pub fn outermost_size(self) -> Option<i64> {
         match self.outermost {
-            OutermostStructure::Outside => None,
+            OutermostStructure::Outside { .. } => None,
             OutermostStructure::Inside { control_size } => control_size,
+        }
+    }
+
+    /// The equation's outermost control size in half-points for automatic math spaces, whether
+    /// inside a structure or at the top level of `m:oMath`: `Some(Some(hp))` for an explicit
+    /// size, `Some(None)` for the paragraph's default size, or `None` when unset.
+    #[must_use]
+    pub(crate) fn equation_size(self) -> Option<Option<i64>> {
+        match self.outermost {
+            OutermostStructure::Outside { equation_size } => equation_size,
+            OutermostStructure::Inside { control_size } => Some(control_size),
         }
     }
 
@@ -1116,7 +1154,7 @@ impl MathScript {
     #[must_use]
     pub fn inside(self, step: MathStep, control_size: Option<i64>) -> Self {
         let size = match self.outermost {
-            OutermostStructure::Outside => control_size,
+            OutermostStructure::Outside { .. } => control_size,
             OutermostStructure::Inside {
                 control_size: outermost,
             } => outermost,
@@ -1537,6 +1575,7 @@ impl RunProps {
             small_caps_form,
             vertical,
             math_script,
+            math_space_size,
             math,
             position,
             ruby_raise,

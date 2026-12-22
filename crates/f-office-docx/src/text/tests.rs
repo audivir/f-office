@@ -10409,3 +10409,106 @@ fn delimiter_least_height_balances_share_and_shortfall_regimes() {
     assert_eq!(super::least_height(size, u(4886)), u(4032));
     assert_eq!(super::least_height(size, u(4941)), u(4087));
 }
+
+#[test]
+fn math_spaces_and_italic_correction_follow_equations_outermost_size() {
+    struct MathSpaceFonts;
+    impl crate::Fonts for MathSpaceFonts {
+        fn face(
+            &self,
+            family: &f_office_fonts::FamilyName,
+            bold: bool,
+            italic: bool,
+        ) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            chosen.metrics.units_per_em = 2048;
+            Some(chosen)
+        }
+        fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+        fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            Some(if glyph == u32::from(crate::math::THIN_SPACE) {
+                341
+            } else {
+                1024
+            })
+        }
+        fn italic_correction(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<i32> {
+            (glyph == u32::from('f')).then_some(200)
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut shaper = super::Shaper::new(
+        &MathSpaceFonts,
+        &theme,
+        &table,
+        &super::ShaperSettings::base(),
+    );
+    let text = format!(
+        "f{}{}+{}g{}h{}k",
+        crate::math::OPERATOR_SPACE,
+        crate::math::HAIR_SPACE,
+        crate::math::THIN_SPACE,
+        crate::math::EN_QUAD,
+        crate::math::EM_QUAD,
+    );
+    // Run at 22 pt (44 half-pt) inside an equation whose outermost control size is 11 pt (22 hp):
+    // spaces scale to 11 pt and `f`'s trailing italic correction is suppressed.
+    let off_props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Cambria Math".into())),
+        size: Some(44),
+        math: Some(true),
+        math_space_size: Some(Some(22)),
+        ..RunProps::default()
+    };
+    let mut off_glyphs = Vec::new();
+    shaper.measure(&off_props, &text, &mut off_glyphs);
+    let adv = |gs: &[super::Glyph], ch: char| {
+        gs.iter()
+            .find(|g| g.ch == ch)
+            .map(|g| g.advance)
+            .unwrap_or_default()
+    };
+    let eq_11 = Length::from_half_points(22).unwrap();
+    let run_22 = Length::from_half_points(44).unwrap();
+    assert_eq!(
+        adv(&off_glyphs, crate::math::OPERATOR_SPACE),
+        Length::from_units(f_office_units::div_round(eq_11.units() * 4, 18))
+    );
+    assert_eq!(
+        adv(&off_glyphs, crate::math::HAIR_SPACE),
+        Length::from_units(f_office_units::div_round(eq_11.units(), 18))
+    );
+    assert_eq!(
+        adv(&off_glyphs, crate::math::THIN_SPACE),
+        Length::from_units(f_office_units::div_round(eq_11.units() * 341, 2048))
+    );
+    assert_eq!(
+        adv(&off_glyphs, crate::math::EN_QUAD),
+        Length::from_units(f_office_units::div_round(eq_11.units(), 2))
+    );
+    assert_eq!(adv(&off_glyphs, crate::math::EM_QUAD), eq_11);
+    assert_eq!(off_glyphs[0].math_italic, Length::ZERO);
+
+    // When outermost control size matches the run (22 pt), spaces take 22 pt and `f` keeps its ic.
+    let matched_props = RunProps {
+        math_space_size: Some(Some(44)),
+        ..off_props
+    };
+    let mut matched_glyphs = Vec::new();
+    shaper.measure(&matched_props, &text, &mut matched_glyphs);
+    assert_eq!(
+        adv(&matched_glyphs, crate::math::OPERATOR_SPACE),
+        Length::from_units(f_office_units::div_round(run_22.units() * 4, 18))
+    );
+    assert_eq!(
+        adv(&matched_glyphs, crate::math::THIN_SPACE),
+        Length::from_units(f_office_units::div_round(run_22.units() * 341, 2048))
+    );
+    assert!(matched_glyphs[0].math_italic > Length::ZERO);
+}

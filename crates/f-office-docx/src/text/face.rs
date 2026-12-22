@@ -394,6 +394,8 @@ pub struct MathFace {
     /// Whether the run is an n-ary operator glyph (`m:nary`), whose `MATH` italic correction is
     /// used only to position its limits, not as trailing advance before following runs.
     pub(crate) operator: MathOperatorKind,
+    /// Whether this math run's full size matches the equation's outermost control size.
+    pub(crate) size_match: MathSizeMatch,
     /// The level of the run's script glyphs, a script or a script of a script; none where the
     /// run keeps its base glyphs.
     pub script_level: Option<f_office_fonts::ScriptLevel>,
@@ -434,6 +436,18 @@ pub(crate) enum MathOperatorKind {
     /// An n-ary operator glyph (`m:nary`), whose `MATH` italic correction places its limits
     /// rather than padding its advance before upright runs or box boundaries.
     Nary,
+}
+
+/// Whether a math run's full size matches the equation's outermost control size.
+/// When it differs, Word suppresses `MATH` trailing italic correction before upright glyphs and
+/// structure boundaries (matching its suppression of `ssty` script glyphs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum MathSizeMatch {
+    /// Run size matches the equation's outermost control size (or outside an equation).
+    #[default]
+    Matched,
+    /// Run size differs from the equation's outermost control size.
+    OffEquationSize,
 }
 
 /// Where the room of a run of an equation ends, as a phantom that keeps no room above its

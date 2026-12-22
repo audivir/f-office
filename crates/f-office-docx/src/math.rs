@@ -54,7 +54,7 @@ pub(crate) const HAIR_SPACE: char = '\u{200A}';
 
 /// The thin space (`U+2009`, 341 units of Cambria Math, 3/18 em) that Word puts around an n-ary
 /// operator, between a function's name and its argument, around fractions, and after punctuation.
-const THIN_SPACE: char = '\u{2009}';
+pub(crate) const THIN_SPACE: char = '\u{2009}';
 
 /// The half-em en quad (`U+2000`, EN QUAD, 1/2 em) inserted in text style when a comma in a math
 /// run is followed by exactly two ASCII spaces before more content.
@@ -383,7 +383,12 @@ fn entered(
 ) -> MathScript {
     let doc = reader.doc;
     if !STRUCTURES.contains(&name) {
-        return outer;
+        return match eq_size {
+            EquationSize::Inherited(size) if outer.in_no_structure() => {
+                outer.with_equation_size(size)
+            }
+            _ => outer,
+        };
     }
     let size = if outer.in_no_structure()
         && let EquationSize::Inherited(size) = eq_size
@@ -711,6 +716,7 @@ fn parse_run(
         props.math = Some(false);
     } else {
         apply_math_run_font(&mut props, style);
+        props.math_space_size = script.equation_size();
     }
     if script.is_scaled() {
         props.math_script = Some(script.without_outermost());
