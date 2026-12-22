@@ -1249,6 +1249,32 @@ pub struct Compression {
     pub cap: ShrinkCap,
     /// Where an opening mark gives no blank half to the line.
     pub opening_without_half: OpeningWithoutHalf,
+    /// Which symbols of the East Asian side join the glyphs after them into one word when a line
+    /// under [`ShrinkCap::Line`] decides whether it takes the symbol.
+    pub compound_symbols: CompoundSymbols,
+}
+
+/// Which symbols of the East Asian side that are not full-width cells, such as `≧`, `∶` or an em
+/// dash with the East Asian hint, join the glyphs after them that are not full-width cells, such
+/// as digits, into one word under [`ShrinkCap::Line`], when the symbol runs past the width: the
+/// line then takes the symbol only with those glyphs, and so never ends after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompoundSymbols {
+    /// Every such symbol.
+    All,
+    /// Every such symbol but the em dash, after which a line may end before digits as before
+    /// ideographs.
+    ExceptEmDash,
+}
+
+impl CompoundSymbols {
+    /// Whether the glyph `ch`, a symbol of the East Asian side, joins the glyphs after it.
+    const fn joins(self, ch: char) -> bool {
+        match self {
+            Self::All => true,
+            Self::ExceptEmDash => ch != '\u{2014}',
+        }
+    }
 }
 
 /// Where an opening mark of a line with compressed punctuation gives no blank half, when the line
@@ -3749,14 +3775,17 @@ impl Breaker<'_> {
     /// non-`FullWidthCell` EA-symbol boundaries so punctuation compression tests the whole
     /// compound (`≧2`) rather than compressing to split it.
     fn line_cap_ea_symbol_end(&self, pieces: &[Piece], i: usize, base_end: usize) -> usize {
-        let uses_line_cap = self
+        let Some(compound) = self
             .frame
             .punctuation
-            .is_some_and(|c| c.cap == ShrinkCap::Line);
+            .filter(|c| c.cap == ShrinkCap::Line)
+            .map(|c| c.compound_symbols)
+        else {
+            return base_end;
+        };
         if self.line.placed.is_empty()
-            || !uses_line_cap
             || base_end <= i
-            || !ea_symbol_token_boundary(pieces.get(base_end - 1), pieces.get(base_end))
+            || !ea_symbol_token_boundary(pieces.get(base_end - 1), pieces.get(base_end), compound)
         {
             return base_end;
         }
@@ -3781,7 +3810,9 @@ impl Breaker<'_> {
             return base_end;
         }
         let mut ext = base_end;
-        while ext < pieces.len() && ea_symbol_token_boundary(pieces.get(ext - 1), pieces.get(ext)) {
+        while ext < pieces.len()
+            && ea_symbol_token_boundary(pieces.get(ext - 1), pieces.get(ext), compound)
+        {
             let next = word_end(pieces, ext, self.frame);
             if next <= ext {
                 break;
@@ -4971,12 +5002,19 @@ fn is_non_fullwidth_token_glyph(piece: &Piece) -> bool {
 }
 
 /// Whether the boundary between `left` and `right` splits immediately after an East Asian-slot
-/// symbol before another non-`FullWidthCell` glyph (such as `≧ | 2` or `∶ | 30`).
-fn ea_symbol_token_boundary(left: Option<&Piece>, right: Option<&Piece>) -> bool {
+/// symbol that `compound` joins to the glyphs after it, before another non-`FullWidthCell` glyph
+/// (such as `≧ | 2` or `∶ | 30`).
+fn ea_symbol_token_boundary(
+    left: Option<&Piece>,
+    right: Option<&Piece>,
+    compound: CompoundSymbols,
+) -> bool {
     let (Some(left), Some(right)) = (left, right) else {
         return false;
     };
-    is_ea_slot_symbol(left) && is_non_fullwidth_token_glyph(right)
+    is_ea_slot_symbol(left)
+        && matches!(left, Piece::Glyph(g) if compound.joins(g.ch))
+        && is_non_fullwidth_token_glyph(right)
 }
 
 /// The full width and the width without trailing spaces, each with what the fit test counts
@@ -6122,6 +6160,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(width)
@@ -6140,6 +6179,7 @@ mod tests {
                 marks: super::BlankMarks::Traditional,
                 trailing_trim: super::TrailingTrim::NonTraditionalCentered,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(width)
@@ -7729,6 +7769,7 @@ mod tests {
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
+            compound_symbols: super::CompoundSymbols::All,
             cap: super::ShrinkCap::EachHalf,
         };
         let u = Length::from_units;
@@ -7763,6 +7804,7 @@ mod tests {
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
+            compound_symbols: super::CompoundSymbols::All,
             cap,
         };
         // Three halves of half an em each give up 1,500 in all, with room or without.
@@ -7793,6 +7835,7 @@ mod tests {
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
+            compound_symbols: super::CompoundSymbols::All,
             cap: super::ShrinkCap::EachHalf,
         };
         let cases = [
@@ -8195,6 +8238,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap,
             }),
             ..frame(width)
@@ -8233,6 +8277,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -8270,6 +8315,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(124)
@@ -8372,6 +8418,7 @@ mod tests {
                 marks: super::BlankMarks::Traditional,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             overflow_punct,
@@ -8612,6 +8659,7 @@ mod tests {
                 marks,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(36)
@@ -8638,6 +8686,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -8673,6 +8722,7 @@ mod tests {
                 },
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(46)
@@ -8697,6 +8747,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             tabs: crate::tabs::Tabs::new([], u(40), None),
@@ -8768,6 +8819,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -8809,6 +8861,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -9802,6 +9855,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::Closing,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(pt(30).units())
@@ -10010,6 +10064,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(w)
@@ -10059,6 +10114,38 @@ mod tests {
             texts(&break_lines(&build_q2('甲', 12), &line_cap(69))),
             ["（一）甲，\u{2267}", "甲"]
         );
+
+        // Q3: "（一）甲，1—2" at width 75: the em dash alone runs 3 past the width, within its
+        // reach (half the digit before it); joined to the digit after it, "—2" runs 9 past and
+        // wraps whole. Where the em dash joins nothing, the line ends after it.
+        let build_q3 = || {
+            vec![
+                mk_glyph('（', 12, false),
+                mk_glyph('一', 12, false),
+                mk_glyph('）', 12, false),
+                mk_glyph('甲', 12, false),
+                mk_glyph('，', 12, false),
+                mk_glyph('1', 6, false),
+                mk_glyph('\u{2014}', 12, true),
+                mk_glyph('2', 6, false),
+            ]
+        };
+        let dash_ends_word = |w: i64| {
+            let mut frame = line_cap(w);
+            frame.punctuation = frame.punctuation.map(|c| super::Compression {
+                compound_symbols: super::CompoundSymbols::ExceptEmDash,
+                ..c
+            });
+            frame
+        };
+        assert_eq!(
+            texts(&break_lines(&build_q3(), &line_cap(75))),
+            ["（一）甲，1", "\u{2014}2"]
+        );
+        assert_eq!(
+            texts(&break_lines(&build_q3(), &dash_ends_word(75))),
+            ["（一）甲，1\u{2014}", "2"]
+        );
     }
 
     #[test]
@@ -10089,6 +10176,7 @@ mod tests {
                     marks,
                     trailing_trim: super::TrailingTrim::None,
                     opening_without_half: super::OpeningWithoutHalf::LineStart,
+                    compound_symbols: super::CompoundSymbols::All,
                     cap: super::ShrinkCap::EachHalf,
                 }),
                 ..frame(width)

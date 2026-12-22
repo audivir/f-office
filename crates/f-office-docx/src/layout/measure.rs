@@ -2788,6 +2788,7 @@ impl Layout<'_> {
                 crate::lines::ShrinkCap::EachHalf
             },
             opening_without_half: decisions::opening_without_half(&self.context.quirks),
+            compound_symbols: decisions::compound_symbols(&self.context.quirks),
         })
     }
 

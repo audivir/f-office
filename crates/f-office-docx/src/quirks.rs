@@ -10041,6 +10041,28 @@ pub enum OpeningHalfAfterTab {
 }
 quirk!(OpeningHalfAfterTab: Counts, LikeLineStart);
 
+/// Whether an em dash drawn with the East Asian font, like the other symbols of the East Asian
+/// side that are not full-width cells, joins the digits and other such glyphs after it into one
+/// word when a line under `compressPunctuation` before compatibility mode 15 decides whether it
+/// takes the dash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmDashCompound {
+    /// It joins them: when the dash runs past the width, the line takes it only with the glyphs
+    /// after it, so a line never ends after the dash before digits. This is F-Office's earlier
+    /// layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Joins,
+    /// It joins nothing: a line may end after the dash before digits, as before ideographs, when
+    /// the dash fits by compression within its reach.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    EndsWord,
+}
+quirk!(EmDashCompound: Joins, EndsWord);
+
 /// Which East Asian font of the document defaults, named by its name and made for East Asian
 /// text, lets justified lines spread their room over the gaps between ideographs and compress
 /// their punctuation, as lines of East Asian text; a font that does not justifies them as lines
@@ -12131,6 +12153,8 @@ pub struct Quirks {
     pub(crate) arabic_stretch_neutrals: ArabicStretchNeutrals,
     /// See [`OpeningHalfAfterTab`].
     pub(crate) opening_half_after_tab: OpeningHalfAfterTab,
+    /// See [`EmDashCompound`].
+    pub(crate) em_dash_compound: EmDashCompound,
     /// See [`EastAsianDefaultUse`].
     pub(crate) east_asian_default_use: EastAsianDefaultUse,
     /// See [`MarkShrinkSwitch`].
@@ -12608,6 +12632,7 @@ pub const NAMES: &[&str] = &[
     LineFitUnit::NAME,
     ArabicStretchNeutrals::NAME,
     OpeningHalfAfterTab::NAME,
+    EmDashCompound::NAME,
     EastAsianDefaultUse::NAME,
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
@@ -13122,6 +13147,7 @@ impl Quirks {
             line_fit_unit: one(variant)?,
             arabic_stretch_neutrals: one(variant)?,
             opening_half_after_tab: one(variant)?,
+            em_dash_compound: one(variant)?,
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
@@ -13604,6 +13630,7 @@ impl Quirks {
             |quirks| chosen(quirks.line_fit_unit),
             |quirks| chosen(quirks.arabic_stretch_neutrals),
             |quirks| chosen(quirks.opening_half_after_tab),
+            |quirks| chosen(quirks.em_dash_compound),
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),

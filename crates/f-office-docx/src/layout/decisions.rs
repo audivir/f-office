@@ -17,7 +17,8 @@ use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
-    EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, OpeningWithoutHalf, Piece, VinculumOf,
+    CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, OpeningWithoutHalf,
+    Piece, VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -27,6 +28,7 @@ use crate::props::{
 use crate::quirks::AutoSpaceShrink;
 use crate::quirks::BarStructureDots;
 use crate::quirks::ClosingDashStart;
+use crate::quirks::EmDashCompound;
 use crate::quirks::EndnoteSeparatorKeep;
 use crate::quirks::EquationEndItalic;
 use crate::quirks::GridMultipleLine;
@@ -576,6 +578,18 @@ pub(in crate::layout) fn opening_without_half(quirks: &Quirks) -> OpeningWithout
     match quirks.opening_half_after_tab {
         OpeningHalfAfterTab::Counts => OpeningWithoutHalf::LineStart,
         OpeningHalfAfterTab::LikeLineStart => OpeningWithoutHalf::LineOrTabStart,
+    }
+}
+
+/// Which symbols of the East Asian side join the digits and other glyphs after them that are not
+/// full-width cells into one word, when a line under compressed punctuation before mode 15 decides
+/// whether it takes the symbol: every such symbol, or under `EmDashCompound::EndsWord` every one
+/// but the em dash, after which such a line may end before digits.
+pub(in crate::layout) fn compound_symbols(quirks: &Quirks) -> CompoundSymbols {
+    // quirk: EmDashCompound::EndsWord (src/quirks.rs)
+    match quirks.em_dash_compound {
+        EmDashCompound::Joins => CompoundSymbols::All,
+        EmDashCompound::EndsWord => CompoundSymbols::ExceptEmDash,
     }
 }
 

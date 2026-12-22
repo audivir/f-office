@@ -2190,6 +2190,11 @@ value = "JustifiedLines"
 [quirks.OpeningHalfAfterTab]
 value = "Counts"
 
+# Under compressPunctuation before mode 15 an em dash drawn with the East Asian font that runs past
+# the width joins the digits after it into one word, so a line never ends after it before digits.
+[quirks.EmDashCompound]
+value = "Joins"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation, whether the document uses that
 # font or not.

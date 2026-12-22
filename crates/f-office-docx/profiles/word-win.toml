@@ -2809,6 +2809,11 @@ value = "EveryLine"
 [quirks.OpeningHalfAfterTab]
 value = "LikeLineStart"
 
+# Under compressPunctuation before mode 15 an em dash drawn with the East Asian font may end a line
+# before digits, as before ideographs, when it fits by compression within its reach.
+[quirks.EmDashCompound]
+value = "EndsWord"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation only when the document uses that
 # font: a run of a story takes it, or the font table has an entry for it that is not of the Western
