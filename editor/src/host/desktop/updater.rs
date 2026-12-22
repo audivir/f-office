@@ -1448,19 +1448,119 @@ pub fn apply_verified_update(
 }
 
 #[cfg(test)]
+pub(crate) mod test_bin {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+    use std::sync::{Mutex, OnceLock};
+
+    /// Returns `<stem>.exe` on Windows and `<stem>` on Unix.
+    pub(crate) fn exe_name(stem: &str) -> String {
+        format!("{stem}{}", std::env::consts::EXE_SUFFIX)
+    }
+
+    /// Returns the expected `.new.noindex` sibling filename for `exe_name(stem)`.
+    pub(crate) fn staged_file_name(stem: &str) -> String {
+        if cfg!(windows) {
+            format!(".{stem}.new.noindex.exe")
+        } else {
+            format!(".{stem}.new.noindex")
+        }
+    }
+
+    /// Returns cached native executable bytes for a stub that prints `ok <version>` (or exits 42
+    /// when `!healthy`) on `--self-check` and `f-office <version>` otherwise.
+    pub(crate) fn stub_bytes(version: &str, healthy: bool) -> Vec<u8> {
+        type StubCache = BTreeMap<(String, bool), Vec<u8>>;
+        static CACHE: OnceLock<Mutex<StubCache>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+        let key = (version.to_owned(), healthy);
+        let mut guard = cache.lock().expect("stub cache lock");
+        if let Some(existing) = guard.get(&key) {
+            return existing.clone();
+        }
+        let work = std::env::temp_dir().join(format!(
+            "f-office-updater-stub-{}-{}-{}",
+            std::process::id(),
+            version.replace('.', "_"),
+            if healthy { "ok" } else { "fail" }
+        ));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).expect("create stub build dir");
+        let rs_file = work.join("stub.rs");
+        let bin_file = work.join(exe_name("stub"));
+        let check_body = if healthy {
+            format!("println!(\"ok {version}\"); return;")
+        } else {
+            "std::process::exit(42);".to_owned()
+        };
+        let code = format!(
+            "fn main() {{ if std::env::args().skip(1).any(|a| a == \"--self-check\") {{ {check_body} }} println!(\"f-office {version}\"); }}\n"
+        );
+        fs::write(&rs_file, code).expect("write stub.rs");
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let ok = Command::new(rustc)
+            .args(["-C", "opt-level=0", "-o"])
+            .arg(&bin_file)
+            .arg(&rs_file)
+            .status()
+            .expect("invoke rustc")
+            .success();
+        assert!(ok, "rustc failed compiling updater stub {version}");
+        let bytes = fs::read(&bin_file).expect("read compiled stub");
+        let _ = fs::remove_dir_all(&work);
+        guard.insert(key, bytes.clone());
+        bytes
+    }
+
+    /// Writes `bytes` as an executable file at `path`.
+    pub(crate) fn write_executable(path: &Path, bytes: &[u8]) {
+        fs::write(path, bytes).expect("write executable");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod 755");
+        }
+    }
+
+    /// Runs `<path> --version` and returns trimmed stdout.
+    pub(crate) fn run_version(path: &Path) -> String {
+        let mut attempt = 0_u8;
+        let out = loop {
+            match Command::new(path).arg("--version").output() {
+                Ok(out) => break out,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 16 =>
+                {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(err) => panic!("run installed binary failed: {err}"),
+            }
+        };
+        assert!(out.status.success(), "binary failed to run");
+        String::from_utf8(out.stdout)
+            .expect("utf8")
+            .trim()
+            .to_owned()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::thread;
 
     use ed25519_dalek::{Signer as _, SigningKey};
 
+    use super::test_bin::{exe_name, run_version, staged_file_name, stub_bytes, write_executable};
     use super::{
         DEFAULT_UPDATE_MANIFEST_URL, DEFAULT_UPDATE_PUBKEY_HEX, InstallKind,
         MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest,
@@ -1489,15 +1589,6 @@ mod tests {
         let signing = SigningKey::from_bytes(&[seed_byte; 32]);
         let verifying = TrustedPublicKey::from_verifying_key(signing.verifying_key());
         (signing, verifying)
-    }
-
-    fn write_executable_script(path: &Path, script: &str) {
-        fs::write(path, script).expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod 755");
-        }
     }
 
     fn sign_release_for_channel(
@@ -1547,25 +1638,6 @@ mod tests {
             artifact_bytes,
             "",
         )
-    }
-
-    fn run_version(path: &Path) -> String {
-        let mut attempt = 0_u8;
-        let out = loop {
-            match Command::new(path).arg("--version").output() {
-                Ok(out) => break out,
-                Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 8 => {
-                    attempt += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(err) => panic!("run installed binary failed: {err}"),
-            }
-        };
-        assert!(out.status.success(), "binary failed to run");
-        String::from_utf8(out.stdout)
-            .expect("utf8")
-            .trim()
-            .to_owned()
     }
 
     #[test]
@@ -1703,14 +1775,11 @@ mod tests {
     #[test]
     fn valid_signed_upgrade_replaces_binary_and_preserves_user_config_and_documents() {
         let root = temp_dir("valid-upgrade");
-        let bin_path = root.join("f-office");
+        let bin_path = root.join(exe_name("f-office"));
         let user_config = root.join("config.json");
         let user_doc = root.join("contract.docx");
 
-        write_executable_script(
-            &bin_path,
-            "#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.12.3; else echo f-office 0.12.3; fi\n",
-        );
+        write_executable(&bin_path, &stub_bytes("0.12.3", true));
         fs::write(
             &user_config,
             r#"{"theme":"dark","recent_files":["contract.docx"]}"#,
@@ -1719,9 +1788,9 @@ mod tests {
         fs::write(&user_doc, b"precious-user-docx").expect("write doc");
 
         let (signing, trusted) = test_keypair(0x42);
-        let v2_bytes = b"#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.12.4; else echo f-office 0.12.4; fi\n";
+        let v2_bytes = stub_bytes("0.12.4", true);
         let (manifest_bytes, manifest_sig) =
-            sign_release(&signing, "0.12.4", "linux-x86_64", v2_bytes);
+            sign_release(&signing, "0.12.4", "linux-x86_64", &v2_bytes);
 
         let applied = apply_verified_update(
             &bin_path,
@@ -1729,7 +1798,7 @@ mod tests {
             "linux-x86_64",
             &manifest_bytes,
             &manifest_sig,
-            v2_bytes,
+            &v2_bytes,
             &trusted,
         )
         .expect("verified v1 -> v2 upgrade succeeds");
@@ -1760,17 +1829,17 @@ mod tests {
     #[test]
     fn damaged_download_and_invalid_signatures_are_rejected_leaving_v1_intact() {
         let root = temp_dir("reject-bad");
-        let bin_path = root.join("f-office");
-        write_executable_script(&bin_path, "#!/bin/sh\necho f-office 0.12.3\n");
+        let bin_path = root.join(exe_name("f-office"));
+        write_executable(&bin_path, &stub_bytes("0.12.3", true));
 
         let (trusted_signing, trusted_pub) = test_keypair(0x11);
         let (evil_signing, _) = test_keypair(0x99);
-        let v2_bytes = b"#!/bin/sh\necho f-office 0.12.4\n";
+        let v2_bytes = stub_bytes("0.12.4", true);
         let (manifest_bytes, manifest_sig) =
-            sign_release(&trusted_signing, "0.12.4", "linux-x86_64", v2_bytes);
+            sign_release(&trusted_signing, "0.12.4", "linux-x86_64", &v2_bytes);
 
         // (a) Damaged download (flipped byte, same length -> ChecksumMismatch).
-        let mut damaged = v2_bytes.to_vec();
+        let mut damaged = v2_bytes.clone();
         damaged[0] ^= 0xFF;
         let err = apply_verified_update(
             &bin_path,
@@ -1807,14 +1876,14 @@ mod tests {
 
         // (c) Untrusted signing key -> InvalidSignature.
         let (evil_manifest, evil_sig) =
-            sign_release(&evil_signing, "0.12.4", "linux-x86_64", v2_bytes);
+            sign_release(&evil_signing, "0.12.4", "linux-x86_64", &v2_bytes);
         let err = apply_verified_update(
             &bin_path,
             "0.12.3",
             "linux-x86_64",
             &evil_manifest,
             &evil_sig,
-            v2_bytes,
+            &v2_bytes,
             &trusted_pub,
         )
         .expect_err("untrusted key must be rejected");
@@ -1833,7 +1902,7 @@ mod tests {
             "linux-x86_64",
             &tampered_manifest,
             &manifest_sig,
-            v2_bytes,
+            &v2_bytes,
             &trusted_pub,
         )
         .expect_err("tampered manifest must be rejected");
@@ -1844,16 +1913,16 @@ mod tests {
         assert_eq!(run_version(&bin_path), "f-office 0.12.3");
 
         // (e) Signed binary that crashes on --self-check -> HealthCheckFailed, v1 untouched.
-        let broken_v2 = b"#!/bin/sh\nexit 42\n";
+        let broken_v2 = stub_bytes("0.12.4", false);
         let (broken_manifest, broken_sig) =
-            sign_release(&trusted_signing, "0.12.4", "linux-x86_64", broken_v2);
+            sign_release(&trusted_signing, "0.12.4", "linux-x86_64", &broken_v2);
         let err = apply_verified_update(
             &bin_path,
             "0.12.3",
             "linux-x86_64",
             &broken_manifest,
             &broken_sig,
-            broken_v2,
+            &broken_v2,
             &trusted_pub,
         )
         .expect_err("broken staged binary must be rejected");
@@ -1869,8 +1938,8 @@ mod tests {
     #[test]
     fn interrupted_update_recovers_cleanly_and_rolls_back_on_post_swap_failure() {
         let root = temp_dir("interrupted");
-        let bin_path = root.join("f-office");
-        write_executable_script(&bin_path, "#!/bin/sh\necho f-office 0.12.3\n");
+        let bin_path = root.join(exe_name("f-office"));
+        write_executable(&bin_path, &stub_bytes("0.12.3", true));
         let paths = UpdatePaths::for_target(&bin_path).expect("paths");
 
         // Case A: Crash partway through staging (partial file in staging_dir, v1 still in place).
@@ -1909,9 +1978,9 @@ mod tests {
 
         // Case C: Staged pre-swap probe passes, but post-swap probe fails -> automatic rollback.
         let (signing, trusted) = test_keypair(0x77);
-        let v2_bytes = b"#!/bin/sh\necho f-office 0.12.4\n";
+        let v2_bytes = stub_bytes("0.12.4", true);
         let (manifest_bytes, manifest_sig) =
-            sign_release(&signing, "0.12.4", "linux-x86_64", v2_bytes);
+            sign_release(&signing, "0.12.4", "linux-x86_64", &v2_bytes);
 
         let mut calls = 0_u32;
         let err = apply_verified_update_with(
@@ -1920,7 +1989,7 @@ mod tests {
             "linux-x86_64",
             &manifest_bytes,
             &manifest_sig,
-            v2_bytes,
+            &v2_bytes,
             &trusted,
             |_path| {
                 calls += 1;
@@ -2120,15 +2189,12 @@ mod tests {
     #[test]
     fn localhost_signed_update_check_install_and_tamper_rejection() {
         let root = temp_dir("localhost-e2e");
-        let bin_path = root.join("f-office");
-        write_executable_script(
-            &bin_path,
-            "#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.12.3; else echo f-office 0.12.3; fi\n",
-        );
+        let bin_path = root.join(exe_name("f-office"));
+        write_executable(&bin_path, &stub_bytes("0.12.3", true));
 
         let (signing, trusted) = test_keypair(0x33);
         let (_, wrong_pub) = test_keypair(0x99);
-        let v2_bytes = b"#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.12.4; else echo f-office 0.12.4; fi\n";
+        let v2_bytes = stub_bytes("0.12.4", true);
 
         let (base_url, stop) = spawn_fixture_server(|base| {
             let mut artifacts = BTreeMap::new();
@@ -2136,9 +2202,9 @@ mod tests {
                 "linux-x86_64".to_owned(),
                 ReleaseArtifact {
                     url: format!("{base}/f-office-v2"),
-                    sha256: sha256_hex(v2_bytes),
+                    sha256: sha256_hex(&v2_bytes),
                     size: v2_bytes.len() as u64,
-                    signature: hex::encode(signing.sign(v2_bytes).to_bytes()),
+                    signature: hex::encode(signing.sign(&v2_bytes).to_bytes()),
                 },
             );
             let manifest = ReleaseManifest {
@@ -2155,7 +2221,7 @@ mod tests {
             let mut routes = BTreeMap::new();
             routes.insert("/releases.json".to_owned(), manifest_bytes);
             routes.insert("/releases.json.sig".to_owned(), manifest_sig.into_bytes());
-            routes.insert("/f-office-v2".to_owned(), v2_bytes.to_vec());
+            routes.insert("/f-office-v2".to_owned(), v2_bytes.clone());
             routes
         });
 
@@ -2210,12 +2276,9 @@ mod tests {
 
         let root = temp_dir("stage-noindex");
         let bin_path = root.join("F-Office.app");
-        // Exercise standalone script target with `.new.noindex` sibling name.
-        let exe_path = root.join("f-office-desktop");
-        write_executable_script(
-            &exe_path,
-            "#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.13.0; else echo f-office 0.13.0; fi\n",
-        );
+        // Exercise standalone binary target with `.new.noindex` sibling name.
+        let exe_path = root.join(exe_name("f-office-desktop"));
+        write_executable(&exe_path, &stub_bytes("0.13.0", true));
 
         let bundle_paths = UpdatePaths::for_target(&bin_path).expect("bundle paths");
         assert_eq!(
@@ -2234,13 +2297,13 @@ mod tests {
         );
 
         let (signing, trusted) = test_keypair(0x5A);
-        let v2_bytes = b"#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.13.1; else echo f-office 0.13.1; fi\n";
+        let v2_bytes = stub_bytes("0.13.1", true);
         let (manifest_bytes, manifest_sig) = sign_release_for_channel(
             &signing,
             Channel::CURRENT,
             "0.13.1",
             "linux-x86_64",
-            v2_bytes,
+            &v2_bytes,
             "- Faster tables",
         );
 
@@ -2251,18 +2314,16 @@ mod tests {
             "linux-x86_64",
             &manifest_bytes,
             &manifest_sig,
-            v2_bytes,
+            &v2_bytes,
             &trusted,
         )
         .expect("stage update cleanly");
         assert_eq!(staged.version, "0.13.1");
         assert_eq!(staged.notes, "- Faster tables");
-        assert!(
-            staged
-                .staged_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with(".new.noindex"))
+        let expected_staged = staged_file_name("f-office-desktop");
+        assert_eq!(
+            staged.staged_path.file_name().and_then(|n| n.to_str()),
+            Some(expected_staged.as_str())
         );
         assert!(staged.staged_path.exists());
         assert_eq!(run_version(&exe_path), "f-office 0.13.0");
