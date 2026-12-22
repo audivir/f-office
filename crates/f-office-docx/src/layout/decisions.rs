@@ -626,18 +626,25 @@ pub(in crate::layout) fn unhung_mark_lead(quirks: &Quirks, overflow_punct: bool)
 }
 
 /// What an opening mark that starts a line does with its blank left half, in a paragraph whose
-/// `w:topLinePunct` is `top_line_punct` and whose `w:bidi` is `right_to_left`: under
+/// `w:topLinePunct` is `top_line_punct` and whose `w:bidi` is `right_to_left`, in a document
+/// whose defaults declare `default` in their East Asian font slot: under
 /// `TopLinePunct::HalfBefore`, a left-to-right paragraph that compresses the punctuation at the
 /// start of its lines gives it up, so that the line starts half the mark's advance before its
-/// place; every other paragraph keeps it.
+/// place, when that slot names a font made for East Asian text, by a theme slot or by its name,
+/// whether the document uses it or not; every other paragraph keeps it.
 pub(in crate::layout) fn line_start_mark(
     quirks: &Quirks,
     top_line_punct: bool,
     right_to_left: bool,
+    default: EastAsianDefault,
 ) -> LineStartMark {
     // quirk: TopLinePunct::HalfBefore (src/quirks.rs)
     match quirks.top_line_punct {
-        TopLinePunct::HalfBefore if top_line_punct && !right_to_left => LineStartMark::GivesHalf,
+        TopLinePunct::HalfBefore
+            if top_line_punct && !right_to_left && default != EastAsianDefault::None =>
+        {
+            LineStartMark::GivesHalf
+        }
         TopLinePunct::Ignored | TopLinePunct::HalfBefore => LineStartMark::KeepsHalf,
     }
 }

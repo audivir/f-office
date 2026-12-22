@@ -4451,10 +4451,16 @@ impl Breaker<'_> {
         self.active_border = next;
     }
 
-    fn push(&mut self, piece: &Piece, advance: Length) {
+    /// Sets the line's lead from `piece` when it is the line's first piece
+    /// ([`LineStartMark::lead`]).
+    fn start_lead(&mut self, piece: &Piece) {
         if self.line.placed.is_empty() {
             self.line.lead = self.frame.line_start_mark.lead(piece);
         }
+    }
+
+    fn push(&mut self, piece: &Piece, advance: Length) {
+        self.start_lead(piece);
         self.transition_border(piece);
         self.line.placed.push(Placed {
             piece: *piece,

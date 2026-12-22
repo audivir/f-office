@@ -2693,13 +2693,22 @@ impl Layout<'_> {
                 &self.context.quirks,
                 props.flags().overflow_punct,
             ),
-            line_start_mark: decisions::line_start_mark(
-                &self.context.quirks,
-                props.flags().top_line_punct,
-                props.flags().bidi,
-            ),
+            line_start_mark: self.line_start_mark(props),
             word_overflow: self.frame_word_overflow(),
         }
+    }
+
+    /// What an opening mark that starts a line of the paragraph whose properties are `props`
+    /// does with its blank left half: from its `w:topLinePunct` and `w:bidi`, and what the
+    /// document defaults declare in their East Asian font slot.
+    fn line_start_mark(&self, props: &ParaProps) -> crate::lines::LineStartMark {
+        decisions::line_start_mark(
+            &self.context.quirks,
+            props.flags().top_line_punct,
+            props.flags().bidi,
+            self.shaper
+                .east_asian_default_kind(self.styles.default_run()),
+        )
     }
 
     /// What the target's line breaking does in this story: the document's rules, where in the

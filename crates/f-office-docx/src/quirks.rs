@@ -10367,7 +10367,10 @@ quirk!(UnhungMarkReach: WholeMark, HalfBefore);
 
 /// What an opening mark that starts a line does in a left-to-right paragraph that compresses the
 /// punctuation at the start of its lines (`w:topLinePunct`), on the first line and on every
-/// later line, whatever the document's `w:characterSpacingControl`.
+/// later line, whatever the document's `w:characterSpacingControl`, in a document whose
+/// defaults name a font made for East Asian text in their East Asian font slot, whether the
+/// document uses it or not; in another document, whatever the languages of its runs, paragraphs
+/// and styles, the mark keeps its blank left half.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TopLinePunct {
     /// Nothing: the mark keeps its blank left half, as in any other paragraph. This is

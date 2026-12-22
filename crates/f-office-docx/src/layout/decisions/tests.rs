@@ -608,26 +608,35 @@ fn an_unhung_mark_leads_as_a_character_only_under_half_before_where_its_paragrap
 }
 
 #[test]
-fn a_line_start_mark_gives_up_its_half_only_under_half_before_in_a_left_to_right_top_line_paragraph()
+fn a_line_start_mark_gives_up_its_half_only_under_half_before_in_a_left_to_right_top_line_paragraph_under_east_asian_defaults()
  {
     let base = Profile::base();
     let half = base.with_variant(TopLinePunct::HalfBefore).quirks();
     let ignored = base.with_variant(TopLinePunct::Ignored).quirks();
+    for default in [
+        EastAsianDefault::ThemeSlot,
+        EastAsianDefault::LiteralEastAsian,
+        EastAsianDefault::LiteralNonEastAsianCharset,
+    ] {
+        assert_eq!(
+            line_start_mark(&half, true, false, default),
+            LineStartMark::GivesHalf
+        );
+        assert_eq!(
+            line_start_mark(&half, false, false, default),
+            LineStartMark::KeepsHalf
+        );
+        assert_eq!(
+            line_start_mark(&half, true, true, default),
+            LineStartMark::KeepsHalf
+        );
+        assert_eq!(
+            line_start_mark(&ignored, true, false, default),
+            LineStartMark::KeepsHalf
+        );
+    }
     assert_eq!(
-        line_start_mark(&half, true, false),
-        LineStartMark::GivesHalf
-    );
-    assert_eq!(
-        line_start_mark(&half, false, false),
-        LineStartMark::KeepsHalf
-    );
-    assert_eq!(line_start_mark(&half, true, true), LineStartMark::KeepsHalf);
-    assert_eq!(
-        line_start_mark(&ignored, true, false),
-        LineStartMark::KeepsHalf
-    );
-    assert_eq!(
-        line_start_mark(&ignored, false, false),
+        line_start_mark(&half, true, false, EastAsianDefault::None),
         LineStartMark::KeepsHalf
     );
 }
