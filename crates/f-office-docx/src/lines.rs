@@ -10046,30 +10046,36 @@ mod tests {
         assert!(!math_r.is_east_asian_cell());
     }
 
-    #[test]
-    fn line_cap_treats_ea_symbol_and_adjacent_digits_as_one_compression_unit() {
-        let mk_glyph = |ch: char, adv: i64, ea_hint: bool| {
-            let mut g = Glyph::plain(FaceIndex::nth(0), ch);
-            g.advance = Length::from_units(adv);
-            if ea_hint {
-                g.side = crate::text::FontSide::EastAsian;
-            }
-            Piece::Glyph(g)
-        };
-        let line_cap = |w: i64| Frame {
+    /// A glyph of `adv` units, drawn with the East Asian font when `ea_hint` holds.
+    fn compound_glyph(ch: char, adv: i64, ea_hint: bool) -> Piece {
+        let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+        g.advance = Length::from_units(adv);
+        if ea_hint {
+            g.side = crate::text::FontSide::EastAsian;
+        }
+        Piece::Glyph(g)
+    }
+
+    /// A frame of width `w` for Simplified Chinese whose marks shrink under the line's cap and
+    /// whose symbols join the glyphs after them as `compound` says.
+    fn simplified_line_cap_frame(w: i64, compound: super::CompoundSymbols) -> Frame {
+        let base = line_cap_frame(w);
+        Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(
                 crate::props::EastAsianScript::Simplified,
             )),
-            punctuation: Some(super::Compression {
-                ratio: 32,
-                marks: super::BlankMarks::All,
-                trailing_trim: super::TrailingTrim::None,
-                opening_without_half: super::OpeningWithoutHalf::LineStart,
-                compound_symbols: super::CompoundSymbols::All,
-                cap: super::ShrinkCap::Line,
+            punctuation: base.punctuation.map(|c| super::Compression {
+                compound_symbols: compound,
+                ..c
             }),
-            ..frame(w)
-        };
+            ..base
+        }
+    }
+
+    #[test]
+    fn line_cap_treats_ea_symbol_and_adjacent_digits_as_one_compression_unit() {
+        let mk_glyph = compound_glyph;
+        let line_cap = |w: i64| simplified_line_cap_frame(w, super::CompoundSymbols::All);
         // Q1: "（2）甲，甲X28" (width 12+6+12+12+12+12+12+6+6 = 90; two inner halves = 12).
         // At width 81 (over=9 > 6): X='甲' wraps "28", X='≥' (EA-slot) fits "≥28" whole!
         let build_q1 = |x: char, ea_hint: bool| {
@@ -10115,48 +10121,47 @@ mod tests {
             texts(&break_lines(&build_q2('甲', 12), &line_cap(69))),
             ["（一）甲，\u{2267}", "甲"]
         );
+    }
 
+    #[test]
+    fn line_cap_ends_the_word_after_an_em_dash_before_digits_only_where_it_joins_none() {
+        use super::CompoundSymbols::{All, ExceptEmDash};
+        let pieces = |tail: &[(char, i64, bool)]| -> Vec<Piece> {
+            [
+                ('（', 12, false),
+                ('一', 12, false),
+                ('）', 12, false),
+                ('甲', 12, false),
+                ('，', 12, false),
+                ('1', 6, false),
+                ('\u{2014}', 12, true),
+            ]
+            .iter()
+            .chain(tail)
+            .map(|&(ch, adv, ea_hint)| compound_glyph(ch, adv, ea_hint))
+            .collect()
+        };
         // Q3: "（一）甲，1—2" at width 75: the em dash alone runs 3 past the width, within its
         // reach (half the digit before it); joined to the digit after it, "—2" runs 9 past and
-        // wraps whole. Where the em dash joins nothing, the line ends after it.
-        let build_q3 = || {
-            vec![
-                mk_glyph('（', 12, false),
-                mk_glyph('一', 12, false),
-                mk_glyph('）', 12, false),
-                mk_glyph('甲', 12, false),
-                mk_glyph('，', 12, false),
-                mk_glyph('1', 6, false),
-                mk_glyph('\u{2014}', 12, true),
-                mk_glyph('2', 6, false),
-            ]
-        };
-        let dash_ends_word = |w: i64| {
-            let mut frame = line_cap(w);
-            frame.punctuation = frame.punctuation.map(|c| super::Compression {
-                compound_symbols: super::CompoundSymbols::ExceptEmDash,
-                ..c
-            });
-            frame
-        };
+        // wraps whole. Where the em dash joins no digit, the line ends after it.
+        let q3 = pieces(&[('2', 6, false)]);
         assert_eq!(
-            texts(&break_lines(&build_q3(), &line_cap(75))),
+            texts(&break_lines(&q3, &simplified_line_cap_frame(75, All))),
             ["（一）甲，1", "\u{2014}2"]
         );
         assert_eq!(
-            texts(&break_lines(&build_q3(), &dash_ends_word(75))),
+            texts(&break_lines(
+                &q3,
+                &simplified_line_cap_frame(75, ExceptEmDash)
+            )),
             ["（一）甲，1\u{2014}", "2"]
         );
-
         // Q4: "（一）甲，1——甲" at width 75: the first em dash still joins the second, so the
         // double dash runs 15 past the width and wraps whole under either choice.
-        let mut q4 = build_q3();
-        q4.pop();
-        q4.push(mk_glyph('\u{2014}', 12, true));
-        q4.push(mk_glyph('甲', 12, false));
-        for frame in [line_cap(75), dash_ends_word(75)] {
+        let q4 = pieces(&[('\u{2014}', 12, true), ('甲', 12, false)]);
+        for compound in [All, ExceptEmDash] {
             assert_eq!(
-                texts(&break_lines(&q4, &frame)),
+                texts(&break_lines(&q4, &simplified_line_cap_frame(75, compound))),
                 ["（一）甲，1", "\u{2014}\u{2014}甲"]
             );
         }
