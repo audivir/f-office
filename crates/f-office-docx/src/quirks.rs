@@ -10365,6 +10365,26 @@ pub enum UnhungMarkReach {
 }
 quirk!(UnhungMarkReach: WholeMark, HalfBefore);
 
+/// What an opening mark that starts a line does in a left-to-right paragraph that compresses the
+/// punctuation at the start of its lines (`w:topLinePunct`), on the first line and on every
+/// later line, whatever the document's `w:characterSpacingControl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopLinePunct {
+    /// Nothing: the mark keeps its blank left half, as in any other paragraph. This is
+    /// F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Ignored,
+    /// The mark gives up its blank left half: the line starts half the mark's advance before its
+    /// place, into its indent, and its width grows by as much.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    HalfBefore,
+}
+quirk!(TopLinePunct: Ignored, HalfBefore);
+
 /// Which East Asian font of the document defaults, named by its name and made for East Asian
 /// text, lets justified lines spread their room over the gaps between ideographs and compress
 /// their punctuation, as lines of East Asian text; a font that does not justifies them as lines
@@ -12476,6 +12496,8 @@ pub struct Quirks {
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
     pub(crate) unhung_mark_reach: UnhungMarkReach,
+    /// See [`TopLinePunct`].
+    pub(crate) top_line_punct: TopLinePunct,
     /// See [`EastAsianDefaultUse`].
     pub(crate) east_asian_default_use: EastAsianDefaultUse,
     /// See [`MarkShrinkSwitch`].
@@ -12963,6 +12985,7 @@ pub const NAMES: &[&str] = &[
     EmDashCompound::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
+    TopLinePunct::NAME,
     EastAsianDefaultUse::NAME,
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
@@ -13487,6 +13510,7 @@ impl Quirks {
             em_dash_compound: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
+            top_line_punct: one(variant)?,
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
@@ -13979,6 +14003,7 @@ impl Quirks {
             |quirks| chosen(quirks.em_dash_compound),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
+            |quirks| chosen(quirks.top_line_punct),
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),

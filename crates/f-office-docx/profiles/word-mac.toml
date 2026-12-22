@@ -2241,6 +2241,11 @@ value = "AfterShrink"
 [quirks.UnhungMarkReach]
 value = "WholeMark"
 
+# In a paragraph that compresses the punctuation at the start of its lines (w:topLinePunct), an
+# opening mark that starts a line keeps its blank left half, as in any other paragraph.
+[quirks.TopLinePunct]
+value = "Ignored"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation, whether the document uses that
 # font or not.

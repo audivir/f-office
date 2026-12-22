@@ -2693,6 +2693,11 @@ impl Layout<'_> {
                 &self.context.quirks,
                 props.flags().overflow_punct,
             ),
+            line_start_mark: decisions::line_start_mark(
+                &self.context.quirks,
+                props.flags().top_line_punct,
+                props.flags().bidi,
+            ),
             word_overflow: self.frame_word_overflow(),
         }
     }

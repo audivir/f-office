@@ -449,6 +449,8 @@ pub(crate) struct ParaFlags {
     pub(crate) word_wrap: bool,
     /// `w:overflowPunct`, on by default.
     pub(crate) overflow_punct: bool,
+    /// `w:topLinePunct`, off by default.
+    pub(crate) top_line_punct: bool,
     /// `w:widowControl`, on by default.
     pub(crate) widow_control: bool,
     /// `w:keepNext`, off by default.
@@ -653,6 +655,9 @@ pub struct ParaProps {
     /// may stand past it (`w:overflowPunct`, hanging punctuation), which it may by default.
     /// F-Office hangs no mark and warns where Word would hang one.
     pub overflow_punct: Option<SetIn<bool>>,
+    /// Whether a punctuation mark of East Asian text that starts a line gives up its blank
+    /// half (`w:topLinePunct`), which it does not by default.
+    pub top_line_punct: Option<bool>,
     /// Keep a first or a last line from standing alone on a page (`w:widowControl`).
     pub widow_control: Option<bool>,
     /// Keep the paragraph on the page of the next paragraph's start (`w:keepNext`).
@@ -903,6 +908,7 @@ impl ParaProps {
             kinsoku: _,
             word_wrap: _,
             overflow_punct: _,
+            top_line_punct: _,
             widow_control: _,
             keep_next: _,
             auto_space_latin: _,
@@ -1011,6 +1017,7 @@ impl ParaProps {
         overlay(&mut self.kinsoku, other.kinsoku.as_ref());
         overlay(&mut self.word_wrap, other.word_wrap.as_ref());
         overlay(&mut self.overflow_punct, other.overflow_punct.as_ref());
+        overlay(&mut self.top_line_punct, other.top_line_punct.as_ref());
         overlay(&mut self.bidi, other.bidi.as_ref());
         overlay(&mut self.widow_control, other.widow_control.as_ref());
         overlay(&mut self.keep_next, other.keep_next.as_ref());
@@ -1185,6 +1192,7 @@ impl ParaProps {
             kinsoku: on(self.kinsoku),
             word_wrap: on(self.word_wrap),
             overflow_punct: on(value_of(self.overflow_punct.as_ref())),
+            top_line_punct: off(self.top_line_punct),
             widow_control: on(self.widow_control),
             keep_next: off(self.keep_next),
             auto_space_latin: on(self.auto_space_latin),
@@ -1271,6 +1279,7 @@ impl ParaProps {
             "overflowPunct" => {
                 self.overflow_punct = Some(SetIn::read(off_also_for_none(doc, child), reader));
             }
+            "topLinePunct" => self.top_line_punct = Some(off_also_for_none(doc, child)),
             "bidi" => self.bidi = Some(off_also_for_none(doc, child)),
             "widowControl" => self.widow_control = Some(off_also_for_none(doc, child)),
             "keepNext" => self.keep_next = Some(off_also_for_none(doc, child)),
