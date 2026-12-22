@@ -28,8 +28,8 @@ use crate::props::{
 };
 use crate::quirks::{
     ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
-    DisplayFractionRoom, EmphasisMarks, ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances,
-    HelveticaLine, HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters,
+    DisplayFractionRoom, EmojiFont, EmphasisMarks, ExactRows, FixedSpaceWidths, GlyphEdgeCheck,
+    GridAdvances, HelveticaLine, HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters,
     KernedDeviceWidths, LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit,
     LineHeight, MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
     MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox, ScriptPlacement,
@@ -1001,6 +1001,15 @@ impl ShaperSettings {
             // quirk: SuffixedFontNames::DrawBase (src/quirks.rs)
             SuffixedFontNames::DrawBase => SuffixCharset::split(written),
             SuffixedFontNames::Missing => None,
+        }
+    }
+
+    /// The font that draws an emoji whose own font has no color glyph for it.
+    pub(super) const fn emoji_font(self) -> FamilyName {
+        match self.quirks.emoji_font {
+            EmojiFont::SegoeUiEmoji => super::SEGOE_UI_EMOJI,
+            // quirk: EmojiFont::AppleColorEmoji (src/quirks.rs)
+            EmojiFont::AppleColorEmoji => super::APPLE_COLOR_EMOJI,
         }
     }
 

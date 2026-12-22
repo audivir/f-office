@@ -1280,10 +1280,13 @@ fn metrics_of(m: &f_office_fonts::FontMetrics) -> FaceMetrics {
     // Without an OS/2 table, the line is the hhea line, and its top lies above the hhea
     // descent.
     let hhea_top = u16::try_from((hhea_line - i32::from(hhea_descent)).max(0)).unwrap_or(0);
-    let (line_top, script_top) = m
+    // a font whose win line is empty, such as Apple Color Emoji, has no line of its OS/2 table.
+    let line_os2 = m
         .os2
         .as_ref()
-        .map_or((hhea_top, hhea_ascent), |os2| script_tops(os2, hhea_line));
+        .filter(|os2| os2.use_typo_metrics || (os2.win_ascent, os2.win_descent) != (0, 0));
+    let (line_top, script_top) =
+        line_os2.map_or((hhea_top, hhea_ascent), |os2| script_tops(os2, hhea_line));
     let em = i16::try_from(m.units_per_em).unwrap_or(i16::MAX);
     // A part of the em, which is no larger than the em.
     let part = |parts: i16| em / parts;
@@ -1294,7 +1297,7 @@ fn metrics_of(m: &f_office_fonts::FontMetrics) -> FaceMetrics {
         hhea_ascender: m.hhea.ascender,
         hhea_descender: m.hhea.descender,
         hhea_line_gap: m.hhea.line_gap,
-        descent: m.os2.as_ref().map_or(hhea_descent, line_descent),
+        descent: line_os2.map_or(hhea_descent, line_descent),
         underline_position: m
             .underline
             .as_ref()

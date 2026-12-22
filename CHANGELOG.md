@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Emoji on `word-mac`**: an emoji without a color glyph in its own font is drawn with Apple Color Emoji, as Word for Mac does, and no longer looked up in Segoe UI Emoji. A font with an empty win line, such as this one, takes its `hhea` line.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed

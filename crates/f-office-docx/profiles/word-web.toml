@@ -269,3 +269,7 @@ value = "AverageWidthDots"
 # The PDF writer keeps F-Office's text objects across a hyperlink's edges.
 [quirks.HyperlinkObjects]
 value = "Joins"
+
+# An emoji without a color glyph in its own font takes the emoji font of Windows.
+[quirks.EmojiFont]
+value = "SegoeUiEmoji"

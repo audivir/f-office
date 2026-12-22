@@ -407,6 +407,10 @@ value = "ByKind"
 [quirks.MathBarDots]
 value = "SixtyFourths"
 
+# An emoji without a color glyph in its own font takes the emoji font of Windows.
+[quirks.EmojiFont]
+value = "SegoeUiEmoji"
+
 # The steps start again at the first glyph of an equation's math text after spaces of the
 # equation, such as the spaces around an operator: it goes to the dot nearest to its exact place.
 [quirks.EquationSpaceStarts]
