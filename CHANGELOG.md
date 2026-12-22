@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- **References to text**: a `REF` field without `\* MERGEFORMAT` shows a copy of the text or the equation part that its bookmark holds, with its formatting, as Word updates it, and with `\* MERGEFORMAT` the bookmark's text in the formatting of the stored result.
+- **Mathematical letters in text**: a letter of Mathematical Alphanumeric Symbols, such as `𝑎`, that its font lacks is drawn with Cambria Math, as in Word.
+- **References to text**: a `REF` field without `\* MERGEFORMAT` shows a copy of the text or the equation part that its bookmark holds, with its formatting, as Word updates it, and with `\* MERGEFORMAT` the bookmark's text in the formatting of the stored result, or with `\* CHARFORMAT` in that of the field's code; `\* Upper`, `Lower`, `FirstCap` and `Caps` change its letters, and the last of several format switches counts.
 - **Numbered equations**: an equation array with `m:maxDist` fills its column, with the equation in the middle and the number after its `#` at the right edge, and references find bookmarks inside equations.
 - **Matrices alone on a line**: a line with a matrix or an equation array is at least as high as a line of the equation's font, so the text after it no longer moves up.
 - **Rows of matrices and equation arrays**: normal text (`m:nor`) in a row takes the room of its letters and not of its font's lines, an alignment `&` makes its row as high as itself, and tall rows keep the font's typographic line gap between them.

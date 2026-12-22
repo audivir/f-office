@@ -112,21 +112,28 @@ fn number_ref(code: &str) -> Option<NumberRef> {
     if bookmark.is_empty() || bookmark.starts_with('\\') {
         return None;
     }
-    let mut kind = None;
+    let (mut kind, mut recased) = (None, false);
     while let Some(word) = words.next() {
         if let Some((_, of)) = kinds.iter().find(|(switch, _)| switch.is(word)) {
             kind = Some(*of);
             continue;
         }
-        // The link of `\h` and the format of `\* MERGEFORMAT` leave the number as it is.
+        // The link of `\h`, and the format switches that only format the result, leave the number
+        // as it is.
         let keeps_number = REF_LINK.is(word)
             || (FORMAT.is(word)
-                && words
-                    .next()
-                    .is_some_and(|format| field_code::is_format(format, &[MERGE_FORMAT])));
+                && words.next().is_some_and(|format| {
+                    let cased = TextCase::of(format).is_some();
+                    recased |= cased;
+                    cased || field_code::is_format(format, &[MERGE_FORMAT, CHAR_FORMAT])
+                }));
         if !keeps_number {
             return None;
         }
+    }
+    // only the case of a bookmark's text is known.
+    if kind.is_some() && recased {
+        return None;
     }
     Some(NumberRef {
         bookmark: bookmark.to_owned(),
@@ -629,13 +636,38 @@ struct ReadField<'r> {
     result: bool,
     /// Whether the field or its result holds another field.
     nested: bool,
+    /// The run of the code that holds the first letter of the field's kind.
+    kind_run: Option<CodeRun>,
     /// The text of the stored result by its runs.
     stored: Vec<(&'r Run, &'r str)>,
 }
 
+impl<'r> ReadField<'r> {
+    /// Takes the content `item` of `run`, which lies in the field and in no field inside it.
+    fn read(&mut self, run: &'r Run, item: &'r Content) {
+        match item {
+            Content::FieldLock => self.locked = true,
+            Content::FieldCode(code) => {
+                if self.kind_run.is_none() && !code.trim().is_empty() {
+                    self.kind_run = Some(CodeRun {
+                        style: run.style.clone(),
+                        props: run.props.clone(),
+                    });
+                }
+                self.code.push_str(code);
+            }
+            Content::FieldSeparate => self.result = true,
+            Content::Text(text) if self.result => self.stored.push((run, text)),
+            _ => {}
+        }
+    }
+}
+
 /// The runs that each `REF` field of text shows when Word updates it, by the order in which the
 /// fields begin: a copy of what the bookmark holds, with its direct formatting. With
-/// `\* MERGEFORMAT` the text has the formatting of the stored result. A field whose stored
+/// `\* MERGEFORMAT` the text has the formatting of the stored result, and with
+/// `\* CHARFORMAT` that of the field's code. A case switch, such as `\* Upper`, changes the
+/// letters. A field whose stored
 /// result is the same, and a locked one, keep that result.
 fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize, Vec<Run>> {
     let mut texts: BTreeMap<&str, &[Run]> = BTreeMap::new();
@@ -660,15 +692,8 @@ fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize
                 }
                 Content::FieldEnd => read.extend(open.pop()),
                 item => {
-                    let Some(field) = open.last_mut() else {
-                        continue;
-                    };
-                    match item {
-                        Content::FieldLock => field.locked = true,
-                        Content::FieldCode(code) => field.code.push_str(code),
-                        Content::FieldSeparate => field.result = true,
-                        Content::Text(text) if field.result => field.stored.push((run, text)),
-                        _ => {}
+                    if let Some(field) = open.last_mut() {
+                        field.read(run, item);
                     }
                 }
             }
@@ -692,35 +717,69 @@ fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize
 /// The runs of the reference `field` to a bookmark that holds the runs `held`, or none where they
 /// are those of its stored result.
 fn updated_reference(field: &ReadField, held: &[Run]) -> Option<Vec<Run>> {
-    let text_of = |run: &Run| -> Option<String> {
-        run.content
-            .iter()
-            .map(|item| match item {
+    let case = text_case(&field.code);
+    let format = result_format(&field.code);
+    let in_equation = held.iter().any(|run| run.props.math == Some(true));
+    let formatted = |style: &Option<String>, props: &RunProps| {
+        // the parts of an equation, such as a fraction's, follow each other as text.
+        let text: String = (held.iter().flat_map(|run| &run.content))
+            .filter_map(|item| match item {
                 Content::Text(text) => Some(text.as_str()),
                 _ => None,
             })
-            .collect()
+            .collect();
+        vec![Run {
+            style: style.clone(),
+            props: props.clone(),
+            content: vec![Content::Text(case.apply(&text))],
+            ..Run::default()
+        }]
     };
-    let texts: Option<Vec<String>> = held.iter().map(text_of).collect();
-    if merges_format(&field.code) {
-        let (first, _) = field.stored.first()?;
-        let text = texts?.concat();
-        let in_equation = held.iter().any(|run| run.props.math == Some(true));
-        let stored: String = field.stored.iter().map(|(_, text)| *text).collect();
-        return (!in_equation && text != stored).then(|| {
-            vec![Run {
-                style: first.style.clone(),
-                props: first.props.clone(),
-                content: vec![Content::Text(text)],
-                ..Run::default()
-            }]
-        });
-    }
-    let same = texts.is_some_and(|texts| {
-        joined(held.iter().zip(texts.iter().map(String::as_str)))
-            == joined(field.stored.iter().copied())
+    let shown = match format {
+        Some(ResultFormat::Stored) => {
+            if in_equation {
+                return None;
+            }
+            let (first, _) = field.stored.first()?;
+            formatted(&first.style, &first.props)
+        }
+        Some(ResultFormat::Code) => {
+            let code = field.kind_run.clone().unwrap_or_default();
+            formatted(&code.style, &code.props)
+        }
+        None if in_equation => held.to_vec(),
+        None => in_case(held, case),
+    };
+    let texts = shown.iter().map(|run| match run.content.as_slice() {
+        [Content::Text(text)] => Some((run, text.as_str())),
+        _ => None,
     });
-    (!same).then(|| held.to_vec())
+    let same = texts
+        .collect::<Option<Vec<_>>>()
+        .is_some_and(|texts| joined(texts.into_iter()) == joined(field.stored.iter().copied()));
+    (!same).then_some(shown)
+}
+
+/// The runs `held` of text in the case `case`, each with its formatting: a word may go on from one
+/// run to the next.
+fn in_case(held: &[Run], case: TextCase) -> Vec<Run> {
+    let mut runs = held.to_vec();
+    // whether the text before holds a word already, and whether it ends inside one.
+    let (mut started, mut inside) = (false, false);
+    for item in runs.iter_mut().flat_map(|run| &mut run.content) {
+        let Content::Text(text) = item else { continue };
+        let words = text.chars().any(|ch| !ch.is_whitespace());
+        let rest = match case {
+            TextCase::FirstCap if started => text.len(),
+            TextCase::Caps if inside => text.find(char::is_whitespace).unwrap_or(text.len()),
+            _ => 0,
+        };
+        started |= words;
+        inside = (text.chars().last()).map_or(inside, |ch| !ch.is_whitespace());
+        let changed = case.apply(&text.split_off(rest));
+        text.push_str(&changed);
+    }
+    runs
 }
 
 /// The text of `runs` by its formatting, with neighbors of the same formatting as one.
@@ -817,19 +876,47 @@ struct Fields {
     eq_inserts: Vec<(usize, Vec<Run>)>,
 }
 
-/// Whether the code `code` holds the format `\* MERGEFORMAT`.
-fn merges_format(code: &str) -> bool {
+/// The run whose formatting a format switch gives the whole result of a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResultFormat {
+    /// The run of the stored result (`\* MERGEFORMAT`).
+    Stored,
+    /// The run of the code that holds the first letter of the field's kind (`\* CHARFORMAT`).
+    Code,
+}
+
+/// The arguments of the format switches `\*` of the code `code`, in order.
+fn formats(code: &str) -> impl Iterator<Item = &str> {
     let mut words = field_code::words_after_kind(code);
-    while let Some(word) = words.next() {
-        if FORMAT.is(word)
-            && words
-                .next()
-                .is_some_and(|format| field_code::is_format(format, &[MERGE_FORMAT]))
-        {
-            return true;
+    std::iter::from_fn(move || {
+        words.find(|word| FORMAT.is(word))?;
+        words.next()
+    })
+}
+
+/// The run that the code `code` names for its result's formatting; the last switch counts.
+fn result_format(code: &str) -> Option<ResultFormat> {
+    let named = formats(code).filter_map(|format| {
+        if field_code::is_format(format, &[MERGE_FORMAT]) {
+            Some(ResultFormat::Stored)
+        } else {
+            field_code::is_format(format, &[CHAR_FORMAT]).then_some(ResultFormat::Code)
         }
-    }
-    false
+    });
+    named.last()
+}
+
+/// The case that the code `code` gives its result; the last switch counts.
+fn text_case(code: &str) -> TextCase {
+    formats(code)
+        .filter_map(TextCase::of)
+        .last()
+        .unwrap_or_default()
+}
+
+/// Whether the result of the code `code` keeps the formatting of its stored result.
+fn merges_format(code: &str) -> bool {
+    result_format(code) == Some(ResultFormat::Stored)
 }
 
 /// Whether content shows as it is inside the open fields `open`: it lies in no field's hidden
@@ -896,7 +983,7 @@ impl Field {
 
     /// The format that the computed `value` of the field takes from its code run: for a page
     /// number, page count, `STYLEREF` or `FILENAME` field, when the code has no
-    /// `\* MERGEFORMAT`. Word for Windows lays out and draws the value with the size, face,
+    /// `\* MERGEFORMAT`, and for a reference to a number when it has `\* CHARFORMAT`. Word for Windows lays out and draws the value with the size, face,
     /// weight, slant, color and character style of the code run, and with `\* MERGEFORMAT`
     /// with those of the run of the stored result. A simple field has no code run: its value
     /// takes none of these, as from a code run without properties.
@@ -904,7 +991,8 @@ impl Field {
         let formatted = matches!(
             value,
             Content::PageNumber | Content::PageCount | Content::StyleRef(_) | Content::FileName(_)
-        );
+        ) || (matches!(value, Content::NumberRef(_))
+            && result_format(&self.code) == Some(ResultFormat::Code));
         if !formatted || merges_format(&self.code) {
             return None;
         }
