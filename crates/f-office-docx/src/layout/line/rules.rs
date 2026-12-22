@@ -953,7 +953,8 @@ pub(super) fn strike_lines(
 /// `baseline`, drawn from `line` ([`SingleUnderline`]) and the room of its box `room`
 /// ([`UnderlineSeg::room`]). A line with a gap ([`SingleUnderline::gap`]) gives them itself:
 /// the upper one is the single line, and the lower one, as thick, lies below it by its
-/// thickness and the gap rounded up to whole dots. Every other line gives them the box that
+/// thickness and the gap rounded up to whole dots, less a slack of a part of a dot
+/// ([`params::UNDERLINE_GAP_SLACK`]). Every other line gives them the box that
 /// [`double_box`] places from its form ([`SingleUnderline::form`]).
 fn double_lines(
     device: &Device,
@@ -962,7 +963,9 @@ fn double_lines(
 ) -> (Rect, Rect) {
     if let Some(gap) = line.gap {
         let lower = Rect {
-            y: single.y + single.height + device.dots(device.count(gap, Rounding::Up)),
+            y: single.y
+                + single.height
+                + device.dots(device.count(gap - params::UNDERLINE_GAP_SLACK, Rounding::Up)),
             ..*single
         };
         return (single.clone(), lower);
@@ -1385,6 +1388,9 @@ mod tests {
             band(&thick_line(&device(), &single(22, 9), at_gap(22))),
             (22, 19)
         );
+        // At 17 pt: 7 thick, a gap of 17 twips, 7.08 dots, a twelfth of a dot past 7: it keeps 7.
+        let (upper, lower) = double_lines(&device(), &single(27, 7), at_gap(17));
+        assert_eq!((band(&upper), band(&lower)), ((27, 7), (41, 7)));
     }
 
     #[test]

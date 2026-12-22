@@ -2463,6 +2463,15 @@ pub const UNDERLINE_WITHOUT_POST: (i16, i16) = (10, 20);
 /// - status: measured
 pub const UNDERLINE_DOUBLE_GAP: Length = point_parts(96, PERCENT);
 
+/// The part of a dot that the gap of a double underline drawn from its single line gives up
+/// before it rounds up to whole dots: a hundredth of a point, a twelfth of a dot at 600 dpi, so
+/// that a gap of whole dots and a twelfth takes the whole dots, and one of a sixth more takes the
+/// dot above.
+///
+/// - unit: points
+/// - status: fitted
+pub const UNDERLINE_GAP_SLACK: Length = point_parts(1, PERCENT);
+
 /// The parts of a double underline's box that a room too shallow for the box thins together:
 /// its two lines and the gap between them. Each line loses a dot for every this many dots, or
 /// part of them, by which the box exceeds its room.
