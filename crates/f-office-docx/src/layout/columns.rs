@@ -587,8 +587,8 @@ impl Layout<'_> {
     fn finish_balanced_blocks(&mut self, blocks: &[Block], kind: BalanceKind) {
         match kind {
             BalanceKind::Continuous => {
-                // The section ends below its longest column, with the space after of that
-                // column's last paragraph. The empty paragraph that ends the section and shows
+                // The section ends below its longest column, whose last paragraph's space after is
+                // part of it. The empty paragraph that ends the section and shows
                 // nothing is the paragraph before the next one, and its space after lies within
                 // the section: the next paragraph has only the part of its space before beyond
                 // it.
@@ -603,7 +603,16 @@ impl Layout<'_> {
             }
         }
         self.end_column();
-        let end = self.column_ends.iter().copied().fold(self.y, Length::max);
+        // The space after of the last column's last paragraph still comes, below that column: it
+        // takes the next section no lower than a longer column does.
+        let after = match (kind, &self.previous) {
+            (BalanceKind::Continuous, Some(previous)) if self.section_previous.is_none() => {
+                previous.after
+            }
+            _ => Length::ZERO,
+        };
+        let longest = self.column_ends.iter().copied().fold(self.y, Length::max);
+        let end = longest - after;
         if end > self.y {
             self.move_to(end);
         }

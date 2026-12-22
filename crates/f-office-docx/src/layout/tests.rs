@@ -7634,3 +7634,66 @@ fn macrobutton_and_gotobutton_lay_out_display_text_with_per_run_formatting() {
     assert_eq!(click_run.color, red);
     assert!(!text.contains("Ignored"));
 }
+
+#[test]
+fn text_after_columns_starts_below_the_longest_column_with_its_space_after() {
+    use crate::testing::WordParts;
+    let paragraph = |props: &str, text: &str| format!("<w:p><w:pPr>{props}</w:pPr>{text}</w:p>");
+    let spacing = |before: i64, after: i64| {
+        format!(
+            r#"<w:spacing w:before="{before}" w:after="{after}" w:line="400" w:lineRule="exact"/>"#
+        )
+    };
+    let section = |columns: u8| {
+        format!(
+            r#"<w:sectPr><w:type w:val="continuous"/><w:cols w:num="{columns}" w:space="240"/></w:sectPr>"#
+        )
+    };
+    let run = "<w:r><w:t>x</w:t></w:r>";
+    // the distance from the first paragraph to the one after the columns, in twips: two columns
+    // of a line of 400 twips each, with `first` and `last` twips after them.
+    let below = |first: i64, last: i64, before: i64| {
+        let body = [
+            paragraph(&(spacing(0, 0) + &section(1)), run),
+            paragraph(&spacing(0, first), run),
+            paragraph(
+                &(spacing(0, last) + &section(2)),
+                &format!(r#"<w:r><w:br w:type="column"/></w:r>{run}"#),
+            ),
+            paragraph(&spacing(before, 0), run),
+            section(1),
+        ]
+        .concat();
+        let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+        let package =
+            f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+        let pages = crate::layout(
+            &package,
+            (&super::testing::Fake, &crate::ArtPictures::new()),
+            &crate::Options::default(),
+        )
+        .unwrap()
+        .value;
+        let ys: Vec<i64> = (pages.pages()[0].items().iter())
+            .filter_map(|item| match item {
+                f_office_paint::Item::Glyphs(run) => run.glyphs.first().map(|g| g.y.units()),
+                _ => None,
+            })
+            .collect();
+        let (top, bottom) = (ys.iter().min().unwrap(), ys.iter().max().unwrap());
+        (bottom - top + Length::UNITS_PER_POINT / 40) * 20 / Length::UNITS_PER_POINT
+    };
+    let near = |found: i64, expected: i64| {
+        assert!(
+            (found - expected).abs() <= 5,
+            "{found} twips, not {expected}"
+        );
+    };
+    // each column is as high as its line and its space after, and the longest one counts.
+    near(below(0, 0, 0), 400 + 400);
+    near(below(200, 200, 0), 400 + 600);
+    near(below(600, 200, 0), 400 + 1000);
+    near(below(0, 600, 0), 400 + 1000);
+    // the space before the next paragraph counts beyond the space after of the last one.
+    near(below(200, 200, 500), 400 + 900);
+}

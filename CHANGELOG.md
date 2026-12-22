@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Rows of matrices and equation arrays**: normal text (`m:nor`) in a row takes the room of its letters and not of its font's lines, an alignment `&` makes its row as high as itself, and tall rows keep the font's typographic line gap between them.
 - **Operators after `&`**: an operator right after an alignment `&` in a run of its own keeps its space.
 - **Equations in right-to-left paragraphs**: display equations keep their left-to-right order, with their number at the right edge.
+- **Text after columns**: a continuous section after columns starts below the longest column, and the last column's space after no longer comes on top of a longer one.
 
 ## [0.13.2] - 2026-12-22
 
