@@ -43,7 +43,7 @@ pub(super) struct MeasuredParagraph {
     direction: ParagraphDirection,
     rule_room: RuleRoom,
     /// The room of an equation array that fills its column. `None` keeps the array as wide as
-    /// its cells: without a room yet ([`RuleRoom::Open`]), and in a right-to-left paragraph.
+    /// its cells: without a room yet ([`RuleRoom::Open`]), and beside right-to-left text.
     array_room: Option<ColumnRoom>,
 }
 
@@ -2156,8 +2156,9 @@ impl Layout<'_> {
         let measured = MeasuredParagraph {
             direction,
             rule_room,
-            array_room: (rule_room != RuleRoom::Open && !resolved.props.flags().bidi)
-                .then(|| self.array_room_of(&resolved.props)),
+            array_room: (rule_room != RuleRoom::Open
+                && (!resolved.props.flags().bidi || resolved.props.internal.display_equation()))
+            .then(|| self.array_room_of(&resolved.props)),
         };
         let outer_measured = std::mem::replace(&mut self.measured, measured);
         let offset = pieces.len();
@@ -2555,13 +2556,19 @@ impl Layout<'_> {
     /// The room of an equation array that fills its column (`m:maxDist`) in a paragraph of the
     /// properties `props`.
     fn array_room_of(&self, props: &ParaProps) -> ColumnRoom {
-        let left = props.indent_left.unwrap_or(Length::ZERO);
-        let right = props.indent_right.unwrap_or(Length::ZERO);
         let (math_left, math_right) = self.display_math_margins(props);
+        let start = props.indent_left.unwrap_or(Length::ZERO) + math_left;
+        let end =
+            props.indent_right.unwrap_or(Length::ZERO) + self.grid_right_indent(props) + math_right;
+        let (left, right) = if props.flags().bidi {
+            (end, start)
+        } else {
+            (start, end)
+        };
         ColumnRoom {
             width: self.column.width,
-            left: left + math_left,
-            right: right + self.grid_right_indent(props) + math_right,
+            left,
+            right,
         }
     }
 
