@@ -187,7 +187,9 @@ impl StructureKind {
                 .into_iter()
                 .flatten()
                 .collect(),
-            Self::Grid(g) => g.rows.iter_mut().flatten().map(|(_, part)| part).collect(),
+            Self::Grid(g) => (g.rows.iter_mut().flatten().map(|(_, part)| part))
+                .chain(g.numbers.iter_mut().flatten())
+                .collect(),
             Self::Script(s) => match &mut s.parts {
                 ScriptParts::Single(children) => children
                     .iter_mut()
@@ -353,6 +355,8 @@ pub(super) struct GridAtom {
     pub(super) placeholder_empty: bool,
     pub(super) aligned: bool,
     pub(super) rows: Vec<Vec<(CellJustification, MathPart)>>,
+    /// The equation number of each row of an equation array: what follows its first `#`.
+    pub(super) numbers: Vec<Option<MathPart>>,
 }
 
 /// Child element of an `m:sSub` or `m:sSup` structure in document order.

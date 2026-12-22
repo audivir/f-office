@@ -6197,6 +6197,62 @@ fn mixed_paragraph_bare_omath_after_br_centers_while_cr_stays_left() {
     );
 }
 
+fn glyph_xs(body: &str) -> Vec<i64> {
+    use crate::testing::WordParts;
+    let bytes = crate::testing::docx(body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Glyphs(run) => Some(run.glyphs.iter().map(|g| g.x.units())),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn numbered_equation_stands_centered_with_its_number_at_the_right_edge_of_the_column() {
+    let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    let numbered = |indents: &str, settings: &str| {
+        glyph_xs(&format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>7</w:t></w:r></w:p>"#,
+                "<w:p><w:pPr>{}</w:pPr><m:oMathPara {}><m:oMath>",
+                "<m:eqArr><m:eqArrPr>{}</m:eqArrPr><m:e><m:r><m:t>x#7</m:t></m:r></m:e></m:eqArr>",
+                "</m:oMath></m:oMathPara></w:p>",
+            ),
+            indents, m, settings
+        ))
+    };
+    let tolerance = Length::UNITS_PER_POINT / 4;
+    // the indents of the paragraph do not move a numbered equation.
+    for indents in ["", r#"<w:ind w:left="1000" w:right="600"/>"#] {
+        let xs = numbered(indents, "<m:maxDist/>");
+        let [center, right, equation, number] = xs.as_slice() else {
+            panic!("expected 4 glyphs, got {xs:?}");
+        };
+        assert!(
+            (center - equation).abs() <= tolerance && (right - number).abs() <= tolerance,
+            "unexpected places with {indents:?}: {xs:?}"
+        );
+    }
+    let xs = numbered("", "");
+    let [_, right, equation, number] = xs.as_slice() else {
+        panic!("expected 4 glyphs, got {xs:?}");
+    };
+    assert!(number > equation && right - number > 100 * Length::UNITS_PER_POINT);
+}
+
 fn first_glyph_xs_with_settings(body: &str, settings_inner: &str) -> Vec<i64> {
     use crate::testing::WordParts;
     let bytes = crate::testing::docx(body)

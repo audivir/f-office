@@ -7,7 +7,7 @@ use super::bars::{self, OpenBar};
 use super::border_boxes::{self, OpenBorderBox};
 use super::group_chrs::{self, OpenGroupChr};
 use super::limits::{self, OpenLimit};
-use super::matrices::{self, OpenMatrix};
+use super::matrices::{self, ColumnRoom, OpenMatrix};
 use super::nary::{self, OpenNary};
 use super::phantoms::{self, OpenPhantom};
 use super::radicals::{self, OpenRadical};
@@ -41,14 +41,14 @@ pub(in crate::layout) struct OpenStructures {
 
 impl OpenStructures {
     /// Places `content`, a mark of a radical, an accent, a bar structure, a phantom, a matrix or
-    /// scripts, in a paragraph's `pieces`, with the properties `props` of its run, on a target of
-    /// the quirks `quirks`; nothing for other content.
+    /// scripts, in a paragraph's `pieces`, with the properties `props` of its run and the room `room`
+    /// of its column, if it is known, on a target of the quirks `quirks`; nothing for other content.
     pub(in crate::layout) fn mark(
         &mut self,
         (shaper, device, quirks): (&mut Shaper, Device, &Quirks),
         pieces: &mut Vec<Piece>,
         content: &Content,
-        props: &RunProps,
+        (props, room): (&RunProps, Option<ColumnRoom>),
     ) {
         let at = (shaper, device);
         match content {
@@ -81,7 +81,9 @@ impl OpenStructures {
             Content::MathPhantom(mark) => {
                 phantoms::mark(at, (&mut self.phantoms, pieces), *mark, props);
             }
-            Content::Matrix(mark) => matrices::mark(at, (&mut self.matrices, pieces), *mark, props),
+            Content::Matrix(mark) => {
+                matrices::mark(at, (&mut self.matrices, pieces), *mark, (props, room));
+            }
             Content::Scripts(mark) => {
                 let ended = self.bar_end.filter(|&(end, _)| end + 1 == pieces.len());
                 scripts::mark(at, (&mut self.scripts, pieces), (*mark, ended), props);

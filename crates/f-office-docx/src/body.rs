@@ -619,6 +619,8 @@ pub enum MatrixMark {
     Start(MatrixSettings),
     /// The start of a cell, with its column's justification.
     Cell(CellJustification),
+    /// The start of the equation number that ends a row, after the `#` of an equation array.
+    Number,
     /// The start of a row after the first.
     Row,
     /// The end of the matrix.
@@ -653,6 +655,9 @@ pub struct MatrixSettings {
     /// Whether columns touch with no inter-column gap (`m:eqArr` `&` alignment columns) rather
     /// than standing an em apart (`m:m` matrices).
     pub aligned: bool,
+    /// Whether an equation array takes the whole width of its column (`m:maxDist`), its columns
+    /// spread over it and its equation numbers at the right edge.
+    pub fills_column: bool,
 }
 
 /// Where a matrix of an equation stands on its line (`m:baseJc`).

@@ -42,6 +42,9 @@ use super::{Layout, Resolved, Within};
 pub(super) struct MeasuredParagraph {
     direction: ParagraphDirection,
     rule_room: RuleRoom,
+    /// The room of an equation array that fills its column. `None` keeps the array as wide as
+    /// its cells: without a room yet ([`RuleRoom::Open`]), and in a right-to-left paragraph.
+    array_room: Option<ColumnRoom>,
 }
 
 /// The measured pieces of a paragraph's runs together with per-run grid, fit-text, and
@@ -102,6 +105,7 @@ use grown_delimiters::Grown;
 use horizontal_rules::RuleRoom;
 pub(super) use hyphen_points::HyphenRun;
 use hyphen_points::WordRules;
+use matrices::ColumnRoom;
 use structures::{OpenStructures, close_equation_end, last_italic_correction};
 
 /// The most that each space of a justified line may shrink: a quarter of its width. To take one
@@ -2152,6 +2156,8 @@ impl Layout<'_> {
         let measured = MeasuredParagraph {
             direction,
             rule_room,
+            array_room: (rule_room != RuleRoom::Open && !resolved.props.flags().bidi)
+                .then(|| self.array_room_of(&resolved.props)),
         };
         let outer_measured = std::mem::replace(&mut self.measured, measured);
         let offset = pieces.len();
@@ -2543,6 +2549,19 @@ impl Layout<'_> {
             (right, left)
         } else {
             (left, right)
+        }
+    }
+
+    /// The room of an equation array that fills its column (`m:maxDist`) in a paragraph of the
+    /// properties `props`.
+    fn array_room_of(&self, props: &ParaProps) -> ColumnRoom {
+        let left = props.indent_left.unwrap_or(Length::ZERO);
+        let right = props.indent_right.unwrap_or(Length::ZERO);
+        let (math_left, math_right) = self.display_math_margins(props);
+        ColumnRoom {
+            width: self.column.width,
+            left: left + math_left,
+            right: right + self.grid_right_indent(props) + math_right,
         }
     }
 
@@ -3248,7 +3267,7 @@ impl Layout<'_> {
                             (&mut self.shaper, self.device, &self.context.quirks),
                             &mut out.pieces,
                             content,
-                            &props,
+                            (&props, self.measured.array_room),
                         );
                     }
                     (Content::Floating(drawing), _) => self.measure_floating_anchor(

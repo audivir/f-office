@@ -1271,6 +1271,7 @@ fn marks_the_cells_and_rows_of_a_matrix_with_its_settings() {
                 columns: ColumnSpacing::Exactly(Length::from_twips(240).unwrap()),
                 column_width: Length::from_twips(720).unwrap(),
                 aligned: false,
+                fills_column: false,
             }),
             MatrixMark::Cell(left),
             MatrixMark::Cell(right),
@@ -1310,6 +1311,7 @@ fn reads_the_default_settings_and_the_row_spacing_rules_of_a_matrix() {
             columns: ColumnSpacing::Single,
             column_width: Length::ZERO,
             aligned: false,
+            fills_column: false,
         }))
     );
 }
@@ -2125,6 +2127,7 @@ fn stacks_the_rows_of_an_equation_array_as_a_matrix_of_one_centered_column() {
                 columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: false,
+                fills_column: false,
             }),
             MatrixMark::Cell(center),
             MatrixMark::Row,
@@ -3554,6 +3557,7 @@ fn splits_eqarr_rows_on_ampersand_into_alternating_right_left_columns() {
                 columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: true,
+                fills_column: false,
             }),
             MatrixMark::Cell(right),
             MatrixMark::Cell(left),
@@ -3567,6 +3571,39 @@ fn splits_eqarr_rows_on_ampersand_into_alternating_right_left_columns() {
     assert!(!text(&aligned).contains('&'));
     // Outside `m:eqArr`, `&` is drawn literally.
     assert!(text(&runs("<m:r><m:t>a&amp;b</m:t></m:r>")).contains('&'));
+}
+
+#[test]
+fn ends_a_row_of_an_equation_array_in_its_number_after_the_first_hash() {
+    let numbered = runs(concat!(
+        r#"<m:eqArr><m:eqArrPr><m:maxDist m:val="1"/></m:eqArrPr>"#,
+        r#"<m:e><w:ins w:author="A"><m:r><m:t>x#7</m:t></m:r></w:ins><m:r><m:t>8</m:t></m:r></m:e>"#,
+        "<m:e><m:r><m:t>y</m:t></m:r></m:e></m:eqArr>",
+    ));
+    let marks = matrix_marks(&numbered);
+    assert!(matches!(
+        marks.as_slice(),
+        [
+            MatrixMark::Start(MatrixSettings {
+                fills_column: true,
+                ..
+            }),
+            MatrixMark::Cell(_),
+            MatrixMark::Number,
+            MatrixMark::Row,
+            MatrixMark::Cell(_),
+            MatrixMark::End,
+        ]
+    ));
+    assert_eq!(text(&numbered), "??\u{1D465}?78??\u{1D466}?");
+    // the insertion holds the parts on both sides of the `#`, and not the digit after it.
+    let inserted: Vec<bool> = (numbered.iter())
+        .filter(|run| matches!(run.content.first(), Some(Content::Text(_))))
+        .map(|run| run.props.changed == Some(true))
+        .collect();
+    assert_eq!(inserted, [true, true, false, false]);
+    // outside an equation array, `#` is drawn.
+    assert_eq!(text(&runs("<m:r><m:t>1#7</m:t></m:r>")), "1#7");
 }
 
 #[test]
