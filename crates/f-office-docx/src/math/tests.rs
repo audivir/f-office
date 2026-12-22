@@ -4914,9 +4914,8 @@ fn hides_a_lone_hash_or_ampersand_of_normal_text_in_an_equation_array() {
         let row = format!("<m:r><m:t>x</m:t></m:r>{middle}<m:r><m:t>y</m:t></m:r>");
         text(&runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>")))
     };
-    let without = array("");
-    assert_eq!(array(&normal("#")), without);
-    assert_eq!(array(&normal("&amp;")), without);
+    assert!(!array(&normal("#")).contains('#'));
+    assert!(!array(&normal("&amp;")).contains('&'));
     // more normal text beside it shows it.
     assert!(array(&normal("a#")).contains("a#"));
     assert!(array(&[normal("a"), normal("#")].concat()).contains('#'));

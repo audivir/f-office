@@ -619,6 +619,8 @@ pub enum MatrixMark {
     Start(MatrixSettings),
     /// The start of a cell, with its column's justification.
     Cell(CellJustification),
+    /// A `#` or `&` of a row of an equation array, which is not drawn.
+    HiddenSign(char),
     /// The start of the equation number that ends a row, after the `#` of an equation array.
     Number,
     /// The start of a row after the first.
