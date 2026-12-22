@@ -2187,10 +2187,22 @@ impl Layout<'_> {
         );
         fit_text::apply(&mut self.shaper, &mut pieces, offset, &measured.fit_runs);
         rubies::place_all(&mut pieces, offset, &measured.rubies, &self.context.quirks);
-        overstrike::place_all(&mut pieces, offset, &measured.overstrikes);
+        let overstrike_ranges: Vec<(usize, usize)> = measured
+            .overstrikes
+            .iter()
+            .map(overstrike::Overstrike::range)
+            .collect();
         self.stretching_no_break_spaces(pieces.get_mut(offset..).unwrap_or_default());
-        self.snap_cells(
+        let snap_cell = self.snap_cells(
             pieces.get_mut(offset..).unwrap_or_default(),
+            &measured.off_grid,
+            &overstrike_ranges,
+        );
+        overstrike::place_all(
+            &mut pieces,
+            offset,
+            &measured.overstrikes,
+            snap_cell,
             &measured.off_grid,
         );
         self.stand_horizontal_runs(pieces.get_mut(offset..).unwrap_or_default());
@@ -2417,22 +2429,23 @@ impl Layout<'_> {
     /// (`w:rPr/w:snapToGrid`, on by default; runs listed in `off_grid` turned it off), and each
     /// stretch of the other glyphs between them, takes the fewest whole cells that hold it and
     /// stands in their middle ([`Self::snap_stretch`]).
-    fn snap_cells(&self, pieces: &mut [Piece], off_grid: &[u32]) {
-        let Some(space) = self.section.char_cells else {
-            return;
-        };
-        let Some(cell) =
-            snap_cells::cell_width(self.column.width, self.styles.default_font_size() + space)
-        else {
-            return;
-        };
-        let stretches = snap_cells::stretches(pieces, |glyph| {
+    fn snap_cells(
+        &self,
+        pieces: &mut [Piece],
+        off_grid: &[u32],
+        skip: &[(usize, usize)],
+    ) -> Option<Length> {
+        let space = self.section.char_cells?;
+        let cell =
+            snap_cells::cell_width(self.column.width, self.styles.default_font_size() + space)?;
+        let stretches = snap_cells::stretches(pieces, skip, |glyph| {
             snaps_to_grid(glyph, off_grid)
                 && (glyph.ch == '\u{3000}' || self.shaper.is_full_width_cell(glyph))
         });
         for stretch in stretches {
             self.snap_stretch(pieces, stretch, cell);
         }
+        Some(cell)
     }
 
     /// Puts `stretch` of `pieces` in the middle of the fewest whole cells `cell` wide that hold

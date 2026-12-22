@@ -52,9 +52,17 @@ pub(super) fn sides(width: Length, cell: Length) -> (Length, Length) {
 /// a piece that is no glyph, form one stretch. A later part of a ligature adds its width to the
 /// stretch of the glyph before it and stays out of its ends, and a glyph of a list label, like
 /// a piece that is no glyph, takes no cell and ends the stretch before it.
-pub(super) fn stretches(pieces: &[Piece], full_width: impl Fn(&Glyph) -> bool) -> Vec<Stretch> {
+pub(super) fn stretches(
+    pieces: &[Piece],
+    skip: &[(usize, usize)],
+    full_width: impl Fn(&Glyph) -> bool,
+) -> Vec<Stretch> {
     let mut cut = Cut::default();
     for (index, piece) in pieces.iter().enumerate() {
+        if skip.iter().any(|&(s, e)| index >= s && index < e) {
+            cut.close();
+            continue;
+        }
         match piece {
             Piece::Glyph(glyph) if !glyph.label => cut.glyph(index, glyph, full_width(glyph)),
             _ => cut.close(),
@@ -166,7 +174,7 @@ mod tests {
             glyph('e', 5),
         ];
         let full_width = |glyph: &Glyph| glyph.ch == '甲' || glyph.ch == '乙';
-        let found = stretches(&pieces, full_width);
+        let found = stretches(&pieces, &[], full_width);
         let expected = [
             Stretch::new(1, pt(11), true),
             Stretch {

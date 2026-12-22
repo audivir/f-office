@@ -24,10 +24,17 @@ pub(in crate::layout) struct OpenOverstrike {
 pub(in crate::layout) struct Overstrike {
     align: OverstrikeAlign,
     /// Range in `pieces` from the leading separator through the trailing separator.
-    start: usize,
-    end: usize,
+    pub(super) start: usize,
+    pub(super) end: usize,
     /// Piece ranges `(start, end)` of each item inside `pieces`.
     items: Vec<(usize, usize)>,
+}
+
+impl Overstrike {
+    /// Piece-index range `(start, end)` of this overstrike box before placement.
+    pub(super) const fn range(&self) -> (usize, usize) {
+        (self.start, self.end)
+    }
 }
 
 /// Records a mark of an overstrike box in `pieces`. Zero-width shifts isolate the box from
@@ -60,6 +67,13 @@ pub(in crate::layout) fn mark(
         OverstrikeMark::End => {
             if let Some(mut ov) = open.take() {
                 ov.items.push((ov.current, pieces.len()));
+                for piece in pieces.get_mut(ov.start..).unwrap_or_default() {
+                    if let Piece::Glyph(glyph) = piece
+                        && is_trailing_space_char(glyph.ch)
+                    {
+                        glyph.space = SpaceKind::Fixed;
+                    }
+                }
                 pieces.push(Piece::Shift(Length::ZERO));
                 done.push(Overstrike {
                     align: ov.align,
@@ -73,18 +87,28 @@ pub(in crate::layout) fn mark(
 }
 
 /// Superimposes each measured overstrike box in `overstrikes` (whose indices count from
-/// `offset` in `pieces`), last first so earlier indices remain valid.
+/// `offset` in `pieces`), last first so earlier indices remain valid. When `snap_cell` is set
+/// (`w:docGrid w:type="snapToChars"`), each box that snaps to the grid keeps its inner items
+/// flush-left and expands its trailing advance to whole grid cells.
 pub(in crate::layout) fn place_all(
     pieces: &mut Vec<Piece>,
     offset: usize,
     overstrikes: &[Overstrike],
+    snap_cell: Option<Length>,
+    off_grid: &[u32],
 ) {
     for overstrike in overstrikes.iter().rev() {
-        place(pieces, offset, overstrike);
+        place(pieces, offset, overstrike, snap_cell, off_grid);
     }
 }
 
-fn place(pieces: &mut Vec<Piece>, offset: usize, overstrike: &Overstrike) {
+fn place(
+    pieces: &mut Vec<Piece>,
+    offset: usize,
+    overstrike: &Overstrike,
+    snap_cell: Option<Length>,
+    off_grid: &[u32],
+) {
     let ranges: Vec<(usize, usize)> = overstrike
         .items
         .iter()
@@ -121,18 +145,16 @@ fn place(pieces: &mut Vec<Piece>, offset: usize, overstrike: &Overstrike) {
             any_placed = true;
         }
     }
-    if any_placed && total_width != pen {
+    let snapped_width = snap_box_width(total_width, &placed, snap_cell, off_grid);
+    if any_placed && snapped_width != pen {
         match placed.last_mut() {
-            Some(Piece::Glyph(last)) => last.advance += total_width - pen,
-            _ => placed.push(Piece::Shift(total_width - pen)),
+            Some(Piece::Glyph(last)) => last.advance += snapped_width - pen,
+            _ => placed.push(Piece::Shift(snapped_width - pen)),
         }
     }
     for piece in &mut placed {
         if let Piece::Glyph(glyph) = piece {
             glyph.phonetic_guide = crate::text::PhoneticGuide::Inside;
-            if is_trailing_space_char(glyph.ch) {
-                glyph.space = SpaceKind::Fixed;
-            }
         }
     }
     let full_start = offset + overstrike.start;
@@ -140,6 +162,33 @@ fn place(pieces: &mut Vec<Piece>, offset: usize, overstrike: &Overstrike) {
     if full_end <= pieces.len() {
         pieces.splice(full_start..full_end, placed);
     }
+}
+
+/// Under `snapToChars`, an overstrike box occupies the fewest whole cells holding `width`,
+/// flush-left with trailing cell room after its items.
+fn snap_box_width(
+    width: Length,
+    placed: &[Piece],
+    snap_cell: Option<Length>,
+    off_grid: &[u32],
+) -> Length {
+    let Some(cell) = snap_cell else {
+        return width;
+    };
+    if width <= Length::ZERO || cell <= Length::ZERO {
+        return width;
+    }
+    let snaps = placed.iter().any(|piece| {
+        matches!(
+            piece,
+            Piece::Glyph(g) if g.place.run.is_none_or(|run| off_grid.binary_search(&run).is_err())
+        )
+    });
+    if !snaps {
+        return width;
+    }
+    let cells = (width.units() + cell.units() - 1) / cell.units();
+    cell * cells
 }
 
 /// Horizontal lead before the first letter and gap between consecutive letters when spreading

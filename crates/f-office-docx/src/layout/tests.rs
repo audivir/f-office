@@ -7309,3 +7309,83 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
     assert_eq!(baseline_of(&ex_dot, 'X'), baseline_of(&ex_none, 'X'));
     assert_eq!(baseline_of(&ex_dot, 'Y'), baseline_of(&ex_none, 'Y'));
 }
+
+#[test]
+fn eq_overstrike_aligns_items_and_ignores_stored_result() {
+    let eq_p = |code: &str, sep: bool| {
+        let mid = if sep {
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>IGNORED</w:t></w:r>"#
+        } else {
+            ""
+        };
+        format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">{code}</w:instrText></w:r>{mid}<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>|</w:t></w:r></w:p>"#
+        )
+    };
+    let xs = |xml: &str| -> Vec<(char, i64)> {
+        let list = lay_out(xml);
+        let mut out = Vec::new();
+        for item in list.pages[0].items() {
+            if let DisplayItem::Text(run) = item {
+                for g in &run.glyphs {
+                    out.push((g.ch, g.origin.x.units()));
+                }
+            }
+        }
+        out
+    };
+    let pos = |glyphs: &[(char, i64)], ch: char| {
+        glyphs
+            .iter()
+            .find(|(c, _)| *c == ch)
+            .map(|(_, x)| *x)
+            .unwrap()
+    };
+
+    // `\o\ac` centers `XY` inside `ABCD` and ignores any stored result after `separate`.
+    let ac = xs(&eq_p(" eq \\o\\ac(ABCD,XY)", true));
+    assert!(!ac.iter().any(|(c, _)| *c == 'I'));
+    assert!(pos(&ac, 'X') > pos(&ac, 'A'));
+    assert!(pos(&ac, 'Y') < pos(&ac, '|'));
+
+    // `\o\al` left-aligns and `\o\ar` right-aligns `XY` inside `ABCD`.
+    let al = xs(&eq_p(" eq \\o\\al(ABCD,XY)", false));
+    assert_eq!(pos(&al, 'X'), pos(&al, 'A'));
+    let ar = xs(&eq_p(" eq \\o\\ar(ABCD,XY)", false));
+    assert!(pos(&ar, 'X') > pos(&ac, 'X'));
+    assert_eq!(pos(&ar, '|'), pos(&al, '|'));
+
+    // `\o\ad` spreads 3 chars across `ABCDEF` with `X` at left and `Z` at right, while a single
+    // character stays left-aligned.
+    let ad3 = xs(&eq_p(" eq \\o\\ad(XYZ,ABCDEF)", false));
+    assert_eq!(pos(&ad3, 'X'), pos(&ad3, 'A'));
+    assert!(pos(&ad3, 'Y') - pos(&ad3, 'X') > pos(&ad3, 'B') - pos(&ad3, 'A'));
+    let ad1 = xs(&eq_p(" eq \\o\\ad(X,ABCDEF)", false));
+    assert_eq!(pos(&ad1, 'X'), pos(&ad1, 'A'));
+}
+
+#[test]
+fn eq_vertical_shift_moves_baseline_and_grows_line_like_position() {
+    let body = concat!(
+        r#"<w:p><w:r><w:t>A</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> eq \o(\s\up 12(U),\s\do 6(D))</w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let list = lay_out(body);
+    let y_of = |ch: char| -> i64 {
+        for item in list.pages[0].items() {
+            if let DisplayItem::Text(run) = item {
+                for g in &run.glyphs {
+                    if g.ch == ch {
+                        return g.origin.y.units();
+                    }
+                }
+            }
+        }
+        panic!("missing {ch}");
+    };
+    let pt = |n: i64| Length::from_points(n).units();
+    assert_eq!(y_of('A') - y_of('U'), pt(12));
+    assert_eq!(y_of('D') - y_of('A'), pt(6));
+}

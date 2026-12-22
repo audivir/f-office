@@ -236,11 +236,12 @@ impl Parser<'_> {
             };
             self.skip_ws();
             let points = self.parse_shift_amount()?;
-            let step = points
+            let units = points
                 .checked_mul(sign)?
                 .checked_mul(Length::UNITS_PER_POINT)?;
-            let step = f_office_units::checked_div_round(step, f_office_units::scale::THOUSANDTHS)?;
-            delta = delta.checked_add(Length::from_units(step))?;
+            // Multiple `\up`/`\do` switches on one `\s` replace the previous shift rather than
+            // summing (verified on Word for Windows).
+            delta = Length::from_units(units);
             any = true;
         }
         if !any || !self.eat_char('(') {
@@ -251,8 +252,9 @@ impl Parser<'_> {
         self.eat_char(')').then_some(())
     }
 
-    /// Parses an optional signed decimal number in thousandths of a point, defaulting to
-    /// [`DEFAULT_SHIFT_POINTS`] when `(` or `\` immediately follows.
+    /// Parses an optional signed whole-point shift amount, defaulting to
+    /// [`DEFAULT_SHIFT_POINTS`] when `(` or `\` immediately follows. Non-integer shifts (such
+    /// as decimals) are rejected, matching Word's `EQ \s` parser.
     fn parse_shift_amount(&mut self) -> Option<i64> {
         let start = self.pos;
         let mut raw = String::new();
@@ -261,7 +263,7 @@ impl Parser<'_> {
             self.pos += 1;
         }
         while let Some(ch) = self.peek_char() {
-            if ch.is_ascii_digit() || ch == '.' {
+            if ch.is_ascii_digit() {
                 raw.push(ch);
                 self.pos += 1;
             } else {
@@ -269,9 +271,9 @@ impl Parser<'_> {
             }
         }
         if raw.is_empty() {
-            return Some(DEFAULT_SHIFT_POINTS * f_office_units::scale::THOUSANDTHS);
+            return Some(DEFAULT_SHIFT_POINTS);
         }
-        let Some(value) = f_office_units::measure::decimal_thousandths(&raw) else {
+        let Ok(value) = raw.parse::<i64>() else {
             self.pos = start;
             return None;
         };
@@ -433,10 +435,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unsupported_eq_switches() {
+    fn rejects_unsupported_eq_switches_and_decimal_shifts() {
         let frac = vec![chunk("eq \\f(1,2)", None, None)];
         assert!(parse_eq_runs(&frac).is_none());
         let plain = vec![chunk("PAGE", None, None)];
         assert!(parse_eq_runs(&plain).is_none());
+        let decimal = vec![chunk("eq \\s\\up 4.5(TOP)", None, None)];
+        assert!(parse_eq_runs(&decimal).is_none());
+        let replaced = vec![chunk("eq \\s\\up 8\\do 2(SIX)", None, None)];
+        let runs = parse_eq_runs(&replaced).expect("last \\s switch replaces previous");
+        assert_eq!(runs[0].props.position, Some(Length::from_points(-2)));
     }
 }
