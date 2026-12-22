@@ -32,7 +32,7 @@ pub(crate) fn emit_table_at_depth(
         end += 1;
     }
     let slice = paras.get(start..end).unwrap_or(&[]);
-    let rows = split_table_rows(slice, depth);
+    let rows = split_table_rows(slice, depth, doc.fib_version);
     if rows.is_empty() {
         return end;
     }
@@ -89,7 +89,11 @@ struct BuiltRow<'a> {
     cells: Vec<&'a [ParaEntry<'a>]>,
 }
 
-fn split_table_rows<'a>(paras: &'a [ParaEntry<'a>], depth: u32) -> Vec<BuiltRow<'a>> {
+fn split_table_rows<'a>(
+    paras: &'a [ParaEntry<'a>],
+    depth: u32,
+    fib_version: u16,
+) -> Vec<BuiltRow<'a>> {
     let mut rows = Vec::new();
     let mut cells: Vec<&'a [ParaEntry<'a>]> = Vec::new();
     let mut cell_start = 0usize;
@@ -105,7 +109,7 @@ fn split_table_rows<'a>(paras: &'a [ParaEntry<'a>], depth: u32) -> Vec<BuiltRow<
             || (depth >= 2 && para.props.is_inner_cell() && !is_row_end);
 
         if is_row_end {
-            let props = TableRowProps::from_grpprl(&para.raw_grpprl);
+            let props = TableRowProps::from_grpprl_for_version(&para.raw_grpprl, fib_version);
             rows.push(BuiltRow {
                 props,
                 cells: std::mem::take(&mut cells),

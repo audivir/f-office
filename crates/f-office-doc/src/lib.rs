@@ -100,7 +100,6 @@ fn parse_doc_model(
     data_stream: Vec<u8>,
     fib: &Fib,
 ) -> Result<DocModel, Error> {
-    let _ = fib.version;
     let pieces = PieceTable::parse(fib.clx.slice(table_stm, "FIB Clx range")?)?;
     let chars = pieces.extract_range(&word_doc, 0, fib.stories.text)?;
     let fonts = FontTable::parse(fib.sttbf_ffn.slice(table_stm, "FIB SttbfFfn range")?)?;
@@ -109,6 +108,7 @@ fn parse_doc_model(
     let aux = parse_auxiliary_stories(table_stm, fib)?;
     let media = parse_drawings_and_dop(&word_doc, table_stm, fib)?;
     Ok(DocModel {
+        fib_version: fib.version,
         word_doc,
         data_stream,
         chars,

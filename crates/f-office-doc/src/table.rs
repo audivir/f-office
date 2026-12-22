@@ -170,6 +170,9 @@ impl FloatingTableProps {
 const TBL_FLAG_HEADER: u8 = 1 << 0;
 const TBL_FLAG_CANT_SPLIT: u8 = 1 << 1;
 const TBL_FLAG_BIDI: u8 = 1 << 2;
+/// Effective `nFib` for Word 2000 (9.0): the last version where `sprmTFCantSplit90` (`0x3403`)
+/// takes effect. Word 2002 (`0x0101`) and later ignore `0x3403` and honor only `0x3466`.
+const NFIB_WORD2000: u16 = 0x00D9;
 
 /// Decoded table row properties (`TAPX`) attached to a row-ending paragraph mark.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -257,13 +260,24 @@ impl TableRowProps {
         (self.flags & TBL_FLAG_BIDI) != 0
     }
 
-    /// Parses all table-row `SPRM`s from `grpprl`.
+    /// Parses all table-row `SPRM`s from `grpprl` (style/default context).
     pub(crate) fn from_grpprl(grpprl: &[u8]) -> Self {
+        Self::from_grpprl_for_version(grpprl, NFIB_WORD2000)
+    }
+
+    /// Parses all table-row `SPRM`s from `grpprl` using the document's effective `FIB` version.
+    pub(crate) fn from_grpprl_for_version(grpprl: &[u8], fib_version: u16) -> Self {
         let mut props = Self::default();
         let mut cell_paddings = Vec::new();
         let mut cell_borders = Vec::new();
+        let honor_cant_split_90 = fib_version <= NFIB_WORD2000;
         for sprm in iter_sprms(grpprl) {
-            props.apply_sprm(sprm, &mut cell_paddings, &mut cell_borders);
+            props.apply_sprm(
+                sprm,
+                honor_cant_split_90,
+                &mut cell_paddings,
+                &mut cell_borders,
+            );
         }
         props.apply_deferred_cell_ops(&cell_paddings, &cell_borders);
         props
@@ -289,10 +303,11 @@ impl TableRowProps {
     fn apply_sprm(
         &mut self,
         sprm: Sprm<'_>,
+        honor_cant_split_90: bool,
         paddings: &mut Vec<CellPaddingOp>,
         borders: &mut Vec<CellBorderOp>,
     ) {
-        if self.apply_layout_sprm(sprm) || self.apply_floating_sprm(sprm) {
+        if self.apply_layout_sprm(sprm, honor_cant_split_90) || self.apply_floating_sprm(sprm) {
             return;
         }
         let op = sprm.operand;
@@ -392,7 +407,7 @@ impl TableRowProps {
         }
     }
 
-    fn apply_layout_sprm(&mut self, sprm: Sprm<'_>) -> bool {
+    fn apply_layout_sprm(&mut self, sprm: Sprm<'_>, honor_cant_split_90: bool) -> bool {
         let op = sprm.operand;
         match sprm.opcode {
             0x563A => self.istd = read_u16(op, 0, "sprmTIstd").ok(),
@@ -414,10 +429,15 @@ impl TableRowProps {
                 TBL_FLAG_HEADER,
                 read_u8(op, 0, "sprmTTableHeader").is_ok_and(|b| b != 0),
             ),
-            0x3403 | 0x3466 => set_bit_flag(
+            0x3466 => set_bit_flag(
                 &mut self.flags,
                 TBL_FLAG_CANT_SPLIT,
-                read_u8(op, 0, "sprmTCantSplit").is_ok_and(|b| b != 0),
+                read_u8(op, 0, "sprmTFCantSplit").is_ok_and(|b| b != 0),
+            ),
+            0x3403 if honor_cant_split_90 => set_bit_flag(
+                &mut self.flags,
+                TBL_FLAG_CANT_SPLIT,
+                read_u8(op, 0, "sprmTFCantSplit90").is_ok_and(|b| b != 0),
             ),
             0x560B => set_bit_flag(
                 &mut self.flags,

@@ -2948,3 +2948,88 @@ fn decodes_tc80_and_tsetbrc_nil_versus_inherit_cell_borders() -> Result<(), Stri
     );
     Ok(())
 }
+
+#[test]
+fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
+    use crate::builder::{DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec};
+
+    let build_one_row_doc = |n_fib: u16, extra_sprms: &[u8]| -> Vec<u8> {
+        let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+        ttp.extend_from_slice(&0xD608u16.to_le_bytes());
+        let mut body = vec![1u8];
+        body.extend_from_slice(&0i16.to_le_bytes());
+        body.extend_from_slice(&4320i16.to_le_bytes());
+        body.extend_from_slice(&[0u8; 20]);
+        ttp.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
+        ttp.extend_from_slice(&body);
+        ttp.extend_from_slice(extra_sprms);
+
+        DocBuilder {
+            n_fib,
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            papx_runs: vec![
+                PapxSpec {
+                    rel_start: 0,
+                    rel_end: 2,
+                    istd: 0,
+                    grpprl: vec![0x16, 0x24, 1],
+                },
+                PapxSpec {
+                    rel_start: 2,
+                    rel_end: 3,
+                    istd: 0,
+                    grpprl: ttp,
+                },
+                PapxSpec {
+                    rel_start: 3,
+                    rel_end: 4,
+                    istd: 0,
+                    grpprl: Vec::new(),
+                },
+            ],
+            sections: vec![SectionSpec {
+                cp_end: 4,
+                grpprl: Vec::new(),
+            }],
+            ..DocBuilder::default()
+        }
+        .build()
+    };
+
+    let only_90 = [0x03, 0x34, 1];
+    let modern_1_then_90_0 = [0x66, 0x34, 1, 0x03, 0x34, 0];
+    let modern_1_then_modern_0 = [0x66, 0x34, 1, 0x66, 0x34, 0];
+    let modern_only = [0x66, 0x34, 1];
+
+    for (n_fib, sprms, expect_cant_split, label) in [
+        (0x00C1, &only_90[..], true, "Word 97 honors 0x3403"),
+        (0x00D9, &only_90[..], true, "Word 2000 (9.0) honors 0x3403"),
+        (0x0101, &only_90[..], false, "Word 2002 ignores 0x3403"),
+        (0x0112, &only_90[..], false, "Word 2007+ ignores 0x3403"),
+        (0x0101, &modern_only[..], true, "Word 2002 honors 0x3466=1"),
+        (
+            0x0101,
+            &modern_1_then_90_0[..],
+            true,
+            "Word 2002 ignores 0x3403=0 after 0x3466=1",
+        ),
+        (
+            0x0101,
+            &modern_1_then_modern_0[..],
+            false,
+            "Word 2002 lets 0x3466=0 clear 0x3466=1",
+        ),
+    ] {
+        let docx = to_docx(&build_one_row_doc(n_fib, sprms)).map_err(|e| e.to_string())?;
+        let xml = read_part(&docx, "word/document.xml")?;
+        assert_eq!(
+            xml.contains("<w:cantSplit/>"),
+            expect_cant_split,
+            "{label}: {xml}"
+        );
+    }
+    Ok(())
+}

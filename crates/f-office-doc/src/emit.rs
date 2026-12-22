@@ -39,6 +39,7 @@ const ROOT_RELS_XML: &str = concat!(
 
 /// Parsed `[MS-DOC]` model ready to emit as an OOXML `.docx` archive.
 pub(crate) struct DocModel {
+    pub(crate) fib_version: u16,
     pub(crate) word_doc: Vec<u8>,
     pub(crate) data_stream: Vec<u8>,
     pub(crate) chars: Vec<PieceChar>,
