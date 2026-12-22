@@ -5049,7 +5049,7 @@ pub const MATH_FRACTION_SLASH_SHORTFALL: (i64, i64) = (900, 2048);
 ///
 /// - unit: ratio
 /// - status: fitted
-pub const MATH_DELIMITER_SHARE: (i64, i64) = (8308, 10000);
+pub const MATH_DELIMITER_SHARE: (i64, i64) = (8234, 10000);
 
 /// How much taller than its own least height a delimiter nested in another makes the other: a
 /// delimiter that is the first element of a growing delimiter's content and opens with its

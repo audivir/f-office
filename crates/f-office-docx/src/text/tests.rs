@@ -10203,3 +10203,27 @@ fn normal_math_text_suppresses_ssty_script_glyphs() {
         );
     }
 }
+
+#[test]
+fn delimiter_least_height_balances_share_and_shortfall_regimes() {
+    // At 20.48 pt (1 font unit = 0.01 pt), `least_height` takes the larger of
+    // `need * MATH_DELIMITER_SHARE` (0.8234) and `need - MATH_DELIMITER_SHORTFALL` (854 u).
+    let size = Length::from_pt(20.48);
+    let u = |units: i64| Length::from_pt(units as f64 / 100.0);
+    // Share regime below the crossover (~4836 u):
+    // - Short radical content (2306 u) crosses the 1898 u base parenthesis into the next variant.
+    assert!(super::least_height(size, u(2306)) > u(1898));
+    // - Floor bracket variant (3361 u) still covers 4047 u; 4114 u steps past 3379 u.
+    assert!(super::least_height(size, u(4047)) <= u(3361));
+    assert!(super::least_height(size, u(4114)) > u(3379));
+    // - Angle / double-angle variant (3958 u) covers standard display fractions (4782..4804 u),
+    //   while 4808 u steps past 3958 u.
+    assert!(super::least_height(size, u(4782)) <= u(3958));
+    assert!(super::least_height(size, u(4804)) <= u(3958));
+    assert!(super::least_height(size, u(4808)) > u(3958));
+    // Shortfall regime above the crossover (~4836 u):
+    // - 4886 - 854 = 4032 <= 4047 keeps the 4047 u parenthesis variant;
+    // - 4941 - 854 = 4087 > 4075 steps past the 4075 u floor variant.
+    assert_eq!(super::least_height(size, u(4886)), u(4032));
+    assert_eq!(super::least_height(size, u(4941)), u(4087));
+}
