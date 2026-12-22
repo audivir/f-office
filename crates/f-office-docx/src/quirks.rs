@@ -247,6 +247,29 @@ pub enum BalloonShape {
 }
 quirk!(BalloonShape: Square, Round, RoundOnDots);
 
+/// The dots by which the letters of a balloon's text step, on a page that a print with markup
+/// shrinks to its paper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BalloonSteps {
+    /// The dots of the page before it shrinks, as in the body.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    PageDots,
+    /// The dots of the paper for text in the font of the labels ([`CommentLabel`]), in which
+    /// Word writes its own words, and the dots of the page for other text, such as deleted
+    /// text. The size on the paper counts in whole dots per em, and each letter steps by its
+    /// width at that size in whole dots. A line of 9 pt text at a scale of
+    /// 0.754, 57 dots per em for 56.5, is 0.8% wider than by the dots of the page. The text
+    /// still breaks into lines by the dots of the page.
+    /// For a device whose letters step by whole dots (`GridAdvances::RightEdgeSteps`).
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    PaperDots,
+}
+quirk!(BalloonSteps: PageDots, PaperDots);
+
 /// Where a print with all markup fills a comment's range on each body line that holds a part of
 /// it (**Comment fill**): across, from the left edge of the part's first glyph to the right
 /// edge of its last, and down, as the variant says. A line's fill's bottom is also where the
@@ -12520,6 +12543,8 @@ pub struct Quirks {
     pub(crate) deletion_balloons: DeletionBalloons,
     /// See [`BalloonShape`].
     pub(crate) balloon_shape: BalloonShape,
+    /// See [`BalloonSteps`].
+    pub(crate) balloon_steps: BalloonSteps,
     /// See [`TextOutlineColor`].
     pub(crate) text_outline_color: TextOutlineColor,
     /// See [`FloatingBreakTop`].
@@ -13024,6 +13049,7 @@ pub const NAMES: &[&str] = &[
     FormatWords::NAME,
     DeletionBalloons::NAME,
     BalloonShape::NAME,
+    BalloonSteps::NAME,
     TextOutlineColor::NAME,
     FloatingBreakTop::NAME,
     FitRoomPlace::NAME,
@@ -13551,6 +13577,7 @@ impl Quirks {
             format_words: one(variant)?,
             deletion_balloons: one(variant)?,
             balloon_shape: one(variant)?,
+            balloon_steps: one(variant)?,
             text_outline_color: one(variant)?,
             floating_break_top: one(variant)?,
             fit_room_place: one(variant)?,
@@ -14046,6 +14073,7 @@ impl Quirks {
             |quirks| chosen(quirks.format_words),
             |quirks| chosen(quirks.deletion_balloons),
             |quirks| chosen(quirks.balloon_shape),
+            |quirks| chosen(quirks.balloon_steps),
             |quirks| chosen(quirks.text_outline_color),
             |quirks| chosen(quirks.floating_break_top),
             |quirks| chosen(quirks.fit_room_place),

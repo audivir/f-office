@@ -679,10 +679,10 @@ impl<'a> Layout<'a> {
         section: &Section,
         blocks: &[Block],
         top: Length,
-        story: Story,
+        (story, paper): (Story, Option<super::markup::Transform>),
     ) -> (Vec<Item>, Length, Vec<Length>) {
         let mut layout = self.story_layout(section, blocks, top, story);
-        layout.story_lines()
+        layout.story_lines(paper)
     }
 
     /// Lays out blocks as [`Self::story_lines_in`] does, for blocks that an earlier layout of
@@ -693,21 +693,30 @@ impl<'a> Layout<'a> {
         section: &Section,
         blocks: &[Block],
         top: Length,
-        story: Story,
+        (story, paper): (Story, Option<super::markup::Transform>),
     ) -> (Vec<Item>, Length, Vec<Length>) {
         let inputs = self.story_inputs(section);
         let mut layout = self.story_from(&inputs, blocks, (top, 0), story);
-        layout.story_lines()
+        layout.story_lines(paper)
     }
 
     /// The items of the story that this layout laid out, where it ends, as
-    /// [`Self::end_of_story`] says, and the bottom of each of its lines, from the top down.
-    fn story_lines(&mut self) -> (Vec<Item>, Length, Vec<Length>) {
+    /// [`Self::end_of_story`] says, and the bottom of each of its lines, from the top down. On a
+    /// page that `paper` shrinks, a balloon's glyphs step as [`Self::on_paper_dots`] says.
+    fn story_lines(
+        &mut self,
+        paper: Option<super::markup::Transform>,
+    ) -> (Vec<Item>, Length, Vec<Length>) {
         let y = self.end_of_story();
         let bottoms = (self.output.placed.iter())
             .map(|line| line.top + line.height)
             .collect();
-        (self.page_items(), y, bottoms)
+        let items = self.page_items();
+        let items = match paper {
+            Some(paper) => self.on_paper_dots(items, paper),
+            None => items,
+        };
+        (items, y, bottoms)
     }
 
     /// Where the story laid out by this layout ends: below its last line, and for a kind that

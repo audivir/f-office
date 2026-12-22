@@ -45,7 +45,7 @@ use crate::quirks::SmallGapBorders;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkReach;
-use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
+use crate::quirks::{BalloonShape, BalloonSteps, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts};
 
 use super::line::height::WholeDots;
@@ -5147,6 +5147,15 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             radius: Length::from_units(params::DOTTED_BALLOON_RADIUS * crate::grid::DOT),
             button_face: comment_label(quirks).family,
         }),
+    }
+}
+
+/// Whether the letters of a balloon step by whole dots of the paper (`BalloonSteps`).
+pub(in crate::layout) const fn paper_steps(quirks: &Quirks) -> bool {
+    match quirks.balloon_steps {
+        BalloonSteps::PageDots => false,
+        // quirk: BalloonSteps::PaperDots (src/quirks.rs)
+        BalloonSteps::PaperDots => true,
     }
 }
 
