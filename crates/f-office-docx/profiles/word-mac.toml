@@ -1834,9 +1834,10 @@ value = "Nearest"
 [quirks.FillAtLines]
 value = "Under"
 
-# A shaded paragraph's fill ends at its last line.
+# The fills of two shaded paragraphs, one right after the other, with equal borders or none and
+# equal outer side indents, meet where the upper paragraph's space after ends.
 [quirks.SpaceAfterFill]
-value = "Unfilled"
+value = "ToNextFill"
 
 # The space after that follows a line in a table cell lies outside the line's box, which rounds
 # its baseline as without it.

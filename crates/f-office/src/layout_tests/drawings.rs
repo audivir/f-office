@@ -152,10 +152,10 @@ fn places_a_floating_table_on_the_page_without_moving_the_text() {
     let page = &placed(&render(&docx(&body, &[], "")))[0];
     let at = |text: &str| page.iter().find(|r| r.2 == text).unwrap().clone();
     let (ascent, line) = carlito_line();
-    // The cell text starts at the table's place, and the text after the table follows the
-    // text before it.
+    // The cell text starts 0.5 pt, the margin of a cell that sets none, after the table's place,
+    // and the text after the table follows the text before it.
     let cell = at("Cell");
-    assert!((cell.0 - 144.0).abs() < 0.25, "{page:?}");
+    assert!((cell.0 - 144.5).abs() < 0.25, "{page:?}");
     assert!((cell.1 - 100.0 - ascent).abs() <= 0.25, "{page:?}");
     assert!(
         (at("After").1 - at("Before").1 - line).abs() <= 0.25,
@@ -624,7 +624,7 @@ fn grows_a_cell_to_hold_a_drawing_that_wraps_only() {
 #[test]
 fn places_a_drawing_from_the_column_or_the_margin_of_its_table_cell() {
     // A table of two columns of 72 pt with cell margins of 5.4 pt, whose first cell's text
-    // starts at the 36 pt margin, so that the second cell's text starts at 36 + 72 pt. A box
+    // starts 5.4 pt after the 36 pt margin, so that the second cell's text starts 72 pt later. A box
     // 6 pt right of the column or the margin of the second cell starts 6 pt right of that
     // cell's text, and not 6 pt right of the page's margin.
     for from in ["column", "margin"] {
@@ -650,6 +650,9 @@ fn places_a_drawing_from_the_column_or_the_margin_of_its_table_cell() {
                 _ => None,
             })
             .unwrap();
-        assert!((left - (36.0 + 72.0 + 6.0)).abs() < 0.01, "{from} {left}");
+        assert!(
+            (left - (36.0 + 5.4 + 72.0 + 6.0)).abs() < 0.01,
+            "{from} {left}"
+        );
     }
 }
