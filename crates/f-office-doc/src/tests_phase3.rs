@@ -656,10 +656,15 @@ fn resolves_toggle_inversion_multi_para_fields_and_form_dropdown() -> Result<(),
         !xml.contains(">Don</w:t>"),
         "FORMDROPDOWN must not synthesize plain text result outside w:ddList: {xml}"
     );
+    assert_formdropdown_explicit_result(&mut b)
+}
 
+fn assert_formdropdown_explicit_result(b: &mut DocBuilder) -> Result<(), String> {
     // Explicit iRes=1 must emit <w:result w:val="1"/> alongside <w:default w:val="0"/>.
     let explicit_bits: u16 = 0x8000 | (1 << 2) | 2;
-    b.extra.data_stream[72..74].copy_from_slice(&explicit_bits.to_le_bytes());
+    if let Some(slot) = b.extra.data_stream.get_mut(72..74) {
+        slot.copy_from_slice(&explicit_bits.to_le_bytes());
+    }
     let docx_res = to_docx(&b.build()).map_err(|e| e.to_string())?;
     let xml_res = read_part(&docx_res, "word/document.xml")?;
     assert!(

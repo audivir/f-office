@@ -237,6 +237,7 @@ use std::borrow::Cow;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ButtonField {
     phase: ButtonPhase,
+    mark_emitted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -267,8 +268,21 @@ impl ButtonField {
     pub(super) fn is_button(self) -> bool {
         match self.phase {
             ButtonPhase::Leading | ButtonPhase::NotButton => false,
-            ButtonPhase::Kind { buf, len } => is_button_keyword(&buf[..usize::from(len)]),
+            ButtonPhase::Kind { buf, len } => {
+                buf.get(..usize::from(len)).is_some_and(is_button_keyword)
+            }
             _ => true,
+        }
+    }
+
+    /// Returns `true` once when the opening [`super::Content::FieldMark`] for button display text
+    /// has not yet been emitted.
+    pub(super) const fn take_first_mark(&mut self) -> bool {
+        if self.mark_emitted {
+            false
+        } else {
+            self.mark_emitted = true;
+            true
         }
     }
 
@@ -334,15 +348,19 @@ impl ButtonField {
                 self.phase = ButtonPhase::Kind { buf, len: 1 };
             }
             ButtonPhase::Kind { buf, len } if ch.is_whitespace() => {
-                self.phase = if is_button_keyword(&buf[..usize::from(len)]) {
+                self.phase = if buf.get(..usize::from(len)).is_some_and(is_button_keyword) {
                     ButtonPhase::BeforeArg1
                 } else {
                     ButtonPhase::NotButton
                 };
             }
-            ButtonPhase::Kind { mut buf, len } if ch.is_ascii() && usize::from(len) < buf.len() => {
-                buf[usize::from(len)] = ch as u8;
-                self.phase = ButtonPhase::Kind { buf, len: len + 1 };
+            ButtonPhase::Kind { mut buf, len } if ch.is_ascii() => {
+                if let Some(slot) = buf.get_mut(usize::from(len)) {
+                    *slot = ch as u8;
+                    self.phase = ButtonPhase::Kind { buf, len: len + 1 };
+                } else {
+                    self.phase = ButtonPhase::NotButton;
+                }
             }
             _ => self.phase = ButtonPhase::NotButton,
         }
@@ -383,14 +401,14 @@ impl ButtonField {
         ch: char,
     ) -> Option<Cow<'a, str>> {
         match self.phase {
-            ButtonPhase::AfterArg1 if ch.is_whitespace() => None,
+            ButtonPhase::AfterArg1 | ButtonPhase::LeadingSwitchSpace if ch.is_whitespace() => None,
             ButtonPhase::AfterArg1 if ch == '\\' => {
                 self.phase = ButtonPhase::LeadingSwitchBackslash;
                 None
             }
             ButtonPhase::AfterArg1 => {
                 self.phase = ButtonPhase::Display;
-                Some(Cow::Borrowed(&chunk[idx..]))
+                chunk.get(idx..).map(Cow::Borrowed)
             }
             ButtonPhase::LeadingSwitchBackslash if ch == '*' => {
                 self.phase = ButtonPhase::LeadingSwitchSpace;
@@ -398,13 +416,14 @@ impl ButtonField {
             }
             ButtonPhase::LeadingSwitchBackslash => {
                 self.phase = ButtonPhase::Display;
-                if idx > 0 && chunk.as_bytes()[idx - 1] == b'\\' {
-                    Some(Cow::Borrowed(&chunk[idx - 1..]))
+                if let Some(prev) = idx.checked_sub(1)
+                    && chunk.as_bytes().get(prev) == Some(&b'\\')
+                {
+                    chunk.get(prev..).map(Cow::Borrowed)
                 } else {
-                    Some(Cow::Owned(format!("\\{}", &chunk[idx..])))
+                    chunk.get(idx..).map(|rest| Cow::Owned(format!("\\{rest}")))
                 }
             }
-            ButtonPhase::LeadingSwitchSpace if ch.is_whitespace() => None,
             ButtonPhase::LeadingSwitchSpace => {
                 self.phase = ButtonPhase::LeadingSwitchWord;
                 None
@@ -516,7 +535,47 @@ mod tests {
 
     #[test]
     fn parses_macrobutton_and_gotobutton_display_text_across_chunks() {
-        let eval = |chunks: &[&str]| -> (bool, String) {
+        let cases: &[(&[&str], bool, &str)] = &[
+            (&[" MACROBUTTON NoMacro Click here "], true, "Click here "),
+            (
+                &[r#" GotoButton "My Dest" Quoted Display "#],
+                true,
+                "Quoted Display ",
+            ),
+            (
+                &[r#" MACROBUTTON "My \"Macro\"" Escaped First "#],
+                true,
+                "Escaped First ",
+            ),
+            (
+                &[r" MACROBUTTON Foo\ Bar AfterEscSpace"],
+                true,
+                "AfterEscSpace",
+            ),
+            (&[r#" MACROBUTTON "My Macro"NoSpace"#], true, "NoSpace"),
+            (
+                &[" MACROBUTTON NoMacro\u{00A0}AfterNbsp"],
+                true,
+                "AfterNbsp",
+            ),
+            (
+                &[r#" MACROBUTTON NoMacro "Quoted Display""#],
+                true,
+                r#""Quoted Display""#,
+            ),
+            (
+                &[r" MACROBUTTON NoMacro Click \* MERGEFORMAT "],
+                true,
+                r"Click \* MERGEFORMAT ",
+            ),
+            (&[r" GOTOBUTTON Dest1 \* Upper"], true, ""),
+            (&[" MACROBUTTON NoMacro   "], true, ""),
+            (&[" MACROBUTTON"], true, ""),
+            (&[" MACROBUTTON No", "Macro Mid", "Split"], true, "MidSplit"),
+            (&[" MACROBUTTON NoMacro \\", "path"], true, "\\path"),
+            (&[" PAGE "], false, ""),
+        ];
+        for &(chunks, expected_btn, expected_text) in cases {
             let mut btn = ButtonField::default();
             let mut out = String::new();
             for chunk in chunks {
@@ -524,54 +583,10 @@ mod tests {
                     out.push_str(&part);
                 }
             }
-            (btn.is_button(), out)
-        };
-        assert_eq!(
-            eval(&[" MACROBUTTON NoMacro Click here "]),
-            (true, "Click here ".to_owned())
-        );
-        assert_eq!(
-            eval(&[" GotoButton \"My Dest\" Quoted Display "]),
-            (true, "Quoted Display ".to_owned())
-        );
-        assert_eq!(
-            eval(&[r#" MACROBUTTON "My \"Macro\"" Escaped First "#]),
-            (true, "Escaped First ".to_owned())
-        );
-        assert_eq!(
-            eval(&[r" MACROBUTTON Foo\ Bar AfterEscSpace"]),
-            (true, "AfterEscSpace".to_owned())
-        );
-        assert_eq!(
-            eval(&[r#" MACROBUTTON "My Macro"NoSpace"#]),
-            (true, "NoSpace".to_owned())
-        );
-        assert_eq!(
-            eval(&[" MACROBUTTON NoMacro\u{00A0}AfterNbsp"]),
-            (true, "AfterNbsp".to_owned())
-        );
-        assert_eq!(
-            eval(&[r#" MACROBUTTON NoMacro "Quoted Display""#]),
-            (true, r#""Quoted Display""#.to_owned())
-        );
-        assert_eq!(
-            eval(&[r" MACROBUTTON NoMacro Click \* MERGEFORMAT "]),
-            (true, r"Click \* MERGEFORMAT ".to_owned())
-        );
-        assert_eq!(
-            eval(&[r" GOTOBUTTON Dest1 \* Upper"]),
-            (true, String::new())
-        );
-        assert_eq!(eval(&[" MACROBUTTON NoMacro   "]), (true, String::new()));
-        assert_eq!(eval(&[" MACROBUTTON"]), (true, String::new()));
-        assert_eq!(
-            eval(&[" MACROBUTTON No", "Macro Mid", "Split"]),
-            (true, "MidSplit".to_owned())
-        );
-        assert_eq!(
-            eval(&[" MACROBUTTON NoMacro \\", "path"]),
-            (true, "\\path".to_owned())
-        );
-        assert_eq!(eval(&[" PAGE "]), (false, String::new()));
+            assert_eq!(
+                (btn.is_button(), out.as_str()),
+                (expected_btn, expected_text)
+            );
+        }
     }
 }

@@ -707,8 +707,6 @@ struct Field {
     state: FieldState,
     /// Streaming `MACROBUTTON`/`GOTOBUTTON` display-text parser over this field's code.
     button: field_code::ButtonField,
-    /// Whether this button field has already emitted its opening [`Content::FieldMark`].
-    button_shown: bool,
     /// Whether the field is a check box form field, which shows its box and no result.
     check_box: bool,
     /// The entry that the field shows when it is a drop-down form field.
@@ -905,7 +903,6 @@ impl Fields {
                     index: self.begun,
                     state: FieldState::Code,
                     button: field_code::ButtonField::default(),
-                    button_shown: false,
                     check_box: false,
                     drop_down: None,
                     locked: false,
@@ -993,8 +990,7 @@ impl Fields {
             return;
         };
         if shows(outer) {
-            if !field.button_shown {
-                field.button_shown = true;
+            if field.button.take_first_mark() {
                 out.push(Content::FieldMark);
             }
             self.shown_code_characters += text.encode_utf16().count();
@@ -1176,6 +1172,17 @@ impl Fields {
             .any(|field| matches!(field.state, FieldState::Code) && !field.button.in_display())
     }
 
+    fn enter_button_display_for_non_text(&mut self, item: &Content) {
+        if !matches!(item, Content::Text(_))
+            && let Some(last) = self
+                .open
+                .last_mut()
+                .filter(|f| matches!(f.state, FieldState::Code))
+        {
+            last.button.enter_display();
+        }
+    }
+
     /// Shows content of a stored result, or replaces it with a computed value. Content in the
     /// code of a field shows nothing, and its text, such as a non-breaking hyphen in a switch,
     /// belongs to the code.
@@ -1186,14 +1193,7 @@ impl Fields {
             out.push(item);
             return;
         }
-        if !matches!(item, Content::Text(_))
-            && let Some(last) = self
-                .open
-                .last_mut()
-                .filter(|f| matches!(f.state, FieldState::Code))
-        {
-            last.button.enter_display();
-        }
+        self.enter_button_display_for_non_text(&item);
         if self.in_code() {
             self.code_content(item, out);
             return;
