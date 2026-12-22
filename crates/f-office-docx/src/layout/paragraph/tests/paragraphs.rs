@@ -6428,6 +6428,35 @@ fn keeps_on_the_page_a_paragraph_whose_forecast_line_breaks_again_below_the_box_
     }
 }
 
+/// The top and the height of a box that reaches from line 38 of a Letter page down to its
+/// bottom margin, in points from the page's top edge.
+const BOTTOM_BOX: (i64, i64) = (520, 200);
+
+#[test]
+fn moves_the_line_before_narrow_lines_that_make_one_line_at_the_next_page_width_where_the_target_counts_wrapped_lines()
+ {
+    // quirk: WidowForecast::AsWrapped (src/quirks.rs)
+    use crate::quirks::WidowForecast::{AsWrapped, WholeWidth};
+    // Past what page 1 holds, each count of words up to a whole line's makes one line on page
+    // 2 at its whole width, where the forecast at the whole width leaves it alone. Beside the
+    // box the same words make one narrow line or more, so the forecast as the box breaks the
+    // lines must count them at page 2's width to move the line before them in every case.
+    let (_, over) = words_at_the_page_end(BOTTOM_BOX);
+    let mut checked = 0;
+    for words in over..over + 200 {
+        let whole = lines_beside_a_box(WholeWidth, BOTTOM_BOX, words);
+        if whole.get(1) != Some(&1) {
+            break;
+        }
+        let wrapped = lines_beside_a_box(AsWrapped, BOTTOM_BOX, words);
+        let first = whole.first().copied().unwrap_or_default();
+        assert_eq!(wrapped.first(), Some(&(first - 1)), "{words} words");
+        assert_eq!(wrapped.len(), 2, "{words} words");
+        checked += 1;
+    }
+    assert!(checked > 1, "{checked} counts of words");
+}
+
 /// Whether `a` and `b` have one length and their numbers differ by at most one each.
 fn within_one(a: &[i64], b: &[i64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1)

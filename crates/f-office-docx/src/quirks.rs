@@ -10255,10 +10255,11 @@ pub enum WidowForecast {
     /// - class: undocumented
     /// - status: derived
     WholeWidth,
-    /// The lines as the drawings break them: from the line where a drawing breaks the rest of
-    /// the lines again, the paragraph forecasts its widow break again, and when only its last
-    /// line would go to the next page, the line before it goes too, once. The moved text breaks
-    /// again at the next page's width, and is not forecast again there for widow control.
+    /// The lines as they break where they stand: from the line where a drawing breaks the rest
+    /// of the lines again, the paragraph forecasts its widow break again, and when the lines
+    /// that would go to the next page make one line there, as they break again at its whole
+    /// width, the line before them goes too, once. The moved text breaks again at the next
+    /// page's width, and is not forecast again there for widow control.
     ///
     /// - class: undocumented
     /// - status: measured

@@ -3742,9 +3742,10 @@ impl Layout<'_> {
     /// The line before which widow control breaks the page, forecast again from the line
     /// `from` at the current place, after a drawing beside the lines has broken them again
     /// there; the lines from `part_start` on stand on the current page. Only the paragraph's
-    /// last line counts: when it alone would go to the next page, the line before it goes too,
-    /// if that leaves two lines on the page where the paragraph starts, or one on a later page.
-    /// `None` means that the lines break where they fill the page.
+    /// last line counts: when the lines that would go to the next page make one line there, as
+    /// they break again at its whole width ([`Self::lines_on_next_page`]), the line before them
+    /// goes too, if that leaves two lines on the page where the paragraph starts, or one on a
+    /// later page. `None` means that the lines break where they fill the page.
     fn widow_break_from(
         &mut self,
         lines: &[Line],
@@ -3771,8 +3772,26 @@ impl Layout<'_> {
         let at = from + first_break.filter(|_| !splits)?;
         let least = if part_start == 0 { WIDOW_LINES } else { 1 };
         let moved = at.checked_sub(1)?;
-        let alone = at + 1 == lines.len();
+        let tail = lines.get(at..)?;
+        let alone = self.lines_on_next_page(tail, (frame, at == first_line), props) == 1;
         (alone && moved >= from && moved.saturating_sub(part_start) >= least).then_some(moved)
+    }
+
+    /// How many lines the lines `tail` of a paragraph in the frame `frame` make on the next
+    /// page, where they break again at the column's whole width, without the drawings of this
+    /// page beside them; `first` says whether `tail` starts with the paragraph's first line.
+    fn lines_on_next_page(
+        &self,
+        tail: &[Line],
+        (frame, first): (&Frame, bool),
+        props: &ParaProps,
+    ) -> usize {
+        if tail.len() < 2 {
+            return tail.len();
+        }
+        let now = self.wrap_for(frame, (0, first), props.flags().bidi);
+        self.break_for_piece(&Line::pieces(tail), frame, None, now.normal)
+            .len()
     }
 
     /// Draws the top border of a paragraph whose first lines are `lines` and adds its width
