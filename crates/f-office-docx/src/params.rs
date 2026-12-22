@@ -2994,6 +2994,13 @@ pub const DOT_DOT_DASH_BORDER_DASHES: [i64; 6] = [3, 1, 1, 1, 1, 1];
 /// - status: measured
 pub const SMALL_GAP_BORDER_DASHES: [i64; 2] = [4, 1];
 
+/// The pixel density (200 pixels per inch, 0.36 pt per pixel) at which Word for Windows
+/// rasterizes `dashSmallGap` border tiles (`floor(5 * width / 0.36 pt)` samples per repeat).
+///
+/// - unit: pixels per inch
+/// - status: measured
+pub const SMALL_GAP_TILE_PIXELS_PER_INCH: i64 = 200;
+
 /// How much further left a dashed line below a table's last row starts its pieces where no line
 /// down meets them, and the squares at its passes, than the lines between rows, on a target that
 /// starts them so (`ClosingDashStart::Early`): 0.72 pt at every width of the line, every cell

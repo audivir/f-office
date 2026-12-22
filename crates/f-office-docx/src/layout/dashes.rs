@@ -8,7 +8,9 @@
 use f_office_paint::{Group, GroupPlaces, Item, Rect, Rgb};
 use f_office_units::{Edges, Length};
 
-use crate::params::MAX_DASHED_PAGE_ITEMS;
+use crate::params::{
+    MAX_DASHED_PAGE_ITEMS, SMALL_GAP_BORDER_DASHES, SMALL_GAP_TILE_PIXELS_PER_INCH,
+};
 use crate::props::DashStyle;
 
 /// The way that a border line runs: across the page, as a horizontal line does, or down it,
@@ -177,7 +179,7 @@ fn pattern_start(dash: DashStyle, start: Length, width: Length) -> Length {
 
 /// The 200 dpi pixel step (0.36 pt = 1/200 in) that Word for Windows uses when rasterizing
 /// `dashSmallGap` border tiles (`floor(5 * width / 0.36 pt)` samples per `5 * width` repeat).
-const SMALL_GAP_TILE_PIXEL: i64 = Length::UNITS_PER_INCH / 200;
+const SMALL_GAP_TILE_PIXEL: i64 = Length::UNITS_PER_INCH / SMALL_GAP_TILE_PIXELS_PER_INCH;
 
 /// Quantized dashes of a `dashSmallGap` piece `b` running in `direction` on Word for Windows'
 /// 200 dpi tile grid: each `5 * width` repeat holds `n = floor(5 * width / 0.36 pt)` pixels, and
@@ -187,14 +189,16 @@ const SMALL_GAP_TILE_PIXEL: i64 = Length::UNITS_PER_INCH / 200;
 fn small_gap_dashes(b: Edges<Length>, direction: Direction) -> Option<Vec<Edges<Length>>> {
     let (start, end, width) = along_and_across(b, direction);
     let w = width.units();
-    let repeat = w.checked_mul(5)?;
+    let [dash_widths, gap_widths] = SMALL_GAP_BORDER_DASHES;
+    let repeat_widths = dash_widths + gap_widths;
+    let repeat = w.checked_mul(repeat_widths)?;
     let samples = repeat / SMALL_GAP_TILE_PIXEL;
     if samples < 2 {
         return None;
     }
     let repeat_128 = i128::from(repeat);
     let n_128 = i128::from(samples);
-    let gap_at = i128::from(w) * 4 * n_128;
+    let gap_at = i128::from(w) * i128::from(dash_widths) * n_128;
     let period = repeat_128 * n_128;
     let start_scaled = i128::from(start.units()) * n_128;
     let sample_offset =
