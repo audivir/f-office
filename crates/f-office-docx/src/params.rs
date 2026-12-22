@@ -2469,7 +2469,7 @@ pub const UNDERLINE_DOUBLE_GAP: Length = point_parts(96, PERCENT);
 /// dot above.
 ///
 /// - unit: points
-/// - status: fitted
+/// - status: measured
 pub const UNDERLINE_GAP_SLACK: Length = point_parts(1, PERCENT);
 
 /// The parts of a double underline's box that a room too shallow for the box thins together:
