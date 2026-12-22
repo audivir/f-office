@@ -1536,3 +1536,95 @@ fn direct_gdi_emf_ta_center_truncates_half_logical_advance() {
     // FrameSpan::Frame leaves the reference point unadjusted.
     assert!((run(7, crate::FrameSpan::Frame) - 50.0).abs() < 0.001);
 }
+
+/// Plain EMF strokes stretch anisotropically with `(frame.height / nat_h) / (frame.width / nat_w)`,
+/// and keep the Form-space X scale even when a world transform rotates the figure by 90 degrees.
+#[test]
+fn emf_strokes_stretch_anisotropically_and_preserve_form_scale_under_world_rotation() {
+    let make = |rotate_90: bool| {
+        let mut hdr = le(&[
+            0,
+            0,
+            192,
+            192, // rclBounds (2 in at 96 dpi)
+            0,
+            0,
+            5080,
+            5080, // rclFrame = 2 in x 2 in (144 x 144 pt)
+            0x464D_4520,
+            0x0001_0000,
+            0,
+            0,
+        ]);
+        hdr.extend_from_slice(&2_u16.to_le_bytes());
+        hdr.extend_from_slice(&0_u16.to_le_bytes());
+        hdr.extend_from_slice(&le(&[0, 0, 0, 960, 960, 254, 254]));
+        let mut recs = vec![
+            record(17, &le(&[8])),           // MM_ANISOTROPIC
+            record(9, &le(&[1000, 1000])),   // SetWindowExtEx
+            record(11, &le(&[192, 192])),    // SetViewportExtEx
+            record(38, &le(&[1, 0, 20, 0, 0])), // CreatePen w=20
+            record(37, &le(&[1])),           // SelectObject
+        ];
+        if rotate_90 {
+            let mut xf = Vec::new();
+            for f in [0.0_f32, 1.0, -1.0, 0.0, 1000.0, 0.0] {
+                xf.extend_from_slice(&f.to_le_bytes());
+            }
+            recs.push(record(codes::EMR_SETWORLDTRANSFORM, &xf));
+        }
+        // Horizontal logical line (becomes vertical on page when rotated 90 deg)
+        recs.push(record(27, &le(&[100, 500])));
+        recs.push(record(54, &le(&[900, 500])));
+        // Vertical logical line (becomes horizontal on page when rotated 90 deg)
+        recs.push(record(27, &le(&[500, 100])));
+        recs.push(record(54, &le(&[500, 900])));
+        recs.push(record(14, &le(&[0, 16, 20])));
+        let mut out = record(1, &hdr);
+        for rec in recs {
+            out.extend_from_slice(&rec);
+        }
+        out
+    };
+    let box_144x288 = Frame {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: pt(144),
+        height: pt(288),
+    };
+    let boxes = |rotate_90: bool| -> Vec<(f64, f64)> {
+        play(&make(rotate_90), box_144x288)
+            .unwrap()
+            .into_iter()
+            .filter_map(|d| match d {
+                Drawing::Item(Item::Path(path)) => {
+                    let xs: Vec<i64> = path
+                        .commands
+                        .iter()
+                        .flat_map(PathCommand::points)
+                        .map(|p| p.x.units())
+                        .collect();
+                    let ys: Vec<i64> = path
+                        .commands
+                        .iter()
+                        .flat_map(PathCommand::points)
+                        .map(|p| p.y.units())
+                        .collect();
+                    let dx = (*xs.iter().max()? - *xs.iter().min()?) as f64 / 25_400.0;
+                    let dy = (*ys.iter().max()? - *ys.iter().min()?) as f64 / 25_400.0;
+                    Some((dx, dy))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Unrotated: 1st line is horizontal (dy = 5.76 pt), 2nd line is vertical (dx = 2.88 pt).
+    let unrot = boxes(false);
+    assert!((unrot[0].1 - 5.76).abs() < 0.01 && (unrot[1].0 - 2.88).abs() < 0.01, "{unrot:?}");
+
+    // Rotated 90 deg: 1st line is now vertical on page (dx = 2.88 pt), 2nd is horizontal (dy = 5.76 pt).
+    // Without dividing y by stretch in `iso.scale_x()`, both would double to 5.76 / 11.52 pt!
+    let rot = boxes(true);
+    assert!((rot[0].0 - 2.88).abs() < 0.01 && (rot[1].1 - 5.76).abs() < 0.01, "{rot:?}");
+}

@@ -336,25 +336,25 @@ impl Player {
         self.dc.mapping.page_transform(&self.header, self.frame)
     }
 
-    /// The width of a pen without a width, and the least width of a pen, in display list units
-    /// where a stroke is drawn: the width of a pixel of the canvas under [`Strokes::Section`],
-    /// else 0.14 pt (`3,556` half-EMUs) in the metafile's natural size, scaled by the ratio of
-    /// the display frame to the natural size (falling back to 0.14 pt unscaled when the header
-    /// carries no natural size).
-    fn hairline(&self) -> f64 {
+    /// The width of a pen without a width, and the least width of a pen, in the isotropic stroke
+    /// space where `y` is divided by [`Self::stretch`]: the width of a pixel of the canvas under
+    /// [`Strokes::Section`]; else 0.14 pt (`3,556` half-EMUs) in the metafile's natural size,
+    /// scaled across by `frame.width / nat_w` (so stretching `y` back by `stretch` scales it down
+    /// by `frame.height / nat_h`); or one logical unit (`scale`) for a non-placeable WMF with no
+    /// natural size.
+    fn hairline(&self, scale: f64) -> f64 {
         /// 0.14 pt in display list units (`0.14 * 25,400`).
         const NATURAL_HAIRLINE_UNITS: f64 = 3_556.0;
         if let Strokes::Section { across, .. } = self.strokes {
             return across;
         }
-        let scale = match self.header.natural_size {
-            Some((nat_w, nat_h)) if nat_w > 0.0 && nat_h > 0.0 => f64::midpoint(
-                units_f64(self.frame.width) / nat_w,
-                units_f64(self.frame.height) / nat_h,
-            ),
-            _ => 1.0,
-        };
-        NATURAL_HAIRLINE_UNITS * scale
+        match self.header.natural_size {
+            Some((nat_w, nat_h)) if nat_w > 0.0 && nat_h > 0.0 => {
+                NATURAL_HAIRLINE_UNITS * (units_f64(self.frame.width) / nat_w)
+            }
+            _ if scale > 0.0 => scale,
+            _ => NATURAL_HAIRLINE_UNITS,
+        }
     }
 
     /// `ModifyWorldTransform`: changes the world transform with `change` as `how` says.
@@ -683,12 +683,33 @@ impl Player {
         }
     }
 
-    /// How much taller than wide a pixel of the canvas is under [`Strokes::Section`], where a
-    /// stroke is drawn with the heights divided by it and stretched back after; 1 otherwise.
-    fn stretch(&self) -> f64 {
+    /// How much taller than wide the stroke space is stretched onto the page: the pixel aspect
+    /// ratio of the canvas under [`Strokes::Section`], the ratio `(frame.height / nat_h) /
+    /// (frame.width / nat_w)` when the header carries a natural size, or `scale_y / scale_x` for
+    /// an axis-aligned non-placeable WMF; 1 otherwise.
+    fn stretch(&self, transform: Affine) -> f64 {
         match self.strokes {
             Strokes::Section { across, down } if across > 0.0 && down > 0.0 => down / across,
-            _ => 1.0,
+            Strokes::Section { .. } => 1.0,
+            Strokes::Plain | Strokes::Direct => {
+                if let Some((nat_w, nat_h)) = self.header.natural_size
+                    && nat_w > 0.0
+                    && nat_h > 0.0
+                {
+                    let sx = units_f64(self.frame.width) / nat_w;
+                    let sy = units_f64(self.frame.height) / nat_h;
+                    if sx > 0.0 && sy > 0.0 {
+                        return sy / sx;
+                    }
+                } else if transform.0[1] == 0.0 && transform.0[2] == 0.0 {
+                    let sx = transform.scale_x();
+                    let sy = transform.scale_y();
+                    if sx > 0.0 && sy > 0.0 {
+                        return sy / sx;
+                    }
+                }
+                1.0
+            }
         }
     }
 
@@ -707,16 +728,25 @@ impl Player {
     /// The stroke of figures with the pen, its open ends and its corners joined as `shape` says:
     /// one item, or none when the pen has no color or the figures no outline, and under the mix
     /// mode that draws nothing; `None` for a place or a pen width beyond the range of a length.
-    /// Under [`Strokes::Section`], the figures are stroked where a pixel of the canvas is square,
-    /// and the outline is stretched back onto the canvas's box.
+    /// The figures are stroked in isotropic Form space (`y / stretch`) using the X-axis logical
+    /// scale (`lopnWidth.x`), and the stroked outline is stretched back onto the display frame
+    /// (`y * stretch`).
     fn stroke(&self, figures: &[Figure], shape: (StrokeCap, Join)) -> Option<Vec<PathItem>> {
         let Some(color) = self.dc.pen.color.filter(|_| self.dc.mix == MixMode::Draws) else {
             return Some(Vec::new());
         };
-        let stretch = self.stretch();
-        let hairline = self.hairline();
         let transform = self.transform();
-        let scale = f64::midpoint(transform.scale_x(), transform.scale_y() / stretch);
+        let stretch = self.stretch(transform);
+        let scale = match self.strokes {
+            Strokes::Section { .. } => {
+                f64::midpoint(transform.scale_x(), transform.scale_y() / stretch)
+            }
+            Strokes::Plain | Strokes::Direct => {
+                let iso = transform.then(Affine([1.0, 0.0, 0.0, 1.0 / stretch, 0.0, 0.0]));
+                iso.scale_x()
+            }
+        };
+        let hairline = self.hairline(scale);
         let w = self.pen_width(scale, hairline);
         let half = w / 2.0;
         let pattern = dash_pattern(&self.dc.pen.style, w, scale);
@@ -739,7 +769,7 @@ impl Player {
                 commands.extend(stroke::line(&points, half, shape, figure.closed)?);
             }
         }
-        if matches!(self.strokes, Strokes::Section { .. }) {
+        if (stretch - 1.0).abs() > f64::EPSILON {
             for point in commands.iter_mut().flat_map(PathCommand::points_mut) {
                 point.y = Length::from_units(units(units_f64(point.y) * stretch)?);
             }
