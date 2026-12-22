@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Shading of paragraphs with at-least spacing**: the fill starts at the text's single line, as in Word, and no longer covers the room that at-least spacing puts above it.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed
