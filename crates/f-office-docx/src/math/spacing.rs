@@ -259,12 +259,28 @@ impl PrevState {
         };
     }
 
-    /// Updates state after an emitted text piece (math run or control symbol).
-    fn on_text(&mut self, text: &str, is_normal: bool) {
-        self.on_text_with_unary(text, is_normal, false);
+    /// Updates state after an emitted normal-text (`m:nor`) run: normal text acts as an
+    /// ordinary math atom (operand) regardless of its characters or spaces.
+    fn on_normal_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.after_grown_end = GrownEnd::None;
+        self.trailing_space = TrailingSpace::None;
+        self.trailing_punct = TrailingPunct::None;
+        self.after_midline_trigger = false;
+        self.preceding = Preceding::Other;
+        self.operand = OperandState::Operand;
+        self.wants_fraction_space = true;
+        self.last_char = text.chars().last();
     }
 
-    fn on_text_with_unary(&mut self, text: &str, is_normal: bool, unary_leading_sign: bool) {
+    /// Updates state after an emitted text piece (math run or control symbol).
+    fn on_text(&mut self, text: &str) {
+        self.on_text_with_unary(text, false);
+    }
+
+    fn on_text_with_unary(&mut self, text: &str, unary_leading_sign: bool) {
         if text.is_empty() {
             return;
         }
@@ -277,13 +293,7 @@ impl PrevState {
             }
             self.on_emitted_char(ch, force_unary);
         }
-        if is_normal {
-            // A space of normal text is a character of the text, never a math space.
-            self.trailing_space = TrailingSpace::None;
-            self.trailing_punct = TrailingPunct::None;
-        } else {
-            self.trailing_punct = trailing_punct_of(text, self.trailing_punct);
-        }
+        self.trailing_punct = trailing_punct_of(text, self.trailing_punct);
     }
 
     /// Updates state after an emitted single spacing character (clears `after_grown_end` and
@@ -649,21 +659,21 @@ fn emit_normal_run(
 ) {
     let mut out = run.clone();
     let text = run_text(run).unwrap_or("");
+    let normal = is_normal_text(run);
     if let GrownEnd::After(size) = state.after_grown_end {
-        let first = (text, is_normal_text(run));
-        emit_grown_space_before_runs(first, rest, (size, part_script), state, runs);
+        emit_grown_space_before_runs((text, normal), rest, (size, part_script), state, runs);
     }
-    let prev_char = state.last_char;
-    state.on_text(text, true);
-    if is_normal_text(run) && !text.is_empty() {
-        // Normal text, its spaces too, is an operand for what follows it.
-        state.operand = OperandState::Operand;
-    }
-    if let Some(Content::Text(s)) = out.content.last_mut()
-        && trailing_punct_needs_thin(s, prev_char, part_script, next_item, PartEnd::EquationEnd)
-    {
-        s.push(THIN_SPACE);
-        state.on_space(THIN_SPACE);
+    if normal {
+        state.on_normal_text(text);
+    } else {
+        let prev_char = state.last_char;
+        state.on_text(text);
+        if let Some(Content::Text(s)) = out.content.last_mut()
+            && trailing_punct_needs_thin(s, prev_char, part_script, next_item, PartEnd::EquationEnd)
+        {
+            s.push(THIN_SPACE);
+            state.on_space(THIN_SPACE);
+        }
     }
     runs.push(out);
 }
@@ -736,7 +746,7 @@ fn update_math_run_state(
     if shown_text.is_empty() {
         state.trailing_punct = TrailingPunct::None;
     } else {
-        state.on_text_with_unary(shown_text, false, unary_leading_sign);
+        state.on_text_with_unary(shown_text, unary_leading_sign);
     }
     if omitted_comma_space {
         state.trailing_punct = TrailingPunct::CommaSpace;
@@ -945,7 +955,7 @@ fn emit_placeholder(
     let mut placeholder = control.symbol_at(&EMPTY_PLACEHOLDER.to_string(), script);
     placeholder.props.phantom = Some(true);
     runs.push(placeholder);
-    state.on_text(&EMPTY_PLACEHOLDER.to_string(), false);
+    state.on_text(&EMPTY_PLACEHOLDER.to_string());
 }
 
 fn emit_part_or_placeholder(
@@ -1075,7 +1085,7 @@ fn emit_base_trailing_punct_space(
         let space: String = clause_space(control.script).iter().collect();
         if !space.is_empty() {
             runs.push(control.symbol(&space));
-            state.on_text(&space, false);
+            state.on_text(&space);
         }
         return;
     }
@@ -1229,7 +1239,7 @@ fn emit_radical(
     let mut sign = control.symbol(&ROOT_SIGN.to_string());
     sign.content.insert(0, Content::Radical(RadicalMark::Sign));
     runs.push(sign);
-    state.on_text(&ROOT_SIGN.to_string(), false);
+    state.on_text(&ROOT_SIGN.to_string());
     runs.push(control.mark(Content::Radical(RadicalMark::Element)));
     state.wants_fraction_space = false;
     state.after_grown_end = GrownEnd::None;
@@ -1285,7 +1295,7 @@ fn emit_accent(
         .content
         .insert(0, Content::Accent(AccentMark::Character));
     runs.push(glyph);
-    state.on_text(&a.character, false);
+    state.on_text(&a.character);
     runs.push(control.mark(Content::Accent(AccentMark::End)));
     state.wants_fraction_space = true;
     state.after_grown_end = GrownEnd::None;
@@ -1395,7 +1405,7 @@ fn emit_math_box_end(
         if control.script.style() < MathStyle::Script && op_emu_followed_space_items(rest) {
             let after: String = space_after_operator(control.script, '+').iter().collect();
             runs.push(control.symbol(&after));
-            state.on_text(&after, false);
+            state.on_text(&after);
         }
     } else if b.diff {
         if !state.ends_with_math_space() && needs_diff_space_after_items(rest) {
@@ -1664,7 +1674,7 @@ fn emit_delimiter_glyph(
         }
     }
     runs.push(run);
-    state.on_text(&shown_text, false);
+    state.on_text(&shown_text);
     state.on_delimiter_character(role);
 }
 
@@ -1835,7 +1845,7 @@ fn emit_nary_head(
                 runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
             }
             runs.push(control.large_operator(&n.operator));
-            state.on_text(&n.operator, false);
+            state.on_text(&n.operator);
         }
         NaryLayout::DisplayOverUnder => {
             emit_limits_over_and_under(control, n, tracked, state, runs);
@@ -1857,7 +1867,7 @@ fn emit_nary_head(
                 control.script.without_outermost().nary_operator()
             });
             runs.push(op);
-            state.on_text(&n.operator, false);
+            state.on_text(&n.operator);
             emit_scripts_block(
                 control,
                 (n.sub.as_ref(), n.sup.as_ref()),
@@ -2050,7 +2060,7 @@ fn emit_limit(
         let before = limit_base_space_text(kind, control.script, false);
         if !before.is_empty() {
             runs.push(control.symbol(&before));
-            state.on_text(&before, false);
+            state.on_text(&before);
         }
     }
     runs.push(control.mark(Content::MathLimit(LimitMark::Start(l.side))));
@@ -2087,7 +2097,7 @@ fn emit_limit(
         let after = limit_base_space_text(kind, control.script, true);
         if !after.is_empty() {
             runs.push(control.symbol(&after));
-            state.on_text(&after, false);
+            state.on_text(&after);
         }
     }
 }
@@ -2199,7 +2209,7 @@ fn push_amp_parts(
             piece.content.push(Content::Text(part.to_owned()));
             out.push(piece);
             if index > 0 {
-                state.on_text(part, false);
+                state.on_text(part);
             }
         }
     }
@@ -2688,21 +2698,18 @@ fn needs_space_after_items(rest: &[MathItem], space_before_punct: bool) -> bool 
             MathItem::MathRun(run) => {
                 if let Some((ch, more_in_run)) = first_non_space_pair_non_space(&run.text) {
                     return (!SPACED_MARKS.contains(&ch) || space_before_punct)
-                        && fraction_space_before_run_char(false, tail, (ch, more_in_run));
+                        && fraction_space_before_run_char(tail, (ch, more_in_run));
                 }
             }
             MathItem::NormalRun(run) => {
-                let text = run
-                    .content
-                    .iter()
-                    .find_map(|c| match c {
-                        Content::Text(t) => Some(t.as_str()),
-                        _ => None,
-                    })
-                    .unwrap_or("");
-                if let Some((ch, more_in_run)) = first_non_space_pair_non_space(text) {
+                let text = run_text(run).unwrap_or("");
+                if is_normal_text(run) {
+                    if !text.is_empty() {
+                        return true;
+                    }
+                } else if let Some((ch, more_in_run)) = first_non_space_pair_non_space(text) {
                     return (!SPACED_MARKS.contains(&ch) || space_before_punct)
-                        && fraction_space_before_run_char(true, tail, (ch, more_in_run));
+                        && fraction_space_before_run_char(tail, (ch, more_in_run));
                 }
             }
             MathItem::Structure(s) => return fraction_space_before_structure_atom(s),
@@ -2719,7 +2726,6 @@ fn first_non_space_pair_non_space(text: &str) -> Option<(char, bool)> {
 }
 
 fn fraction_space_before_run_char(
-    normal: bool,
     tail: &[MathItem],
     (ch, more_in_run): (char, bool),
 ) -> bool {
@@ -2728,9 +2734,6 @@ fn fraction_space_before_run_char(
     }
     if SPACED_MARKS.contains(&ch) && !more_in_run && !tail.iter().any(MathItem::has_non_space) {
         return false;
-    }
-    if normal {
-        return true;
     }
     let shown = shown(ch);
     !operator(shown) && !ELLIPSES.contains(&shown)

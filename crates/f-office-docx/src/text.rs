@@ -5858,8 +5858,9 @@ impl<'a> Shaper<'a> {
             } else {
                 face::MathOperatorKind::Ordinary
             },
-            script_level: props
-                .math_script
+            script_level: (props.math != Some(false))
+                .then_some(props.math_script)
+                .flatten()
                 .filter(|script| script.shifted_at(props.drawn_half_points()))
                 .and_then(|script| script.style().script_level()),
             room: self.math_room(props, in_fraction, font, em),

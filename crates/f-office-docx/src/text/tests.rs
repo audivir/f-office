@@ -10164,3 +10164,35 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
         Some(KerningTable::FaceSource)
     );
 }
+
+#[test]
+fn normal_math_text_suppresses_ssty_script_glyphs() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut shaper = super::Shaper::new(&Joining, &theme, &table, &super::ShaperSettings::base());
+    let lvl1 = crate::props::MathScript::display().step(crate::props::MathStep::Superscript);
+    let lvl2 = lvl1.step(crate::props::MathStep::Superscript);
+
+    for (script, expected) in [
+        (lvl1, Some(f_office_fonts::ScriptLevel::First)),
+        (lvl2, Some(f_office_fonts::ScriptLevel::Second)),
+    ] {
+        let math_props = RunProps {
+            font_ascii: Some(crate::props::FontRef::Name("Any".into())),
+            math: Some(true),
+            math_script: Some(script),
+            ..RunProps::default()
+        };
+        let math_face = shaper.face(&math_props, true).unwrap();
+        assert_eq!(shaper.faces().get(math_face).unwrap().math.script_level, expected);
+
+        let nor_props = RunProps {
+            math: Some(false),
+            ..math_props
+        };
+        let nor_face = shaper.face(&nor_props, true).unwrap();
+        assert_eq!(shaper.faces().get(nor_face).unwrap().math.script_level, None);
+    }
+}

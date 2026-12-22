@@ -4744,3 +4744,35 @@ fn spaces_trailing_punctuation_before_delimiter_tokens_and_after_base_structures
     assert_eq!(texts(&rad_y[..end_pos]).join(""), "\u{1D44E},");
     assert!(texts(&rad_y[end_pos + 1..]).join("").starts_with(en));
 }
+
+#[test]
+fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
+    let thin = '\u{2009}';
+    let nor = |t: &str| {
+        format!(r#"<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve">{t}</m:t></m:r>"#)
+    };
+    let frac = "<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>";
+    // Before a fraction, non-empty m:nor always acts as an operand and requests a thin space,
+    // even when ending in '=', '(', ',', or space-only.
+    for prefix in ["Ratio = ", "Ratio =", "Ratio(", "Ratio,", " "] {
+        let out = display_runs(&format!("{}{frac}", nor(prefix)));
+        assert_eq!(
+            text(&out),
+            format!("{prefix}{thin}\u{1D44E}\u{1D44F}"),
+            "before fraction after m:nor({prefix:?})"
+        );
+    }
+    // After a fraction, non-empty m:nor always receives the fraction's trailing thin space,
+    // even when starting with a close fence or end-of-equation punctuation.
+    for suffix in [" = total", ")", ".", ", where"] {
+        let out = display_runs(&format!("{frac}{}", nor(suffix)));
+        assert_eq!(
+            text(&out),
+            format!("\u{1D44E}\u{1D44F}{thin}{suffix}"),
+            "after fraction before m:nor({suffix:?})"
+        );
+    }
+    // Normal-text trailing punctuation does not emit a math punctuation thin space.
+    let out = display_runs(&format!("{}<m:r><m:t>x</m:t></m:r>", nor("Ratio,")));
+    assert_eq!(text(&out), "Ratio,\u{1D465}");
+}
