@@ -720,16 +720,18 @@ impl<'t> TableGrid<'t> {
 
     /// The dots of the vertical lines of a right-to-left table nested in a cell, whose grid is
     /// mirrored, where the target lays them as the mirror of a table from the left
-    /// ([`TableRules::mirrors_nested_line_dots`]): every center from the dot of the cell's text
-    /// edge, as in a table from the left, a line an odd number of dots wide taking its extra
-    /// dot on the right; and, from mode 15 by the document's mode, every center on the dot of
-    /// an origin plus its distance from the origin's place, on the nearest dot, a half up. The
-    /// origin's place lies left of the grid line at the far end, the left, by half the line
-    /// between the far cell and the next, rounded down to a whole twip; its dot is the nearest
-    /// dot, a half up, of the sum in fixed-point points of the parts of the cell's text edge,
-    /// the cell's text width and the distance from the cell's right text edge, a negative
-    /// length, of the origin's place moved left by what takes half the line at the leading edge
-    /// up to a whole twip. Otherwise the lines keep the dots of a table from the left.
+    /// ([`TableRules::mirrors_nested_line_dots`]), a line an odd number of dots wide taking its
+    /// extra dot on the right. Before mode 15 by the document's mode, every center lies from the
+    /// dot of the cell's text edge, as in a table from the left, with the grid moved left by what
+    /// takes half the line at the leading edge, the right, up to a whole twip. From mode 15,
+    /// every center lies on the dot of an origin plus its distance from the origin's place, on
+    /// the nearest dot, a half up. The origin's place lies left of the grid line at the far end,
+    /// the left, by half the line between the far cell and the next, rounded down to a whole
+    /// twip; its dot is the nearest dot, a half up, of the sum in fixed-point points of the parts
+    /// of the cell's text edge, the cell's text width and the distance from the cell's right text
+    /// edge, a negative length, of the origin's place moved left by what takes half the line at
+    /// the leading edge up to a whole twip. Otherwise the lines keep the dots of a table from the
+    /// left.
     fn lay_nested_mirrored_lines(
         &mut self,
         device: &crate::grid::Device,
@@ -740,15 +742,16 @@ impl<'t> TableGrid<'t> {
             return;
         }
         self.extra_dot = ExtraDot::Right;
-        if !rules.document_aligns_table_edge() {
-            return;
-        }
         let slots = self.build_slots(0, PageEdges::default());
         let (Some(first), Some(last)) = (slots.first(), slots.last()) else {
             return;
         };
         let half_leading = width(first.borders.right).div_toward_zero(2);
         let leading_rest = half_leading.up_to_whole(Length::UNITS_PER_TWIP) - half_leading;
+        if !rules.document_aligns_table_edge() {
+            self.twip_rest = -leading_rest;
+            return;
+        }
         let half_inside =
             (width(last.borders.right).div_toward_zero(2)).down_to_whole(Length::UNITS_PER_TWIP);
         let origin = self.left_edge() - half_inside;

@@ -2984,16 +2984,17 @@ pub enum NestedRightToLeftLineDots {
     /// - status: derived
     #[default]
     AsFromLeft,
-    /// As the mirror of a table from the left. Before mode 15 every center lies as `AsFromLeft`
-    /// says, and a line an odd number of dots wide takes its extra dot on the right. From mode
-    /// 15 every center lies on the dot of an origin plus its distance from the origin's place,
-    /// on the nearest dot, a half up. The origin's place lies left of the grid line at the far
-    /// end, the left, by half the width of the line between the far cell and the next cell,
-    /// rounded down to a whole twip. Its dot is the nearest dot, a half up, of the sum in
-    /// fixed-point points of the parts of the cell's text edge
+    /// As the mirror of a table from the left: a line an odd number of dots wide takes its
+    /// extra dot on the right. Before mode 15 every center lies as `AsFromLeft` says, from the
+    /// table's grid moved left by what takes half the line at the leading edge up to a whole
+    /// twip. From mode 15 every center lies on the dot of an origin plus its distance from the
+    /// origin's place, on the nearest dot, a half up. The origin's place lies left of the grid
+    /// line at the far end, the left, by half the width of the line between the far cell and the
+    /// next cell, rounded down to a whole twip. Its dot is the nearest dot, a half up, of the sum
+    /// in fixed-point points of the parts of the cell's text edge
     /// (`NestedEdgeHalves::CellTextParts`), the cell's text width and the distance from the
-    /// cell's right text edge, a negative length, of the origin's place moved left by what
-    /// takes half the line at the leading edge up to a whole twip.
+    /// cell's right text edge, a negative length, of the origin's place moved left by what takes
+    /// half the line at the leading edge up to a whole twip.
     ///
     /// - class: undocumented
     /// - status: measured
