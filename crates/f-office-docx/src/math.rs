@@ -415,8 +415,9 @@ fn first_math_child_size(reader: &mut PartReader, children: &[NodeId]) -> Equati
             return false;
         }
         if name == "r" {
-            doc.child_elements(child)
-                .any(|t| doc.is(t, M, "t") && !doc.text_content(t).is_empty())
+            doc.child_elements(child).any(|t| {
+                (doc.is(t, M, "t") && !doc.text_content(t).is_empty()) || doc.is(t, W, "sym")
+            })
         } else {
             STRUCTURES.contains(&name)
         }

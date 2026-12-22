@@ -11,9 +11,10 @@ use crate::body::{
     LimitMark, MathBoxMark, MatrixMark, NaryMark, PhantomMark, ROOT_SIGN, RadicalMark, Run,
     ScriptMark, ScriptSide, SlashKind, SlashMark, StackMark, mark_change,
 };
-use crate::props::{BinaryBreak, Limit, MathDelimiter, MathScript, MathStyle};
+use crate::props::{BinaryBreak, Limit, MathDelimiter, MathScript, MathSpaceSize, MathStyle};
 use crate::text::{
     OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, SlashBreak, slash_break_char, slash_of_break,
+    typed_math_space_char, typed_math_space_of,
 };
 
 use super::atoms::{
@@ -52,15 +53,17 @@ const SPACED_MARKS: [char; 10] = [
 const RELATION_SPACE: [char; 2] = [OPERATOR_SPACE, HAIR_SPACE];
 
 /// Running state threaded across consecutive adjacent inline `m:oMath` equations in a paragraph.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct EquationChain {
     state: PrevState,
+    space_size: Option<MathSpaceSize>,
 }
 
 impl EquationChain {
     /// Resets the chain when a drawn non-math run or container boundary separates equations.
     pub(crate) fn reset(&mut self) {
         self.state = PrevState::default();
+        self.space_size = None;
     }
 }
 
@@ -75,6 +78,7 @@ pub(crate) fn emit_equation(
 ) {
     match eq.kind {
         EquationKind::Inline => {
+            let start = runs.len();
             let next_items = next.map_or(&[][..], |n| n.part.items.as_slice());
             let outer_next = next_after_in_items(next_items, NextAfter::End);
             let ctx = PartEmitContext {
@@ -86,6 +90,19 @@ pub(crate) fn emit_equation(
                 outer_script_followed: false,
             };
             emit_part(&eq.part, &ctx, &mut chain.state, None, runs);
+            if let Some(eq_size) = &chain.space_size {
+                for run in runs.get_mut(start..).unwrap_or_default() {
+                    if run.props.math_space_size.is_some() {
+                        run.props.math_space_size = Some(eq_size.clone());
+                    }
+                }
+            } else {
+                chain.space_size = runs
+                    .get(start..)
+                    .unwrap_or_default()
+                    .iter()
+                    .find_map(|run| run.props.math_space_size.clone());
+            }
         }
         EquationKind::Container => {
             chain.reset();
@@ -3068,7 +3085,7 @@ fn operand_char(
     if ellipsis && after_operand {
         out.push(THIN_SPACE);
     }
-    out.push(letter(ch, letters));
+    out.push(typed_math_space_char(letter(ch, letters)));
     if ch == ',' && swallows_clause_space(chars, index + 1, ctx) {
         let step = 1 + 2;
         if chars.get(index + step).is_some() || ctx.after.emits_clause_space() {
@@ -3269,7 +3286,7 @@ fn is_math_space(ch: char) -> bool {
             | THIN_SPACE
             | EN_QUAD
             | EM_QUAD
-    )
+    ) || typed_math_space_of(ch).is_some()
 }
 
 fn ends_operand(ch: char) -> bool {

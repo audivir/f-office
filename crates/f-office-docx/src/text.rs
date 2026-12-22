@@ -641,9 +641,12 @@ pub(crate) const fn public_text_char(ch: char) -> Option<char> {
         SOFT_HYPHEN => Some('\u{00AD}'),
         OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => Some('\u{00A0}'),
         AUTOMATIC_HYPHEN | LINE_END_HYPHEN => None,
-        other => match slash_of_break(other) {
-            Some((slash, _)) => Some(slash),
-            None => Some(other),
+        other => match typed_math_space_of(other) {
+            Some(space) => Some(space),
+            None => match slash_of_break(other) {
+                Some((slash, _)) => Some(slash),
+                None => Some(other),
+            },
         },
     }
 }
@@ -810,6 +813,33 @@ pub(crate) const fn slash_of_break(ch: char) -> Option<(char, SlashBreak)> {
         '\u{E0A3}' => Some(('/', SlashBreak::After)),
         '\u{E0A4}' => Some(('\\', SlashBreak::Before)),
         '\u{E0A5}' => Some(('\\', SlashBreak::After)),
+        _ => None,
+    }
+}
+
+/// Private-use sentinels for typed `U+00A0`, `U+2009`, `U+200A`, `U+2000`, and `U+2001` characters
+/// in math runs, keeping them distinct from automatically inserted math spaces so Word's
+/// equation-outermost-size space rule applies only to automatic spaces while typed spaces keep
+/// their own run size.
+pub(crate) const fn typed_math_space_char(ch: char) -> char {
+    match ch {
+        '\u{00A0}' => '\u{E0A6}',
+        '\u{2009}' => '\u{E0A7}',
+        '\u{200A}' => '\u{E0A8}',
+        '\u{2000}' => '\u{E0A9}',
+        '\u{2001}' => '\u{E0AA}',
+        other => other,
+    }
+}
+
+/// Maps a sentinel from [`typed_math_space_char`] back to its real Unicode space character.
+pub(crate) const fn typed_math_space_of(ch: char) -> Option<char> {
+    match ch {
+        '\u{E0A6}' => Some('\u{00A0}'),
+        '\u{E0A7}' => Some('\u{2009}'),
+        '\u{E0A8}' => Some('\u{200A}'),
+        '\u{E0A9}' => Some('\u{2000}'),
+        '\u{E0AA}' => Some('\u{2001}'),
         _ => None,
     }
 }
@@ -3819,6 +3849,11 @@ impl<'a> Shaper<'a> {
         );
         if italic_math {
             self.size_operator_spaces(measured);
+        }
+        for glyph in measured.iter_mut() {
+            if let Some(real) = typed_math_space_of(glyph.ch) {
+                glyph.ch = real;
+            }
         }
     }
 
