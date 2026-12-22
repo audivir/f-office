@@ -1262,26 +1262,28 @@ fn stepped_vertical_border_equal_width_top_tie_prefers_darker_and_uniform_vertic
     assert!(purple_right <= gray_v_right);
 }
 
-#[test]
-fn shadowed_and_spaced_t_across_junction_and_inside_v_stay_within_word_bands() {
+fn shadow_space_border_items(space: u32) -> Vec<Item> {
     use crate::layout::testing::{NORMAL, drawn_items, p, pass_with, table};
     use crate::numbering::Numbering;
 
     let profile = crate::profile::Profile::of(crate::Target::default()).expect("profile");
     let mut quirks = profile.quirks();
     quirks.table_junction_squares = crate::quirks::TableJunctionSquares::Owned;
-    let bdr = concat!(
-        r#"<w:tblBorders>"#,
-        r#"<w:top w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:left w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:bottom w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:right w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:insideH w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
-        r#"<w:insideV w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
-        r#"</w:tblBorders>"#,
+    let bdr = format!(
+        concat!(
+            r#"<w:tblBorders>"#,
+            r#"<w:top w:val="single" w:sz="12" w:space="{space}" w:color="2F5496" w:shadow="1"/>"#,
+            r#"<w:left w:val="single" w:sz="12" w:space="{space}" w:color="2F5496" w:shadow="1"/>"#,
+            r#"<w:bottom w:val="single" w:sz="12" w:space="{space}" w:color="2F5496" w:shadow="1"/>"#,
+            r#"<w:right w:val="single" w:sz="12" w:space="{space}" w:color="2F5496" w:shadow="1"/>"#,
+            r#"<w:insideH w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
+            r#"<w:insideV w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
+            r#"</w:tblBorders>"#,
+        ),
+        space = space,
     );
     let body = table(
-        bdr,
+        &bdr,
         &[3000, 3000],
         &[("", &[&p("A"), &p("B")]), ("", &[&p("C"), &p("D")])],
     );
@@ -1292,7 +1294,12 @@ fn shadowed_and_spaced_t_across_junction_and_inside_v_stay_within_word_bands() {
         Numbering::default(),
         (profile.device(), quirks),
     );
-    let items = drawn_items(out.list.pages().first().expect("page"));
+    drawn_items(out.list.pages().first().expect("page"))
+}
+
+#[test]
+fn shadowed_and_spaced_t_across_junction_and_inside_v_stay_within_word_bands() {
+    let items = shadow_space_border_items(5);
     let blue = Rgb {
         r: 0x2F,
         g: 0x54,
@@ -1354,35 +1361,7 @@ fn shadowed_and_spaced_t_across_junction_and_inside_v_stay_within_word_bands() {
 
 #[test]
 fn shadowed_vertical_border_emits_shifted_seam_tick_without_shadow_at_inside_h() {
-    use crate::layout::testing::{NORMAL, drawn_items, p, pass_with, table};
-    use crate::numbering::Numbering;
-
-    let profile = crate::profile::Profile::of(crate::Target::default()).expect("profile");
-    let mut quirks = profile.quirks();
-    quirks.table_junction_squares = crate::quirks::TableJunctionSquares::Owned;
-    let bdr = concat!(
-        r#"<w:tblBorders>"#,
-        r#"<w:top w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:left w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:bottom w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:right w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
-        r#"<w:insideH w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
-        r#"<w:insideV w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
-        r#"</w:tblBorders>"#,
-    );
-    let body = table(
-        bdr,
-        &[3000, 3000],
-        &[("", &[&p("A"), &p("B")]), ("", &[&p("C"), &p("D")])],
-    );
-    let out = pass_with(
-        &body,
-        (NORMAL, Some(15)),
-        None,
-        Numbering::default(),
-        (profile.device(), quirks),
-    );
-    let items = drawn_items(out.list.pages().first().expect("page"));
+    let items = shadow_space_border_items(6);
     let blue = Rgb {
         r: 0x2F,
         g: 0x54,
