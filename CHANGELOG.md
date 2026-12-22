@@ -22,7 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Signs of equation arrays**: no `#` of a row is drawn, but it makes its row as high as itself and spaces the equation before it as a letter does. An empty number spreads its row as one more pair of columns. A lone `#` or `&` of normal text is not drawn. A row without an alignment `&` stands in the middle of the first pair of columns.
 - **Numbered equations inside other structures**: a line no longer breaks between an equation array and the parentheses, root or array around it.
 - **Numbered equations in tables**: an equation array with `m:maxDist` in a table that fits its columns to their content keeps the width of its grid columns.
-- **Overlong display equations**: when a part without a place to break is wider than the first line, the later lines lose their indent.
+- **Overlong display equations**: when a part without a place to break is wider than the first line, the later lines lose their indent. When such a part is wider than the room that the paragraph's indents leave, the whole equation is laid out without the indents.
 - **Text after columns**: a continuous section after columns starts below the longest column, and the last column's space after no longer comes on top of a longer one.
 - **Emoji on `word-mac`**: an emoji without a color glyph in its own font is drawn with Apple Color Emoji, as Word for Mac does, and no longer looked up in Segoe UI Emoji. A font with an empty win line, such as this one, takes its `hhea` line.
 - **Width of emoji without Segoe UI Emoji**: an emoji that another font draws on `word-win` takes the advance of Segoe UI Emoji, so that the text after it stands where Word puts it.
