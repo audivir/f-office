@@ -3818,7 +3818,7 @@ impl<'a> Shaper<'a> {
             u16::try_from(props.drawn_half_points()).unwrap_or(u16::MAX),
         );
         if italic_math {
-            self.size_operator_spaces(props, measured);
+            self.size_operator_spaces(measured);
         }
     }
 
@@ -4732,24 +4732,16 @@ impl<'a> Shaper<'a> {
     /// style or when unset), rounded to half-EMUs: the space of a binary operator its share, the
     /// hair space that a relation's space adds the rest of the relation's share, thin spaces their
     /// font advance at that size, and en/em quads their half-em and full-em widths.
-    fn size_operator_spaces(&self, props: &RunProps, glyphs: &mut [Glyph]) {
-        let in_script = props
-            .math_script
-            .is_some_and(|s| s.style() >= crate::props::MathStyle::Script);
-        let equation_size = (!in_script)
-            .then(|| {
-                props
-                    .math_space_size
-                    .and_then(crate::props::MathSpaceSize::half_points)
-                    .filter(|&half_points| half_points > 0)
-                    .and_then(Length::from_half_points)
-            })
-            .flatten();
+    fn size_operator_spaces(&self, glyphs: &mut [Glyph]) {
         for glyph in glyphs.iter_mut() {
             let Some(face) = self.faces().get(glyph.face) else {
                 continue;
             };
-            let size = equation_size.unwrap_or(face.size);
+            let size = if face.math.space_size != Length::ZERO {
+                face.math.space_size
+            } else {
+                face.size
+            };
             if glyph.ch == crate::math::THIN_SPACE {
                 if size != face.size
                     && let Some(units) = self.fonts.advance(face.font, glyph.id)
@@ -5032,12 +5024,13 @@ impl<'a> Shaper<'a> {
                 | crate::math::EN_QUAD
                 | crate::math::EM_QUAD
         );
-        let size_differs = if math_space && r.math.is_equation() {
-            l.math.size_match == face::MathSizeMatch::OffEquationSize
-        } else {
-            l.size != r.size
-        };
-        if (l.font == r.font && size_differs) || right.part || r.math_symbol.is_some() {
+        let right_size =
+            if math_space && r.math.is_equation() && r.math.space_size != Length::ZERO {
+                r.math.space_size
+            } else {
+                r.size
+            };
+        if (l.font == r.font && l.size != right_size) || right.part || r.math_symbol.is_some() {
             return;
         }
         let Some(correction) = self.trailing_italic_correction(left) else {
@@ -5915,6 +5908,20 @@ impl<'a> Shaper<'a> {
                 face::MathSizeMatch::OffEquationSize
             } else {
                 face::MathSizeMatch::Matched
+            },
+            space_size: if props.math == Some(true)
+                && !props
+                    .math_script
+                    .is_some_and(|s| s.style() >= crate::props::MathStyle::Script)
+            {
+                props
+                    .math_space_size
+                    .and_then(crate::props::MathSpaceSize::half_points)
+                    .filter(|&half_points| half_points > 0)
+                    .and_then(Length::from_half_points)
+                    .unwrap_or(Length::ZERO)
+            } else {
+                Length::ZERO
             },
             script_level: (props.math != Some(false))
                 .then_some(props.math_script)

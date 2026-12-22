@@ -396,6 +396,9 @@ pub struct MathFace {
     pub(crate) operator: MathOperatorKind,
     /// Whether this math run's full size matches the equation's outermost control size.
     pub(crate) size_match: MathSizeMatch,
+    /// The equation's outermost control size for automatic math spaces outside script style;
+    /// zero in script style, outside an equation, or when unset.
+    pub(crate) space_size: Length,
     /// The level of the run's script glyphs, a script or a script of a script; none where the
     /// run keeps its base glyphs.
     pub script_level: Option<f_office_fonts::ScriptLevel>,

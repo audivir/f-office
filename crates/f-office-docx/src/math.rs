@@ -390,10 +390,15 @@ fn entered(
             _ => outer,
         };
     }
-    let size = if outer.in_no_structure()
-        && let EquationSize::Inherited(size) = eq_size
-    {
-        size
+    let size = if outer.in_no_structure() {
+        if let EquationSize::Inherited(size) = eq_size {
+            size
+        } else if let Some(inherited) = outer.equation_size() {
+            inherited.half_points()
+        } else {
+            let settings = doc.child(child, M, &format!("{name}Pr"));
+            control_size(reader, settings)
+        }
     } else {
         let settings = doc.child(child, M, &format!("{name}Pr"));
         control_size(reader, settings)
@@ -401,11 +406,8 @@ fn entered(
     outer.in_structure(size)
 }
 
-fn equation_size(reader: &mut PartReader, node: NodeId, children: &[NodeId]) -> EquationSize {
+fn first_math_child_size(reader: &mut PartReader, children: &[NodeId]) -> EquationSize {
     let doc = reader.doc;
-    if !doc.is(node, M, "oMath") {
-        return EquationSize::None;
-    }
     let Some(first) = children.iter().copied().find(|&child| {
         let name = doc.element(child).map_or("", |e| e.name.local);
         if !doc.is(child, M, name) {
@@ -429,6 +431,25 @@ fn equation_size(reader: &mut PartReader, node: NodeId, children: &[NodeId]) -> 
         control_size(reader, settings)
     };
     EquationSize::Inherited(size)
+}
+
+fn equation_size(reader: &mut PartReader, node: NodeId, children: &[NodeId]) -> EquationSize {
+    let doc = reader.doc;
+    if doc.is(node, M, "oMath") {
+        return first_math_child_size(reader, children);
+    }
+    if doc.is(node, M, "oMathPara") {
+        for &child in children {
+            if doc.is(child, M, "oMath") {
+                let inner: Vec<NodeId> = doc.child_elements(child).collect();
+                let found = first_math_child_size(reader, &inner);
+                if matches!(found, EquationSize::Inherited(_)) {
+                    return found;
+                }
+            }
+        }
+    }
+    EquationSize::None
 }
 
 // ---------------------------------------------------------------------------
@@ -524,7 +545,7 @@ fn parse_part_into(
 ) {
     let doc = reader.doc;
     let children: Vec<NodeId> = doc.child_elements(node).collect();
-    let eq_size = if outer.in_no_structure() {
+    let eq_size = if outer.equation_size().is_none() {
         equation_size(reader, node, &children)
     } else {
         EquationSize::None
