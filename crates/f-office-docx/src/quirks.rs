@@ -256,9 +256,9 @@ pub enum BalloonSteps {
     /// - class: undocumented
     /// - status: measured
     PageDots,
-    /// The dots of the paper for text in the font of the labels ([`CommentLabel`]), in which
-    /// Word writes its own words, and the dots of the page for other text, such as deleted
-    /// text. The size on the paper counts in whole dots per em, and each letter steps by its
+    /// The dots of the paper for the words that Word writes itself in the balloon of a tracked
+    /// change, in the font of the labels ([`CommentLabel`]), and the dots of the page for other
+    /// text: deleted text, and the balloons of comments and deleted cells with their labels. The size on the paper counts in whole dots per em, and each letter steps by its
     /// width at that size in whole dots. A line of 9 pt text at a scale of
     /// 0.754, 57 dots per em for 56.5, is 0.8% wider than by the dots of the page. The text
     /// still breaks into lines by the dots of the page.

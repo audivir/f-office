@@ -795,8 +795,11 @@ impl Layout<'_> {
         let mut found = Vec::with_capacity(balloons.len());
         let mut needs = Vec::with_capacity(balloons.len());
         let mut bottom: Option<Length> = None;
+        // the letters of a comment step as the body's do.
+        let steps = |kind| paper.filter(|_| kind == BalloonKind::Change);
         for balloon in balloons {
             let anchor = balloon.anchor.top;
+            let paper = steps(balloon.kind);
             let top = bottom.map_or(anchor, |bottom| anchor.max(bottom + room.gap));
             let inside = top + room.above;
             let (text, end, bottoms) =
@@ -821,6 +824,7 @@ impl Layout<'_> {
                 continue;
             }
             let inside = place.top + room.above;
+            let paper = steps(stacked.balloon.kind);
             let (text, end, bottoms) =
                 self.story_lines_again(column, &stacked.balloon.blocks, inside, (BALLOON, paper));
             let lines = text_lines(&bottoms, inside, end);
@@ -1912,36 +1916,6 @@ mod tests {
                 assert_eq!(button_parts(&long), button, "{target:?} {shape}");
             }
         }
-    }
-
-    #[test]
-    fn steps_a_balloons_label_by_whole_dots_of_the_paper_as_the_quirk_says() {
-        let fonts = &crate::layout::testing::Fake;
-        let target = crate::Target::default();
-        // whether each letter of the label starts a whole number of dots after the last one,
-        // but for the rounding of places to half-EMUs, and where the label starts.
-        let label = |steps: &str| {
-            let overrides = crate::profile::Overrides::default()
-                .with_quirk("BalloonShape", "Round")
-                .with_quirk("BalloonSteps", steps)
-                .with_quirk("CommentLabel", "SegoeLabel");
-            let items = comment_page(target, overrides, fonts);
-            let run = items
-                .iter()
-                .find_map(|item| match item {
-                    Item::Glyphs(run) if run.text.starts_with("Commented") => Some(run),
-                    _ => None,
-                })
-                .unwrap();
-            let whole = run.glyphs.windows(2).all(|pair| {
-                let rest = (pair[1].x - pair[0].x).units().rem_euclid(DOT / 2);
-                rest.min(DOT / 2 - rest) <= 2
-            });
-            (whole, run.glyphs[0].x)
-        };
-        let (on_page, start) = label("PageDots");
-        assert!(!on_page);
-        assert_eq!(label("PaperDots"), (true, start));
     }
 
     #[test]

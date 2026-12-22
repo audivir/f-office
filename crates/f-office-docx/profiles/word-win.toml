@@ -2595,7 +2595,8 @@ value = "Shown"
 [quirks.BalloonShape]
 value = "Round"
 
-# The letters of a balloon step by whole dots of the paper that the markup shrinks the page to.
+# Word's words in the balloon of a tracked change step by whole dots of the paper that the
+# markup shrinks the page to.
 [quirks.BalloonSteps]
 value = "PaperDots"
 
