@@ -498,9 +498,7 @@ impl Player {
                     })
                     .collect()
             }
-            Strokes::Plain
-            | Strokes::Direct { pixel_lines: false }
-            | Strokes::Section { .. } => {
+            Strokes::Plain | Strokes::Direct { pixel_lines: false } | Strokes::Section { .. } => {
                 let mut centers: Vec<Point> = logical
                     .iter()
                     .map(|&p| {
@@ -716,7 +714,7 @@ impl Player {
     ///   stretched by the canvas pixel aspect ratio.
     /// - Under [`Strokes::Direct`], GDI computes one stroke width in natural Form space from
     ///   `lopnWidth.x` along the X axis (at least one logical unit for `CreatePen(0)`/stock pens,
-    ///   clamped to the natural 0.14 pt hairline) and the PDF Form XObject stretches by
+    ///   clamped to the natural 0.14 pt hairline) and the PDF form stretches by
     ///   [`Self::form_stretch`].
     /// - Under [`Strokes::Plain`], GDI+ strokes explicit pen widths in logical space and maps the
     ///   outline through the full axis-aligned `transform` (`scale_y / scale_x`), while hairlines
@@ -743,7 +741,8 @@ impl Player {
             }
             Strokes::Plain => {
                 let form_stretch = self.form_stretch(transform);
-                let form_iso = transform.then(Affine([1.0, 0.0, 0.0, 1.0 / form_stretch, 0.0, 0.0]));
+                let form_iso =
+                    transform.then(Affine([1.0, 0.0, 0.0, 1.0 / form_stretch, 0.0, 0.0]));
                 let form_scale = form_iso.scale_x();
                 let hairline = self.hairline(form_scale);
                 if let Some(width) = self.dc.pen.width {

@@ -1560,11 +1560,11 @@ fn emf_strokes_stretch_anisotropically_and_preserve_form_scale_under_world_rotat
         hdr.extend_from_slice(&0_u16.to_le_bytes());
         hdr.extend_from_slice(&le(&[0, 0, 0, 960, 960, 254, 254]));
         let mut recs = vec![
-            record(17, &le(&[8])),           // MM_ANISOTROPIC
-            record(9, &le(&[1000, 1000])),   // SetWindowExtEx
-            record(11, &le(&[192, 192])),    // SetViewportExtEx
+            record(17, &le(&[8])),              // MM_ANISOTROPIC
+            record(9, &le(&[1000, 1000])),      // SetWindowExtEx
+            record(11, &le(&[192, 192])),       // SetViewportExtEx
             record(38, &le(&[1, 0, 20, 0, 0])), // CreatePen w=20
-            record(37, &le(&[1])),           // SelectObject
+            record(37, &le(&[1])),              // SelectObject
         ];
         if rotate_90 {
             let mut xf = Vec::new();
@@ -1610,8 +1610,12 @@ fn emf_strokes_stretch_anisotropically_and_preserve_form_scale_under_world_rotat
                         .flat_map(PathCommand::points)
                         .map(|p| p.y.units())
                         .collect();
-                    let dx = (*xs.iter().max()? - *xs.iter().min()?) as f64 / 25_400.0;
-                    let dy = (*ys.iter().max()? - *ys.iter().min()?) as f64 / 25_400.0;
+                    let dx = crate::map::units_f64(Length::from_units(
+                        *xs.iter().max()? - *xs.iter().min()?,
+                    )) / 25_400.0;
+                    let dy = crate::map::units_f64(Length::from_units(
+                        *ys.iter().max()? - *ys.iter().min()?,
+                    )) / 25_400.0;
                     Some((dx, dy))
                 }
                 _ => None,
@@ -1621,10 +1625,16 @@ fn emf_strokes_stretch_anisotropically_and_preserve_form_scale_under_world_rotat
 
     // Unrotated: 1st line is horizontal (dy = 5.76 pt), 2nd line is vertical (dx = 2.88 pt).
     let unrot = boxes(false);
-    assert!((unrot[0].1 - 5.76).abs() < 0.01 && (unrot[1].0 - 2.88).abs() < 0.01, "{unrot:?}");
+    assert!(
+        (unrot[0].1 - 5.76).abs() < 0.01 && (unrot[1].0 - 2.88).abs() < 0.01,
+        "{unrot:?}"
+    );
 
     // Rotated 90 deg: 1st line is now vertical on page (dx = 2.88 pt), 2nd is horizontal (dy = 5.76 pt).
     // Without dividing y by stretch in `iso.scale_x()`, both would double to 5.76 / 11.52 pt!
     let rot = boxes(true);
-    assert!((rot[0].0 - 2.88).abs() < 0.01 && (rot[1].1 - 5.76).abs() < 0.01, "{rot:?}");
+    assert!(
+        (rot[0].0 - 2.88).abs() < 0.01 && (rot[1].1 - 5.76).abs() < 0.01,
+        "{rot:?}"
+    );
 }
