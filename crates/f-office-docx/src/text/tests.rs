@@ -10206,24 +10206,27 @@ fn normal_math_text_suppresses_ssty_script_glyphs() {
 
 #[test]
 fn delimiter_least_height_balances_share_and_shortfall_regimes() {
-    // At 20.48 pt (1 font unit = 0.01 pt), `least_height` takes the larger of
-    // `need * MATH_DELIMITER_SHARE` (0.8234) and `need - MATH_DELIMITER_SHORTFALL` (854 u).
-    let size = Length::from_pt(20.48);
-    let u = |units: i64| Length::from_pt(units as f64 / 100.0);
-    // Share regime below the crossover (~4836 u):
-    // - Short radical content (2306 u) crosses the 1898 u base parenthesis into the next variant.
-    assert!(super::least_height(size, u(2306)) > u(1898));
-    // - Floor bracket variant (3361 u) still covers 4047 u; 4114 u steps past 3379 u.
-    assert!(super::least_height(size, u(4047)) <= u(3361));
-    assert!(super::least_height(size, u(4114)) > u(3379));
-    // - Angle / double-angle variant (3958 u) covers standard display fractions (4782..4804 u),
-    //   while 4808 u steps past 3958 u.
-    assert!(super::least_height(size, u(4782)) <= u(3958));
-    assert!(super::least_height(size, u(4804)) <= u(3958));
-    assert!(super::least_height(size, u(4808)) > u(3958));
-    // Shortfall regime above the crossover (~4836 u):
-    // - 4886 - 854 = 4032 <= 4047 keeps the 4047 u parenthesis variant;
-    // - 4941 - 854 = 4087 > 4075 steps past the 4075 u floor variant.
+    // At size = 2048 internal units (1 font unit = 1 internal unit), `least_height` takes the
+    // larger of `need * MATH_DELIMITER_SHARE` (0.8234) and `need - MATH_DELIMITER_SHORTFALL` (854).
+    let size = Length::from_units(2048);
+    let u = Length::from_units;
+    // Share regime below the crossover (~4836 u): each (need, must_exceed, must_fit) pair checks
+    // the variant bounds for radicals, floor brackets, parentheses, and angle/double-angle brackets.
+    for (need, must_exceed, must_fit) in [
+        (2306, 1898, 2475),
+        (4047, 2475, 3361),
+        (4114, 3379, 4047),
+        (4782, 2451, 3958),
+        (4804, 2451, 3958),
+        (4808, 3958, 5950),
+    ] {
+        let least = super::least_height(size, u(need));
+        assert!(
+            least > u(must_exceed) && least <= u(must_fit),
+            "{need}: {least:?}"
+        );
+    }
+    // Shortfall regime above the crossover (~4836 u): `need - 854` governs.
     assert_eq!(super::least_height(size, u(4886)), u(4032));
     assert_eq!(super::least_height(size, u(4941)), u(4087));
 }
