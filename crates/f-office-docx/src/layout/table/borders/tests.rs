@@ -940,6 +940,16 @@ fn equal_border_top_parts_join_is_covered_on_owned_junction_squares() {
         true,
     );
     assert!(matches!(owned[0], Some(super::Join::Covered)));
+    // Solid equal-border parts keep Join::Cut so Word's three-rectangle split is preserved.
+    let mut solid_parts = parts;
+    solid_parts[0].border.dash = None;
+    solid_parts[1].border.dash = None;
+    let solid_cut = super::joins(
+        &solid_parts,
+        (Length::from_units(0), Length::from_units(200)),
+        true,
+    );
+    assert!(matches!(solid_cut[0], Some(super::Join::Cut { .. })));
     // Distinct part borders keep Join::Cut when one matches the vertical width.
     let mut mixed = parts;
     mixed[1].border.width = Length::from_eighth_points(24).unwrap();

@@ -142,9 +142,10 @@ enum Join {
 
 /// The join after each part of the line over a cell, where a vertical line between two cells
 /// above meets the next part inside the cell between `low` and `high`. On
-/// `TableJunctionSquares::Owned` (`owned`), when both parts carry the same border
-/// (`part.border == next.border`), the continuing horizontal line owns the T-up joint
-/// (`Join::Covered`) instead of the ending vertical line above cutting through it.
+/// `TableJunctionSquares::Owned` (`owned`), when both parts carry the same dashed border
+/// (`part.border == next.border && part.border.dash.is_some()`), the continuing horizontal line
+/// owns the T-up joint (`Join::Covered`, split by [`cell_cuts`]) instead of the ending vertical
+/// line above cutting through it.
 fn joins(parts: &[TopPart], (low, high): (Length, Length), owned: bool) -> Vec<Option<Join>> {
     parts
         .iter()
@@ -155,7 +156,7 @@ fn joins(parts: &[TopPart], (low, high): (Length, Length), owned: bool) -> Vec<O
                 .sides
                 .1
                 .filter(|_| low < part.right && part.right < high)?;
-            let as_wide = (!owned || part.border != next.border)
+            let as_wide = (!owned || part.border != next.border || part.border.dash.is_none())
                 .then(|| {
                     [part.border, next.border]
                         .into_iter()
