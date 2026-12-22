@@ -4572,13 +4572,20 @@ impl Layout<'_> {
         } else {
             crate::cascade::run(self.styles, &self.context.quirks, run, base_run)
         };
-        let para_half_points = base_run.drawn_half_points();
+        let eq_half_points = match props.math_space_size {
+            Some(crate::props::MathSpaceSize::CharacterStyle(ref style)) => {
+                let mut styled = base_run.clone();
+                self.styles.apply_character(&mut styled, style);
+                styled.drawn_half_points()
+            }
+            _ => base_run.drawn_half_points(),
+        };
         props.math_script = props
             .math_script
-            .map(|script| script.at_paragraph_size(para_half_points));
+            .map(|script| script.at_paragraph_size(eq_half_points));
         props.math_space_size = props
             .math_space_size
-            .map(|size| size.resolve(para_half_points));
+            .map(|size| size.resolve(eq_half_points));
         props
     }
 

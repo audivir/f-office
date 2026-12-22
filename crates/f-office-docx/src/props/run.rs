@@ -65,12 +65,14 @@ pub(crate) enum SmallCapsForm {
 }
 
 /// The equation's outermost control size for automatic math spaces and `MATH` italic correction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MathSpaceSize {
     /// Inherited from the paragraph's resolved style/`docDefaults` size.
     ParagraphDefault,
     /// Explicit outermost control size in half-points.
     HalfPoints(i32),
+    /// Inherited from a character style (`w:rStyle`) on the equation's first drawing child.
+    CharacterStyle(String),
 }
 
 impl MathSpaceSize {
@@ -79,17 +81,19 @@ impl MathSpaceSize {
             .map_or(Self::ParagraphDefault, Self::HalfPoints)
     }
 
-    pub(crate) fn resolve(self, paragraph_half_points: i64) -> Self {
+    pub(crate) fn resolve(self, default_half_points: i64) -> Self {
         match self {
-            Self::ParagraphDefault => Self::from_control(Some(paragraph_half_points)),
+            Self::ParagraphDefault | Self::CharacterStyle(_) => {
+                Self::from_control(Some(default_half_points))
+            }
             Self::HalfPoints(hp) => Self::HalfPoints(hp),
         }
     }
 
-    pub(crate) fn half_points(self) -> Option<i64> {
+    pub(crate) fn half_points(&self) -> Option<i64> {
         match self {
-            Self::ParagraphDefault => None,
-            Self::HalfPoints(hp) => Some(i64::from(hp)),
+            Self::ParagraphDefault | Self::CharacterStyle(_) => None,
+            Self::HalfPoints(hp) => Some(i64::from(*hp)),
         }
     }
 }
@@ -996,8 +1000,8 @@ enum OutermostStructure {
     #[default]
     Outside,
     /// The part lies in no structure, carrying the equation's outermost control size from the
-    /// first drawing child of `m:oMath`.
-    OutsideWithSize(MathSpaceSize),
+    /// first drawing child of `m:oMath` (`None` when inherited from the paragraph default).
+    OutsideWithSize(Option<i32>),
     /// The part lies in a structure.
     Inside { control_size: Option<i64> },
 }
@@ -1108,9 +1112,9 @@ impl MathScript {
             return self;
         }
         Self {
-            outermost: OutermostStructure::OutsideWithSize(MathSpaceSize::from_control(
-                equation_size,
-            )),
+            outermost: OutermostStructure::OutsideWithSize(
+                equation_size.and_then(|hp| i32::try_from(hp).ok()),
+            ),
             ..self
         }
     }
@@ -1150,7 +1154,9 @@ impl MathScript {
     pub(crate) fn equation_size(self) -> Option<MathSpaceSize> {
         match self.outermost {
             OutermostStructure::Outside => None,
-            OutermostStructure::OutsideWithSize(size) => Some(size),
+            OutermostStructure::OutsideWithSize(hp) => Some(
+                hp.map_or(MathSpaceSize::ParagraphDefault, MathSpaceSize::HalfPoints),
+            ),
             OutermostStructure::Inside { control_size } => {
                 Some(MathSpaceSize::from_control(control_size))
             }

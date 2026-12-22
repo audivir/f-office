@@ -723,7 +723,11 @@ fn emit_math_run(
         ),
         state,
     );
-    let built = super::atoms::run_with_props(run.props.clone(), Content::Text(shown_text));
+    let built = super::atoms::run_with_style(
+        run.style.clone(),
+        run.props.clone(),
+        Content::Text(shown_text),
+    );
     if let Some(align) = align {
         push_aligned_run(built, align, state, runs);
     } else {
