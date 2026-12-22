@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-22
+
+### Fixed
+
+- **Desktop updater crash on Check for updates / Download**: fixed a GPUI re-entrancy abort when clicking **Check for updates** or **Download** in **About & Updates** by notifying desktop windows without re-entering an active view update.
+- **Linux desktop updates**: package-manager installs (`.deb`/`.rpm`) now verify the signed release manifest cleanly without requiring a standalone platform archive and display incoming release notes alongside the `apt`/`dnf` upgrade command; signed standalone Linux desktop tarballs (`x86_64` and `aarch64`) are also published in `releases.json`.
+- **Word-for-Windows layout & legacy `.doc` fidelity**: honored `w:compat/w:noLeading` below compatibility mode 15, refined math normal text (`m:nor`) and grown delimiter sizing around radicals, improved East Asian lone-mark and unhung-mark line breaking, fixed percentage column widening and vertically merged cells in spaced tables, preserved footnote `afterAutospacing`, and gated legacy `.doc` `sprmTFCantSplit90` by Word FIB version.
+
 ## [0.13.1] - 2026-12-22
 
 ### Added
@@ -520,7 +528,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/f-hq/f-office/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/f-hq/f-office/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/f-hq/f-office/compare/v0.12.3...v0.13.0
 [0.12.3]: https://github.com/f-hq/f-office/compare/v0.12.2...v0.12.3

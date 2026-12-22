@@ -1,7 +1,7 @@
 [package]
 name = "f-office-kitchen-sink"
 description = "The kitchen-sink and pathology documents of the latency tests and the editor's browser runs: synthetic DOCX files of a given number of pages with one editing region."
-version = "0.13.1"
+version = "0.13.2"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
