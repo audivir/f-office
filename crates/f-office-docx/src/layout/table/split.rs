@@ -809,7 +809,7 @@ impl Layout<'_> {
         let inner = top + Shape::top_part(slots);
         let (fills, under) = cell_fills(
             (slots, &self.context.quirks, |place| device.snap(place)),
-            (if page_top { inner } else { top }, inner, end),
+            (if page_top { inner } else { top }, inner, (end, end)),
             &lines,
         );
         self.put_cell_fills(&entries, fills);

@@ -2110,6 +2110,11 @@ value = "ByMode"
 [quirks.OwnRowSpacing]
 value = "EachRow"
 
+# A cell merged down over several rows of a table with cell spacing draws a box of its own in
+# each row.
+[quirks.SpacedMergeBox]
+value = "EachRow"
+
 # Each page's part of a table with cell spacing has the table's outline as a table of its own:
 # the table's top line at a page's top with the boxes one spacing below it, the table's bottom
 # line one spacing below the last boxes at a page's foot, and a row that splits keeps its

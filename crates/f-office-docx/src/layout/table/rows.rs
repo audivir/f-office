@@ -867,9 +867,10 @@ impl Layout<'_> {
         // region has no line at its top: its fill starts at the top of the row and lies under
         // the region's content, which the region's first cell holds.
         let device = self.device;
+        let row_end = top + height + Shape::bottoms(&slots);
         let (fills, under) = cell_fills(
             (&slots, &self.context.quirks, |place| device.snap(place)),
-            (top, inner, top + height),
+            (top, inner, (top + height, row_end)),
             &row_contents.line_fills,
         );
         // While a row splits, the items of the next page take the place of this page's, and
@@ -1885,14 +1886,15 @@ impl Layout<'_> {
 }
 
 /// The fills of a row's cells from `top`, or from `inner` below the row's top line, down to
-/// `bottom`, each across as the target's `quirks` say ([`Slot::fill`]) and down on the dots
-/// that `snap` gives where they say so ([`decisions::fill_row_edge`]): those that lie under the
-/// row's own content, one list for each slot, each cell's fill followed by its second fills over
-/// its lines of `line_fills` (empty for a cell without a fill), and those of cells that continue
-/// a merged region, with the region's first grid column, which lie under the region's content.
+/// `bottom`, or to the row's `end` as [`fill_bottom`] says, each across as the target's
+/// `quirks` say ([`Slot::fill`]) and down on the dots that `snap` gives where they say so
+/// ([`decisions::fill_row_edge`]): those that lie under the row's own content, one list for each
+/// slot, each cell's fill followed by its second fills over its lines of `line_fills` (empty for
+/// a cell without a fill), and those of cells that continue a merged region, with the region's
+/// first grid column, which lie under the region's content.
 pub(super) fn cell_fills(
     (slots, quirks, snap): (&[Slot], &Quirks, impl Fn(Length) -> Length),
-    (top, inner, bottom): (Length, Length, Length),
+    (top, inner, (bottom, end)): (Length, Length, (Length, Length)),
     line_fills: &[Vec<Item>],
 ) -> (Vec<Vec<Item>>, Vec<(usize, Item)>) {
     let mut fills = Vec::with_capacity(slots.len());
@@ -1910,7 +1912,8 @@ pub(super) fn cell_fills(
             (top, inner),
         ));
         let (left, right) = slot.fill(quirks);
-        let fill = shading_fill_item((left, from, right - left, edge(bottom) - from), shading);
+        let to = edge(fill_bottom(slot, quirks, (bottom, end)));
+        let fill = shading_fill_item((left, from, right - left, to - from), shading);
         if slot.merged_above() {
             under.push((slot.first, fill));
         } else {
@@ -1920,6 +1923,20 @@ pub(super) fn cell_fills(
         fills.push(own);
     }
     (fills, under)
+}
+
+/// Where the fill of the cell `slot` ends, in a row whose content ends at `bottom` and which
+/// ends at `end`, the next row's top, below its cells' bottom lines and the spacing below them:
+/// at `end` for a cell that a merged region goes on from into the next row, where the target
+/// draws such a region in a table with cell spacing as one box
+/// ([`decisions::spaced_merge_one_box`]), and at `bottom` for every other cell. Without cell
+/// spacing, `end` is `bottom`.
+fn fill_bottom(slot: &Slot, quirks: &Quirks, (bottom, end): (Length, Length)) -> Length {
+    if slot.merged_below && decisions::spaced_merge_one_box(quirks) {
+        end
+    } else {
+        bottom
+    }
 }
 
 /// The drawn fill of a cell, or `None` for no fill. A white fill is drawn too: it covers

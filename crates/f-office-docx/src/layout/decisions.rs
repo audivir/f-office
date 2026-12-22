@@ -125,11 +125,12 @@ use crate::quirks::{
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
-    SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
-    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint,
-    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
-    VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
+    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare,
+    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables,
+    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges,
+    WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -3030,6 +3031,19 @@ pub(in crate::layout) fn spaced_box_corner_squares(quirks: &Quirks) -> bool {
         SpacedBoxPieces::WholeLines => false,
         // quirk: SpacedBoxPieces::CornerSquares (src/quirks.rs)
         SpacedBoxPieces::CornerSquares => true,
+    }
+}
+
+/// Whether a table with cell spacing draws a cell merged down over several rows (`w:vMerge`) as
+/// one box (`SpacedMergeBox::OneBox`): each row's part of it that the region goes on from runs
+/// down to the next row's top, its fill with it, without a bottom line, and each part that goes
+/// on from the row above starts at its row's top; else each row's part is a box of its own
+/// (`SpacedMergeBox::EachRow`).
+pub(in crate::layout) fn spaced_merge_one_box(quirks: &Quirks) -> bool {
+    match quirks.spaced_merge_box {
+        SpacedMergeBox::EachRow => false,
+        // quirk: SpacedMergeBox::OneBox (src/quirks.rs)
+        SpacedMergeBox::OneBox => true,
     }
 }
 

@@ -737,6 +737,11 @@ value = "Ignored"
 [quirks.OwnRowSpacing]
 value = "Ignored"
 
+# A cell merged down over several rows of a table with cell spacing draws a box of its own in
+# each row.
+[quirks.SpacedMergeBox]
+value = "EachRow"
+
 # A table with cell spacing draws its own outline around the whole table only, also where it
 # goes on to a later page.
 [quirks.SpacedTableBreaks]

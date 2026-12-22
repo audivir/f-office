@@ -7431,6 +7431,33 @@ pub enum OwnRowSpacing {
 }
 quirk!(OwnRowSpacing: Ignored, EachRow);
 
+/// How a table with cell spacing draws a cell that is merged down over several rows (`w:vMerge`)
+/// (`layout/table/borders.rs`, the own box of a cell, and `layout/table/rows.rs`, the fills of a
+/// row's cells).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpacedMergeBox {
+    /// Each row's part of the region draws a box of its own: the part in the region's first row
+    /// with its cell's top and bottom lines and its fill above the bottom line, and each later
+    /// part from the spacing below its row's top, without a top line, with its fill from the
+    /// row's top. This keeps F-Office's existing pages rather than asserting a behavior of the
+    /// targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    EachRow,
+    /// The region is one box, from the top of the box of its first row's part to the bottom of
+    /// its last row's part, with no line across between its rows: each part that the region
+    /// goes on from runs down to the next row's top without a bottom line, and each part that
+    /// goes on from the row above starts at its row's top. Each part draws the side lines of its
+    /// own cell, and its fill runs down to where its box ends.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    OneBox,
+}
+quirk!(SpacedMergeBox: EachRow, OneBox);
+
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11815,6 +11842,8 @@ pub struct Quirks {
     pub(crate) own_row_alignment: OwnRowAlignment,
     /// See [`OwnRowSpacing`].
     pub(crate) own_row_spacing: OwnRowSpacing,
+    /// See [`SpacedMergeBox`].
+    pub(crate) spaced_merge_box: SpacedMergeBox,
     /// See [`SpacedTableBreaks`].
     pub(crate) spaced_table_breaks: SpacedTableBreaks,
     /// See [`CharGridRightIndent`].
@@ -12599,6 +12628,7 @@ pub const NAMES: &[&str] = &[
     SpacedColumns::NAME,
     OwnRowAlignment::NAME,
     OwnRowSpacing::NAME,
+    SpacedMergeBox::NAME,
     SpacedTableBreaks::NAME,
     CharGridRightIndent::NAME,
     StyleRegionBorders::NAME,
@@ -13121,6 +13151,7 @@ impl Quirks {
             spaced_columns: one(variant)?,
             own_row_alignment: one(variant)?,
             own_row_spacing: one(variant)?,
+            spaced_merge_box: one(variant)?,
             spaced_table_breaks: one(variant)?,
             char_grid_right_indent: one(variant)?,
             style_region_borders: one(variant)?,
@@ -13611,6 +13642,7 @@ impl Quirks {
             |quirks| chosen(quirks.spaced_columns),
             |quirks| chosen(quirks.own_row_alignment),
             |quirks| chosen(quirks.own_row_spacing),
+            |quirks| chosen(quirks.spaced_merge_box),
             |quirks| chosen(quirks.spaced_table_breaks),
             |quirks| chosen(quirks.char_grid_right_indent),
             |quirks| chosen(quirks.style_region_borders),

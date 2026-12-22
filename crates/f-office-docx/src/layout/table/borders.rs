@@ -313,6 +313,7 @@ impl Layout<'_> {
         };
         let row_min_x = slots.iter().map(|s| s.left.min(s.right)).min();
         let row_max_x = slots.iter().map(|s| s.left.max(s.right)).max();
+        let row_end = bottom + Shape::bottoms(slots);
         for ((slot, t_ends), b_ends) in slots.iter().zip(top_ends).zip(bottom_ends) {
             let ctx = RowBorderContext {
                 top_ends: t_ends,
@@ -320,6 +321,7 @@ impl Layout<'_> {
                 meets_above,
                 outer_left: Some(slot.left.min(slot.right)) == row_min_x,
                 outer_right: Some(slot.left.max(slot.right)) == row_max_x,
+                row_end: Some(row_end),
             };
             self.cell_borders_in_row(slot, (top, bottom), last, ctx);
         }
@@ -342,7 +344,7 @@ impl Layout<'_> {
         ctx: RowBorderContext,
     ) {
         if let Some(gaps) = slot.gaps {
-            self.cell_box(slot, gaps, (top.at, bottom));
+            self.cell_box(slot, gaps, (top.at, bottom), ctx.row_end);
             return;
         }
         let b = &slot.borders;
@@ -1219,16 +1221,25 @@ impl Layout<'_> {
     /// ([`decisions::spaced_box_corner_squares`]), it paints them as [`Self::box_pieces`] says,
     /// handling solid, dashed, compound, and mixed sides alike. The box takes its place from the
     /// room of the cell's lines, and draws its own lines, which can differ, where
-    /// [`Self::drawn_box`] puts them.
-    fn cell_box(&mut self, slot: &Slot, gaps: Gaps, (top, bottom): (Length, Length)) {
+    /// [`Self::drawn_box`] puts them. A part of a merged region opens toward the region's other
+    /// rows as [`Self::merged_box`] says, with `row_end` the next row's top, if known.
+    fn cell_box(
+        &mut self,
+        slot: &Slot,
+        gaps: Gaps,
+        (top, bottom): (Length, Length),
+        row_end: Option<Length>,
+    ) {
         let room = self.cell_box_place(slot, gaps, (top, bottom));
         let own_differs = slot.box_lines != slot.borders;
-        let place = if own_differs {
+        let drawn = if own_differs {
             self.drawn_box(slot, gaps, top, &room)
         } else {
             room
         };
-        let b = &self.shaded_box(&slot.box_lines, ShadedBox::Cell);
+        let lines = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
+        let (place, lines) = self.merged_box((slot, top, row_end), drawn, lines);
+        let b = &lines;
         if decisions::spaced_box_corner_squares(&self.context.quirks) {
             let snapped = place.snapped(&self.device);
             let bands = self.cell_box_bands(&snapped, b);
@@ -1258,6 +1269,33 @@ impl Layout<'_> {
                 self.border_rect(border, Point { x, y: top }, bottom - top, Direction::Down);
             }
         }
+    }
+
+    /// The place `place` and the lines `lines` of the own box of the cell `slot` in a table with
+    /// cell spacing, in a row from `top`, as a part of one box over the rows of a merged region
+    /// where the target draws one ([`decisions::spaced_merge_one_box`]): a part that the region
+    /// goes on from below runs down to `row_end`, the next row's top, without its bottom line,
+    /// and a part that goes on from the row above on the same page, which has no top line, starts
+    /// at its row's top, each on the nearest dot, where the fills of the region's parts meet too.
+    /// Every other box stays as it is.
+    fn merged_box(
+        &self,
+        (slot, top, row_end): (&Slot, Length, Option<Length>),
+        mut place: BoxPlace,
+        mut lines: Sides<Option<Border>>,
+    ) -> (BoxPlace, Sides<Option<Border>>) {
+        if !decisions::spaced_merge_one_box(&self.context.quirks) {
+            return (place, lines);
+        }
+        if slot.joined_above() {
+            place.top = self.device.snap(top);
+        }
+        if let Some(end) = row_end.filter(|_| slot.merged_below) {
+            let end = self.device.snap(end);
+            (place.bottom, place.bottom_line) = (end, end);
+            lines.bottom = None;
+        }
+        (place, lines)
     }
 
     /// The top, left, bottom and right [`Band`]s of a spaced cell's own box at `snapped`.
@@ -4216,6 +4254,9 @@ struct RowBorderContext {
     meets_above: bool,
     outer_left: bool,
     outer_right: bool,
+    /// The top of the next row: the bottom of the row's content, its cells' bottom lines and
+    /// the spacing below them, where the whole row is drawn.
+    row_end: Option<Length>,
 }
 
 /// Returns the single horizontal border of `slot` on its top (`is_top`) or bottom (`!is_top`) edge.
