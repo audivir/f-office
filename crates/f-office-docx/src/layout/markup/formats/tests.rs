@@ -26,6 +26,23 @@ fn balloons_with(
     configuration: crate::Configuration,
     overrides: crate::profile::Overrides,
 ) -> usize {
+    first_page(body, configuration, overrides)
+        .iter()
+        .filter(|item| match item {
+            Item::Rect(rect) => rect.color == Rgb::WHITE,
+            Item::Path(path) => path.color == Rgb::WHITE,
+            _ => false,
+        })
+        .count()
+}
+
+/// The items of the first page of the document of `body` with `configuration` and `overrides`,
+/// with all markup.
+fn first_page(
+    body: &str,
+    configuration: crate::Configuration,
+    overrides: crate::profile::Overrides,
+) -> Vec<Item> {
     let bytes = crate::testing::docx(body).zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
@@ -41,15 +58,7 @@ fn balloons_with(
     )
     .unwrap()
     .value;
-    pages.pages()[0]
-        .items()
-        .iter()
-        .filter(|item| match item {
-            Item::Rect(rect) => rect.color == Rgb::WHITE,
-            Item::Path(path) => path.color == Rgb::WHITE,
-            _ => false,
-        })
-        .count()
+    pages.pages()[0].items().to_vec()
 }
 
 #[test]
@@ -148,4 +157,35 @@ fn shows_deleted_text_in_a_balloon_and_not_in_its_line_as_the_configuration_says
             );
         }
     }
+}
+
+#[test]
+fn steps_the_words_of_a_change_by_whole_dots_of_the_paper_as_the_quirk_says() {
+    let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
+    // whether each letter of the label starts a whole number of dots after the last one, but
+    // for the rounding of places to half-EMUs, and where the label starts.
+    let label = |steps: &str| {
+        let overrides = crate::profile::Overrides::default().with_quirk("BalloonSteps", steps);
+        let items = first_page(
+            &body,
+            crate::Configuration::of(crate::Target::default()),
+            overrides,
+        );
+        let run = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Glyphs(run) if run.text.starts_with("Formatted") => Some(run),
+                _ => None,
+            })
+            .unwrap();
+        let dot = crate::grid::DOT / 2;
+        let whole = run.glyphs.windows(2).all(|pair| {
+            let rest = (pair[1].x - pair[0].x).units().rem_euclid(dot);
+            rest.min(dot - rest) <= 2
+        });
+        (whole, run.glyphs[0].x)
+    };
+    let (on_page, start) = label("PageDots");
+    assert!(!on_page);
+    assert_eq!(label("PaperDots"), (true, start));
 }
