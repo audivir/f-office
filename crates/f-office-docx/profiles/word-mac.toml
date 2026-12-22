@@ -175,14 +175,15 @@ value = 131072
 [quirks.Markup]
 value = "PrintsMarkupArea"
 
-# An author's tracked changes take a color by a hash of the author's name, and the balloons one
-# blue line and one pale blue fill.
+# The authors take the colors of a list of 20 in the order in which Word meets them: the people
+# part, the body's changes, the headers' and footers', the comments part and the notes.
 [quirks.AuthorColors]
-value = "ByName"
+value = "InOrderMet"
 
-# A move marks its text as an insertion or a deletion does.
+# A move marks its text in green, struck through twice where it left and underlined twice where
+# it arrived.
 [quirks.MoveMarks]
-value = "AsChanges"
+value = "DoubleLinesInGreen"
 
 # A print with markup fits the page and its markup area on the page itself, in whole steps of
 # 1/300 within a margin.

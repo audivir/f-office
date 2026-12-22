@@ -117,6 +117,15 @@ value = 288
 [layout.bold_stroke_parts]
 value = 35
 
+# An author's tracked changes take a color by a hash of the author's name, and the balloons one
+# blue line and one pale blue fill.
+[quirks.AuthorColors]
+value = "ByName"
+
+# A move marks its text as an insertion or a deletion does.
+[quirks.MoveMarks]
+value = "AsChanges"
+
 # Each glyph of a line goes one step after the glyph before: the distance between the two
 # plus 0.01 pt, rounded to the nearest quarter point. The glyph moves a quarter point when its
 # right edge would end more than 0.375 pt past its exact right edge, or 0.375 pt or more
