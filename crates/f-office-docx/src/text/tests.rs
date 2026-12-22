@@ -5471,9 +5471,11 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
     };
 
     let make = |mode: CompatibilityMode, no_leading: CompatFlag| {
-        let mut settings = Settings::default();
-        settings.mode_rules = ModeRules::of(mode);
-        settings.no_leading = no_leading;
+        let settings = Settings {
+            mode_rules: ModeRules::of(mode),
+            no_leading,
+            ..Settings::default()
+        };
         let profile =
             crate::profile::Profile::base().with_variant(LineHeight::TakesTallerLineEastAsianWin);
         super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
@@ -5484,24 +5486,36 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
     let mode14 = make(CompatibilityMode::Mode14, CompatFlag::On);
     let mode15 = make(CompatibilityMode::Mode15, CompatFlag::On);
 
-    assert_eq!(off.no_leading, CompatFlag::Off);
-    assert_eq!(mode11.no_leading, CompatFlag::On);
-    assert_eq!(mode14.no_leading, CompatFlag::On);
-    assert_eq!(mode15.no_leading, CompatFlag::Off);
-
-    // Mode 11 and Mode 14 drop external leading to script_top + descent.
-    assert_eq!(off.single_line().of_metrics(&tnr), 2355);
-    assert_eq!(mode11.single_line().of_metrics(&tnr), 2268);
-    assert_eq!(mode14.single_line().of_metrics(&tnr), 2268);
-    assert_eq!(mode15.single_line().of_metrics(&tnr), 2355);
-
-    // Bookman Old Style drops hhea - win (100 units) even though hhea_line_gap is 0.
-    assert_eq!(off.single_line().of_metrics(&bookos), 2404);
-    assert_eq!(mode11.single_line().of_metrics(&bookos), 2304);
-
-    // USE_TYPO_METRICS (script_top == line_top) is unchanged.
-    assert_eq!(off.single_line().of_metrics(&cambria_math), 2401);
-    assert_eq!(mode11.single_line().of_metrics(&cambria_math), 2401);
+    // Mode 11 and Mode 14 activate no_leading; off and Mode 15 leave it off.
+    assert_eq!(
+        (
+            off.no_leading,
+            mode11.no_leading,
+            mode14.no_leading,
+            mode15.no_leading
+        ),
+        (
+            CompatFlag::Off,
+            CompatFlag::On,
+            CompatFlag::On,
+            CompatFlag::Off
+        )
+    );
+    // Times New Roman drops external leading to 2268 below mode 15; Bookman Old Style drops
+    // hhea - win (100 units) even with hhea_line_gap == 0; USE_TYPO_METRICS is unchanged.
+    assert_eq!(
+        [
+            off.single_line().of_metrics(&tnr),
+            mode11.single_line().of_metrics(&tnr),
+            mode14.single_line().of_metrics(&tnr),
+            mode15.single_line().of_metrics(&tnr),
+            off.single_line().of_metrics(&bookos),
+            mode11.single_line().of_metrics(&bookos),
+            off.single_line().of_metrics(&cambria_math),
+            mode11.single_line().of_metrics(&cambria_math),
+        ],
+        [2355, 2268, 2268, 2355, 2404, 2304, 2401, 2401]
+    );
 }
 
 #[test]
@@ -8450,9 +8464,11 @@ fn no_leading_omits_external_leading_from_pixel_heights_and_superscripts() {
         .with_variant(ScriptPlacement::AlignsLineEdges)
         .with_variant(ScriptSize::FaceValues);
     let make = |no_leading| {
-        let mut settings = Settings::default();
-        settings.mode_rules = ModeRules::of(CompatibilityMode::Below14);
-        settings.no_leading = no_leading;
+        let settings = Settings {
+            mode_rules: ModeRules::of(CompatibilityMode::Below14),
+            no_leading,
+            ..Settings::default()
+        };
         super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
     };
     let sup = RunProps {
