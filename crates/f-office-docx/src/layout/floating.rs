@@ -3528,11 +3528,7 @@ fn chosen_pieces(
 /// [`Square::narrowest`] when a frame borders the piece, else the smallest [`Square::narrowest`]
 /// among touching drawings (letting a pre-mode-15 tight/through wrap accept half of
 /// [`NARROWEST_WRAP`] even opposite a square wrap), or [`NARROWEST_WRAP`] when none border it.
-fn narrowest(
-    meeting: &[&Square],
-    across: &[(Length, Length)],
-    (a, b): (Length, Length),
-) -> Length {
+fn narrowest(meeting: &[&Square], across: &[(Length, Length)], (a, b): (Length, Length)) -> Length {
     let mut wider_min: Option<Length> = None;
     let mut drawing_min: Option<Length> = None;
     for (square, &(left, right)) in meeting.iter().zip(across) {
