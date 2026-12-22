@@ -473,13 +473,22 @@ fn package(body: &str, header: &str, rels: &[(&str, &str)], parts: &[(&str, &str
     builder.zip().unwrap()
 }
 
+/// The options for the base target with every underline and double line as a single one, which
+/// warn of a double line.
+fn single_lines() -> Options {
+    Options {
+        overrides: crate::profile::Overrides::default().with_quirk("UnderlineForms", "AllSingle"),
+        ..Options::base()
+    }
+}
+
 /// The warnings of laying out `bytes` with `fonts`, each with its count.
 fn warnings_of(bytes: &[u8], fonts: &dyn Fonts) -> Vec<(Warning, u32)> {
     let package = Package::open(bytes, &f_office_opc::Limits::default()).unwrap();
     let laid_out = crate::layout(
         &package,
         (fonts, &crate::ArtPictures::new()),
-        &Options::base(),
+        &single_lines(),
     )
     .unwrap();
     assert_eq!(laid_out.value.pages().len(), 1);
@@ -1281,7 +1290,7 @@ fn laid_out(body: &str, header: &str) -> (f_office_paint::DisplayList, Vec<(Warn
     let laid_out = crate::layout(
         &package,
         (&Named(&["Times New Roman"]), &crate::ArtPictures::new()),
-        &Options::base(),
+        &single_lines(),
     )
     .unwrap();
     (laid_out.value, laid_out.warnings.into_iter().collect())
