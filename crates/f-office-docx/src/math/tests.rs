@@ -4908,6 +4908,33 @@ fn hides_every_hash_of_a_numbered_row_and_spaces_around_it_as_around_a_letter() 
 }
 
 #[test]
+fn spaces_a_number_after_its_hash_as_after_a_letter_in_the_cell_of_the_equation() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let fraction = format!("<m:f><m:num>{0}</m:num><m:den>{0}</m:den></m:f>", run("a"));
+    let spaces_before = |number: &str| {
+        let row = format!("{}{number}", run("x#"));
+        let runs = runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>"));
+        let at = (runs.iter())
+            .position(|run| run.content == [Content::Matrix(MatrixMark::Number)])
+            .expect("the row has a number");
+        text(&runs[..at])
+            .trim_end_matches('?')
+            .chars()
+            .rev()
+            .take_while(|ch| !ch.is_alphanumeric())
+            .count()
+    };
+    assert!(spaces_before(&fraction) > spaces_before(&run("1")));
+    assert!(spaces_before(&run("=1")) > spaces_before(&run("1")));
+    assert_eq!(spaces_before(&run(",1")), spaces_before(&run("1")));
+    // a typed space belongs to the number.
+    assert_eq!(
+        spaces_before(&format!("{}{fraction}", run(" "))),
+        spaces_before(&run("1"))
+    );
+}
+
+#[test]
 fn hides_a_lone_hash_or_ampersand_of_normal_text_in_an_equation_array() {
     let normal = |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>");
     let array = |middle: &str| {
