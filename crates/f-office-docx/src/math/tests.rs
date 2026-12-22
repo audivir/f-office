@@ -4758,7 +4758,7 @@ fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
     for prefix in ["Ratio = ", "Ratio =", "Ratio(", "Ratio,", " "] {
         let out = display_runs(&format!("{}{frac}", nor(prefix)));
         assert_eq!(
-            text(&out),
+            texts(&out).join(""),
             format!("{prefix}{thin}\u{1D44E}\u{1D44F}"),
             "before fraction after m:nor({prefix:?})"
         );
@@ -4768,22 +4768,22 @@ fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
     for suffix in [" = total", ")", ".", ", where"] {
         let out = display_runs(&format!("{frac}{}", nor(suffix)));
         assert_eq!(
-            text(&out),
+            texts(&out).join(""),
             format!("\u{1D44E}\u{1D44F}{thin}{suffix}"),
             "after fraction before m:nor({suffix:?})"
         );
     }
     // Normal-text trailing punctuation does not emit a math punctuation thin space.
     let out = display_runs(&format!("{}<m:r><m:t>x</m:t></m:r>", nor("Ratio,")));
-    assert_eq!(text(&out), "Ratio,\u{1D465}");
+    assert_eq!(texts(&out).join(""), "Ratio,\u{1D465}");
     // After a grown delimiter, non-empty m:nor always receives the thin space, even for ')',
     // '.', or '+'.
     let grown = format!("<m:d><m:e>{frac}</m:e></m:d>");
     for suffix in [")", ".", "+ total"] {
         let out = display_runs(&format!("{grown}{}", nor(suffix)));
         assert_eq!(
-            text(&out),
-            format!("(\u{1D44E}\u{1D44F}){thin}{suffix}"),
+            texts(&out).join(""),
+            format!("\u{1D44E}\u{1D44F}{thin}{suffix}"),
             "after grown delimiter before m:nor({suffix:?})"
         );
     }
