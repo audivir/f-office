@@ -10,9 +10,9 @@ use f_office_units::Length;
 
 use crate::body::{
     BarSide, BaseBox, BorderBoxFlags, CellJustification, ColumnSpacing, Content, DEFAULT_ACCENT,
-    DEFAULT_GROUP_CHR, GridKind, GroupChrPlacement, LimitSide, MatrixBase, MatrixSettings,
-    PhantomZeros, PreBaseBoxes, RowSpacing, Run, RunWrapper, ScriptMark, read_break,
-    read_symbol_char,
+    DEFAULT_GROUP_CHR, GridKind, GroupChrPlacement, LimitSide, MatrixBase, MatrixMark,
+    MatrixSettings, PhantomZeros, PreBaseBoxes, RowSpacing, Run, RunWrapper, ScriptMark,
+    read_break, read_symbol_char,
 };
 use crate::ns::{M, W};
 use crate::on_off;
@@ -1542,20 +1542,21 @@ fn parse_equation_array(
     settings.kind = GridKind::EquationArray;
     settings.aligned = aligned;
     settings.fills_column = flag(doc, settings_node, "maxDist").unwrap_or(false);
-    let jc = if aligned {
-        CellJustification::Right
-    } else {
-        CellJustification::Center
-    };
     let (rows, numbers) = row_nodes
         .into_iter()
         .map(|row| {
+            // a row without an alignment point stands in the middle of the first pair of columns.
+            let jc = if has_alignment_amp(doc, row) {
+                CellJustification::Right
+            } else {
+                CellJustification::Center
+            };
             let mut part = parse_part(reader, row, script, None, false);
             join_ampersands(&mut part);
-            drop_lone_normal_signs(&mut part);
-            split_at_number(part)
+            hide_lone_normal_signs(&mut part);
+            let (equation, number) = split_at_number(part);
+            (vec![(jc, equation)], number)
         })
-        .map(|(equation, number)| (vec![(jc, equation)], number))
         .unzip();
     StructureAtom {
         control,
@@ -1593,29 +1594,29 @@ fn join_ampersands(part: &mut MathPart) {
         .retain(|item| !matches!(item, MathItem::MathRun(run) if run.text.is_empty()));
 }
 
-/// Removes each run of normal text (`m:nor`) of a row of an equation array that is a lone `#` or
-/// `&`, without normal text beside it, since it is not drawn. A row with a tracked change stays
-/// as it is.
-fn drop_lone_normal_signs(part: &mut MathPart) {
-    if !part.changes.is_empty() {
-        return;
-    }
-    let text = |item: Option<&MathItem>| match item {
-        Some(MathItem::NormalRun(run)) => spacing::run_text(run).map(str::to_owned),
-        _ => None,
-    };
-    let lone: Vec<bool> = (0..part.items.len())
-        .map(|index| {
-            let beside = [index.checked_sub(1), Some(index + 1)]
-                .into_iter()
-                .flatten();
-            text(part.items.get(index)).is_some_and(|text| text == "#" || text == "&")
-                && (beside.map(|at| part.items.get(at)))
-                    .all(|item| !matches!(item, Some(MathItem::NormalRun(_))))
-        })
+/// Hides each run of normal text (`m:nor`) of a row of an equation array that is a lone `#` or
+/// `&`, without normal text beside it, which is not drawn.
+fn hide_lone_normal_signs(part: &mut MathPart) {
+    let is_normal: Vec<bool> = (part.items.iter())
+        .map(|item| matches!(item, MathItem::NormalRun(_)))
         .collect();
-    let mut lone = lone.into_iter();
-    part.items.retain(|_| !lone.next().unwrap_or(false));
+    let normal = |index: Option<usize>| {
+        index.is_some_and(|index| is_normal.get(index).copied().unwrap_or(false))
+    };
+    for (index, item) in part.items.iter_mut().enumerate() {
+        if normal(index.checked_sub(1)) || normal(Some(index + 1)) {
+            continue;
+        }
+        let MathItem::NormalRun(run) = item else {
+            continue;
+        };
+        let sign = match spacing::run_text(run) {
+            Some("#") => '#',
+            Some("&") => '&',
+            _ => continue,
+        };
+        run.content = vec![Content::Matrix(MatrixMark::HiddenSign(sign))];
+    }
 }
 
 /// Splits a row of an equation array after its first `#` into the equation, which ends in the

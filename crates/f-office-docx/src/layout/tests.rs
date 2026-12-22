@@ -6361,6 +6361,22 @@ fn display_equation_in_a_right_to_left_paragraph_keeps_the_sides_of_its_indents(
 }
 
 #[test]
+fn row_without_an_alignment_point_stands_in_the_middle_of_the_first_pair() {
+    let xs = |rows: [&str; 2]| {
+        let rows = rows.map(|row| format!("<m:e><m:r><m:t>{row}</m:t></m:r></m:e>"));
+        glyph_xs(&display(&format!("<m:eqArr>{}</m:eqArr>", rows.concat())))
+    };
+    // the third letter of the wider row stands in its middle.
+    for (rows, middle, narrow) in [(["aaaa&amp;b", "c"], 2, 5), (["c&amp;", "aaaab"], 3, 0)] {
+        let xs = xs(rows);
+        assert!(
+            (xs[middle] - xs[narrow]).abs() <= Length::UNITS_PER_POINT,
+            "{xs:?}"
+        );
+    }
+}
+
+#[test]
 fn row_with_an_empty_number_spreads_as_with_one_more_pair() {
     let start = |row: &str| {
         let text = "<w:p><w:r><w:t>x</w:t></w:r></w:p>";
