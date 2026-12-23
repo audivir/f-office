@@ -7890,3 +7890,25 @@ fn tab_after_a_reference_that_makes_a_display_goes_to_a_stop_of_the_justified_li
         "{letter} {after}"
     );
 }
+
+#[test]
+fn display_equation_drops_by_the_space_before_that_its_paragraph_adds() {
+    use crate::quirks::DisplaySpaceBefore::{Once, Twice};
+    // how far the equation and the texts around it move, after a paragraph with `after`.
+    let moves = |after: u32| {
+        let equation = concat!(
+            r#"<w:p><w:pPr><w:spacing w:before="300" w:after="0"/></w:pPr>"#,
+            r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+            "<m:oMath><m:r><m:t>7</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+        );
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>{equation}<w:p><w:r><w:t>B</w:t></w:r></w:p>"#
+        );
+        super::testing::moves_between(&body, 15, (Once, Twice), "A7B")
+    };
+    let (whole, part) = (moves(0), moves(200));
+    assert!(part[1].1.abs() > 0, "{part:?}");
+    assert_eq!(whole, [(0, 0), (0, 3 * part[1].1), (0, 0)]);
+    assert_eq!(part, [(0, 0), (0, part[1].1), (0, 0)]);
+    assert_eq!(moves(300), [(0, 0); 3]);
+}
