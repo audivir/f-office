@@ -45,6 +45,8 @@ pub enum ValueKind {
     BiLevelAdvance,
     /// Each character's device width at each size ([`FontDb::device_width`]).
     DeviceWidth,
+    /// Each character's width that `hdmx` lists at each size ([`FontDb::listed_width`]).
+    ListedWidth,
     /// The standard ligatures of each sequence of characters that the face joins
     /// ([`FontDb::ligatures`]): where each starts, how many characters it takes, and its
     /// glyph's advance and box.
@@ -435,7 +437,7 @@ impl Reader<'_> {
     }
 
     /// The values in pixels at each size: the heights of `VDMX`, and each character's
-    /// bi-level advance and device width.
+    /// bi-level advance, device width and listed width.
     fn pixels(&mut self, sizes: &[u16]) {
         for &size in sizes {
             if let Some((above, below)) = self.db.device_heights(self.id, size) {
@@ -447,13 +449,17 @@ impl Reader<'_> {
             for &size in sizes {
                 let bi_level = self.db.bi_level_advance(self.id, glyph, size);
                 let device = self.db.device_width(self.id, glyph, size);
+                let listed = self.db.listed_width(self.id, glyph, size);
                 for &c in &characters {
                     let at = Place::CharacterAt(c, size);
                     if let Some(width) = bi_level {
                         self.put(ValueKind::BiLevelAdvance, at.clone(), vec![number(width)]);
                     }
                     if let Some(width) = device {
-                        self.put(ValueKind::DeviceWidth, at, vec![number(width)]);
+                        self.put(ValueKind::DeviceWidth, at.clone(), vec![number(width)]);
+                    }
+                    if let Some(width) = listed {
+                        self.put(ValueKind::ListedWidth, at, vec![number(width)]);
                     }
                 }
             }
