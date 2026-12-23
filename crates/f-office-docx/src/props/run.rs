@@ -1321,20 +1321,14 @@ impl MathScript {
         self.depth() > 0 || self.arg_sz_drop > 0
     }
 
-    /// The style one step in for this equation: in a display without `m:smallFrac`, stacked
-    /// fractions step `Display` to `Text` and keep `Text`, `Script` and `ScriptScript` at their
+    /// The style one step in for this equation: in a display without `m:smallFrac`, fractions
+    /// with a bar step `Display` to `Text` and keep `Text`, `Script` and `ScriptScript` at their
     /// own size; inline or under `m:smallFrac`, every step follows [`MathStyle::inside`].
     #[must_use]
     pub(crate) fn step_style(self, style: MathStyle, step: MathStep) -> MathStyle {
         if self.is_display()
             && self.small_frac == SmallFractions::Off
-            && matches!(
-                step,
-                MathStep::Numerator
-                    | MathStep::Denominator
-                    | MathStep::StackTop
-                    | MathStep::StackBottom
-            )
+            && matches!(step, MathStep::Numerator | MathStep::Denominator)
         {
             match style {
                 MathStyle::Display => MathStyle::Text,

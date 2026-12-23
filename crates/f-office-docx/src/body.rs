@@ -256,6 +256,9 @@ pub enum StackMark {
     /// The start of a fraction with a bar, with the gap minimum of its parts, one of whose parts
     /// is another fraction with a bar alone: its bar runs past its wider part on both sides.
     StartAroundFraction(GapMinimum),
+    /// The start of a fraction without a bar, with the gap minimum that its parts keep from each
+    /// other.
+    StartWithoutBar(GapMinimum),
     /// The start of the stack of the limits beside an n-ary operator that a display draws with
     /// the larger variant of its glyph, with the operator's character: the first part, the
     /// lower limit, starts the italic correction of that glyph left of the second, and the
