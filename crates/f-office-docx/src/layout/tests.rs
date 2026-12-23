@@ -7724,3 +7724,43 @@ fn macrobutton_and_gotobutton_lay_out_display_text_with_per_run_formatting() {
     assert_eq!(click_run.color, red);
     assert!(!text.contains("Ignored"));
 }
+
+#[test]
+fn tab_after_a_reference_that_makes_a_display_goes_to_a_stop_of_the_justified_line() {
+    let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    // the places of a reference to `letters` and of `text` after a tab.
+    let places = |letters: &str, text: &str| {
+        let field = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+        let xs = glyph_xs(&format!(
+            concat!(
+                "<w:p>{}<w:r><w:instrText> REF a \\* CHARFORMAT </w:instrText></w:r>{}",
+                "<w:r><w:t>{}</w:t></w:r>{}<w:r><w:tab/><w:t>{}</w:t></w:r></w:p>",
+                r#"<w:p><m:oMath {}><w:bookmarkStart w:id="1" w:name="a"/><m:rad><m:deg/><m:e>"#,
+                r#"<m:r><m:t>{}</m:t></m:r></m:e></m:rad><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
+            ),
+            field("begin"),
+            field("separate"),
+            letters,
+            field("end"),
+            text,
+            m,
+            letters
+        ));
+        (xs[0], xs[letters.len()])
+    };
+    let stop = Length::from_twips(720).unwrap().units();
+    let margin = Length::from_twips(1440).unwrap().units();
+    let tolerance = Length::UNITS_PER_POINT / 4;
+    // the next stop from the letter lies before the end of a long line.
+    let (letter, after) = places("1", &"E".repeat(20));
+    let past = (after - margin).rem_euclid(stop);
+    assert!(past.min(stop - past) <= tolerance, "{letter} {after}");
+    assert!(after - letter <= stop + tolerance, "{letter} {after}");
+    // the line ends a stop and the letter `E` of 5 pt from its start, before the next stop.
+    let (letter, after) = places("11111", "E");
+    let end = stop + 5 * Length::UNITS_PER_POINT;
+    assert!(
+        (after - letter - end).abs() <= tolerance,
+        "{letter} {after}"
+    );
+}
