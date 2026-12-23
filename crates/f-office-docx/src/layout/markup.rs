@@ -206,31 +206,25 @@ impl CommentMarkup<'_> {
     }
 }
 
-/// Where a balloon's connector meets the text: the top and the bottom of the line of its anchor
-/// on the page, the level of its connector there, and the place on the line of what the
+/// Where a balloon and its connector meet the text: the top and the bottom of the line of its
+/// anchor on the page, as a comment's fill takes them, and the place on the line of what the
 /// balloon is for, or none for what has no place on the line, such as a change of a paragraph's
 /// properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct AnchorLine {
-    /// The top of the line, from the top of the page.
+    /// The top of the line's fill of a comment's range (**Comment fill**), from the top of the
+    /// page, where the balloon stands when it has room.
     pub(super) top: Length,
-    /// The bottom of the line's box, from the top of the page.
+    /// The bottom of that fill, where a connector meets an anchor with a place on the line.
     pub(super) bottom: Length,
-    /// The bottom of the line's fill of a comment's range (**Comment fill**), from the top of
-    /// the page, where a connector meets an anchor with a place on the line.
-    pub(super) level: Length,
     /// The place of the anchor across the page.
     pub(super) at: Option<Length>,
 }
 
-/// The places of a body line that its balloons' anchors and its comments' fills take: its top
-/// and its bottom on the page, the top and the bottom of its fills, and the left and right
-/// edges of its pieces in visual order, with the piece at each visual place.
+/// The places of a body line that its balloons' anchors and its comments' fills take: the top
+/// and the bottom of its fills on the page, and the left and right edges of its pieces in visual
+/// order, with the piece at each visual place.
 pub(super) struct LineEdges<'l> {
-    /// The top of the line, from the top of the page.
-    pub(super) top: Length,
-    /// The bottom of the line's box, from the top of the page.
-    pub(super) bottom: Length,
     /// The top and the bottom of the line's fills of comments' ranges, and whether they reach
     /// over the spaces at the line's end.
     pub(super) fill: ((Length, Length), bool),
@@ -244,18 +238,14 @@ pub(super) struct LineEdges<'l> {
 }
 
 impl<'l> LineEdges<'l> {
-    /// The line from `top` down by `height`, whose comments' fills reach as `fill` says and
-    /// whose brackets' bar is `bracket`, of the pieces with the `edges` in visual order and the
-    /// `order` of the places.
+    /// The line whose comments' fills reach as `fill` says and whose brackets' bar is `bracket`,
+    /// of the pieces with the `edges` in visual order and the `order` of the places.
     pub(super) fn new(
-        (top, height): (Length, Length),
         (fill, bracket): (((Length, Length), bool), Option<BracketBar>),
         edges: &'l [(Length, Length)],
         order: &'l [usize],
     ) -> Self {
         Self {
-            top,
-            bottom: top + height,
             fill,
             bracket,
             edges,
@@ -266,9 +256,8 @@ impl<'l> LineEdges<'l> {
     /// The line with the anchor at `at`.
     const fn line(&self, at: Option<Length>) -> AnchorLine {
         AnchorLine {
-            top: self.top,
-            bottom: self.bottom,
-            level: self.fill.0.1,
+            top: self.fill.0.0,
+            bottom: self.fill.0.1,
             at,
         }
     }
@@ -601,7 +590,6 @@ impl Layout<'_> {
         let line = AnchorLine {
             top,
             bottom,
-            level: bottom,
             at: first.map(|line| line.text.left),
         };
         let color = rgb(self.context.authors.markup(&deletion.author).text);
@@ -1496,7 +1484,6 @@ mod tests {
     const LINE_AT_TOP: AnchorLine = AnchorLine {
         top: Length::ZERO,
         bottom: Length::ZERO,
-        level: Length::ZERO,
         at: None,
     };
 
@@ -1786,7 +1773,6 @@ mod tests {
             line: AnchorLine {
                 top: Length::from_units(top),
                 bottom: Length::from_units(top),
-                level: Length::from_units(top),
                 at: None,
             },
         };

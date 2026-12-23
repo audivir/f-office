@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Word's own words in balloons**: the balloons of formatting changes and deleted cells are written at their size on the paper that the markup shrinks the page to, by whole dots of the paper on `word-win` and by the widths of the fonts' `hdmx` tables with kerning on `word-mac`, and their lines leave out the font's leading and round down to whole dots, as in Word.
 - **Scale of a print with markup**: on `word-win`, the page shrinks by whole steps of 1/600, and a balloon's text is 224 pt wide.
 - **Lengths in balloons**: lengths in centimetres round to the nearest hundredth.
+- **Places of balloons**: a balloon starts at the top of its line's text and not of the room that at-least spacing leaves above it, and the connector of a change of a paragraph's properties meets the middle of the text, as in Word.
+- **Comments of Word for Mac**: on `word-mac`, the fill of a comment's range covers the text's height and not the whole line, and its brackets have serifs, as in Word.
 - **Balloons of Word for Mac**: on `word-mac`, tracked changes of formatting show balloons with round corners and dashed connectors, at Word's places, in Times New Roman.
 - **Order of a formatting change's words**: a balloon names the underline before the font color, as Word does.
 - **Deleted text in balloons**: `deletion_balloons = true` shows deleted text in balloons and leaves it out of the text, as Word does with "Show Revisions in Balloons".

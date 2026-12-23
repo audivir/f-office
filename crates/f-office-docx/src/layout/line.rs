@@ -1561,12 +1561,7 @@ impl Layout<'_> {
                 || self.line_pixel_heights(line),
             )
         });
-        let edges = super::markup::LineEdges::new(
-            (self.y, size.height),
-            (fill, bracket),
-            &drawn.edges,
-            &drawn.order,
-        );
+        let edges = super::markup::LineEdges::new((fill, bracket), &drawn.edges, &drawn.order);
         self.note_comments(line, (place.paragraph, place.index, place.last), &edges);
     }
 

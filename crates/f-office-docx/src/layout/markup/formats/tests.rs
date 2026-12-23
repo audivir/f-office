@@ -1,6 +1,7 @@
 //! The balloons of the changes of formatting on the pages, on each target.
 
 use f_office_paint::{Item, Rgb};
+use f_office_units::Length;
 
 /// A run of `text` whose properties `rpr` hold a change by `author`, from no properties.
 fn changed_run(rpr: &str, author: &str, text: &str) -> String {
@@ -92,6 +93,42 @@ fn shows_a_balloon_for_each_change_that_changes_what_the_text_shows() {
             "{target:?}"
         );
         assert_eq!(balloons(&body, target, Some("Hidden")), 0, "{target:?}");
+    }
+}
+
+/// The top of the first balloon beside a changed run on a line of the spacing `rule` of 30 pt, in
+/// the variant `fill` of `CommentFill` on `target`.
+fn balloon_top(target: crate::Target, rule: &str, fill: &str) -> Length {
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
+        changed_run("<w:b/>", "Ann", "bold")
+    );
+    let overrides = crate::profile::Overrides::default().with_quirk("CommentFill", fill);
+    let configuration = crate::Configuration {
+        format_balloons: Some(true),
+        ..crate::Configuration::of(target)
+    };
+    let tops = first_page(&body, configuration, overrides)
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Rect(rect) if rect.color == Rgb::WHITE => Some(rect.y),
+            Item::Path(path) if path.color == Rgb::WHITE => path
+                .commands
+                .iter()
+                .flat_map(f_office_paint::PathCommand::points)
+                .map(|point| point.y)
+                .min(),
+            _ => None,
+        });
+    tops.min().unwrap()
+}
+
+#[test]
+fn starts_a_balloon_at_the_top_of_the_text_and_not_of_the_room_of_at_least_spacing() {
+    for target in crate::Target::all() {
+        let top = |rule, fill| balloon_top(target, rule, fill);
+        assert!(top("atLeast", "TextBox") > top("atLeast", "LineBox"));
+        assert_eq!(top("exact", "TextBox"), top("exact", "LineBox"));
     }
 }
 

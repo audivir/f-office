@@ -122,7 +122,6 @@ fn runs_a_connector_from_the_balloon_down_to_the_elbow_and_along_the_line_to_its
     let line = AnchorLine {
         top: points(7_200),
         bottom: points(8_543),
-        level: points(8_543),
         at: Some(points(21_920)),
     };
     let items = connector(right, corner, line, sizes, (Rgb::BLACK, false));
@@ -163,7 +162,6 @@ fn runs_the_connector_of_an_anchor_without_a_place_to_the_middle_of_its_line() {
     let line = AnchorLine {
         top: points(7_200),
         bottom: points(8_543),
-        level: points(8_543),
         at: None,
     };
     let items = connector(right, corner, line, sizes, (Rgb::BLACK, false));
@@ -196,7 +194,6 @@ fn marks_the_anchor_of_a_change_with_a_triangle_pointing_up_at_its_place() {
     let line = AnchorLine {
         top: points(7_200),
         bottom: points(8_543),
-        level: points(8_543),
         at: Some(points(21_920)),
     };
     let items = connector(right, corner, line, sizes, (Rgb::BLACK, true));
@@ -245,7 +242,6 @@ fn marks_a_change_of_a_paragraph_with_a_short_level_line_to_a_triangle_pointing_
     let line = AnchorLine {
         top: points(7_200),
         bottom: points(8_543),
-        level: points(8_543),
         at: None,
     };
     let items = connector(right, corner, line, sizes, (Rgb::BLACK, true));
