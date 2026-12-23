@@ -2589,6 +2589,10 @@ value = "FormWidth"
 [quirks.FormatBalloons]
 value = "Shown"
 
+# Languages have their whole names in those words, such as "English (United Kingdom)".
+[quirks.LanguageNames]
+value = "Whole"
+
 # A print with markup draws each balloon with round corners and a line 0.48 pt wide, from 30.87 pt
 # right of the text column, and a dotted line from its anchor in the text to it; the gray markup
 # area starts 7.11 pt right of the text column.

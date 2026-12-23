@@ -582,6 +582,9 @@ pub struct Profile {
     /// The time zone of the machine in minutes east of UTC (`zone_minutes`), or none when no
     /// layer gives one.
     zone_minutes: Option<i32>,
+    /// The decimal mark of the numbers of the machine (`number_separators`), a point when no
+    /// layer gives one.
+    decimal_mark: char,
     /// The screen of the machine (`screen`), when a quirk draws on its pixels.
     screen: Option<crate::configuration::ScreenPixels>,
     /// Configured proofing languages for automatic hyphenation, or none to use the target
@@ -622,10 +625,27 @@ fn parse_proofing_languages(
     Ok((Some(langs), sea))
 }
 
+/// Sets the quirks of the words in balloons that `configuration` decides.
+const fn wording_quirks(configuration: &crate::Configuration, quirks: &mut crate::quirks::Quirks) {
+    use crate::configuration::{FormatLanguage, FormatLengthUnit};
+    use crate::quirks::{FormatUnit, FormatWords};
+    if let Some(language) = configuration.format_words {
+        quirks.format_words = match language {
+            FormatLanguage::UnitedKingdom => FormatWords::UnitedKingdom,
+            FormatLanguage::UnitedStates => FormatWords::UnitedStates,
+        };
+    }
+    if let Some(unit) = configuration.format_unit {
+        quirks.format_unit = match unit {
+            FormatLengthUnit::Centimeters => FormatUnit::Centimeters,
+            FormatLengthUnit::Inches => FormatUnit::Inches,
+        };
+    }
+}
+
 /// Sets the quirks of the balloons that `configuration` decides.
 fn balloon_quirks(configuration: &crate::Configuration, quirks: &mut crate::quirks::Quirks) {
-    use crate::configuration::FormatLanguage;
-    use crate::quirks::{DeletionBalloons, FormatBalloons, FormatWords};
+    use crate::quirks::{DeletionBalloons, FormatBalloons};
     if let Some(shown) = configuration.format_balloons {
         quirks.format_balloons = if shown {
             FormatBalloons::Shown
@@ -633,12 +653,7 @@ fn balloon_quirks(configuration: &crate::Configuration, quirks: &mut crate::quir
             FormatBalloons::Hidden
         };
     }
-    if let Some(language) = configuration.format_words {
-        quirks.format_words = match language {
-            FormatLanguage::UnitedKingdom => FormatWords::UnitedKingdom,
-            FormatLanguage::UnitedStates => FormatWords::UnitedStates,
-        };
-    }
+    wording_quirks(configuration, quirks);
     if let Some(shown) = configuration.deletion_balloons {
         quirks.deletion_balloons = if shown {
             DeletionBalloons::Shown
@@ -817,6 +832,7 @@ impl Profile {
             symbol_fonts,
             file_metrics,
             zone_minutes,
+            decimal_mark: number_separators.unwrap_or_default().decimal(),
             screen,
             proofing_languages,
             sea_line_break,
@@ -965,6 +981,11 @@ impl Profile {
                 self.zone_minutes.ok_or(Error::Missing("zone_minutes"))
             }
         }
+    }
+
+    /// The decimal mark of the numbers of the machine, in the words of balloons.
+    pub(crate) const fn decimal_mark(&self) -> char {
+        self.decimal_mark
     }
 
     /// The layout device, which only the layout reads. See `src/grid.rs`.

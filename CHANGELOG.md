@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Formatting changes without balloons**: `format_balloons = false` (`--set format_balloons=false`) prints tracked changes of formatting without their "Formatted:" balloons, as Word does with "Show All Revisions Inline".
 - **Balloons in American English**: `format_words = "en-US"` words the balloons of formatting changes as Word does on a machine in the United States, in inches, and the balloons name more colors and line spacings in both languages.
+- **Regional settings in balloons**: the balloons of formatting changes write their numbers with the decimal mark of `number_separators`, and `format_unit = "cm"` or `"in"` chooses the unit of their lengths apart from the language of the words, as Word does on a machine with English words and other regional settings.
 - **Word's own words in balloons**: the balloons of formatting changes and deleted cells are written at their size on the paper that the markup shrinks the page to, by whole dots of the paper on `word-win` and by the fonts' device widths, and their lines leave out the font's leading, as in Word.
 - **Balloons of Word for Mac**: on `word-mac`, tracked changes of formatting show balloons with round corners and dashed connectors, at Word's places, in Times New Roman.
 - **Order of a formatting change's words**: a balloon names the underline before the font color, as Word does.

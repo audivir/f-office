@@ -334,6 +334,8 @@ The keys:
                           decides
   format_words            the language and the unit of those balloons' words: en-GB with
                           centimetres or en-US with inches
+  format_unit             the unit of the lengths in those balloons: cm or in; without it, the
+                          words' language decides
   deletion_balloons       true to show deleted text in balloons, as Word does with \"Show
                           Revisions in Balloons\"
   fonts.installed.FAMILY  true when Word's machine has the family, as Word has the family of a

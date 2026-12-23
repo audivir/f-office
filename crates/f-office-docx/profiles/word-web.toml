@@ -282,3 +282,7 @@ value = "AverageWidthDots"
 # The PDF writer keeps F-Office's text objects across a hyperlink's edges.
 [quirks.HyperlinkObjects]
 value = "Joins"
+
+# Languages have their whole names, such as "English (United Kingdom)".
+[quirks.LanguageNames]
+value = "Whole"

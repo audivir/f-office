@@ -198,6 +198,14 @@ value = "Shown"
 [quirks.FormatWords]
 value = "UnitedKingdom"
 
+# The lengths in those words are in the unit of the country of the words.
+[quirks.FormatUnit]
+value = "OfWords"
+
+# Languages have the short names of macOS, such as "English (UK)".
+[quirks.LanguageNames]
+value = "Short"
+
 # Deleted text stands in the text with a line through it.
 [quirks.DeletionBalloons]
 value = "InText"

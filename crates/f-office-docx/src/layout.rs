@@ -126,6 +126,8 @@ pub struct Context<'a> {
     /// The time zone of the machine, in minutes east of UTC, in which a target that writes a
     /// date property as its local date writes it (the last layer's that sets one).
     pub zone_minutes: i32,
+    /// The decimal mark of the numbers of the machine, in the words of balloons.
+    pub decimal_mark: char,
     /// The screen of the machine, on whose pixels a target draws the WMF picture of an inline
     /// VML picture, or none for a target that draws nothing on them.
     pub screen: Option<crate::configuration::ScreenPixels>,

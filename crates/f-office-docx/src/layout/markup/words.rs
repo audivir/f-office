@@ -15,7 +15,7 @@ use crate::props::{
     Alignment, Color, Highlight, LineSpacing, ParaProps, RunProps, Strike, TabKind, TabStop,
     Underline, VerticalAlign,
 };
-use crate::quirks::FormatWords;
+use crate::quirks::{FormatUnit, FormatWords, LanguageNames, Quirks};
 
 /// The family that Word takes for text whose font no property names.
 const UNNAMED_FONT: &str = "Times New Roman";
@@ -47,6 +47,50 @@ impl<P> Clone for Side<'_, P> {
 impl<P> Copy for Side<'_, P> {}
 
 /// Word's description of a change of formatting.
+/// The regional settings of the machine that prints, in which Word writes its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Wording {
+    /// The language of the words.
+    pub(super) words: FormatWords,
+    /// Whether lengths are in centimetres and not in inches.
+    pub(super) centimeters: bool,
+    /// The names of languages.
+    pub(super) names: LanguageNames,
+    /// The decimal mark of numbers.
+    pub(super) decimal_mark: char,
+}
+
+impl Wording {
+    /// The wording of a target of the quirks `quirks` on a machine with `decimal_mark`.
+    pub(super) const fn of(quirks: &Quirks, decimal_mark: char) -> Self {
+        let words = quirks.format_words;
+        let centimeters = match quirks.format_unit {
+            FormatUnit::OfWords => matches!(words, FormatWords::UnitedKingdom),
+            // quirk: FormatUnit::Centimeters (src/quirks.rs)
+            FormatUnit::Centimeters => true,
+            // quirk: FormatUnit::Inches (src/quirks.rs)
+            FormatUnit::Inches => false,
+        };
+        Self {
+            words,
+            centimeters,
+            names: quirks.language_names,
+            decimal_mark,
+        }
+    }
+}
+
+impl Default for Wording {
+    fn default() -> Self {
+        Self {
+            words: FormatWords::UnitedKingdom,
+            centimeters: true,
+            names: LanguageNames::Whole,
+            decimal_mark: '.',
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Description {
     /// Whether Word counts it as a change, which a balloon shows.
@@ -54,12 +98,12 @@ pub(super) struct Description {
     /// Word's words for the properties that it changes, in Word's order.
     pub(super) words: Vec<String>,
     /// The language and the unit of the words.
-    pub(super) language: FormatWords,
+    pub(super) language: Wording,
 }
 
 impl Description {
     /// A description without a change yet, in `language`.
-    pub(super) fn of(language: FormatWords) -> Self {
+    pub(super) fn of(language: Wording) -> Self {
         Self {
             language,
             ..Self::default()
@@ -98,12 +142,8 @@ fn changed<P, T: PartialEq + Clone>(
 }
 
 /// The words of `language`: `british` or `american`.
-const fn either(
-    language: FormatWords,
-    british: &'static str,
-    american: &'static str,
-) -> &'static str {
-    match language {
+const fn either(language: Wording, british: &'static str, american: &'static str) -> &'static str {
+    match language.words {
         FormatWords::UnitedKingdom => british,
         // quirk: FormatWords::UnitedStates (src/quirks.rs)
         FormatWords::UnitedStates => american,
@@ -112,42 +152,36 @@ const fn either(
 
 /// A label and its value as Word writes them: a machine in the United States puts one more
 /// space between them.
-fn labeled(language: FormatWords, label: &str, value: &str) -> String {
+fn labeled(language: Wording, label: &str, value: &str) -> String {
     format!("{label}{}{value}", either(language, " ", "  "))
 }
 
 /// A length as Word writes it, without trailing zeros: in centimetres to the hundredth below, or
 /// in inches to the nearest hundredth.
-fn measure(language: FormatWords, length: Length) -> String {
-    match language {
-        FormatWords::UnitedKingdom => {
-            // A hundredth of a centimetre is a tenth of a millimetre.
-            let hundredth = Length::UNITS_PER_INCH / TENTHS_OF_MM_PER_INCH;
-            format!("{} cm", hundredths(length.units() / hundredth))
-        }
-        FormatWords::UnitedStates => format!(
-            "{}\"",
-            hundredths(f_office_units::div_round(
-                length.units() * PERCENT,
-                Length::UNITS_PER_INCH
-            ))
-        ),
+fn measure(language: Wording, length: Length) -> String {
+    if language.centimeters {
+        // A hundredth of a centimetre is a tenth of a millimetre.
+        let hundredth = Length::UNITS_PER_INCH / TENTHS_OF_MM_PER_INCH;
+        format!("{} cm", hundredths(language, length.units() / hundredth))
+    } else {
+        let hundredth = f_office_units::div_round(length.units() * PERCENT, Length::UNITS_PER_INCH);
+        format!("{}\"", hundredths(language, hundredth))
     }
 }
 
 /// A length in points as Word writes it: to the hundredth, without trailing zeros.
-fn points(length: Length) -> String {
+fn points(language: Wording, length: Length) -> String {
     format!(
         "{} pt",
-        hundredths(f_office_units::div_round(
-            length.units() * PERCENT,
-            Length::UNITS_PER_POINT
-        ))
+        hundredths(
+            language,
+            f_office_units::div_round(length.units() * PERCENT, Length::UNITS_PER_POINT)
+        )
     )
 }
 
 /// A count of hundredths as a decimal number without trailing zeros.
-fn hundredths(count: i64) -> String {
+fn hundredths(language: Wording, count: i64) -> String {
     let sign = if count < 0 { "-" } else { "" };
     let hundred = PERCENT.unsigned_abs();
     let (whole, part) = (
@@ -157,17 +191,17 @@ fn hundredths(count: i64) -> String {
     let part = format!("{part:02}");
     match part.trim_end_matches('0') {
         "" => format!("{sign}{whole}"),
-        part => format!("{sign}{whole}.{part}"),
+        part => format!("{sign}{whole}{}{part}", language.decimal_mark),
     }
 }
 
 /// A font size in half-points as Word writes it.
-fn size(half_points: i64) -> String {
+fn size(language: Wording, half_points: i64) -> String {
     let points = half_points / 2;
     if half_points % 2 == 0 {
         format!("{points} pt")
     } else {
-        format!("{points}.5 pt")
+        format!("{points}{}5 pt", language.decimal_mark)
     }
 }
 
@@ -191,7 +225,7 @@ pub(super) fn style_name(written: &str) -> String {
 }
 
 /// Word's name of a color.
-fn color(language: FormatWords, color: Color) -> String {
+fn color(language: Wording, color: Color) -> String {
     match (color, named_color(language, color)) {
         (_, Some(name)) => name.to_owned(),
         (Color::Auto, None) => "Auto".to_owned(),
@@ -203,11 +237,11 @@ fn color(language: FormatWords, color: Color) -> String {
 }
 
 /// Word's name of a color in a pattern's words, which it gives for named colors only.
-fn named_color(language: FormatWords, color: Color) -> Option<&'static str> {
+fn named_color(language: Wording, color: Color) -> Option<&'static str> {
     let Color::Rgb(rgb) = color else {
         return None;
     };
-    let more: &[([u8; 3], &str)] = match language {
+    let more: &[([u8; 3], &str)] = match language.words {
         FormatWords::UnitedKingdom => &[],
         FormatWords::UnitedStates => &crate::params::FORMAT_WORD_COLORS_UNITED_STATES,
     };
@@ -227,7 +261,7 @@ pub(super) fn run_words(
     family: &dyn Fn(&crate::props::FontRef) -> Option<String>,
 ) -> Description {
     let language = description.language;
-    if let Some(font) = font_words(sides, family) {
+    if let Some(font) = font_words(sides, description.language, family) {
         description.note(Some(if font.is_empty() {
             "Font:".to_owned()
         } else {
@@ -255,6 +289,7 @@ pub(super) fn run_words(
 /// it alone gives the group's name without words.
 fn font_words(
     sides: (Side<'_, RunProps>, Side<'_, RunProps>),
+    language: Wording,
     family: &dyn Fn(&crate::props::FontRef) -> Option<String>,
 ) -> Option<Vec<String>> {
     let mut words = Vec::new();
@@ -281,7 +316,7 @@ fn font_words(
         });
     }
     if let Some(after) = changed(sides, |p| p.size, &crate::params::DEFAULT_FONT_SIZE) {
-        words.push(size(after));
+        words.push(size(language, after));
     }
     for (get, name) in [
         (
@@ -338,8 +373,10 @@ fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &m
         description.note((after == VerticalAlign::Superscript).then(|| "Superscript".to_owned()));
     }
     if let Some(after) = changed(sides, |p| p.spacing, &Length::ZERO) {
-        description
-            .note((after > Length::ZERO).then(|| labeled(language, "Expanded by", &points(after))));
+        description.note(
+            (after > Length::ZERO)
+                .then(|| labeled(language, "Expanded by", &points(language, after))),
+        );
     }
 }
 
@@ -361,8 +398,9 @@ fn fill_and_language_words(
             LANGUAGES
                 .iter()
                 .find(|(tag, _)| tag.eq_ignore_ascii_case(&after))
-                .map(|(tag, name)| match (language, *tag) {
-                    (FormatWords::UnitedStates, "en-GB") => "English (UK)".to_owned(),
+                .map(|(tag, name)| match (language.names, *tag) {
+                    // quirk: LanguageNames::Short (src/quirks.rs)
+                    (LanguageNames::Short, "en-GB") => "English (UK)".to_owned(),
                     _ => (*name).to_owned(),
                 }),
         );
@@ -435,7 +473,7 @@ pub(super) fn paragraph_words(
 }
 
 /// Word's words for an alignment, where it has some.
-const fn alignment(language: FormatWords, alignment: Alignment) -> Option<&'static str> {
+const fn alignment(language: Wording, alignment: Alignment) -> Option<&'static str> {
     match alignment {
         Alignment::Start => Some("Left"),
         Alignment::Center => Some(either(language, "Centred", "Centered")),
@@ -482,7 +520,11 @@ fn spacing_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description:
     let language = description.language;
     let before = changed(sides, |p| p.before, &Length::ZERO);
     if let Some(before) = before {
-        description.note(Some(labeled(language, "Space Before:", &points(before))));
+        description.note(Some(labeled(
+            language,
+            "Space Before:",
+            &points(language, before),
+        )));
     }
     if let Some(after) = changed(sides, |p| p.after, &Length::ZERO) {
         // Word names the space once for both sides.
@@ -491,29 +533,31 @@ fn spacing_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description:
         } else {
             "Space After:"
         };
-        description.note(Some(labeled(language, label, &points(after))));
+        description.note(Some(labeled(language, label, &points(language, after))));
     }
     if let Some(after) = changed(sides, |p| p.line, &LineSpacing::SINGLE) {
         description.note(Some(labeled(
             language,
             "Line spacing:",
-            &line_spacing(after),
+            &line_spacing(language, after),
         )));
     }
 }
 
 /// Word's words for a line spacing.
-fn line_spacing(line: LineSpacing) -> String {
+fn line_spacing(language: Wording, line: LineSpacing) -> String {
     match line {
-        LineSpacing::Auto(n) if n == LINE + LINE / 2 => "1.5 lines".to_owned(),
+        LineSpacing::Auto(n) if n == LINE + LINE / 2 => {
+            format!("1{}5 lines", language.decimal_mark)
+        }
         LineSpacing::Auto(n) if n == LINE => "single".to_owned(),
         LineSpacing::Auto(n) if n == LINE * 2 => "Double".to_owned(),
         LineSpacing::Auto(n) => format!(
             "Multiple {} li",
-            hundredths(f_office_units::div_round(n * PERCENT, LINE))
+            hundredths(language, f_office_units::div_round(n * PERCENT, LINE))
         ),
-        LineSpacing::Exact(height) => format!("Exactly {}", points(height)),
-        LineSpacing::AtLeast(height) => format!("At least {}", points(height)),
+        LineSpacing::Exact(height) => format!("Exactly {}", points(language, height)),
+        LineSpacing::AtLeast(height) => format!("At least {}", points(language, height)),
     }
 }
 
@@ -602,7 +646,7 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
 }
 
 /// Word's words for a tab stop, where it has some.
-fn stop_words(language: FormatWords, stop: TabStop) -> Option<String> {
+fn stop_words(language: Wording, stop: TabStop) -> Option<String> {
     let kind = match stop.kind {
         TabKind::Left => "Left",
         TabKind::Center => either(language, "Centred", "Centered"),
@@ -624,7 +668,7 @@ fn stop_words(language: FormatWords, stop: TabStop) -> Option<String> {
 /// The words of a list's level: numbers with their style, their start and their alignment, or
 /// bullets, and where the number and the text start; or none where Word's words for the level
 /// are not known.
-pub(super) fn list_words(language: FormatWords, level: &Level, index: usize) -> Option<String> {
+pub(super) fn list_words(language: Wording, level: &Level, index: usize) -> Option<String> {
     let left = level.para.indent_left.unwrap_or(Length::ZERO);
     let first = level.para.indent_first.unwrap_or(Length::ZERO);
     let places = format!(
