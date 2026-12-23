@@ -321,6 +321,7 @@ fn equal_faces_have_no_difference() {
             (ValueKind::PixelHeights, 0),
             (ValueKind::BiLevelAdvance, 8),
             (ValueKind::DeviceWidth, 8),
+            (ValueKind::ListedWidth, 0),
             (ValueKind::Ligatures, 1),
             (ValueKind::Forms, 0),
             (ValueKind::Math, 0),
