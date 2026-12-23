@@ -22,6 +22,7 @@ mod file;
 mod folder;
 mod form;
 mod glyph;
+mod hdmx;
 mod kerning;
 mod layout_values;
 mod ligature;

@@ -2275,7 +2275,7 @@ impl<'a> Shaper<'a> {
     /// The width of `glyph` of the font `font` at `per_em` dots per em in whole dots: the one
     /// that the instructions of the target's own face give, else the advance rounded.
     pub(crate) fn width_in_dots(&self, font: FontId, glyph: u32, per_em: i64) -> Option<i64> {
-        let own = (self.own_faces.contains(&font))
+        let own = (self.own_faces.contains(&font) || self.fonts.target_face(font).is_some())
             .then(|| {
                 self.fonts
                     .device_width(font, glyph, u16::try_from(per_em).ok()?)
@@ -2296,14 +2296,38 @@ impl<'a> Shaper<'a> {
         self.settings.no_leading = crate::styles::CompatFlag::On;
     }
 
-    /// The width that the font `font`, which draws a face of the shaper, gives the glyph `glyph`
-    /// at the size `size`.
-    pub(crate) fn width_at(&self, font: FontId, glyph: u32, size: Length) -> Option<Length> {
-        let face = self.faces.iter().find(|face| face.font == font)?;
-        let units = i64::from(self.fonts.advance(font, glyph)?);
-        let em = i64::from(face.metrics.units_per_em.max(1));
-        let width = f_office_units::div_round(units * size.units(), em);
-        Some(Length::from_units(width))
+    /// Rounds the lines of the text that the shaper shapes from now on down to whole dots of the
+    /// length `dot`.
+    pub(crate) const fn round_lines_down_to(&mut self, dot: Length) {
+        self.settings.line_dot = Some(dot);
+    }
+
+    /// Steps the text that the shaper shapes from now on, all of one size, by whole dots: the
+    /// size takes `per_em` of them, which are as long as `parts` thousandths of the size.
+    pub(crate) const fn step_in_dots(&mut self, per_em: i64, parts: i64) {
+        self.settings.dot_steps = Some((per_em, parts));
+    }
+
+    /// The width of `glyph` of the font `font` at `per_em` dots per em in whole dots: the one that
+    /// the font's `hdmx` table lists, else the advance rounded.
+    pub(crate) fn listed_width(&self, font: FontId, glyph: u32, per_em: i64) -> Option<i64> {
+        let listed = (u16::try_from(per_em).ok())
+            .and_then(|per_em| self.fonts.listed_width(font, glyph, per_em));
+        listed.map_or_else(
+            || self.width_in_dots(font, glyph, per_em),
+            |w| Some(w.into()),
+        )
+    }
+
+    /// The kerning of a pair of glyphs of the font `font` at `per_em` dots per em, in whole dots.
+    pub(crate) fn kerning_in_dots(&self, font: FontId, pair: (u32, u32), per_em: i64) -> i64 {
+        let table = crate::KerningTable::FaceSource;
+        let units = i64::from(self.fonts.kerning(font, pair.0, pair.1, table));
+        let face = self.faces.iter().find(|face| face.font == font);
+        face.map_or(0, |face| {
+            let em = i64::from(face.metrics.units_per_em.max(1));
+            f_office_units::div_round(units * per_em, em)
+        })
     }
 
     /// The advance that a glyph's font gives it at its face's size, in half-EMUs, which the
@@ -4686,11 +4710,22 @@ impl<'a> Shaper<'a> {
         })
     }
 
+    /// The advance in font units of the glyph `id` of `font` where the shaper steps in dots
+    /// ([`Self::step_in_dots`]).
+    fn stepped_units(&self, font: f_office_fonts::FontId, id: u32) -> Option<u16> {
+        let (per_em, parts) = self.settings.dot_steps?;
+        let face = self.faces.iter().find(|face| face.font == font)?;
+        let em = i64::from(face.metrics.units_per_em);
+        let dots = self.width_in_dots(font, id, per_em)?;
+        u16::try_from(f_office_units::div_round(dots * parts * em, per_em * 1_000)).ok()
+    }
+
     /// The advance in font units of the glyph `id` of `font` that draws `ch`, as wide as the
     /// glyph whose widths it takes ([`Self::width_glyph_of`]).
     fn advance_units(&self, font: f_office_fonts::FontId, ch: char, id: u32) -> u16 {
-        self.fonts
-            .advance(font, self.width_glyph_of(font, ch, id))
+        let id = self.width_glyph_of(font, ch, id);
+        self.stepped_units(font, id)
+            .or_else(|| self.fonts.advance(font, id))
             .unwrap_or(0)
     }
 

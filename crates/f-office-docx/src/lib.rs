@@ -447,6 +447,12 @@ pub trait Fonts {
         let _ = (font, glyph, ppem);
         None
     }
+    /// Returns the width of `glyph` in whole pixels that the `hdmx` table of a font lists for
+    /// `ppem` pixels per em; else nothing.
+    fn listed_width(&self, font: FontId, glyph: u32, ppem: u16) -> Option<u8> {
+        let _ = (font, glyph, ppem);
+        None
+    }
     /// Returns the largest height above the baseline and the largest depth below it, in
     /// pixels and with the signs that the font stores (`yMax` and `yMin`), that a font's
     /// `VDMX` table gives at `pels` pixels per em, when it has a group that Windows reads for

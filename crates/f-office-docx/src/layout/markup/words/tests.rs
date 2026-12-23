@@ -519,3 +519,14 @@ fn lengths_and_numbers_follow_the_regional_settings_and_not_the_words() {
         "Formatted: Font: 13,5 pt, English (United Kingdom)"
     );
 }
+
+#[test]
+fn rounds_a_length_to_the_nearest_hundredth_of_a_centimetre_and_a_half_down() {
+    let twips = |count: i64| Length::from_units(count * Length::UNITS_PER_TWIP);
+    let texts = [100, 333, 360, 500, -100].map(|n| super::measure(Wording::default(), twips(n)));
+    // 0.176, 0.587, 0.635, 0.882 and -0.176 cm.
+    assert_eq!(
+        texts,
+        ["0.18 cm", "0.59 cm", "0.63 cm", "0.88 cm", "-0.18 cm"]
+    );
+}

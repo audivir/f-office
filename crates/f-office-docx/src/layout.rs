@@ -1205,7 +1205,11 @@ enum StoryKind {
     /// The text of a comment balloon.
     Balloon,
     /// The text of a balloon that holds only words that Word writes itself.
-    BalloonWords,
+    BalloonWords {
+        /// The dots per em on the paper that holds the page, and their length on the page in
+        /// thousandths of the text's size; nothing for a page that keeps its size.
+        steps: Option<(i64, i64)>,
+    },
 }
 
 impl StoryKind {
@@ -1242,7 +1246,7 @@ impl StoryKind {
             | Self::Frame { .. }
             | Self::TextBox { .. }
             | Self::Balloon
-            | Self::BalloonWords => None,
+            | Self::BalloonWords { .. } => None,
         }
     }
 
@@ -1281,7 +1285,7 @@ impl StoryKind {
             Self::NoteSeparator(_)
             | Self::EndnoteContinuation
             | Self::Balloon
-            | Self::BalloonWords => None,
+            | Self::BalloonWords { .. } => None,
         }
     }
 }

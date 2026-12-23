@@ -156,17 +156,25 @@ fn labeled(language: Wording, label: &str, value: &str) -> String {
     format!("{label}{}{value}", either(language, " ", "  "))
 }
 
-/// A length as Word writes it, without trailing zeros: in centimetres to the hundredth below, or
-/// in inches to the nearest hundredth.
+/// A length as Word writes it, without trailing zeros: to the nearest hundredth of a
+/// centimetre, a half down, or of an inch, a half up.
 fn measure(language: Wording, length: Length) -> String {
     if language.centimeters {
         // A hundredth of a centimetre is a tenth of a millimetre.
         let hundredth = Length::UNITS_PER_INCH / TENTHS_OF_MM_PER_INCH;
-        format!("{} cm", hundredths(language, length.units() / hundredth))
+        format!(
+            "{} cm",
+            hundredths(language, nearest(length.units(), hundredth))
+        )
     } else {
         let hundredth = f_office_units::div_round(length.units() * PERCENT, Length::UNITS_PER_INCH);
         format!("{}\"", hundredths(language, hundredth))
     }
+}
+
+/// The whole number of parts of `part` nearest to `units`, a half toward zero.
+fn nearest(units: i64, part: i64) -> i64 {
+    units.signum() * (2 * units.abs() + part - 1).div_euclid(2 * part)
 }
 
 /// A length in points as Word writes it: to the hundredth, without trailing zeros.

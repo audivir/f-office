@@ -5108,6 +5108,8 @@ pub(in crate::layout) struct RoundPlaces {
     pub(in crate::layout) left: Length,
     /// The width of a balloon from the middle of its left line to the middle of its right one.
     pub(in crate::layout) width: Length,
+    /// The width of the text of a balloon.
+    pub(in crate::layout) text_width: Length,
     /// The distance from the middle of a balloon's bottom line to the middle of the top line of
     /// the balloon stacked below it.
     pub(in crate::layout) gap: Length,
@@ -5142,6 +5144,7 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             gray_start: params::ROUND_MARKUP_GRAY_START,
             left: params::ROUND_BALLOON_LEFT,
             width: params::ROUND_BALLOON_WIDTH,
+            text_width: params::ROUND_BALLOON_TEXT_WIDTH,
             gap: params::ROUND_BALLOON_GAP,
             // the room above a balloon's first line.
             bottom: Length::from_units(params::BALLOON_TOP * crate::grid::DOT),
@@ -5154,6 +5157,9 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             gray_start: Length::from_units(params::MARKUP_GRAY_START * crate::grid::DOT),
             left: Length::from_units(params::BALLOON_START * crate::grid::DOT),
             width: Length::from_units(params::BALLOON_WIDTH * crate::grid::DOT),
+            text_width: Length::from_units(
+                (params::BALLOON_WIDTH - 2 * params::BALLOON_PADDING) * crate::grid::DOT,
+            ),
             gap: Length::from_units(params::DOTTED_BALLOON_GAP * crate::grid::DOT),
             bottom: Length::from_units(params::DOTTED_BALLOON_BOTTOM * crate::grid::DOT),
             radius: Length::from_units(params::DOTTED_BALLOON_RADIUS * crate::grid::DOT),

@@ -131,8 +131,8 @@ pub enum MarkupPaper {
     /// - status: derived
     PageInSteps,
     /// The paper is the page's paper form by `PAPER_FORM_CLASS_RULE`. The page and the markup
-    /// area, up to `MARKUP_REACH` right of the text column, fill the form's width at the exact
-    /// scale; the page starts at the paper's left edge and is centered on the form's height,
+    /// area, up to `MARKUP_REACH` right of the text column, fill the form's width at the
+    /// nearest whole step of 1/`MARKUP_FORM_SCALE_STEPS`; the page starts at the paper's left edge and is centered on the form's height,
     /// and the page keeps its own size, so that it shows the form from its top left corner.
     ///
     /// - class: undocumented
@@ -303,18 +303,20 @@ pub enum BalloonSteps {
     /// The dots of the paper for the balloons that hold only words that Word writes itself: a
     /// change of formatting and deleted cells. The size on the paper counts in whole twips and
     /// then in whole dots per em, and each letter steps by its font's device width at that size.
-    /// Their lines leave out the font's external leading. Comments and deleted text, with their
-    /// labels, take the dots of the page. A line of 9 pt text at a scale of 0.754, 57 dots per
-    /// em for 56.5, is 0.8% wider than by the dots of the page, and at a scale of 0.6599 the size
-    /// of 5.95 pt takes 50 dots per em. The text still breaks into lines by the dots of the
-    /// page. For a device whose letters step by whole dots (`GridAdvances::RightEdgeSteps`).
+    /// The text breaks into lines by those widths, and its lines leave out the font's external
+    /// leading and round down to whole dots of 1/600 inch of the page. Comments and deleted
+    /// text, with their labels, take the dots of the page. A line of 9 pt text at a scale of
+    /// 452/600, 57 dots per em for 56.5, is 0.9% wider than by the dots of the page. For a device
+    /// whose letters step by whole dots (`GridAdvances::RightEdgeSteps`).
     ///
     /// - class: undocumented
     /// - status: measured
     Paper,
-    /// As `Paper`, but the words take whole dots of 1/600 inch, the dots per em as well as the
-    /// device width of each letter, on the page before it shrinks: 9 pt text takes 75 dots per
-    /// em, where the page's other text takes 38 dots of 1/300 inch.
+    /// Whole dots of 1/600 inch of the page before it shrinks, for the same balloons: 9 pt text
+    /// takes 75 dots per em, where the page's other text takes 38 dots of 1/300 inch. Each letter
+    /// steps by the width that the font's `hdmx` table lists for that size, or else by its
+    /// advance in whole dots, and pairs kern by whole dots. The lines leave out the leading and
+    /// round down as those of `Paper` do, and break by the dots of the page.
     ///
     /// - class: undocumented
     /// - status: measured
