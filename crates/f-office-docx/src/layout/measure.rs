@@ -2880,7 +2880,12 @@ impl Layout<'_> {
     }
 
     /// Builds the paragraph's tab stops with the target's default-tab quantization and mode rules.
-    fn paragraph_tabs(&self, props: &ParaProps, indent: Option<Length>, indent_last: bool) -> Tabs {
+    pub(super) fn paragraph_tabs(
+        &self,
+        props: &ParaProps,
+        indent: Option<Length>,
+        indent_last: bool,
+    ) -> Tabs {
         let default_tab = self.settings.default_tab_stop;
         let mut tabs = Tabs::new(props.tab_stops(), default_tab, indent);
         if default_tab.units() > 0

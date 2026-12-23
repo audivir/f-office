@@ -8,7 +8,7 @@ use f_office_units::scale::LINE;
 
 use crate::lines::{Line, LineEnd, Piece};
 use crate::params;
-use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps};
+use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps, TabKind};
 use crate::styles::CompatFlag;
 use crate::text::{FaceIndex, LineSizing};
 
@@ -1438,6 +1438,56 @@ impl Layout<'_> {
         }
     }
 
+    /// The alignment of `line` at `place`, where it moves across its column
+    /// ([`Self::alignment_and_shift`]), and the line with its tabs as they are drawn there
+    /// ([`Self::with_display_tabs`]).
+    fn justified<'l>(
+        &self,
+        line: &'l Line,
+        props: &ParaProps,
+        place: LinePlace,
+    ) -> (Alignment, Shift, Cow<'l, Line>) {
+        let (alignment, shift) = self.alignment_and_shift(line, props, place);
+        let line = self.with_display_tabs(line, props, place.start + shift.offset);
+        (alignment, shift, line)
+    }
+
+    /// `line` of a paragraph with `props` whose text starts `start` from the column's left edge,
+    /// with the tabs of a display as Word draws them. The display's justification counts each tab
+    /// as on a line at the column's edge, but the tab then goes to the next stop from where it
+    /// lies on the justified line, and never past the end of that line.
+    fn with_display_tabs<'l>(
+        &self,
+        line: &'l Line,
+        props: &ParaProps,
+        start: Length,
+    ) -> Cow<'l, Line> {
+        let goes_left = |placed: &crate::lines::Placed| {
+            matches!(placed.piece, Piece::Tab(_)) && placed.tab == Some(TabKind::Left)
+        };
+        if !props.internal.display_equation()
+            || props.flags().bidi
+            || !line.placed.iter().any(goes_left)
+        {
+            return Cow::Borrowed(line);
+        }
+        let tabs = self.paragraph_tabs(props, None, false);
+        let end = start + line.fit_width();
+        let mut moved = line.clone();
+        let mut by = Length::ZERO;
+        for placed in &mut moved.placed {
+            placed.x += by;
+            if goes_left(placed) {
+                let from = start + placed.x;
+                let stop = tabs.next_stop_from(from, false).0.position.min(end);
+                let advance = (stop - from).max(Length::ZERO);
+                by += advance - placed.advance;
+                placed.advance = advance;
+            }
+        }
+        Cow::Owned(moved)
+    }
+
     pub(super) fn line(
         &mut self,
         line: &Line,
@@ -1453,7 +1503,7 @@ impl Layout<'_> {
         let rests = (self.y_rest, self.twips_here());
         let (base, form, unrounded_offset) =
             self.placed_line_baseline(line, rule, &size, before, rests);
-        let (alignment, shift) = self.alignment_and_shift(line, props, place);
+        let (alignment, shift, ref line) = self.justified(line, props, place);
         let own = place.own_at_indent(alignment.starts_at_indent());
         // The left edge of the column lands on the device grid, and so does the line's start
         // past it, with the halves of `Device::line_start` (`Self::column_dot`); a line at a
