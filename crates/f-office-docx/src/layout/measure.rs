@@ -713,6 +713,8 @@ pub(super) struct OpenStack {
     second: Option<usize>,
     align: StackAlign,
     lead: Length,
+    /// How far the bar runs past the wider part on each side.
+    beyond: Length,
 }
 
 /// Places the mark of a stack of two parts in `pieces`, such as a stacked fraction or the
@@ -736,7 +738,18 @@ pub(super) fn stack(
     mark: StackMark,
     (face, lead, correction): (Option<FaceIndex>, Length, &SpanCorrection<'_>),
 ) -> Option<Stacked> {
+    let (mark, beyond) = match mark {
+        StackMark::StartAroundFraction(minimum) => (
+            StackMark::Start {
+                bar: Some(minimum),
+                centered: true,
+            },
+            lead,
+        ),
+        mark => (mark, Length::ZERO),
+    };
     match mark {
+        StackMark::StartAroundFraction(_) => None,
         StackMark::Start { bar, centered } => {
             let bar = bar.zip(face).map(|(minimum, face)| {
                 pieces.push(Piece::Bar {
@@ -755,6 +768,7 @@ pub(super) fn stack(
                     StackAlign::Left
                 },
                 lead: Length::ZERO,
+                beyond,
             });
             pieces.push(Piece::Shift(Length::ZERO));
             None
@@ -766,6 +780,7 @@ pub(super) fn stack(
                 second: None,
                 align: StackAlign::Left,
                 lead,
+                beyond,
             });
             pieces.push(Piece::Shift(Length::ZERO));
             None
@@ -777,6 +792,7 @@ pub(super) fn stack(
                 second: None,
                 align: StackAlign::Right,
                 lead: Length::ZERO,
+                beyond,
             });
             pieces.push(Piece::Shift(Length::ZERO));
             None
@@ -801,7 +817,7 @@ pub(super) fn stack(
             };
             let (first, first_past) = width(stack.first + 1..middle);
             let (second, second_past) = width((middle + 1).min(end)..end);
-            let wide = (first + first_past).max(second + second_past);
+            let wide = (first + first_past).max(second + second_past) + stack.beyond * 2;
             let before = |part: Length| match stack.align {
                 StackAlign::Left => Length::ZERO,
                 StackAlign::Center => (wide - part).div_toward_zero(2),
@@ -812,7 +828,8 @@ pub(super) fn stack(
                 before(second + second_past),
             );
             // The wider part ends at `wide` unless the first part starts to the left.
-            let end = (before_first + first + first_past).max(before_second + second + second_past);
+            let end = (before_first + first + first_past).max(before_second + second + second_past)
+                + stack.beyond;
             let shift = |at: usize, by: Length, pieces: &mut Vec<Piece>| {
                 if let Some(piece) = pieces.get_mut(at) {
                     *piece = Piece::Shift(by);
@@ -3168,6 +3185,11 @@ impl Layout<'_> {
                     _ => None,
                 })
                 .unwrap_or_else(|| self.shaper.italic_correction(face, operator)),
+            (StackMark::StartAroundFraction(_), Some(face)) => {
+                self.shaper.faces().get(face).map_or(Length::ZERO, |face| {
+                    (face.size * crate::params::FRACTION_AROUND_FRACTION_PERCENT).div_round(100)
+                })
+            }
             _ => Length::ZERO,
         };
         let correction = |part: &[Piece]| last_italic_correction(&self.shaper, part);
