@@ -4982,3 +4982,24 @@ fn hash_takes_no_place_between_an_equation_and_its_number() {
     assert_eq!(spaces(&run("x#,1")), spaces(&run("x#1")));
     assert_eq!(spaces(&run("x#.1")), spaces(&run("x#1")));
 }
+
+#[test]
+fn widens_the_bar_only_around_a_barred_fraction_alone_in_a_part() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let of = |kind: &str, num: &str, den: &str| {
+        format!("<m:f>{kind}<m:num>{num}</m:num><m:den>{den}</m:den></m:f>")
+    };
+    let no_bar = r#"<m:fPr><m:type m:val="noBar"/></m:fPr>"#;
+    let (a, b) = (run("a"), run("b"));
+    let inner = of("", &a, &b);
+    let widened = |math: &str| {
+        let runs = runs(math);
+        let mut marks = runs.iter().flat_map(|run| &run.content);
+        marks.any(|c| matches!(c, Content::Stack(StackMark::StartAroundFraction(_))))
+    };
+    assert!(widened(&of("", &inner, &b)));
+    assert!(widened(&of("", &a, &inner)));
+    assert!(!widened(&of("", &format!("{}{inner}", run("1+")), &b)));
+    assert!(!widened(&of(no_bar, &inner, &b)));
+    assert!(!widened(&of("", &of(no_bar, &a, &b), &b)));
+}

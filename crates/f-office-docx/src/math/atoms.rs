@@ -513,6 +513,22 @@ impl MathPart {
         self.last_non_space().is_some_and(MathItem::is_fraction)
     }
 
+    /// Whether this part is one fraction with a drawn bar alone.
+    pub(super) fn is_barred_fraction(&self) -> bool {
+        let item = self.first_non_space();
+        let mut items = self.items.iter();
+        let alone = items.all(|other| {
+            item.is_some_and(|item| std::ptr::eq(item, other))
+                || matches!(other, MathItem::MathRun(run) if run.text.trim().is_empty())
+        });
+        alone
+            && matches!(
+                item,
+                Some(MathItem::Structure(s))
+                    if matches!(&s.kind, StructureKind::Fraction(f) if f.kind == FractionKind::Bar)
+            )
+    }
+
     /// If this part holds a single math run whose shown text is one binary or relation operator,
     /// or a single baseline `m:groupChr` operator, returns its [`LimitBaseSpace`].
     pub(super) fn single_operator_base(&self) -> Option<LimitBaseSpace> {

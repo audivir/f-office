@@ -5766,3 +5766,10 @@ pub const EMPHASIS_MINGLIU_X: (i64, i64) = (1, 2);
 /// - unit: share of mark pel size
 /// - status: measured
 pub const EMPHASIS_MINGLIU_Y: (i64, i64) = (-577, 1000);
+
+/// How far the bar of a fraction runs past its wider part on each side where one of its parts is
+/// another fraction with a bar alone, in percent of the font size.
+///
+/// - class: undocumented
+/// - status: measured
+pub const FRACTION_AROUND_FRACTION_PERCENT: i64 = 10;
