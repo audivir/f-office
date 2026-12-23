@@ -1417,12 +1417,9 @@ impl Layout<'_> {
         props: &ParaProps,
         start: Length,
     ) -> Cow<'l, Line> {
-        let goes_left = |placed: &crate::lines::Placed| {
-            matches!(placed.piece, Piece::Tab(_)) && placed.tab == Some(TabKind::Left)
-        };
         if !props.internal.display_equation()
             || props.flags().bidi
-            || !line.placed.iter().any(goes_left)
+            || !line.placed.iter().any(goes_to_stop)
         {
             return Cow::Borrowed(line);
         }
@@ -1430,12 +1427,22 @@ impl Layout<'_> {
         let end = start + line.fit_width();
         let mut moved = line.clone();
         let mut by = Length::ZERO;
-        for placed in &mut moved.placed {
+        for (index, placed) in moved.placed.iter_mut().enumerate() {
+            let text = placed.x + placed.advance;
             placed.x += by;
-            if goes_left(placed) {
+            if goes_to_stop(placed) {
                 let from = start + placed.x;
-                let stop = tabs.next_stop_from(from, false).0.position.min(end);
-                let advance = (stop - from).max(Length::ZERO);
+                let stop = tabs.next_stop_from(from, false).0;
+                // the text up to the next tab ends at a right stop and has its middle at a
+                // center stop.
+                let next = line.placed.iter().skip(index + 1).find(|p| goes_to_stop(p));
+                let before = match (stop.kind, next) {
+                    (TabKind::Left, _) => Length::ZERO,
+                    (TabKind::Center, Some(next)) => (next.x - text).div_toward_zero(2),
+                    (_, Some(next)) => next.x - text,
+                    (_, None) => stop.position - from,
+                };
+                let advance = (stop.position.min(end) - before - from).max(Length::ZERO);
                 by += advance - placed.advance;
                 placed.advance = advance;
             }
@@ -1822,6 +1829,28 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
         | Piece::Clear => None,
+    }
+}
+
+/// Whether `placed` is a tab that goes to a stop.
+fn goes_to_stop(placed: &crate::lines::Placed) -> bool {
+    matches!(placed.piece, Piece::Tab(_)) && placed.tab.is_some()
+}
+
+/// Takes the room of the last tab of a display's `line` where it goes to another than a left
+/// stop: Word aligns the text before such a stop only once another tab ends that text.
+pub(super) fn close_open_display_tab(line: &mut Line) {
+    let Some(last) = line.placed.iter().rposition(goes_to_stop) else {
+        return;
+    };
+    let mut open = line.placed.iter_mut().skip(last);
+    let Some(tab) = open.next().filter(|tab| tab.tab != Some(TabKind::Left)) else {
+        return;
+    };
+    tab.tab = None;
+    let room = std::mem::replace(&mut tab.advance, Length::ZERO);
+    for placed in open {
+        placed.x -= room;
     }
 }
 
