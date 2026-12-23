@@ -2141,8 +2141,18 @@ fn emit_grid(control: &ControlStyle, g: &GridAtom, state: &mut PrevState, runs: 
             let spaced = runs.iter().rev().find_map(last_letter);
             let ctx = PartEmitContext::closed(control.script);
             emit_part(number, &ctx, state, None, runs);
-            let mut at = split_after_leading_spaces(runs, start);
-            if spaced.is_some_and(is_math_space) {
+            // a further sign at the start of the number, taken out of its run, keeps the space
+            // after it in the number.
+            let signed = matches!(
+                number.items.first(),
+                Some(MathItem::MathRun(run)) if run.text.is_empty()
+            );
+            let mut at = if signed {
+                start
+            } else {
+                split_after_leading_spaces(runs, start)
+            };
+            if !signed && spaced.is_some_and(is_math_space) {
                 runs.drain(start..at);
                 at = start;
             }
@@ -2163,9 +2173,10 @@ fn hide_number_sign(runs: &mut [Run]) {
     }
 }
 
-/// The last character of the text that `run` ends in.
+/// The last character of the text that `run` ends in, before the marks of a grown delimiter.
 fn last_letter(run: &Run) -> Option<char> {
-    match run.content.last()? {
+    let mut content = run.content.iter().rev();
+    match content.find(|part| !matches!(part, Content::Grown(_)))? {
         Content::Text(text) => text.chars().next_back(),
         _ => None,
     }

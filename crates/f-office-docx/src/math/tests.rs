@@ -4933,6 +4933,9 @@ fn spaces_a_number_after_its_hash_as_after_a_letter_in_the_cell_of_the_equation(
         run("2")
     );
     assert_eq!(spaces_before(&raised), spaces_before(&fraction));
+    // the space after a second hash belongs to the number.
+    let doubled = format!("{}{fraction}", run("#"));
+    assert_eq!(spaces_before(&doubled), spaces_before(&run("1")));
     // a typed space belongs to the number.
     assert_eq!(
         spaces_before(&format!("{}{fraction}", run(" "))),
@@ -4970,6 +4973,11 @@ fn hash_takes_no_place_between_an_equation_and_its_number() {
     let after = |equation: &str| spaces(&format!("{equation}{}{fraction}", run("#")));
     assert_eq!(after(&run("x+")), spaces(&run("x+#1")));
     assert_eq!(after(&fraction), after(&run("x")));
+    let tall = format!("<m:d><m:e>{fraction}</m:e></m:d>");
+    assert_eq!(
+        spaces(&format!("{tall}{}{tall}", run("#"))),
+        spaces(&format!("{tall}{tall}"))
+    );
     // a comma or a period that starts a number is a decimal mark.
     assert_eq!(spaces(&run("x#,1")), spaces(&run("x#1")));
     assert_eq!(spaces(&run("x#.1")), spaces(&run("x#1")));
