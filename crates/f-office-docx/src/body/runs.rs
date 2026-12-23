@@ -9,8 +9,8 @@ use f_office_xml::{Document, NodeId, NodeKind};
 
 use super::links::{Hyperlink, LinkMark};
 use super::{
-    Block, BufferOnly, Content, ElementBlocks, InlineDrawing, NoteId, Paragraph, RubyAlign,
-    RubyMark, Run, shown_branch,
+    Block, Bookmarked, BufferOnly, Content, ElementBlocks, InlineDrawing, NoteId, Paragraph,
+    RubyAlign, RubyMark, Run, shown_branch,
 };
 use crate::authors::{ChangeLine, ChangeMark, InlineChange};
 use crate::ns::{MC, R, W, W14, W16SE, WP, XML};
@@ -527,12 +527,7 @@ pub(crate) fn read_paragraph(reader: &mut PartReader, node: NodeId) -> ElementBl
     // the paragraph's own (direct or style-inherited) `w:jc`. A display always drops any
     // first-line or hanging indent.
     if display && !labeled {
-        props.display_align = Some(DisplayLineAlign::from_justification(
-            crate::math::display_alignment(reader, node),
-        ));
-        props.internal.set_display_equation();
-        props.indent_first = Some(Length::ZERO);
-        props.char_indents.clear_first_line();
+        props.set_as_display(crate::math::display_alignment(reader, node));
     }
     ElementBlocks {
         before,
@@ -641,14 +636,14 @@ fn bookmark_run_before(reader: &mut PartReader, node: NodeId, after: &[NodeId]) 
 /// The text and the equation parts between the bookmark start `start` and its end among the nodes
 /// `after` it, as a reference to the bookmark shows them; none where the bookmark ends elsewhere,
 /// is empty or holds anything else.
-fn bookmarked_runs(reader: &mut PartReader, start: NodeId, after: &[NodeId]) -> Vec<Run> {
+fn bookmarked_runs(reader: &mut PartReader, start: NodeId, after: &[NodeId]) -> Bookmarked {
     let doc = reader.doc;
     let id = doc.attribute(start, Some(W), "id");
     let after = after.get(..MAX_REFERENCE_NODES).unwrap_or(after);
     let Some(end) = after.iter().position(|&node| {
         doc.is(node, W, "bookmarkEnd") && doc.attribute(node, Some(W), "id") == id
     }) else {
-        return Vec::new();
+        return Bookmarked::default();
     };
     let held: Vec<NodeId> = (after.get(..end).unwrap_or(&[]).iter().copied())
         .filter(|&node| {
@@ -661,12 +656,15 @@ fn bookmarked_runs(reader: &mut PartReader, start: NodeId, after: &[NodeId]) -> 
         doc.element(*node)
             .is_some_and(|element| doc.is(*node, crate::ns::M, element.name.local))
     };
-    let mut runs = Vec::new();
+    let (mut runs, mut letters) = (Vec::new(), None);
     if held.is_empty() {
-        return runs;
+        return Bookmarked::default();
     }
     if held.iter().all(in_equation) {
         crate::math::read_parts(reader, &held, MathScript::default(), &mut runs);
+        if held.iter().any(|&node| !doc.is(node, crate::ns::M, "r")) {
+            letters = Some(equation_letters(reader, &held));
+        }
     } else if held.iter().all(|&node| holds_only_text(doc, node)) {
         for node in held {
             runs.extend(read_run(reader, node));
@@ -676,7 +674,34 @@ fn bookmarked_runs(reader: &mut PartReader, start: NodeId, after: &[NodeId]) -> 
         run.source = SourceSpan::NONE;
         run.buffer_only = BufferOnly::default();
     }
-    runs
+    Bookmarked { runs, letters }
+}
+
+/// The text of the runs of the equation parts `nodes`, in the order of the file, without the signs
+/// that their structures draw, such as a radical sign or a fraction's slash.
+fn equation_letters(reader: &mut PartReader, nodes: &[NodeId]) -> String {
+    let doc = reader.doc;
+    let mut waiting: Vec<NodeId> = nodes.iter().rev().copied().collect();
+    let mut runs = Vec::new();
+    while let Some(node) = waiting.pop() {
+        if doc.is(node, crate::ns::M, "r") {
+            crate::math::read_parts(reader, &[node], MathScript::default(), &mut runs);
+        } else {
+            let children: Vec<NodeId> = doc.child_elements(node).collect();
+            waiting.extend(children.into_iter().rev());
+        }
+    }
+    text_of_runs(&runs)
+}
+
+/// The text of `runs`, without their other content.
+pub(super) fn text_of_runs(runs: &[Run]) -> String {
+    (runs.iter().flat_map(|run| &run.content))
+        .filter_map(|item| match item {
+            Content::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether `node` is a run of text alone.

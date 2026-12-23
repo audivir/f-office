@@ -303,6 +303,89 @@ fn an_updated_reference_to_a_part_of_an_equation_takes_its_font() {
     assert_eq!(shown, [(&Content::Text("1".to_owned()), true)]);
 }
 
+/// The first paragraph of the body of `referring`, a paragraph's content, and an equation whose
+/// bookmark `a` holds `part`, read with the quirk `LettersReference` as `rule`.
+fn referring(content: &str, part: &str, rule: crate::quirks::LettersReference) -> super::Paragraph {
+    let xml = format!(
+        r#"<w:body xmlns:w="{W}" xmlns:m="{}"><w:p><w:pPr><w:jc w:val="right"/></w:pPr>{content}</w:p><w:p><m:oMath><w:bookmarkStart w:id="1" w:name="a"/>{part}<w:bookmarkEnd w:id="1"/></m:oMath></w:p></w:body>"#,
+        crate::ns::M
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let body = Body::read(
+        &mut PartReader::new(&doc).with_letters_reference(rule),
+        doc.root().unwrap(),
+        (
+            crate::reader::settings::ReaderSettings::base()
+                .with_body_results(BodyFieldResults::ComputesFieldsAndReferences),
+            crate::mode::ModeRules::default(),
+        ),
+    );
+    first_paragraph(&body.blocks).clone()
+}
+
+/// A field of `code` with the stored result `old`.
+fn stored_field(code: &str) -> String {
+    format!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+    )
+}
+
+const FRACTION: &str = r#"<m:f><m:fPr><m:type m:val="lin"/></m:fPr><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>"#;
+
+#[test]
+fn a_reference_in_the_format_of_its_code_shows_the_letters_of_an_equation_without_its_signs() {
+    let one = "<m:r><m:t>1</m:t></m:r>";
+    for (part, letters) in [
+        (FRACTION.to_owned(), "12"),
+        (format!("<m:d><m:e>{one}</m:e></m:d>"), "1"),
+        (format!("<m:rad><m:deg/><m:e>{one}</m:e></m:rad>"), "1"),
+        (
+            format!("<m:nary><m:sub>{one}</m:sub><m:sup/><m:e>{FRACTION}</m:e></m:nary>{one}"),
+            "1121",
+        ),
+    ] {
+        let paragraph = referring(
+            &stored_field(r"REF a \* CHARFORMAT"),
+            &part,
+            crate::quirks::LettersReference::Anywhere,
+        );
+        let shown: Vec<&Content> = (paragraph.runs.iter().flat_map(|run| &run.content))
+            .filter(|item| matches!(item, Content::Text(_)))
+            .collect();
+        assert_eq!(shown, [&Content::Text(letters.to_owned())], "{part}");
+    }
+}
+
+#[test]
+fn a_paragraph_that_refers_to_the_letters_of_an_equation_is_a_display_where_word_makes_it_one() {
+    use crate::quirks::LettersReference::{Anywhere, OneAtStart};
+    let letters = stored_field(r"REF a \h \* CHARFORMAT");
+    let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let bookmark = r#"<w:bookmarkStart w:id="7" w:name="b"/>"#;
+    let equation = "<m:oMath><m:r><m:t>z</m:t></m:r></m:oMath>";
+    // whether the paragraph is a display with each rule.
+    for (content, at_start, anywhere) in [
+        (letters.clone() + &run(" E"), true, true),
+        (bookmark.to_owned() + &letters, true, true),
+        (run(" ") + &letters, false, true),
+        (stored_field("PAGE") + &letters, false, true),
+        (letters.clone() + &letters, false, true),
+        (letters.clone() + &run(" and ") + equation, false, false),
+        (letters.clone() + &stored_field("REF a"), false, false),
+        (stored_field("REF a"), false, false),
+        (stored_field(r"REF a \* MERGEFORMAT"), false, false),
+    ] {
+        for (rule, display) in [(OneAtStart, at_start), (Anywhere, anywhere)] {
+            let props = referring(&content, FRACTION, rule).props;
+            assert_eq!(props.internal.display_equation(), display, "{content}");
+            assert_eq!(props.display_align.is_some(), display, "{content}");
+        }
+    }
+    // a part of runs alone leaves text.
+    let props = referring(&letters, "<m:r><m:t>1</m:t></m:r>", Anywhere).props;
+    assert!(!props.internal.display_equation());
+}
+
 #[test]
 fn reads_the_shown_branch_of_alternate_content_around_runs_blocks_and_cells() {
     fn text(blocks: &[Block]) -> Vec<String> {
