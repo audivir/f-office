@@ -717,6 +717,22 @@ pub(super) struct OpenStack {
     beyond: Length,
 }
 
+impl OpenStack {
+    /// A stack without a bar whose first part starts at the end of `pieces`, after a shift.
+    fn without_bar(pieces: &mut Vec<Piece>, align: StackAlign, lead: Length) -> Self {
+        let first = pieces.len();
+        pieces.push(Piece::Shift(Length::ZERO));
+        Self {
+            bar: None,
+            first,
+            second: None,
+            align,
+            lead,
+            beyond: Length::ZERO,
+        }
+    }
+}
+
 /// Places the mark of a stack of two parts in `pieces`, such as a stacked fraction or the
 /// scripts of a sub-superscript. At its start the stack puts down its bar, if it has one,
 /// with the stack's `face`, and a shift; at the end of its first part a shift; and at its end
@@ -774,27 +790,15 @@ pub(super) fn stack(
             None
         }
         StackMark::StartBeside(_) => {
-            open.push(OpenStack {
-                bar: None,
-                first: pieces.len(),
-                second: None,
-                align: StackAlign::Left,
-                lead,
-                beyond,
-            });
-            pieces.push(Piece::Shift(Length::ZERO));
+            open.push(OpenStack::without_bar(pieces, StackAlign::Left, lead));
             None
         }
         StackMark::StartRight => {
-            open.push(OpenStack {
-                bar: None,
-                first: pieces.len(),
-                second: None,
-                align: StackAlign::Right,
-                lead: Length::ZERO,
-                beyond,
-            });
-            pieces.push(Piece::Shift(Length::ZERO));
+            open.push(OpenStack::without_bar(
+                pieces,
+                StackAlign::Right,
+                Length::ZERO,
+            ));
             None
         }
         StackMark::Middle => {
