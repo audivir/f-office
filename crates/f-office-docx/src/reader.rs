@@ -28,6 +28,7 @@ use crate::body::{NoteId, NoteIds, ParagraphId, ParagraphIds};
 use crate::chart::MissingFlags;
 use crate::ns::{V, W};
 use crate::props::{ListRef, ParaProps};
+use crate::quirks::LettersReference;
 use crate::reader::settings::{
     BorderStyles, FontSizes, LineKinds, ListLevels, NaryLimits, NumberFormats, OwnShadings,
     TextChildren, TurnedPictures, VmlSizes,
@@ -170,6 +171,10 @@ pub(crate) struct PartReader<'d> {
     /// document's target gives it, for a part of a document ([`crate::parts::read_with`]), and
     /// none, so that such a field keeps its stored result, for other readers.
     saved_date_picture: Option<&'static str>,
+    /// Which paragraphs that refer to the letters of an equation are displays: as the document's
+    /// target says, for a part of a document ([`crate::parts::read_with`]), and those that begin
+    /// with the reference for other readers.
+    letters_reference: LettersReference,
     /// How the part reads a chart flag that it does not write: as the document's target reads
     /// it for the document's saving application, for a part of a document
     /// ([`crate::parts::read_with`]), and as F-Office read it before for other readers.
@@ -266,6 +271,7 @@ impl<'d> PartReader<'d> {
             turned_pictures: TurnedPictures::default(),
             nary_limits: NaryLimits::default(),
             saved_date_picture: None,
+            letters_reference: LettersReference::OneAtStart,
             missing_chart_flags: MissingFlags::Unknown,
             text_columns: Vec::new(),
             scheme: SchemeColors::default(),
@@ -467,6 +473,7 @@ impl<'d> PartReader<'d> {
             .with_turned_pictures(self.turned_pictures)
             .with_nary_limits(self.nary_limits)
             .with_saved_date_picture(self.saved_date_picture)
+            .with_letters_reference(self.letters_reference)
             .with_missing_chart_flags(self.missing_chart_flags)
     }
 
@@ -711,6 +718,21 @@ impl<'d> PartReader<'d> {
     pub(crate) const fn with_saved_date_picture(mut self, picture: Option<&'static str>) -> Self {
         self.saved_date_picture = picture;
         self
+    }
+
+    /// The reader, which makes the paragraphs displays that `letters_reference` says.
+    #[must_use]
+    pub(crate) const fn with_letters_reference(
+        mut self,
+        letters_reference: LettersReference,
+    ) -> Self {
+        self.letters_reference = letters_reference;
+        self
+    }
+
+    /// Which paragraphs that refer to the letters of an equation are displays.
+    pub(crate) const fn letters_reference(&self) -> LettersReference {
+        self.letters_reference
     }
 
     /// The date and time picture of a `SAVEDATE` or `PRINTDATE` field without its own, or none

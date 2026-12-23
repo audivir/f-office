@@ -775,6 +775,15 @@ pub enum MarkChange {
 }
 
 impl ParaProps {
+    /// Makes the paragraph a display of equations with the OMML justification `justification`,
+    /// without a first-line or hanging indent.
+    pub(crate) fn set_as_display(&mut self, justification: (Alignment, bool)) {
+        self.display_align = Some(DisplayLineAlign::from_justification(justification));
+        self.internal.set_display_equation();
+        self.indent_first = Some(Length::ZERO);
+        self.char_indents.clear_first_line();
+    }
+
     /// Whether the paragraph's lines are justified: its alignment justifies
     /// ([`Alignment::justified`]) and the paragraph is no display equation.
     #[must_use]

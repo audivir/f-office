@@ -46,12 +46,13 @@ use crate::quirks::{
     ChartPointLabels, ChartScatter, ChartSmoothLines, ChartStackedBars, ChartStyleLook,
     ChartTitlePlaceholder, ChartTitleText, ChartViewAngles, CommentBuffer, ContinuousSectionEnd,
     ElementsInText, FieldBuffer, FourComponentInks, HeaderFieldResults, HiddenLimits,
-    InlineVmlSize, InsertionRevision, LargeGapBorders, LinkedStyles, ListLevelReading, Markup,
-    MoveMarks, NaryLimitDefaults, NumberForms, OwnSeparatorSpacing, PageWithoutSection,
-    ParagraphStyleReference, ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns,
-    Quirks, RepeatedNoteId, RunStyleReference, SavedDateWithoutPicture, SectionEndFoot,
-    ShadingOverride, SmallPageSides, SnapToCharsGrid, TemplateTheme, TocLinkStyle, UnderlineForms,
-    VerticalSection, VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
+    InlineVmlSize, InsertionRevision, LargeGapBorders, LettersReference, LinkedStyles,
+    ListLevelReading, Markup, MoveMarks, NaryLimitDefaults, NumberForms, OwnSeparatorSpacing,
+    PageWithoutSection, ParagraphStyleReference, ParagraphsInText, PictureAspect,
+    PicturePageBorders, PictureTurns, Quirks, RepeatedNoteId, RunStyleReference,
+    SavedDateWithoutPicture, SectionEndFoot, ShadingOverride, SmallPageSides, SnapToCharsGrid,
+    TemplateTheme, TocLinkStyle, UnderlineForms, VerticalSection, VmlPictureRoom, VmlPreviewRoom,
+    VmlTextPath, ZeroFontSize,
 };
 use crate::reader::PartReader;
 use crate::styles::{Styles, TemplateStyles, Theme};
@@ -83,6 +84,7 @@ pub(crate) struct ReaderSettings {
     vertical_section: VerticalSection,
     repeated_note_id: RepeatedNoteId,
     body_field_results: BodyFieldResults,
+    letters_reference: LettersReference,
     header_field_results: HeaderFieldResults,
     automatic_hyphenation: AutomaticHyphenation,
     continuous_section_end: ContinuousSectionEnd,
@@ -139,6 +141,7 @@ impl ReaderSettings {
             vertical_section: quirks.vertical_section,
             repeated_note_id: quirks.repeated_note_id,
             body_field_results: quirks.body_field_results,
+            letters_reference: quirks.letters_reference,
             header_field_results: quirks.header_field_results,
             automatic_hyphenation: quirks.automatic_hyphenation,
             continuous_section_end: quirks.continuous_section_end,
@@ -487,6 +490,12 @@ impl ReaderSettings {
                 Entry::Occupied(_) => true,
             },
         }
+    }
+
+    /// Which paragraphs that refer to the letters of an equation are displays, as the quirk
+    /// `LettersReference` says.
+    pub(crate) const fn letters_reference(self) -> LettersReference {
+        self.letters_reference
     }
 
     /// The fields that Word updates in the body, as the quirk `BodyFieldResults` says.

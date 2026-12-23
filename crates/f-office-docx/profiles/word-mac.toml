@@ -792,6 +792,11 @@ value = "LowestMappedCharacter"
 [quirks.BodyFieldResults]
 value = "ComputesFields"
 
+# A paragraph that begins with a reference to a part of an equation with a structure, with
+# `\* CHARFORMAT`, is a display, where it holds no other equation and no other such reference.
+[quirks.LettersReference]
+value = "OneAtStart"
+
 [quirks.HeaderFieldResults]
 value = "ComputesFields"
 

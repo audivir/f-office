@@ -36,6 +36,11 @@ millimeters = [344, 215]
 [quirks.BodyFieldResults]
 value = "ComputesFieldsAndReferences"
 
+# A paragraph with references to a part of an equation with a structure, with `\* CHARFORMAT`, is
+# a display wherever they stand, where it holds no other equation.
+[quirks.LettersReference]
+value = "Anywhere"
+
 # In a header or footer, Word for Windows computes the fields as Word for Mac does, and the
 # paragraph number of a `STYLEREF` field with `\n` too: 0 for a paragraph without a list number,
 # else the pattern of its level without trailing periods.

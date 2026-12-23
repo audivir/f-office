@@ -7774,6 +7774,42 @@ pub enum BodyFieldResults {
 }
 quirk!(BodyFieldResults: ComputesFields, ComputesFieldsAndReferences, ShowsStoredResults);
 
+/// Which paragraphs Word sets as displays because they refer to a part of an equation with a
+/// structure, such as a fraction or a root, by a `REF` field with `\* CHARFORMAT`. Such a field
+/// shows the letters of the part as text, but its paragraph takes the justification of the
+/// document's displays (`m:defJc`), whatever its own alignment, and drops its first-line and
+/// hanging indents. No paragraph that holds another equation, or that refers to one without the
+/// switch, is set so. Word leaves out the lines of such a paragraph after the first; F-Office
+/// keeps them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LettersReference {
+    /// A paragraph that begins with its one such field. A field after text, a space, a tab or
+    /// another field, and one of two such fields, leave the paragraph as it is.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    OneAtStart,
+    /// A paragraph with such fields anywhere.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Anywhere,
+}
+quirk!(LettersReference: OneAtStart, Anywhere);
+
+impl LettersReference {
+    /// Whether a paragraph whose such fields are `fields`, each by whether it begins the
+    /// paragraph, is a display.
+    pub(crate) const fn sets_a_display(self, fields: &[bool]) -> bool {
+        match self {
+            // quirk: LettersReference::OneAtStart (src/quirks.rs)
+            Self::OneAtStart => matches!(fields, [true]),
+            // quirk: LettersReference::Anywhere (src/quirks.rs)
+            Self::Anywhere => !fields.is_empty(),
+        }
+    }
+}
+
 /// How a TOC-result hyperlink uses its selected character style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TocLinkStyle {
@@ -11944,6 +11980,8 @@ pub struct Quirks {
     pub(crate) shaped_glyph_text: ShapedGlyphText,
     /// See [`BodyFieldResults`].
     pub(crate) body_field_results: BodyFieldResults,
+    /// See [`LettersReference`].
+    pub(crate) letters_reference: LettersReference,
     /// See [`TocLinkStyle`].
     pub(crate) toc_link_style: TocLinkStyle,
     /// See [`HeaderFieldResults`].
@@ -12722,6 +12760,7 @@ pub const NAMES: &[&str] = &[
     MirroredBracketText::NAME,
     ShapedGlyphText::NAME,
     BodyFieldResults::NAME,
+    LettersReference::NAME,
     TocLinkStyle::NAME,
     HeaderFieldResults::NAME,
     PropertyDateZone::NAME,
@@ -13248,6 +13287,7 @@ impl Quirks {
             mirrored_bracket_text: one(variant)?,
             shaped_glyph_text: one(variant)?,
             body_field_results: one(variant)?,
+            letters_reference: one(variant)?,
             toc_link_style: one(variant)?,
             header_field_results: one(variant)?,
             property_date_zone: one(variant)?,
@@ -13742,6 +13782,7 @@ impl Quirks {
             |quirks| chosen(quirks.mirrored_bracket_text),
             |quirks| chosen(quirks.shaped_glyph_text),
             |quirks| chosen(quirks.body_field_results),
+            |quirks| chosen(quirks.letters_reference),
             |quirks| chosen(quirks.toc_link_style),
             |quirks| chosen(quirks.header_field_results),
             |quirks| chosen(quirks.property_date_zone),
