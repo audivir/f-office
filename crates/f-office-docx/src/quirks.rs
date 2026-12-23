@@ -841,6 +841,24 @@ pub enum DisplayStarts {
 }
 quirk!(DisplayStarts: AsText, Exact);
 
+/// Where Word draws a display equation in a paragraph with space before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplaySpaceBefore {
+    /// On its line, below the space.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Once,
+    /// Below its line by the space that the paragraph adds above it, past the space after of the
+    /// paragraph before. The text after the equation stays, so that the equation can reach into
+    /// it.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Twice,
+}
+quirk!(DisplaySpaceBefore: Once, Twice);
+
 /// Whether the last glyph of an equation that ends its paragraph takes its italic correction from
 /// the `MATH` table of its font into its advance, as the last glyph of an equation does before
 /// the text after it (`layout::measure`).
@@ -11973,6 +11991,8 @@ pub struct Quirks {
     pub(crate) equation_run_steps: EquationRunSteps,
     /// See [`DisplayStarts`].
     pub(crate) display_starts: DisplayStarts,
+    /// See [`DisplaySpaceBefore`].
+    pub(crate) display_space_before: DisplaySpaceBefore,
     /// See [`EquationEndItalic`].
     pub(crate) equation_end_italic: EquationEndItalic,
     /// See [`EquationTextStarts`].
@@ -12729,6 +12749,7 @@ pub const NAMES: &[&str] = &[
     EquationSpaceStarts::NAME,
     EquationRunSteps::NAME,
     DisplayStarts::NAME,
+    DisplaySpaceBefore::NAME,
     EquationEndItalic::NAME,
     EquationTextStarts::NAME,
     TextEquationBreaks::NAME,
@@ -13254,6 +13275,7 @@ impl Quirks {
             equation_space_starts: one(variant)?,
             equation_run_steps: one(variant)?,
             display_starts: one(variant)?,
+            display_space_before: one(variant)?,
             equation_end_italic: one(variant)?,
             equation_text_starts: one(variant)?,
             text_equation_breaks: one(variant)?,
@@ -13747,6 +13769,7 @@ impl Quirks {
             |quirks| chosen(quirks.equation_space_starts),
             |quirks| chosen(quirks.equation_run_steps),
             |quirks| chosen(quirks.display_starts),
+            |quirks| chosen(quirks.display_space_before),
             |quirks| chosen(quirks.equation_end_italic),
             |quirks| chosen(quirks.equation_text_starts),
             |quirks| chosen(quirks.text_equation_breaks),

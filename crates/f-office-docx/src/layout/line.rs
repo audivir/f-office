@@ -1393,6 +1393,19 @@ impl Layout<'_> {
         }
     }
 
+    /// How far below its line a display equation with `props` is drawn, whose paragraph adds
+    /// `before` above the line.
+    fn display_drop(&self, props: &ParaProps, before: Length) -> Length {
+        // quirk: DisplaySpaceBefore::Twice (src/quirks.rs)
+        let twice =
+            self.context.quirks.display_space_before == crate::quirks::DisplaySpaceBefore::Twice;
+        if twice && props.internal.display_equation() {
+            self.device.snap(before)
+        } else {
+            Length::ZERO
+        }
+    }
+
     pub(super) fn line(
         &mut self,
         line: &Line,
@@ -1408,6 +1421,7 @@ impl Layout<'_> {
         let rests = (self.y_rest, self.twips_here());
         let (base, form, unrounded_offset) =
             self.placed_line_baseline(line, rule, &size, before, rests);
+        let base = base + self.display_drop(props, before);
         let (alignment, shift) = self.alignment_and_shift(line, props, place);
         let own = place.own_at_indent(alignment.starts_at_indent());
         // The left edge of the column lands on the device grid, and so does the line's start

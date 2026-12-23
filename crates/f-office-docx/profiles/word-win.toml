@@ -426,6 +426,10 @@ value = "RunChecked"
 [quirks.DisplayStarts]
 value = "Exact"
 
+# A display equation stands below its line by the space before that its paragraph adds.
+[quirks.DisplaySpaceBefore]
+value = "Twice"
+
 # The last glyph of an equation that ends its paragraph, such as the last glyph of a display,
 # adds its italic correction to its advance, as before the text after an equation.
 [quirks.EquationEndItalic]

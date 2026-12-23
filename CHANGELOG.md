@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Space before display equations**: on `word-win`, a display equation stands lower by the space before that its paragraph adds, and the text after it stays, as in Word for Windows.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed

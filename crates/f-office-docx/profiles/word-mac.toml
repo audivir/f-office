@@ -906,6 +906,10 @@ value = "Checked"
 [quirks.DisplayStarts]
 value = "AsText"
 
+# A display equation stands below the space before of its paragraph.
+[quirks.DisplaySpaceBefore]
+value = "Once"
+
 # The last glyph of an equation that ends its paragraph keeps its advance.
 [quirks.EquationEndItalic]
 value = "Followed"
