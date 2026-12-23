@@ -1993,6 +1993,11 @@ impl Layout<'_> {
             lines = break_lines(&pieces, &frame);
         }
         self.note_earlier_tab(&pieces, &frame);
+        if resolved.props.internal.display_equation() {
+            lines
+                .iter_mut()
+                .for_each(super::line::close_open_display_tab);
+        }
         self.reset_line_start_sticky_fallback(&mut lines);
         if self.column.cell.is_none() && self.story.is_none() {
             if resolved.props.flags().continuous_break_end {
