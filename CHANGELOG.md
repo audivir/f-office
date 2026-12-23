@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **References to the letters of an equation**: a `REF` field with `\* CHARFORMAT` to a fraction, a root or another structure shows its letters without its signs, and its paragraph takes the justification of a display equation, wherever the field stands, as in Word.
+- **Tabs beside the letters of an equation**: in a paragraph that such a reference makes a display, a tab goes to the next stop from its place on the justified line, and not past the line's end, and the last tab takes no room before another than a left stop; where a tab moves the text past the line's end, the text gives up that room, first in its spaces, as in Word.
+
 ## [0.16.0] - 2026-12-29
 
 ### Added
