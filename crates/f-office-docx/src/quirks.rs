@@ -257,13 +257,12 @@ pub enum BalloonShape {
     /// balloon a box whose line, `ROUND_BALLOON_LINE` steps of `ROUND_BALLOON_LINE_STEPS_PER_INCH`
     /// wide on the page and a whole number of them on the paper, runs from
     /// `ROUND_BALLOON_LEFT` right of the text column, `ROUND_BALLOON_WIDTH` wide, from the
-    /// top of its anchor's line, with corners of radius `ROUND_BALLOON_RADIUS` at the middle of
-    /// the line; a balloon below another starts `ROUND_BALLOON_GAP` below its line. A dotted
+    /// top of the fill of its anchor's line ([`CommentFill`]), with corners of radius
+    /// `ROUND_BALLOON_RADIUS` at the middle of the line; a balloon below another starts `ROUND_BALLOON_GAP` below its line. A dotted
     /// line of squares `CONNECTOR_DOT` wide every `CONNECTOR_STEP` on the paper, in the
     /// author's color, runs from the balloon's left edge `CONNECTOR_DROP` below its top to
-    /// `CONNECTOR_ELBOW` right of the text column, at the bottom of the anchor line's fill
-    /// ([`CommentFill`]), and on along that bottom to the anchor; for a change of a paragraph's
-    /// properties, which has no place on the line, it ends at the middle of the line's box. A
+    /// `CONNECTOR_ELBOW` right of the text column, at the bottom of that fill, and on along that bottom to the anchor; for a change of a paragraph's
+    /// properties, which has no place on the line, it ends at the middle of the fill's height. A
     /// change mark, a triangle
     /// `CHANGE_MARK_BASE` wide and `CHANGE_MARK_HEIGHT` high, filled and with a line
     /// `CHANGE_MARK_LINE` wide on the paper about it, its base's middle `CHANGE_MARK_DROP` on

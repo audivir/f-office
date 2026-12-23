@@ -161,7 +161,7 @@ fn rounded_box(
 /// balloon's left edge `CONNECTOR_DROP` below the corner to `CONNECTOR_ELBOW` right of the text
 /// column at the level of the anchor's line, the bottom of its comments' fills, and from there
 /// along that level to the anchor; for an anchor that has no place on its line, from the
-/// balloon to the middle of the line's box.
+/// balloon to the middle between the top and the bottom of those fills.
 /// Each part starts its squares at its end nearer the balloon.
 ///
 /// Where `marked` says so, as for a change of formatting or a deleted cell, a change mark marks
@@ -176,7 +176,7 @@ pub(super) fn connector(
     (color, marked): (Rgb, bool),
 ) -> Vec<Item> {
     let level = match anchor.at {
-        Some(_) => anchor.level,
+        Some(_) => anchor.bottom,
         None => anchor.top + (anchor.bottom - anchor.top).div_round(2),
     };
     let elbow = Point {

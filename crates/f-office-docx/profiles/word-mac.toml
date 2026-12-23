@@ -221,19 +221,21 @@ value = "RoundOnDots"
 [quirks.BalloonSteps]
 value = "FinePage"
 
-# A print with all markup fills a comment's range over the box of each of its lines.
+# A print with all markup fills a comment's range over the box of each line's text, and over the
+# whole box of a line of exact spacing.
 [quirks.CommentFill]
-value = "LineBox"
+value = "TextBox"
 
 # The label of a balloon is in Times New Roman Bold where the document has no "Balloon Text"
 # style, and a run of the comment's text that sizes its line as the text does.
 [quirks.CommentLabel]
 value = "TimesText"
 
-# The brackets of a comment's range are bars one dot wide over the line's box, inside the fill's
-# edges.
+# The brackets of a comment's range are bars outside the fill's edges, between the line's heights
+# in whole pixels of the layout device a little inside them, with a short slanted serif at each
+# end; the bar and the serifs are as wide as a line of the paper.
 [quirks.CommentBracket]
-value = "LineBoxDot"
+value = "PixelBar"
 
 # The line along a run's glyphs whose solid fill names a color of the theme is yellow, whatever
 # the color.
