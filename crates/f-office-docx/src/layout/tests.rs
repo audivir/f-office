@@ -7933,3 +7933,33 @@ fn every_line_of_a_display_equation_drops_but_not_at_the_top_of_a_page() {
     let page_break = r#"<w:p><w:r><w:t>A</w:t><w:br w:type="page"/></w:r></w:p>"#;
     assert_eq!(moves(page_break), [(0, 0); 3]);
 }
+
+#[test]
+fn tab_to_a_right_stop_beside_a_reference_takes_room_only_before_another_tab() {
+    let field = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    // the places of the letter of a reference and of the letters after it, with a right stop
+    // 200 pt from the margin.
+    let places = |after: &str| {
+        glyph_xs(&format!(
+            concat!(
+                r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="4000"/></w:tabs></w:pPr>{}"#,
+                "<w:r><w:instrText> REF a \\* CHARFORMAT </w:instrText></w:r>{}",
+                "<w:r><w:t>1</w:t></w:r>{}<w:r>{}</w:r></w:p>",
+                r#"<w:p><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+                r#"<w:bookmarkStart w:id="1" w:name="a"/><m:rad><m:deg/><m:e><m:r><m:t>1</m:t>"#,
+                r#"</m:r></m:e></m:rad><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
+            ),
+            field("begin"),
+            field("separate"),
+            field("end"),
+            after,
+        ))
+    };
+    let tolerance = Length::UNITS_PER_POINT / 4;
+    let open = places("<w:tab/><w:t>E</w:t>");
+    let none = places("<w:t>E</w:t>");
+    assert_eq!(open[..2], none[..2]);
+    let closed = places("<w:tab/><w:t>E</w:t><w:tab/><w:t>F</w:t>");
+    let stop = Length::from_twips(1440 + 4000).unwrap().units() - 5 * Length::UNITS_PER_POINT;
+    assert!((closed[1] - stop).abs() <= tolerance, "{closed:?}");
+}
