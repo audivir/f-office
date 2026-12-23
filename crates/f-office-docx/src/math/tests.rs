@@ -5003,3 +5003,13 @@ fn widens_the_bar_only_around_a_barred_fraction_alone_in_a_part() {
     assert!(!widened(&of(no_bar, &inner, &b)));
     assert!(!widened(&of("", &of(no_bar, &a, &b), &b)));
 }
+
+#[test]
+fn steps_only_a_fraction_without_a_bar_down_inside_a_display_fraction() {
+    use crate::props::{MathScript, MathStep, MathStyle};
+    let display = MathScript::display();
+    let text = |step| display.step_style(MathStyle::Text, step);
+    assert_eq!(text(MathStep::Numerator), MathStyle::Text);
+    assert_eq!(text(MathStep::StackTop), MathStyle::Script);
+    assert_eq!(text(MathStep::StackBottom), MathStyle::Script);
+}

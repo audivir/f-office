@@ -1173,13 +1173,17 @@ fn emit_stacked_fraction(
         crate::body::GapMinimum::Line
     };
     let mut parts = [&f.num, &f.den].into_iter().flatten();
-    let start = if drawn_bar && parts.any(MathPart::is_barred_fraction) {
-        StackMark::StartAroundFraction(minimum)
-    } else {
-        StackMark::Start {
-            bar: drawn_bar.then_some(minimum),
-            centered: true,
+    let start = if drawn_bar {
+        if parts.any(MathPart::is_barred_fraction) {
+            StackMark::StartAroundFraction(minimum)
+        } else {
+            StackMark::Start {
+                bar: Some(minimum),
+                centered: true,
+            }
         }
+    } else {
+        StackMark::StartWithoutBar(minimum)
     };
     runs.push(control.mark(Content::Stack(start)));
     state.on_closed_mark(false);
