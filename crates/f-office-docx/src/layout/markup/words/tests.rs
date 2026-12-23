@@ -3,13 +3,13 @@
 
 use f_office_units::Length;
 
-use super::{Description, Side, list_words, paragraph_words, run_words};
+use super::{Description, Side, Wording, list_words, paragraph_words, run_words};
 use crate::numbering::{Format, LabelAlign, Level};
 use crate::props::{
     Alignment, Color, FontRef, LineSpacing, ParaProps, RunProps, Strike, TabKind, TabMark, TabStop,
     Underline, VerticalAlign,
 };
-use crate::quirks::FormatWords;
+use crate::quirks::{FormatWords, LanguageNames};
 
 /// The properties of the plain text of the designs: Calibri 11 pt for the Latin and the complex
 /// script, with no East Asian font.
@@ -416,14 +416,14 @@ fn words_of_numbers_and_bullets() {
         picture: None,
     };
     assert_eq!(
-        list_words(FormatWords::UnitedKingdom, &level(Format::Decimal), 0).as_deref(),
+        list_words(Wording::default(), &level(Format::Decimal), 0).as_deref(),
         Some(
             "Numbered + Level: 1 + Numbering Style: 1, 2, 3, \u{2026} + Start at: 1 + \
              Alignment: Left + Aligned at: 0.63 cm + Indent at: 1.27 cm"
         )
     );
     assert_eq!(
-        list_words(FormatWords::UnitedKingdom, &level(Format::Bullet), 0).as_deref(),
+        list_words(Wording::default(), &level(Format::Bullet), 0).as_deref(),
         Some("Bulleted + Level: 1 + Aligned at: 0.63 cm + Indent at: 1.27 cm")
     );
 }
@@ -431,7 +431,14 @@ fn words_of_numbers_and_bullets() {
 #[test]
 fn words_of_a_machine_in_the_united_states() {
     type Change = fn(&mut ParaProps);
-    let american = || Description::of(FormatWords::UnitedStates);
+    let american = || {
+        Description::of(Wording {
+            words: FormatWords::UnitedStates,
+            centimeters: false,
+            names: LanguageNames::Short,
+            ..Wording::default()
+        })
+    };
     let words_of = |change: Change| {
         let new = paragraph_with(change);
         words(&paragraph_words(
@@ -479,5 +486,36 @@ fn words_of_a_machine_in_the_united_states() {
     assert_eq!(
         run_words_of([18, 52, 86]),
         "Formatted: Font color: Custom Color(RGB(18,52,86))"
+    );
+}
+
+#[test]
+fn lengths_and_numbers_follow_the_regional_settings_and_not_the_words() {
+    let metric = || {
+        Description::of(Wording {
+            words: FormatWords::UnitedStates,
+            decimal_mark: ',',
+            ..Wording::default()
+        })
+    };
+    let new = paragraph_with(|p| {
+        p.indent_left = twips(720);
+        p.line = Some(LineSpacing::Auto(360));
+        p.before = twips(210);
+    });
+    assert_eq!(
+        words(&paragraph_words(
+            sides(&ParaProps::default(), &new),
+            metric()
+        )),
+        "Formatted: Indent: Left:  1,27 cm, Space Before:  10,5 pt, Line spacing:  1,5 lines"
+    );
+    let new = run_with(|p| {
+        p.size = Some(27);
+        p.lang = Some("en-GB".into());
+    });
+    assert_eq!(
+        words(&run_words(sides(&plain(), &new), metric(), &family)),
+        "Formatted: Font: 13,5 pt, English (United Kingdom)"
     );
 }

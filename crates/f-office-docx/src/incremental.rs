@@ -668,6 +668,7 @@ impl IncrementalLayout {
             file_name: parsed.file_name.as_deref(),
             properties: std::sync::Arc::clone(&parsed.properties),
             zone_minutes: parsed.zone_minutes,
+            decimal_mark: parsed.decimal_mark,
             screen: parsed.screen,
             earlier: std::mem::take(&mut self.earlier),
             balloon_label: parsed.balloon_label,

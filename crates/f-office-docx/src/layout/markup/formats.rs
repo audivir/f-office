@@ -363,7 +363,7 @@ impl Layout<'_> {
             shown(change.old_style.as_deref(), &change.old),
             shown(style, &change.new),
         );
-        let mut description = Description::of(self.context.quirks.format_words);
+        let mut description = Description::of(self.wording());
         if style != change.old_style.as_deref() {
             description.note(
                 style
@@ -389,6 +389,11 @@ impl Layout<'_> {
         )
     }
 
+    /// The regional settings of the machine that prints, in which Word writes its words.
+    const fn wording(&self) -> words::Wording {
+        words::Wording::of(&self.context.quirks, self.context.decimal_mark)
+    }
+
     /// Word's words for the change of a paragraph's direct properties from `original` to
     /// `direct`.
     fn paragraph_change_words(&self, original: &ParaProps, direct: &ParaProps) -> Description {
@@ -403,7 +408,7 @@ impl Layout<'_> {
             self.styles.paragraph_style_name(original.style.as_deref()),
             self.styles.paragraph_style_name(direct.style.as_deref()),
         );
-        let mut description = Description::of(self.context.quirks.format_words);
+        let mut description = Description::of(self.wording());
         if old_style != new_style {
             description.note(new_style.map(words::style_name));
         }
@@ -414,9 +419,9 @@ impl Layout<'_> {
         let (before, after) = (list(&old), list(&new));
         if before != after {
             description.note(after.and_then(|(id, level)| {
-                self.numbering.level(id, level).and_then(|definition| {
-                    words::list_words(self.context.quirks.format_words, definition, level)
-                })
+                self.numbering
+                    .level(id, level)
+                    .and_then(|definition| words::list_words(self.wording(), definition, level))
             }));
         }
         words::paragraph_words(

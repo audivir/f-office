@@ -346,3 +346,7 @@ value = "KeepsSpaceBefore"
 # The rows of a matrix measure their ink at the drawn baselines of their glyphs.
 [quirks.MatrixRowInk]
 value = "Drawn"
+
+# Languages have their whole names, such as "English (United Kingdom)".
+[quirks.LanguageNames]
+value = "Whole"

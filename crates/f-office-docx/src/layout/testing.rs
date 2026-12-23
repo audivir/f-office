@@ -586,6 +586,7 @@ pub(super) fn base_context<'a>(styles: &'a Styles, settings: &'a Settings) -> Co
         file_name: None,
         properties: std::sync::Arc::default(),
         zone_minutes: 0,
+        decimal_mark: '.',
         screen: None,
         earlier: EarlierPass::default(),
         balloon_label: crate::body::TEST_PARAGRAPH_IDS.next(),

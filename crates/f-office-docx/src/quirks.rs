@@ -181,6 +181,47 @@ pub enum FormatWords {
 }
 quirk!(FormatWords: UnitedKingdom, UnitedStates);
 
+/// The unit of the lengths in Word's words for a tracked change of formatting, which is that of
+/// the regional settings of the machine that prints, whatever the language of Word is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FormatUnit {
+    /// The unit of the country of the words ([`FormatWords`]).
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    #[default]
+    OfWords,
+    /// Centimetres.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Centimeters,
+    /// Inches.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Inches,
+}
+quirk!(FormatUnit: OfWords, Centimeters, Inches);
+
+/// The names of languages in Word's words for a tracked change of formatting, which are those of
+/// the system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LanguageNames {
+    /// The whole name of the country, such as "English (United Kingdom)".
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    #[default]
+    Whole,
+    /// The short name of the country where it has one, such as "English (UK)".
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Short,
+}
+quirk!(LanguageNames: Whole, Short);
+
 /// Where a print with all markup shows the text that a tracked change deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeletionBalloons {
@@ -12589,6 +12630,10 @@ pub struct Quirks {
     pub(crate) format_balloons: FormatBalloons,
     /// See [`FormatWords`].
     pub(crate) format_words: FormatWords,
+    /// See [`FormatUnit`].
+    pub(crate) format_unit: FormatUnit,
+    /// See [`LanguageNames`].
+    pub(crate) language_names: LanguageNames,
     /// See [`DeletionBalloons`].
     pub(crate) deletion_balloons: DeletionBalloons,
     /// See [`BalloonShape`].
@@ -13099,6 +13144,8 @@ pub const NAMES: &[&str] = &[
     MarkupPaper::NAME,
     FormatBalloons::NAME,
     FormatWords::NAME,
+    FormatUnit::NAME,
+    LanguageNames::NAME,
     DeletionBalloons::NAME,
     BalloonShape::NAME,
     BalloonSteps::NAME,
@@ -13629,6 +13676,8 @@ impl Quirks {
             markup_paper: one(variant)?,
             format_balloons: one(variant)?,
             format_words: one(variant)?,
+            format_unit: one(variant)?,
+            language_names: one(variant)?,
             deletion_balloons: one(variant)?,
             balloon_shape: one(variant)?,
             balloon_steps: one(variant)?,
@@ -14127,6 +14176,8 @@ impl Quirks {
             |quirks| chosen(quirks.markup_paper),
             |quirks| chosen(quirks.format_balloons),
             |quirks| chosen(quirks.format_words),
+            |quirks| chosen(quirks.format_unit),
+            |quirks| chosen(quirks.language_names),
             |quirks| chosen(quirks.deletion_balloons),
             |quirks| chosen(quirks.balloon_shape),
             |quirks| chosen(quirks.balloon_steps),

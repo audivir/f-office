@@ -53,10 +53,14 @@ pub struct Configuration {
     /// When unset, the target decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_balloons: Option<bool>,
-    /// The language and the unit of measurement of the words in those balloons, which Word takes
+    /// The language, and without `format_unit` the unit of measurement, of the words in those balloons, which Word takes
     /// from the machine that prints. When unset, the target decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_words: Option<FormatLanguage>,
+    /// The unit of the lengths in those balloons, which Word takes from the regional settings of
+    /// the machine that prints. When unset, the language of the words decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_unit: Option<FormatLengthUnit>,
     /// Whether a print with all markup shows deleted text in balloons and leaves it out of the
     /// text, as with Word's choice "Show Revisions in Balloons". When unset, the target decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,9 +348,21 @@ pub enum FormatLanguage {
     UnitedStates,
 }
 
+/// The unit of the lengths in Word's words for tracked changes of formatting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "development", derive(schemars::JsonSchema))]
+pub enum FormatLengthUnit {
+    /// Centimetres.
+    #[serde(rename = "cm")]
+    Centimeters,
+    /// Inches.
+    #[serde(rename = "in")]
+    Inches,
+}
+
 /// The keys of the configuration in the order of its fields: each the path of a value, or of a
 /// table of values by family name, such as `fonts.installed`.
-const KEYS: [&str; 13] = [
+const KEYS: [&str; 14] = [
     "target",
     "printer.dots_per_inch",
     "printer.page_offset",
@@ -357,6 +373,7 @@ const KEYS: [&str; 13] = [
     "proofing_languages",
     "format_balloons",
     "format_words",
+    "format_unit",
     "deletion_balloons",
     "fonts.installed",
     "fonts.use",
