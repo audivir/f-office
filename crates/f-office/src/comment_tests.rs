@@ -157,7 +157,8 @@ fn shades_a_commented_range_where_the_page_prints_it() {
     let body_x = runs(page).iter().find(|r| r.0 == "marked").unwrap().1;
     // The shade lies behind the text, in the author's pale color, from the left edge of the
     // text as the paper shows it, and as high as the line's text on the paper, whose ascent and
-    // descent take 61 device dots, at 224/300, and not as high as the line; the balloons lie right of the text column, which ends at 540 pt on the page.
+    // descent take 61 device dots, at 224/300, and not as high as the line; the balloons
+    // lie right of the text column, which ends at 540 pt on the page.
     let column_end = 4 * DOT + 540 * POINT * 224 / 300;
     let shade = page
         .items()
