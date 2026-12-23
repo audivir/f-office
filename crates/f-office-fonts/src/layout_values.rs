@@ -69,7 +69,7 @@ pub enum ValueKind {
 
 impl ValueKind {
     /// Every value kind in canonical order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Characters,
         Self::Advance,
         Self::Box,
@@ -80,6 +80,7 @@ impl ValueKind {
         Self::PixelHeights,
         Self::BiLevelAdvance,
         Self::DeviceWidth,
+        Self::ListedWidth,
         Self::Ligatures,
         Self::Forms,
         Self::Math,
@@ -100,6 +101,7 @@ impl ValueKind {
             Self::PixelHeights => "pixel-heights",
             Self::BiLevelAdvance => "bi-level",
             Self::DeviceWidth => "device-width",
+            Self::ListedWidth => "listed-width",
             Self::Ligatures => "ligatures",
             Self::Forms => "forms",
             Self::Math => "math",
@@ -447,19 +449,26 @@ impl Reader<'_> {
         }
         for (glyph, characters) in self.characters_of() {
             for &size in sizes {
-                let bi_level = self.db.bi_level_advance(self.id, glyph, size);
-                let device = self.db.device_width(self.id, glyph, size);
-                let listed = self.db.listed_width(self.id, glyph, size);
+                let widths = [
+                    (
+                        ValueKind::BiLevelAdvance,
+                        self.db.bi_level_advance(self.id, glyph, size),
+                    ),
+                    (
+                        ValueKind::DeviceWidth,
+                        self.db.device_width(self.id, glyph, size),
+                    ),
+                    (
+                        ValueKind::ListedWidth,
+                        self.db.listed_width(self.id, glyph, size).map(i32::from),
+                    ),
+                ];
                 for &c in &characters {
-                    let at = Place::CharacterAt(c, size);
-                    if let Some(width) = bi_level {
-                        self.put(ValueKind::BiLevelAdvance, at.clone(), vec![number(width)]);
-                    }
-                    if let Some(width) = device {
-                        self.put(ValueKind::DeviceWidth, at.clone(), vec![number(width)]);
-                    }
-                    if let Some(width) = listed {
-                        self.put(ValueKind::ListedWidth, at, vec![number(width)]);
+                    for (kind, width) in widths {
+                        let values = width.map(|width| vec![number(width)]);
+                        if let Some(values) = values {
+                            self.put(kind, Place::CharacterAt(c, size), values);
+                        }
                     }
                 }
             }
