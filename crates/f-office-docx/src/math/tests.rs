@@ -3275,6 +3275,28 @@ fn border_box_flags_and_operand_context() {
 }
 
 #[test]
+fn spaces_the_equations_of_a_display_as_one_equation() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let part = |name: &str, math: String| format!("<m:{name}>{math}</m:{name}>");
+    let fraction = part("f", part("num", run("b")) + &part("den", run("c")));
+    let function = part("func", part("fName", run("sin")) + &part("e", run("b")));
+    let equation = |math: &str| part("oMath", math.to_owned());
+    for (first, second) in [
+        (fraction.clone(), run("z=d")),
+        (run("z=d"), fraction.clone()),
+        (fraction.clone(), fraction.clone()),
+        (function, run("d")),
+        (run("a="), run("d")),
+        (run("a"), run("+d")),
+        (run("a,"), run("d")),
+    ] {
+        let whole = text(&runs(&equation(&format!("{first}{second}"))));
+        let split = equation(&first) + &equation("") + &equation(&second);
+        assert_eq!(text(&runs(&split)), whole, "{first} {second}");
+    }
+}
+
+#[test]
 fn puts_thin_spaces_around_fractions_next_to_adjacent_terms() {
     let frac =
         "<m:f><m:num><m:r><m:t>b</m:t></m:r></m:num><m:den><m:r><m:t>c</m:t></m:r></m:den></m:f>";

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Equations beside each other**: adjacent equations of a line, also those of one display, are spaced as one equation, such as with a thin space between a fraction and the equation after it, as in Word.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed
