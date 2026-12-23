@@ -1393,6 +1393,21 @@ impl Layout<'_> {
         }
     }
 
+    /// Where [`Self::placed_line_baseline`] places `line` of a paragraph with `props`, with the
+    /// drop of a display equation ([`Self::display_drop`]).
+    fn dropped_line_baseline(
+        &self,
+        line: &Line,
+        props: &ParaProps,
+        size: &LineBox,
+        before: Length,
+        rests: (i64, Option<i64>),
+    ) -> (Length, super::BaselineForm, Length) {
+        let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
+        let (base, form, offset) = self.placed_line_baseline(line, rule, size, before, rests);
+        (base + self.display_drop(props, before), form, offset)
+    }
+
     /// How far below its line a display equation with `props` is drawn, whose paragraph adds
     /// `before` above the line.
     fn display_drop(&self, props: &ParaProps, before: Length) -> Length {
@@ -1420,8 +1435,7 @@ impl Layout<'_> {
         self.pre_wrap_column_end = None;
         let rests = (self.y_rest, self.twips_here());
         let (base, form, unrounded_offset) =
-            self.placed_line_baseline(line, rule, &size, before, rests);
-        let base = base + self.display_drop(props, before);
+            self.dropped_line_baseline(line, props, &size, before, rests);
         let (alignment, shift) = self.alignment_and_shift(line, props, place);
         let own = place.own_at_indent(alignment.starts_at_indent());
         // The left edge of the column lands on the device grid, and so does the line's start
