@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- **Space before display equations**: on `word-win`, a display equation stands lower by the space before that its paragraph adds, and the text after it stays, as in Word for Windows.
+- **Space before display equations**: on `word-win`, a display equation stands lower by the space before that its paragraph adds, and the text after it stays, as in Word for Windows. At the top of a page it stands on its line.
+- **Display equations after a page break**: a display equation that starts a page after a page break keeps the part of its space before that is larger than the space after of the paragraph before the break, as in Word, which leaves out that of text.
 
 ## [0.13.2] - 2026-12-22
 

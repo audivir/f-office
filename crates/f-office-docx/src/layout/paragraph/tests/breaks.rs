@@ -598,3 +598,39 @@ fn keeps_display_equation_own_space_before_on_natural_page_overflow() {
         75
     );
 }
+
+#[test]
+fn a_display_equation_keeps_its_space_before_after_a_page_break() {
+    let m_ns = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    let second = |ppr: &str, content: &str| {
+        format!(
+            r#"<w:p><w:pPr>{ppr}<w:spacing w:before="360" w:after="0"/></w:pPr>{content}</w:p>"#
+        )
+    };
+    let equation =
+        format!("<m:oMathPara {m_ns}><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara>");
+    let first = |after: u32, content: &str| {
+        format!(r#"<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr><w:r>{content}</w:r></w:p>"#)
+    };
+    let page_break = r#"<w:br w:type="page"/>"#;
+    // 18 pt is 75 device dots of 0.24 pt, and 12 pt is 50.
+    for (after, kept) in [(0, 75), (120, 50), (480, 0)] {
+        for (before, ppr) in [
+            (first(after, page_break), ""),
+            (first(after, &format!("<w:t>a</w:t>{page_break}")), ""),
+            (first(after, "<w:t>a</w:t>"), "<w:pageBreakBefore/>"),
+        ] {
+            let (_, _, at_equation) = find(
+                &lay_out(
+                    &(before.clone() + &second(ppr, &equation)),
+                    NORMAL,
+                    Some(15),
+                ),
+                '\u{1D465}',
+            );
+            let text = second(ppr, "<w:r><w:t>X</w:t></w:r>");
+            let (_, _, at_text) = find(&lay_out(&(before.clone() + &text), NORMAL, Some(15)), 'X');
+            assert_eq!(at_equation - at_text, kept, "{before}");
+        }
+    }
+}

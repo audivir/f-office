@@ -2739,7 +2739,7 @@ impl Layout<'_> {
             .previous_before
             .as_ref()
             .is_none_or(|p| p.next_space == NewPageSpace::Goes)
-            && (!display_eq || page_break_before || snap.after_break_before);
+            && !display_eq;
         (after_break, section_previous, goes_at_top)
     }
 

@@ -1818,6 +1818,9 @@ pub struct Layout<'a> {
     /// first line is placed: when it is more than 0, the box of that line takes the form of a
     /// box below space before, even where a new page leaves the space out.
     first_space_before: Length,
+    /// How far below its lines the display equation being laid out is drawn
+    /// ([`Self::first_display_drop`]).
+    display_drop: Length,
     /// The rooms (width and space) of the top and the bottom border of the paragraph being
     /// laid out that the boxes of its first and its last line hold, under
     /// `BorderSpace::Held`: the first until its first line is placed. Both are 0 otherwise.
@@ -2226,6 +2229,7 @@ impl<'a> Layout<'a> {
             resolved_reuse: None,
             own_space_before: Length::ZERO,
             first_space_before: Length::ZERO,
+            display_drop: Length::ZERO,
             held_borders: HeldBorders::NONE,
             drawings_under_fill: None,
             open_frame: None,
