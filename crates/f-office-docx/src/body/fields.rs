@@ -14,7 +14,7 @@ use super::links::{Hyperlink, LinkMark};
 use super::runs::text_of_runs;
 use super::{
     Block, Bookmarked, CodePart, CodeRun, Content, DateField, DocProperty, DropDownMark,
-    FileNameField, IfField, NumberRef, PageRef, Run, StyleRef, TextCase, all_paragraphs,
+    FileNameField, IfField, NumberRef, PageRef, Paragraph, Run, StyleRef, TextCase, all_paragraphs,
     paragraphs_mut,
 };
 use crate::params::{MAX_FIELD_DEPTH, TEXT_BUFFER_MARK_LENGTH};
@@ -436,10 +436,11 @@ pub(super) fn resolve_fields_asking(
     let references = if updates == Updates::References && !bookmarked.is_empty() {
         updated_references(paragraphs.iter().flat_map(|p| &p.runs), bookmarked)
     } else {
-        BTreeMap::new()
+        UpdatedReferences::default()
     };
+    set_referring_displays(reader, &mut paragraphs, &references);
     let mut fields = Fields {
-        references,
+        references: references.runs,
         stored: stored_results(paragraphs.iter().flat_map(|p| &p.runs)),
         bookmarks,
         updates,
@@ -705,15 +706,15 @@ impl<'r> ReadField<'r> {
 fn updated_references<'r>(
     runs: impl Iterator<Item = &'r Run>,
     texts: &HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
-) -> BTreeMap<usize, Vec<Run>> {
+) -> UpdatedReferences {
     let read = read_fields(runs);
-    let mut updated = BTreeMap::new();
+    let mut updated = UpdatedReferences::default();
     let shown = |field: &&ReadField<'_>| field.result && !field.locked && !field.nested;
     for field in read.iter().filter(shown) {
         let held = text_bookmark(&field.code)
             .and_then(|name| texts.get(&crate::bookmark::BookmarkKey::new(&name)));
-        if let Some(runs) = held.and_then(|held| updated_reference(field, held)) {
-            updated.insert(field.index, runs);
+        if let Some(held) = held {
+            updated.add(field, held);
         }
     }
     updated
@@ -756,6 +757,100 @@ fn text_bookmark(code: &str) -> Option<String> {
         Content::NumberRef(reference) if reference.kind.is_none() => Some(reference.bookmark),
         _ => None,
     }
+}
+
+/// The references to the texts of bookmarks that Word updates, by the order in which the fields
+/// begin.
+#[derive(Default)]
+struct UpdatedReferences {
+    /// The runs that each shows in place of its stored result, where they differ.
+    runs: BTreeMap<usize, Vec<Run>>,
+    /// What each reference to a part of an equation leaves in its paragraph.
+    equations: BTreeMap<usize, EquationReference>,
+}
+
+impl UpdatedReferences {
+    /// Adds the reference `field` to a bookmark that holds `held`.
+    fn add(&mut self, field: &ReadField<'_>, held: &Bookmarked) {
+        if held.runs.iter().any(|run| run.props.math == Some(true)) {
+            let kind = match result_format(&field.code) {
+                Some(ResultFormat::Code) if held.letters.is_some() => EquationReference::Letters,
+                Some(ResultFormat::Code) => EquationReference::Text,
+                Some(ResultFormat::Stored) | None => EquationReference::Equation,
+            };
+            self.equations.insert(field.index, kind);
+        }
+        if let Some(runs) = updated_reference(field, held) {
+            self.runs.insert(field.index, runs);
+        }
+    }
+}
+
+/// What a reference to a part of an equation leaves in its paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EquationReference {
+    /// The part, as an equation of its own.
+    Equation,
+    /// The letters of a part with a structure, such as a fraction, in the format of the field's
+    /// code (`\* CHARFORMAT`).
+    Letters,
+    /// The text of a part of runs alone, in the format of the field's code.
+    Text,
+}
+
+/// Sets the paragraphs of `paragraphs` whose only equations are the letters of references as
+/// displays, where the target does so ([`LettersReference`]).
+fn set_referring_displays(
+    reader: &PartReader,
+    paragraphs: &mut [&mut Paragraph],
+    references: &UpdatedReferences,
+) {
+    if references.equations.is_empty() {
+        return;
+    }
+    let alignment = reader.math_display().def_jc.to_justification();
+    let mut begun = 0usize;
+    for paragraph in paragraphs {
+        let (letters, equations) =
+            referring_letters(&paragraph.runs, &references.equations, &mut begun);
+        if !equations && reader.letters_reference().sets_a_display(&letters) {
+            std::rc::Rc::make_mut(&mut paragraph.props).set_as_display(alignment);
+        }
+    }
+}
+
+/// For each reference of a paragraph of `runs` that leaves the letters of an equation
+/// ([`EquationReference::Letters`]), whether it begins the paragraph, and whether the paragraph
+/// holds an equation too. `begun` counts the fields of the story before it, and `references` are
+/// by that count.
+fn referring_letters(
+    runs: &[Run],
+    references: &BTreeMap<usize, EquationReference>,
+    begun: &mut usize,
+) -> (Vec<bool>, bool) {
+    let (mut letters, mut equations) = (Vec::new(), false);
+    let (mut depth, mut first) = (0usize, true);
+    for (run, item) in runs
+        .iter()
+        .flat_map(|run| run.content.iter().map(move |item| (run, item)))
+    {
+        match item {
+            Content::Bookmark(_) => continue,
+            Content::FieldBegin => {
+                match references.get(begun) {
+                    Some(EquationReference::Letters) if depth == 0 => letters.push(first),
+                    Some(EquationReference::Equation) if depth == 0 => equations = true,
+                    _ => {}
+                }
+                *begun += 1;
+                depth += 1;
+            }
+            Content::FieldEnd => depth = depth.saturating_sub(1),
+            _ => equations |= depth == 0 && run.props.math == Some(true),
+        }
+        first = false;
+    }
+    (letters, equations)
 }
 
 /// The runs of the reference `field` to a bookmark that holds `bookmarked`, or none where they are

@@ -527,12 +527,7 @@ pub(crate) fn read_paragraph(reader: &mut PartReader, node: NodeId) -> ElementBl
     // the paragraph's own (direct or style-inherited) `w:jc`. A display always drops any
     // first-line or hanging indent.
     if display && !labeled {
-        props.display_align = Some(DisplayLineAlign::from_justification(
-            crate::math::display_alignment(reader, node),
-        ));
-        props.internal.set_display_equation();
-        props.indent_first = Some(Length::ZERO);
-        props.char_indents.clear_first_line();
+        props.set_as_display(crate::math::display_alignment(reader, node));
     }
     ElementBlocks {
         before,
