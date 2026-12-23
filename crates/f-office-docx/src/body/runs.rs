@@ -331,9 +331,6 @@ fn read_math_child(
 struct DeferredEquation {
     node: NodeId,
     script: MathScript,
-    /// Whether this equation is a single `m:oMath` (participates in adjacent-equation continuation)
-    /// rather than an `m:oMathPara` or a `w:br`-isolated display equation.
-    inline_equation: bool,
     /// Per-line display alignment when this equation stands alone on a `w:br`-delimited line
     /// inside a mixed paragraph.
     display_align: Option<DisplayLineAlign>,
@@ -423,7 +420,6 @@ fn deferred_equation(
     Some(DeferredEquation {
         node: child,
         script: equations.script(alone),
-        inline_equation: local == "oMath" && display_align.is_none(),
         display_align,
         changes: Vec::new(),
         control_depth: 0,
@@ -453,21 +449,21 @@ fn run_draws_content(run: &Run) -> bool {
     })
 }
 
-/// Computes the slot index of the immediately following adjacent inline `m:oMath` for each slot
-/// in `slots`, using [`run_draws_content`] as the single visibility predicate.
-fn next_inline_equations(slots: &ParagraphSlots) -> Vec<Option<usize>> {
+/// Computes the slot index of the equation that directly follows each slot in `slots`, using
+/// [`run_draws_content`] as the single visibility predicate.
+fn next_equations(slots: &ParagraphSlots) -> Vec<Option<usize>> {
     let mut next_rev = Vec::with_capacity(slots.len());
-    let mut next_inline = None;
+    let mut next_equation = None;
     for (index, slot) in slots.items.iter().enumerate().rev() {
         match slot {
-            ParagraphSlot::Equation(eq) => {
-                next_rev.push(eq.inline_equation.then_some(next_inline).flatten());
-                next_inline = eq.inline_equation.then_some(index);
+            ParagraphSlot::Equation(_) => {
+                next_rev.push(next_equation);
+                next_equation = Some(index);
             }
             ParagraphSlot::Run(run_index) => {
                 next_rev.push(None);
                 if slots.draws_run(*run_index) {
-                    next_inline = None;
+                    next_equation = None;
                 }
             }
         }
@@ -757,7 +753,7 @@ fn resolve_slots(reader: &mut PartReader, slots: ParagraphSlots) -> Vec<Run> {
     if slots.runs_in_order() {
         return slots.runs;
     }
-    let next_inline = next_inline_equations(&slots);
+    let next_equation = next_equations(&slots);
     let parsed: Vec<Option<Box<crate::math::ParsedEquation>>> = (slots.items.iter())
         .map(|slot| match slot {
             ParagraphSlot::Equation(eq) => {
@@ -769,7 +765,7 @@ fn resolve_slots(reader: &mut PartReader, slots: ParagraphSlots) -> Vec<Run> {
     let mut runs = Vec::with_capacity(slots.runs.len());
     let mut slot_runs: Vec<Option<Run>> = slots.runs.into_iter().map(Some).collect();
     let mut chain = crate::math::EquationChain::default();
-    for (slot_index, (slot, next_slot)) in slots.items.into_iter().zip(next_inline).enumerate() {
+    for (slot_index, (slot, next_slot)) in slots.items.into_iter().zip(next_equation).enumerate() {
         match slot {
             ParagraphSlot::Run(index) => {
                 if let Some(run) = slot_runs.get_mut(index).and_then(Option::take) {
@@ -785,9 +781,6 @@ fn resolve_slots(reader: &mut PartReader, slots: ParagraphSlots) -> Vec<Run> {
                     let start = runs.len();
                     crate::math::emit_equation(parsed_eq, &mut chain, next_eq, &mut runs);
                     apply_equation_wrappers(&eq, runs.get_mut(start..).unwrap_or_default());
-                }
-                if !eq.inline_equation {
-                    chain.reset();
                 }
             }
         }
