@@ -2137,9 +2137,15 @@ fn emit_grid(control: &ControlStyle, g: &GridAtom, state: &mut PrevState, runs: 
         if let Some(number) = g.numbers.get(row_idx).and_then(Option::as_ref) {
             hide_number_sign(runs);
             let start = runs.len();
+            // the sign takes no place: with a space before it, none comes after it.
+            let spaced = runs.iter().rev().find_map(last_letter);
             let ctx = PartEmitContext::closed(control.script);
             emit_part(number, &ctx, state, None, runs);
-            let at = split_after_leading_spaces(runs, start);
+            let mut at = split_after_leading_spaces(runs, start);
+            if spaced.is_some_and(is_math_space) {
+                runs.drain(start..at);
+                at = start;
+            }
             runs.insert(at, control.mark(Content::Matrix(MatrixMark::Number)));
         }
     }
@@ -2157,31 +2163,50 @@ fn hide_number_sign(runs: &mut [Run]) {
     }
 }
 
-/// Splits the math spaces at the start of the equation number, whose runs start at `start` of
-/// `runs`, from the rest of it, and gives the index of the rest. The number follows its `#` as it
-/// follows a letter, and the space between them belongs to the equation before the `#`.
+/// The last character of the text that `run` ends in.
+fn last_letter(run: &Run) -> Option<char> {
+    match run.content.last()? {
+        Content::Text(text) => text.chars().next_back(),
+        _ => None,
+    }
+}
+
+/// Moves the math spaces at the start of the equation number, whose runs start at `start` of
+/// `runs`, before the rest of it, and gives the index of the rest. The number follows its `#` as it
+/// follows a letter, and the space between them belongs to the equation before the `#`, also
+/// where the number starts with a base with scripts, which holds the space.
 fn split_after_leading_spaces(runs: &mut Vec<Run>, start: usize) -> usize {
     let mut at = start;
-    while let Some(run) = runs.get_mut(at) {
-        let Some(Content::Text(text)) = run.content.first_mut() else {
-            break;
+    let mut index = start;
+    while let Some(run) = runs.get_mut(index) {
+        let text = match run.content.first_mut() {
+            Some(Content::Text(text)) => text,
+            Some(Content::Scripts(_)) => {
+                index += 1;
+                continue;
+            }
+            _ => break,
         };
         let rest = text.trim_start_matches(is_math_space);
         let spaces = text.len() - rest.len();
         if spaces == 0 {
             break;
         }
-        if !rest.is_empty() {
-            let rest = text.split_off(spaces);
-            let mut before = run.clone();
-            before.content.truncate(1);
-            if let Some(Content::Text(text)) = run.content.first_mut() {
-                *text = rest;
-            }
-            runs.insert(at, before);
-            return at + 1;
+        if rest.is_empty() {
+            let space = runs.remove(index);
+            runs.insert(at, space);
+            at += 1;
+            index += 1;
+            continue;
         }
-        at += 1;
+        let rest = text.split_off(spaces);
+        let mut before = run.clone();
+        before.content.truncate(1);
+        if let Some(Content::Text(text)) = run.content.first_mut() {
+            *text = rest;
+        }
+        runs.insert(at, before);
+        return at + 1;
     }
     at
 }
@@ -3355,7 +3380,7 @@ fn midline_ellipsis_trigger(ch: char) -> bool {
 fn decimal(before: Option<char>, mark: char, next: char) -> bool {
     matches!(mark, ',' | '.')
         && next.is_ascii_digit()
-        && before.is_some_and(|c| c.is_ascii_digit() || !ends_operand(c))
+        && before.is_some_and(|c| c.is_ascii_digit() || c == NUMBER_SIGN || !ends_operand(c))
 }
 
 fn is_open_fence(ch: char) -> bool {

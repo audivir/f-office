@@ -6294,6 +6294,18 @@ fn ampersand_of_an_equation_array_makes_its_row_as_high_as_itself() {
 }
 
 #[test]
+fn root_in_a_row_keeps_the_room_above_its_bar() {
+    let root = format!(
+        "<m:rad><m:radPr><m:degHide/><m:ctrlPr>{LARGE}</m:ctrlPr></m:radPr><m:deg/><m:e><m:r>{LARGE}<m:t>a</m:t></m:r></m:e></m:rad>"
+    );
+    let below = |math: &str| baseline_below(math, &super::testing::FakeMath);
+    assert_eq!(
+        below(&large_array(std::slice::from_ref(&root))),
+        below(&root)
+    );
+}
+
+#[test]
 fn normal_text_in_a_row_takes_the_room_of_its_ink() {
     // the ink of the letter is as high in the text's font as in the equation's, and that font's
     // lines are higher.

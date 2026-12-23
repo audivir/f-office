@@ -261,6 +261,12 @@ pub(super) fn exact_ink(shaper: &Shaper, pieces: &[Piece]) -> Option<(Length, Le
     extent(shaper, Place::Exact, pieces, Clear::Never)
 }
 
+/// As [`exact_ink`], with the white space above a bar that the box of its structure holds, as a
+/// radical's does.
+pub(super) fn exact_box(shaper: &Shaper, pieces: &[Piece]) -> Option<(Length, Length)> {
+    extent(shaper, Place::Exact, pieces, Clear::Every)
+}
+
 /// The lowest and the highest point of `pieces` above the line's baseline as the growth of a
 /// delimiter around them and the place of a bar over or under them measure it: their ink
 /// ([`ink`]), with the white space that the box of each bar structure among them holds above an

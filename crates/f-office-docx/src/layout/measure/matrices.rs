@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use f_office_units::Length;
 
-use super::gap_minimums::{exact_ink, ink, lift_row, move_part_exactly};
+use super::gap_minimums::{boxed, exact_box, lift_row, move_part_exactly};
 use super::structures::last_italic_correction;
 use crate::body::{
     CellJustification, ColumnSpacing, GridKind, MatrixBase, MatrixMark, MatrixSettings,
@@ -233,8 +233,8 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
         .map(|range| {
             let row = pieces.get(range.clone()).unwrap_or(&[]);
             match device.matrix_row_ink() {
-                RowInk::Drawn => ink(shaper, &device, row),
-                RowInk::Exact => exact_ink(shaper, row),
+                RowInk::Drawn => boxed(shaper, &device, row),
+                RowInk::Exact => exact_box(shaper, row),
             }
         })
         .collect();

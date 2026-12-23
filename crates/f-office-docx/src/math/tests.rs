@@ -4927,6 +4927,12 @@ fn spaces_a_number_after_its_hash_as_after_a_letter_in_the_cell_of_the_equation(
     assert!(spaces_before(&fraction) > spaces_before(&run("1")));
     assert!(spaces_before(&run("=1")) > spaces_before(&run("1")));
     assert_eq!(spaces_before(&run(",1")), spaces_before(&run("1")));
+    // a base with scripts holds the space of the fraction that starts it.
+    let raised = format!(
+        "<m:sSup><m:e>{fraction}</m:e><m:sup>{}</m:sup></m:sSup>",
+        run("2")
+    );
+    assert_eq!(spaces_before(&raised), spaces_before(&fraction));
     // a typed space belongs to the number.
     assert_eq!(
         spaces_before(&format!("{}{fraction}", run(" "))),
@@ -4947,4 +4953,24 @@ fn hides_a_lone_hash_or_ampersand_of_normal_text_in_an_equation_array() {
     assert!(array(&normal("a#")).contains("a#"));
     assert!(array(&[normal("a"), normal("#")].concat()).contains('#'));
     assert!(text(&runs(&normal("#"))).contains('#'));
+}
+
+#[test]
+fn hash_takes_no_place_between_an_equation_and_its_number() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let fraction = format!("<m:f><m:num>{0}</m:num><m:den>{0}</m:den></m:f>", run("a"));
+    let spaces = |row: &str| {
+        let runs = runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>"));
+        let text = text(&runs);
+        text.chars()
+            .filter(|ch| ('\u{2000}'..='\u{205f}').contains(ch))
+            .count()
+    };
+    // the space after an operator or a fraction is the only one before a fraction.
+    let after = |equation: &str| spaces(&format!("{equation}{}{fraction}", run("#")));
+    assert_eq!(after(&run("x+")), spaces(&run("x+#1")));
+    assert_eq!(after(&fraction), after(&run("x")));
+    // a comma or a period that starts a number is a decimal mark.
+    assert_eq!(spaces(&run("x#,1")), spaces(&run("x#1")));
+    assert_eq!(spaces(&run("x#.1")), spaces(&run("x#1")));
 }
