@@ -3335,6 +3335,38 @@ mod tests {
     }
 
     #[test]
+    fn edits_around_a_display_equation_after_a_page_break_match_full_layout() {
+        let (fonts, art) = (test_fonts(), ArtPictures::default());
+        let equation = |ppr: &str| {
+            format!(
+                concat!(
+                    r#"<w:p><w:pPr>{}<w:spacing w:before="360"/></w:pPr>"#,
+                    r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+                    "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+                ),
+                ppr
+            )
+        };
+        let text = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let mut body = vec![
+            text("One"),
+            r#"<w:p><w:r><w:t>Two</w:t><w:br w:type="page"/></w:r></w:p>"#.to_owned(),
+            equation(""),
+            text("Three"),
+            equation("<w:pageBreakBefore/>"),
+            text("Four"),
+        ];
+        let bytes = docx_of_body(&body.concat());
+        let mut engine =
+            EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None)
+                .unwrap();
+        for index in [0, 1, 3, 5] {
+            type_into((&mut body, ""), &mut engine, (index, "Q "), (&fonts, &art));
+            assert_matches_layout_of(&engine, &docx_of_body(&body.concat()), &fonts, &art);
+        }
+    }
+
+    #[test]
     fn fast_path_handles_footnotes_and_endnotes_across_pages_with_exact_parity() {
         let fonts = test_fonts();
         let art = ArtPictures::default();
