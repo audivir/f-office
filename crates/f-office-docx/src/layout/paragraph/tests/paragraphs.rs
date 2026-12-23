@@ -4523,6 +4523,56 @@ fn moves_a_part_whose_ink_comes_closer_to_the_bar_than_the_gap_minimum() {
 }
 
 #[test]
+fn moves_the_parts_of_a_fraction_without_a_bar_apart_by_halves_of_the_shortfall_of_their_gap() {
+    // At 10 pt, an upper part that reaches far down and a lower part that reaches far up: at
+    // their shifts the inks cross. Each moves by half of the shortfall, so that the inks keep
+    // 400/2048 of 10 pt between them in a line, where the parts are at 7 pt, and 660/2048 in a
+    // display, where they keep 10 pt.
+    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let r = |text: String| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>");
+    let fraction = format!(
+        r#"{}<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f>"#,
+        r("b".to_owned()),
+        r(format!("{DEEP}")),
+        r(format!("{TALL}"))
+    );
+    let line = format!(
+        r#"<w:p><w:r><w:t>A</w:t></w:r><m:oMath xmlns:m="{math}">{fraction}</m:oMath></w:p>"#
+    );
+    let display = format!(
+        r#"<w:p><m:oMathPara xmlns:m="{math}"><m:oMath>{fraction}</m:oMath></m:oMathPara></w:p>"#
+    );
+    let pt = |points: i64| points * Length::UNITS_PER_POINT;
+    let dots = |size: i64, units: i64, em: i64| f_office_units::div_round(size * units, em * DOT);
+    let cases = [
+        (
+            line,
+            pt(7),
+            400,
+            crate::params::MATH_STACK_TOP_SHIFT_UP,
+            crate::params::MATH_STACK_BOTTOM_SHIFT_DOWN,
+        ),
+        (
+            display,
+            pt(10),
+            660,
+            crate::params::MATH_NUMERATOR_DISPLAY_SHIFT_UP,
+            crate::params::MATH_DENOMINATOR_DISPLAY_SHIFT_DOWN,
+        ),
+    ];
+    for (body, part, minimum, up, down) in cases {
+        let list = lay_out(&body, "", None);
+        let (base, upper, lower) = (find(&list, 'b').2, find(&list, DEEP).2, find(&list, TALL).2);
+        let gap = (lower - dots(part, 1900, 1000)) - (upper + dots(part, 900, 1000));
+        let minimum = dots(pt(10), minimum, 2048);
+        assert!((gap - minimum).abs() <= 2, "{gap} {minimum}");
+        let rise = base - upper - dots(pt(10), up.0, up.1);
+        let drop = lower - base - dots(pt(10), down.0, down.1);
+        assert!(drop > 0 && (drop - rise).abs() <= 2, "{drop} {rise}");
+    }
+}
+
+#[test]
 fn moves_the_scripts_of_one_base_apart_by_halves_of_the_shortfall_of_their_gap() {
     // At 10 pt, a base with a subscript that reaches far up and a superscript that reaches far
     // down, both at 7 pt: at their shifts the inks cross. The subscript drops and the
