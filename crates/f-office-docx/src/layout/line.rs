@@ -1442,10 +1442,25 @@ impl Layout<'_> {
                     (_, Some(next)) => next.x - text,
                     (_, None) => stop.position - from,
                 };
-                let advance = (stop.position.min(end) - before - from).max(Length::ZERO);
+                // the last tab stays without room where it had none and its next stop lies past
+                // the line's end.
+                let stays = placed.tab != Some(TabKind::Left) && next.is_none();
+                let advance = if stays && stop.position > end {
+                    Length::ZERO
+                } else {
+                    (stop.position.min(end) - before - from).max(Length::ZERO)
+                };
                 by += advance - placed.advance;
                 placed.advance = advance;
+                placed.tab = if stays && advance == Length::ZERO {
+                    None
+                } else {
+                    Some(stop.kind)
+                };
             }
+        }
+        if by > Length::ZERO {
+            squeeze_after_last_tab(&mut moved, by);
         }
         Cow::Owned(moved)
     }
@@ -1837,6 +1852,37 @@ fn goes_to_stop(placed: &crate::lines::Placed) -> bool {
     matches!(placed.piece, Piece::Tab(_)) && placed.tab.is_some()
 }
 
+/// Takes `over` from the text after the last tab of a display's `line`, so that the line ends
+/// where its justification put its end: from its spaces up to a quarter of their widths, and the
+/// rest from all its glyphs alike.
+fn squeeze_after_last_tab(line: &mut Line, over: Length) {
+    let is_tab = |placed: &crate::lines::Placed| matches!(placed.piece, Piece::Tab(_));
+    let first = (line.placed.iter().rposition(is_tab)).map_or(0, |last| last + 1);
+    let text = line.placed.get_mut(first..).unwrap_or_default();
+    let is_space = |placed: &crate::lines::Placed| crate::lines::is_space(&placed.piece);
+    let quarter = |placed: &crate::lines::Placed| placed.advance.div_toward_zero(4);
+    let shrink: Length = text.iter().filter(|p| is_space(p)).map(quarter).sum();
+    let from_spaces = shrink.min(over);
+    let rest = over - from_spaces;
+    let count = text.iter().filter(|p| p.advance > Length::ZERO).count();
+    let each = rest.div_toward_zero(i64::try_from(count).unwrap_or(i64::MAX).max(1));
+    let mut by = Length::ZERO;
+    for placed in text {
+        placed.x -= by;
+        let mut less = if placed.advance > Length::ZERO {
+            each
+        } else {
+            Length::ZERO
+        };
+        if is_space(placed) && shrink > Length::ZERO {
+            less += (quarter(placed) * from_spaces.units()).div_round(shrink.units());
+        }
+        less = less.min(placed.advance);
+        placed.advance -= less;
+        by += less;
+    }
+}
+
 /// Takes the room of the last tab of a display's `line` where it goes to another than a left
 /// stop: Word aligns the text before such a stop only once another tab ends that text.
 pub(super) fn close_open_display_tab(line: &mut Line) {
@@ -1847,7 +1893,6 @@ pub(super) fn close_open_display_tab(line: &mut Line) {
     let Some(tab) = open.next().filter(|tab| tab.tab != Some(TabKind::Left)) else {
         return;
     };
-    tab.tab = None;
     let room = std::mem::replace(&mut tab.advance, Length::ZERO);
     for placed in open {
         placed.x -= room;
