@@ -3517,6 +3517,13 @@ pub const ROMAN_LIMIT: i64 = 4_000;
 /// - status: fitted
 pub const MARKUP_SCALE_STEPS: i64 = 300;
 
+/// The steps of the scale by which a print with markup fills a paper form's width: the scale is
+/// the nearest whole number of 1/600.
+///
+/// - unit: steps
+/// - status: measured
+pub const MARKUP_FORM_SCALE_STEPS: i64 = 600;
+
 /// What the printed sheet leaves of the paper's width.
 ///
 /// - unit: device dots
@@ -3585,6 +3592,13 @@ pub const ROUND_BALLOON_LEFT: Length = point_parts(3_087, PERCENT);
 /// - unit: hundredths of a point
 /// - status: measured
 pub const ROUND_BALLOON_WIDTH: Length = point_parts(23_293, PERCENT);
+
+/// The width of the text of a round balloon, on the page: 224.00 pt. In Word's exports, a line
+/// of 223.93 pt stays whole and one of 225.24 pt breaks.
+///
+/// - unit: hundredths of a point
+/// - status: measured
+pub const ROUND_BALLOON_TEXT_WIDTH: Length = point_parts(22_400, PERCENT);
 
 /// The radius of a round balloon's corners at the middle of its line, on the page: 3.00 pt.
 ///

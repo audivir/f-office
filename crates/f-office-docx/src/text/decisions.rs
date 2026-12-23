@@ -151,6 +151,12 @@ pub struct ShaperSettings {
     /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
     /// omitting external leading from single-line metrics and leaded pixel heights.
     pub(crate) no_leading: crate::styles::CompatFlag,
+    /// The dot to which each line's height rounds down, in the balloons that the target writes
+    /// for the paper.
+    pub(crate) line_dot: Option<Length>,
+    /// The dots of the size and their length in thousandths of it, by which the letters of those
+    /// balloons step.
+    pub(crate) dot_steps: Option<(i64, i64)>,
 }
 
 impl ShaperSettings {
@@ -183,6 +189,8 @@ impl ShaperSettings {
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
             no_leading,
+            line_dot: None,
+            dot_steps: None,
         }
     }
 
@@ -1489,6 +1497,7 @@ impl ShaperSettings {
         SingleLine {
             line_height: self.quirks.line_height,
             no_leading: self.no_leading,
+            dot: self.line_dot,
         }
     }
 
@@ -1519,6 +1528,8 @@ impl ShaperSettings {
 pub struct SingleLine {
     line_height: LineHeight,
     no_leading: crate::styles::CompatFlag,
+    /// The dot to which the line's height rounds down, if it does.
+    dot: Option<Length>,
 }
 
 impl SingleLine {
@@ -1528,6 +1539,7 @@ impl SingleLine {
         Self {
             line_height,
             no_leading: crate::styles::CompatFlag::Off,
+            dot: None,
         }
     }
 
@@ -1568,6 +1580,27 @@ impl SingleLine {
                 }
             }
         }
+    }
+
+    /// The rule with the heights of lines rounded down to whole dots `dot`, for tests.
+    #[cfg(test)]
+    pub(crate) const fn in_dots(self, dot: Length) -> Self {
+        Self {
+            dot: Some(dot),
+            ..self
+        }
+    }
+
+    /// Whether the rule rounds the heights of lines.
+    pub(crate) const fn rounds(self) -> bool {
+        self.dot.is_some()
+    }
+
+    /// The height `height` of a line, rounded down to whole dots where the rule rounds it.
+    pub(crate) fn rounded(self, height: Length) -> Length {
+        self.dot.map_or(height, |dot| {
+            dot * height.units().div_euclid(dot.units().max(1))
+        })
     }
 
     /// The room that the line of a font of the metrics `m` gets above and below its text, in

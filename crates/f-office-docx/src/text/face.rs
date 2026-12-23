@@ -673,10 +673,10 @@ impl Face {
     /// The single line height: the font's own line ([`Self::own_line`]), at the line size.
     #[must_use]
     pub fn line_height(&self) -> Length {
-        self.scale_to(
+        self.single_line.rounded(self.scale_to(
             self.own_line() + 2 * self.east_asian_extra(),
             self.line_size,
-        )
+        ))
     }
 
     /// The single line height at the face's own size, which a script or a fraction's part
@@ -798,11 +798,13 @@ impl Face {
     /// instead of half-EMUs, for a face whose units per em divide
     /// `params::WHOLE_HEIGHT_UNITS_PER_EM` (such as 256, 1,024 and 2,048) whose run is neither
     /// raised nor lowered and whose shadow takes no room; `None` for another face, or where the
-    /// parts are not whole, which a size in half points never gives.
+    /// parts are not whole, which a size in half points never gives, or where the line's height
+    /// rounds down to dots.
     #[must_use]
     pub fn whole_line(&self) -> Option<(i64, i64)> {
-        if !crate::params::WHOLE_HEIGHT_UNITS_PER_EM
-            .is_multiple_of(self.metrics.layout_units_per_em())
+        if self.single_line.rounds()
+            || !crate::params::WHOLE_HEIGHT_UNITS_PER_EM
+                .is_multiple_of(self.metrics.layout_units_per_em())
             || self.raised != Length::ZERO
             || !self.shadow_room.is_none()
         {

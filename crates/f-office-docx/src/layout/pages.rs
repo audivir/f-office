@@ -1015,14 +1015,19 @@ impl<'a> Layout<'a> {
     }
 
     /// The shaper of a story of the kind `kind`: this layout's fonts and settings, and for a
-    /// balloon that holds only Word's own words lines without the fonts' leading, where the
-    /// target writes those words for the paper.
+    /// balloon that holds only Word's own words lines without the fonts' leading in whole dots,
+    /// where the target writes those words for the paper.
     fn story_shaper(&self, kind: &StoryKind) -> crate::text::Shaper<'a> {
         let mut shaper = self.shaper.fork();
-        if matches!(kind, StoryKind::BalloonWords)
-            && decisions::words_steps(&self.context.quirks) != decisions::WordsSteps::Page
-        {
-            shaper.leave_out_leading();
+        if let StoryKind::BalloonWords { steps } = *kind {
+            let written = decisions::words_steps(&self.context.quirks);
+            if written != decisions::WordsSteps::Page {
+                shaper.leave_out_leading();
+                shaper.round_lines_down_to(super::markup::FINE_DOT);
+            }
+            if let (decisions::WordsSteps::PaperDots, Some((per_em, parts))) = (written, steps) {
+                shaper.step_in_dots(per_em, parts);
+            }
         }
         shaper
     }

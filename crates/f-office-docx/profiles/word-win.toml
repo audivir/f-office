@@ -2589,7 +2589,7 @@ value = "DoubleLinesInGreen"
 value = "Breaks"
 
 # A print with markup fills the width of the page's paper form with the page and its markup
-# area, at the exact scale, and centers the page on the form's height.
+# area, at the nearest scale in whole steps of 1/600, and centers the page on the form's height.
 [quirks.MarkupPaper]
 value = "FormWidth"
 

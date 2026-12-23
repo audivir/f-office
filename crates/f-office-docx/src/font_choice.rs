@@ -455,6 +455,13 @@ impl Fonts for FontChoice<'_> {
         }
     }
 
+    fn listed_width(&self, font: FontId, glyph: u32, ppem: u16) -> Option<u8> {
+        match self.symbol_face(font) {
+            Some(_) => None,
+            None => self.db.listed_width(font, glyph, ppem),
+        }
+    }
+
     fn device_heights(&self, font: FontId, pels: u16) -> Option<(i16, i16)> {
         match self.symbol_face(font) {
             Some(face) => face.widths.heights(pels),

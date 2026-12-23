@@ -5408,6 +5408,26 @@ fn starts_a_piece_at_each_256th_character_of_a_run_or_of_a_page() {
 }
 
 #[test]
+fn rounds_a_line_down_to_whole_dots_where_the_shaper_says_so() {
+    // Segoe UI at 9 pt: 2,724/2,048 of the size are 99.76 dots of 1/600 inch.
+    let metrics = crate::FaceMetrics {
+        units_per_em: 2_048,
+        hhea_ascender: 2_210,
+        hhea_descender: -514,
+        descent: 514,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_units(9 * Length::UNITS_PER_POINT);
+    let mut face = plain_face(metrics, size, LineHeight::TakesHheaLine);
+    let dot = Length::from_units(Length::UNITS_PER_INCH / 600);
+    assert!(face.line_height() > dot * 99);
+    assert!(face.whole_line().is_some());
+    face.single_line = face.single_line.in_dots(dot);
+    assert_eq!(face.line_height(), dot * 99);
+    assert_eq!(face.whole_line(), None);
+}
+
+#[test]
 fn takes_the_hhea_line_or_the_taller_line_as_the_profile_says() {
     // The hhea values 1523, -525 and 425 make a line of 2,473 units. The win line of 1,950
     // and 550 units is 2,500 units, so the line's top lies 1,950 units above the baseline.
