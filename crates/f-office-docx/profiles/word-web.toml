@@ -325,3 +325,24 @@ value = "Joins"
 # An emoji without a color glyph in its own font takes the emoji font of Windows.
 [quirks.EmojiFont]
 value = "SegoeUiEmoji"
+
+# A superscript or subscript of an inline equation takes the room of its font's lines only.
+[quirks.ScriptRoom]
+value = "FontLines"
+
+# A run of an equation with the room of its ink takes that ink at its drawn baseline.
+[quirks.InkRoomShift]
+value = "Drawn"
+
+# The last glyph of an equation that ends its paragraph keeps its advance.
+[quirks.EquationEndItalic]
+value = "Followed"
+
+# Before Word 2013 mode, a paragraph with a page break before it keeps all of its space before
+# at the top of the new page.
+[quirks.PageBreakBeforeSpace]
+value = "KeepsSpaceBefore"
+
+# The rows of a matrix measure their ink at the drawn baselines of their glyphs.
+[quirks.MatrixRowInk]
+value = "Drawn"

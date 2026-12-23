@@ -6978,8 +6978,12 @@ fn places_the_limits_of_a_display_operator_by_its_ink() {
         limit(MathStep::LowerLimit(beside)),
         (hundredths(850), hundredths(-1080), room)
     );
-    // A script of a display keeps the room of its lines.
-    assert_eq!(limit(MathStep::Superscript).2, MathRoom::Lines);
+    // A script of a display takes the room of its lines and of its ink.
+    let leading = hundredths(150);
+    assert_eq!(
+        limit(MathStep::Superscript).2,
+        MathRoom::LinesAndInk { leading }
+    );
 }
 
 #[test]

@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Width of emoji without Segoe UI Emoji**: an emoji that another font draws on `word-win` takes the advance of Segoe UI Emoji, so that the text after it stands where Word puts it.
 - **Double and heavy lines on `word-mac`**: double, thick, dotted, and dashed underlines and double strikethrough take their own forms, as on `word-win`, instead of a single line.
 - **Colors of tracked changes on `word-mac`**: authors take Word's 20 colors in the order in which the document names them, and moved text is green with double lines, as on `word-win`.
+- **Scripts and page breaks on `word-mac`**: a superscript or subscript of a tall base, such as a fraction in parentheses, makes its line as high as its ink needs, and a paragraph with a page break before it keeps only the part of its space before that is larger than the space after of the paragraph above, as on `word-win`.
 - **Word for Mac layout of tables and equations**: on `word-mac`, a table without an indent starts at the edge of the column, a cell margin that nothing sets is 0.5 pt, and fractions and grown delimiters of display equations take the room of their ink. The fills of two shaded paragraphs, one right after the other, meet. A character that its font lacks, such as ✓, takes the font of its block, and references show the current numbers. All of this is as on `word-win`.
 ## [0.13.2] - 2026-12-22
 

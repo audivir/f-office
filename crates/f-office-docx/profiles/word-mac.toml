@@ -423,9 +423,10 @@ value = "Framed"
 [quirks.DisplayFractionRoom]
 value = "Ink"
 
-# A run of an equation with the room of its ink takes that ink at its drawn baseline.
+# A run of an equation with the room of its ink takes that ink at its exact shift, before the
+# rounding to the nearest dot that places its glyphs.
 [quirks.InkRoomShift]
-value = "Drawn"
+value = "Exact"
 
 # A script that a gap rule of scripts moves by whole dots keeps the rest of its exact shift.
 [quirks.ScriptMoveRest]
@@ -462,9 +463,11 @@ value = "FirstFace"
 [quirks.RootSignPlace]
 value = "Nearest"
 
-# The rows of a matrix measure their ink at the drawn baselines of their glyphs.
+# The rows of a matrix measure their ink at the exact places of their glyphs, with each glyph's
+# shift rest, for their distance and the matrix's place on the axis, and their line takes the
+# room of that ink.
 [quirks.MatrixRowInk]
-value = "Drawn"
+value = "Exact"
 
 # The box of a single line in which its baseline rounds holds its text alone; the room below the
 # text follows it.
@@ -500,9 +503,10 @@ value = "Fixed"
 [quirks.HiddenLimits]
 value = "Dropped"
 
-# A superscript or subscript of an inline equation takes the room of its font's lines only.
+# A superscript or subscript of an inline equation takes the room of its font's lines and of its
+# ink as drawn, with MathLeading at the equation's size above it.
 [quirks.ScriptRoom]
-value = "FontLines"
+value = "Ink"
 
 # A run of normal text in a font without a MATH table takes the MathLeading of the equation's
 # math font only in a script outside a fraction.
@@ -780,10 +784,11 @@ value = "OnlyBlockKeepsLine"
 [quirks.SectionEndFoot]
 value = "Moves"
 
-# Before Word 2013 mode, a paragraph with a page break before it keeps all of its space before
-# at the top of the new page.
+# Before Word 2013 mode, a paragraph with a page break before it keeps only the part of its
+# space before that is larger than the space after of the paragraph before the break, as at the
+# top of a section that starts a new page.
 [quirks.PageBreakBeforeSpace]
-value = "KeepsSpaceBefore"
+value = "AboveSpaceAfter"
 
 # Before Word 2013 mode, the text after the page breaks that start a paragraph starts its page at
 # the top: the paragraph's space before stays above the line of the first break.
@@ -933,9 +938,10 @@ value = "Checked"
 [quirks.DisplayStarts]
 value = "AsText"
 
-# The last glyph of an equation that ends its paragraph keeps its advance.
+# The last glyph of an equation that ends its paragraph, such as the last glyph of a display,
+# adds its italic correction to its advance, as before the text after an equation.
 [quirks.EquationEndItalic]
-value = "Followed"
+value = "Always"
 
 # The first glyph of an equation's math text after other text steps from the glyph before, as a
 # glyph of other text.
