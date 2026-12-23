@@ -93,6 +93,9 @@ pub(in crate::layout) enum BreakPrevious {
     None,
     Empty,
     Some(Box<Previous>),
+    /// A paragraph with text that ends with the break, whose space after only a display equation
+    /// after it counts.
+    AfterText(Box<Previous>),
 }
 
 impl BreakPrevious {
@@ -1784,7 +1787,11 @@ impl Layout<'_> {
         let space_before = resolved.props.space_before();
         if break_before && self.column.cell.is_none() && !self.page_has_no_line() {
             self.new_page();
-            if self.drops_leading_break_space() {
+            if resolved.props.internal.display_equation() {
+                // A display equation keeps the part of its space before that is larger than
+                // the space after of the paragraph before the break in every mode.
+                self.section_previous = self.previous.take();
+            } else if self.drops_leading_break_space() {
                 // From Word 2013 on, the paragraph has no space above it there.
                 self.previous = None;
                 self.advance_space(-space_before);
@@ -1959,6 +1966,21 @@ impl Layout<'_> {
         whole
     }
 
+    /// Lets a display equation with `props` that starts a page after a page break in the
+    /// paragraph before it keep the part of its space before that is larger than that
+    /// paragraph's space after, as at the top of a section that starts a new page. A paragraph
+    /// of text has no space above it there.
+    fn keep_display_space_after_break(&mut self, props: &ParaProps) {
+        if !self.after_break || !props.internal.display_equation() || self.column.cell.is_some() {
+            return;
+        }
+        if let BreakPrevious::Some(before) | BreakPrevious::AfterText(before) = &self.alone_break {
+            self.section_previous = Some(Previous::clone(before));
+            self.alone_break = BreakPrevious::None;
+            self.after_break = false;
+        }
+    }
+
     /// Places the space before of a paragraph that starts here, sets its own space before and
     /// what that space does at the top of a new page, and gives the place where it starts, the
     /// previous paragraph state to preserve on a moved-paragraph mark when a display equation
@@ -1969,6 +1991,7 @@ impl Layout<'_> {
         &mut self,
         props: &ParaProps,
     ) -> (Length, Option<Previous>, Length, Option<FillMeet>) {
+        self.keep_display_space_after_break(props);
         let start = self.y;
         let above = self.previous.as_ref().and_then(|p| p.fill.clone());
         // After a continuous section end, the space after of the paragraph before it is
@@ -2010,7 +2033,7 @@ impl Layout<'_> {
         // space after is a space that the new page dropped.
         if self.column.cell.is_none() {
             match alone_break {
-                BreakPrevious::None => {}
+                BreakPrevious::None | BreakPrevious::AfterText(_) => {}
                 BreakPrevious::Empty => {
                     self.first_space_before = gap_parts(None, props).own();
                 }
@@ -2837,10 +2860,12 @@ impl Layout<'_> {
         let broken =
             lines.last().is_some_and(Line::breaks_page_or_column) && self.column.cell.is_none();
         self.previous = (!broken).then(|| Previous::of(props));
-        self.alone_break = if broken && breaks_page_alone(lines) {
+        self.alone_break = if !broken {
+            BreakPrevious::None
+        } else if breaks_page_alone(lines) {
             BreakPrevious::Some(Box::new(Previous::of(props)))
         } else {
-            BreakPrevious::None
+            BreakPrevious::AfterText(Box::new(Previous::of(props)))
         };
         if broken
             && self

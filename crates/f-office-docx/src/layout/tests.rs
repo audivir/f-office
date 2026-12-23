@@ -7912,3 +7912,24 @@ fn display_equation_drops_by_the_space_before_that_its_paragraph_adds() {
     assert_eq!(part, [(0, 0), (0, part[1].1), (0, 0)]);
     assert_eq!(moves(300), [(0, 0); 3]);
 }
+
+#[test]
+fn every_line_of_a_display_equation_drops_but_not_at_the_top_of_a_page() {
+    use crate::quirks::DisplaySpaceBefore::{Once, Twice};
+    let equation = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="300" w:after="0"/></w:pPr>"#,
+        r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+        "<m:oMath><m:r><m:t>7</m:t></m:r><m:r><w:br/></m:r><m:r><m:t>8</m:t></m:r></m:oMath>",
+        "</m:oMathPara></w:p>",
+    );
+    let moves = |before: &str| {
+        let body = format!("{before}{equation}<w:p><w:r><w:t>B</w:t></w:r></w:p>");
+        super::testing::moves_between(&body, 15, (Once, Twice), "78B")
+    };
+    let below = moves("<w:p><w:r><w:t>A</w:t></w:r></w:p>");
+    assert!(below[0].1 > 0, "{below:?}");
+    assert_eq!(below, [below[0], below[0], (0, 0)]);
+    assert_eq!(moves(""), [(0, 0); 3]);
+    let page_break = r#"<w:p><w:r><w:t>A</w:t><w:br w:type="page"/></w:r></w:p>"#;
+    assert_eq!(moves(page_break), [(0, 0); 3]);
+}

@@ -1005,7 +1005,7 @@ pub enum DisplaySpaceBefore {
     Once,
     /// Below its line by the space that the paragraph adds above it, past the space after of the
     /// paragraph before. The text after the equation stays, so that the equation can reach into
-    /// it.
+    /// it. All lines of the equation move, and none at the top of a page.
     ///
     /// - class: undocumented
     /// - status: measured

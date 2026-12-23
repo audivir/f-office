@@ -114,6 +114,7 @@ pub(crate) struct LayoutState {
     glyph_places: Vec<(usize, Length)>,
     own_space_before: Length,
     first_space_before: Length,
+    display_drop: Length,
     held_borders: HeldBorders,
     drawings_under_fill: Option<page_items::FillsEntry>,
     open_frame: Option<PartFrame>,
@@ -133,6 +134,10 @@ pub(crate) struct LayoutState {
 
 impl<'a> Layout<'a> {
     /// Detaches all owned mutable fields into a lifetime-free [`LayoutState`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each field of the layout"
+    )]
     pub(crate) fn into_state(self) -> LayoutState {
         LayoutState {
             numbering: self.numbering,
@@ -218,6 +223,7 @@ impl<'a> Layout<'a> {
             glyph_places: self.glyph_places,
             own_space_before: self.own_space_before,
             first_space_before: self.first_space_before,
+            display_drop: self.display_drop,
             held_borders: self.held_borders,
             drawings_under_fill: self.drawings_under_fill,
             open_frame: self.open_frame,
@@ -346,6 +352,7 @@ impl<'a> Layout<'a> {
             glyph_places: state.glyph_places,
             own_space_before: state.own_space_before,
             first_space_before: state.first_space_before,
+            display_drop: state.display_drop,
             held_borders: state.held_borders,
             drawings_under_fill: state.drawings_under_fill,
             open_frame: state.open_frame,

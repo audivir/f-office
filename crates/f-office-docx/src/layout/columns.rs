@@ -1162,6 +1162,7 @@ impl Layout<'_> {
             glyph_places: _,
             own_space_before: _,
             first_space_before: _,
+            display_drop: _,
             moved_first_space: _,
             moved_with_prior_wrap: _,
             held_borders: _,
