@@ -2184,9 +2184,10 @@ value = "Allowance"
 value = "AsCells"
 
 # Each column's share of the least width and of the widest line of a cell over several columns
-# of a table of automatic layout beyond what the columns ask for together is rounded to the
-# nearest twip; the twips that the shares lack go one per column from the first, and twips that
-# they pass it by stay.
+# of a table of automatic layout beyond what the columns ask for together, and of the twips that
+# the cell asks for where they widen columns that ask for a width, is rounded to the nearest
+# twip; the twips that the shares lack go one per column from the first, and twips that they
+# pass it by stay.
 [quirks.SpanShareRounding]
 value = "NearestTwip"
 

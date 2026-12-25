@@ -1455,13 +1455,15 @@ fn assign_dxa_widths(scanned: &mut ScannedTable) {
 ///   Where the target counts each cell over several columns in turn in the order of the rows
 ///   (`SpanOrder::InRowOrder`), a `dxa` span over columns of which some ask for no width is left
 ///   out here and returned, by its index into `multi_spans`, with its width, for
-///   `propagate_span_bounds` to share in its turn.
+///   `propagate_span_bounds` to share in its turn. Each column's share of a span's width is
+///   rounded as the target rounds the shares of a spanning cell (`TableRules::span_share`).
 fn propagate_span_widths(
     scanned: &mut ScannedTable,
     preferred: Option<Length>,
     all_pct_resolved: bool,
-    span_order: SpanOrder,
+    rules: &TableRules,
 ) -> (Option<Vec<Length>>, Vec<(usize, Length)>) {
+    let span_order = rules.span_order();
     propagate_single_unknown_spans(
         &mut scanned.specs,
         &scanned.multi_spans,
@@ -1513,7 +1515,7 @@ fn propagate_span_widths(
             in_turn.push((idx, span_w));
             continue;
         }
-        distribute_span_unknowns_only(&mut scanned.specs, sc, span_w);
+        distribute_span_unknowns_only(&mut scanned.specs, sc, span_w, rules.span_share());
     }
     widen_known_spans_narrowest_first(scanned, all_pct_resolved, preferred);
     (pre_pct, in_turn)
@@ -1689,7 +1691,14 @@ fn deduce_single_unknown_width(
     false
 }
 
-fn distribute_span_unknowns_only(specs: &mut [ColumnSpec], sc: SpanConstraint, span_w: Length) {
+/// Shares a `dxa` span's width `span_w` out over its columns where some of them ask for no width
+/// (`distribute_span_over_unknowns`), each share rounded as `rounding` says.
+fn distribute_span_unknowns_only(
+    specs: &mut [ColumnSpec],
+    sc: SpanConstraint,
+    span_w: Length,
+    rounding: SpanShare,
+) {
     let slice = specs.get(sc.first..sc.end).unwrap_or(&[]);
     let unknowns: Vec<usize> = slice
         .iter()
@@ -1698,16 +1707,21 @@ fn distribute_span_unknowns_only(specs: &mut [ColumnSpec], sc: SpanConstraint, s
         .collect();
     let known_sum: Length = slice.iter().filter_map(|s| s.asked.explicit()).sum();
     if !unknowns.is_empty() && span_w > known_sum {
-        distribute_span_over_unknowns(specs, sc, span_w, known_sum, &unknowns);
+        distribute_span_over_unknowns(specs, sc, span_w, known_sum, &unknowns, rounding);
     }
 }
 
+/// Where the span's width passes what its columns that ask for no percent ask for together and
+/// some of them ask for a width, those columns each take their share of it in proportion to what
+/// they ask for, rounded as `rounding` says (`span_shares`); otherwise the columns of `unknowns`
+/// share what the others leave, in proportion to their widest widths.
 fn distribute_span_over_unknowns(
     specs: &mut [ColumnSpec],
     sc: SpanConstraint,
     span_w: Length,
     known_sum: Length,
     unknowns: &[usize],
+    rounding: SpanShare,
 ) {
     let slice = specs.get(sc.first..sc.end).unwrap_or(&[]);
     let non_pct: Vec<usize> = slice
@@ -1730,9 +1744,15 @@ fn distribute_span_over_unknowns(
             .iter()
             .filter_map(|&j| specs.get(j).map(|s| round_twip(s.span_asked()).max(0)))
             .collect();
-        let parts = distribute_twips(round_twip(target_non_pct).max(0), &weights);
-        for (&j, part_t) in non_pct.iter().zip(parts) {
-            if let (Some(spec), Some(part)) = (specs.get_mut(j), Length::from_twips(part_t)) {
+        let parts = match rounding {
+            SpanShare::Nearest => twips_to_lengths(distribute_twips(
+                round_twip(target_non_pct).max(0),
+                &weights,
+            )),
+            SpanShare::NearestTwip => nearest_twip_shares(target_non_pct, &weights),
+        };
+        for (&j, part) in non_pct.iter().zip(parts) {
+            if let Some(spec) = specs.get_mut(j) {
                 let from_span = spec.asked.is_auto() || spec.asked.is_span_deduced();
                 spec.asked = AskedWidth::Fixed {
                     width: part,
@@ -1825,7 +1845,7 @@ fn propagate_span_bounds(
                     continue;
                 };
                 if let Some(&(_, span_w)) = in_turn.iter().find(|&&(i, _)| i == k) {
-                    distribute_span_unknowns_only(specs, sc, span_w);
+                    distribute_span_unknowns_only(specs, sc, span_w, rules.span_share());
                 }
                 propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
                 propagate_span_max(specs, sc, pre_pct.as_deref_mut(), rules);
@@ -3097,12 +3117,8 @@ impl TableGrid<'_> {
         });
         let all_pct_resolved =
             resolve_percent_widths(&mut scanned, preferred, room, &self.table_rules);
-        let (pre_pct, in_turn) = propagate_span_widths(
-            &mut scanned,
-            preferred,
-            all_pct_resolved,
-            self.table_rules.span_order(),
-        );
+        let (pre_pct, in_turn) =
+            propagate_span_widths(&mut scanned, preferred, all_pct_resolved, &self.table_rules);
         propagate_span_bounds(
             &mut scanned.specs,
             &scanned.multi_spans,
@@ -4619,8 +4635,7 @@ mod tests {
         };
         let in_rows = SpanBoundsOrder::InRowOrder;
         let rules = TableRules::of(&Profile::base().with_variant(in_rows).quirks());
-        let (pre_pct, in_turn) =
-            propagate_span_widths(&mut scanned, None, false, rules.span_order());
+        let (pre_pct, in_turn) = propagate_span_widths(&mut scanned, None, false, &rules);
         let spans = scanned.multi_spans.clone();
         let rows = scanned.row_order.clone();
         propagate_span_bounds(
@@ -4644,5 +4659,48 @@ mod tests {
         assert_eq!(text_above[1] + text_above[2], 2_000);
         // The twips' row first: they widen the first column too.
         assert!(twips_of_a_cell_over_text(true)[0] > 1_000);
+    }
+
+    /// What four columns ask for, the first two 1,300 twips each and the last two nothing with
+    /// cells of their own of 900 twips, after a cell over all four that asks for 7,201 twips,
+    /// each share of it rounded as `rounding` says.
+    fn twips_shared_over_alike_columns(rounding: SpanShare) -> [i64; 4] {
+        let asked = AskedWidth::Fixed {
+            width: tw(1_300),
+            from_span: false,
+        };
+        let known = ColumnSpec {
+            min: tw(300),
+            max: tw(300),
+            asked,
+            ..ColumnSpec::default()
+        };
+        let unasked = ColumnSpec {
+            min: tw(900),
+            max: tw(900),
+            ..ColumnSpec::default()
+        };
+        let mut specs = vec![known, known, unasked, unasked];
+        let span = SpanConstraint {
+            first: 0,
+            end: 4,
+            dxa: Some(tw(7_201)),
+            pct: None,
+            min: tw(300),
+            max: tw(300),
+        };
+        distribute_span_unknowns_only(&mut specs, span, tw(7_201), rounding);
+        [0, 1, 2, 3].map(|j| round_twip(specs[j].span_asked()))
+    }
+
+    #[test]
+    fn twips_of_a_cell_over_several_columns_go_to_the_nearest_twip_where_the_target_says() {
+        // 7,201 twips in proportion to 1,300, 1,300, 900 and 900: 2,127.6 and 1,472.9 each.
+        let nearest = twips_shared_over_alike_columns(SpanShare::NearestTwip);
+        assert_eq!(nearest, [2_128, 2_128, 1_473, 1_473]);
+        // In whole twips by the largest fractions the shares add up to the twips asked for, and
+        // the two columns that ask for 1,300 twips get shares a twip apart.
+        let largest = twips_shared_over_alike_columns(SpanShare::Nearest);
+        assert_eq!(largest, [2_128, 2_127, 1_473, 1_473]);
     }
 }

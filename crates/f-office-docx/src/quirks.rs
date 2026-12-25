@@ -7685,23 +7685,25 @@ pub enum SpanWidest {
 quirk!(SpanWidest: Text, AsCells);
 
 /// How each column of a cell over several columns of a table of automatic layout rounds its
-/// share of the cell's least width, where that passes what the columns ask for together, and of
-/// the widest line of the cell's text beyond what the columns ask for together
+/// share of the cell's least width, where that passes what the columns ask for together, of the
+/// widest line of the cell's text beyond what the columns ask for together, and of the width in
+/// twips that the cell asks for, where it widens columns that ask for a width
 /// (`layout/table/columns.rs`, the bounds of cells over several columns).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpanShareRounding {
     /// Each share of the widest line to the nearest unit of the display list, and the shares of
-    /// the least width in whole twips, the twips left to the largest fractions. This keeps
-    /// F-Office's existing pages rather than asserting a behavior of the targets that choose it.
+    /// the least width and of the twips in whole twips, the twips left to the largest fractions.
+    /// This keeps F-Office's existing pages rather than asserting a behavior of the targets that
+    /// choose it.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
     Unit,
-    /// Each share, of the least width and of the widest line, rounded to the nearest twip, a
-    /// half up. Where the shares add up to less than the whole, the twips that they lack go one
-    /// per column from the first; where they add up to more, the columns keep them, and the
-    /// table is that much wider.
+    /// Each share, of the least width, of the widest line and of the twips, rounded to the
+    /// nearest twip, a half up. Where the shares add up to less than the whole, the twips that
+    /// they lack go one per column from the first; where they add up to more, the columns keep
+    /// them, and the table is that much wider.
     ///
     /// - class: undocumented
     /// - status: measured

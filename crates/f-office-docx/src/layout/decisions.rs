@@ -2143,12 +2143,12 @@ impl TableRules {
         }
     }
 
-    /// How each column of a cell over several columns rounds its share of the cell's least width
-    /// and of the widest line of its text: the widest line's to the nearest unit of the display
-    /// list and the least width's in whole twips by the largest fractions
-    /// (`SpanShareRounding::Unit`), or each to the nearest twip, with the twips that the shares
-    /// lack given one per column from the first and those that they pass the whole by kept
-    /// (`NearestTwip`).
+    /// How each column of a cell over several columns rounds its share of the cell's least
+    /// width, of the widest line of its text and of the width in twips that it asks for: the
+    /// widest line's to the nearest unit of the display list and the others in whole twips by the
+    /// largest fractions (`SpanShareRounding::Unit`), or each to the nearest twip, with the twips
+    /// that the shares lack given one per column from the first and those that they pass the
+    /// whole by kept (`NearestTwip`).
     pub(in crate::layout) const fn span_share(self) -> SpanShare {
         match self.0.span_share_rounding {
             SpanShareRounding::Unit => SpanShare::Nearest,
