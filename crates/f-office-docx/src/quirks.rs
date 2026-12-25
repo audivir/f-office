@@ -7772,7 +7772,7 @@ pub enum ColumnStretchShares {
     /// the width, or pass it by, given or taken back one per column from the first.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     NearestFromFirst,
 }
 quirk!(ColumnStretchShares: LargestFractions, NearestFromFirst);
