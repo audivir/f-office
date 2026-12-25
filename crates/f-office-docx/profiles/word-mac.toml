@@ -788,6 +788,10 @@ value = "Text"
 [quirks.SpanShareRounding]
 value = "Unit"
 
+# The widest line of a cell over several columns counts in its columns before its least width.
+[quirks.SpanBoundsOrder]
+value = "WidestFirst"
+
 # A first-line indent counts in the least width of a paragraph in a cell in every mode.
 [quirks.FirstLineLeastWidth]
 value = "Counted"

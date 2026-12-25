@@ -2184,9 +2184,16 @@ value = "Allowance"
 value = "AsCells"
 
 # Each column's share of the widest line of a cell over several columns of a table of automatic
-# layout beyond what the columns ask for together is rounded up to a whole twip.
+# layout beyond what the columns ask for together is rounded to the nearest twip; the twips that
+# the shares lack go one per column from the first, and twips that they pass it by stay.
 [quirks.SpanShareRounding]
-value = "UpToTwip"
+value = "NearestTwip"
+
+# The least width of a cell over several columns of a table of automatic layout counts in its
+# columns before the widest line of its text, which is then shared in proportion to the widths
+# that the least width left.
+[quirks.SpanBoundsOrder]
+value = "LeastFirst"
 
 # Before mode 15, a first-line indent that starts the first line right of the left indent does
 # not count in the least width of a paragraph in a cell: its first word counts from the left

@@ -139,11 +139,12 @@ use crate::quirks::{
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
     RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SpanLeastWidth, SpanShareRounding, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders,
-    SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent,
-    TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom,
-    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks,
-    VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest, SplitMergeAlign,
+    SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
+    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint,
+    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
+    UnnamedEastAsianBreaks, VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges,
+    WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{ChartManualPlotMoves, ChartRectangles};
 use crate::quirks::{CombineLayout, HorizontalRuns};
@@ -2003,8 +2004,20 @@ pub(in crate::layout) enum SpanText {
 pub(in crate::layout) enum SpanShare {
     /// To the nearest unit of the display list.
     Nearest,
-    /// Up to a whole twip.
-    UpToTwip,
+    /// To the nearest twip, a half up; the twips that the shares lack go one per column from the
+    /// first, and twips that they pass the excess by stay.
+    NearestTwip,
+}
+
+/// Which of the bounds of a cell over several columns counts in its columns first
+/// (`TableRules::span_order`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanOrder {
+    /// The widest line of its text, then its least width.
+    WidestFirst,
+    /// Its least width, then the widest line of its text, shared in proportion to the widths
+    /// that the least width left.
+    LeastFirst,
 }
 
 /// How the least width of a cell over several columns counts in its columns' least widths
@@ -2096,12 +2109,13 @@ impl TableRules {
     /// cell that asks for twips, and also in the columns that ask for a width in a cell that
     /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule. Where it grows
     /// them, each column's share of its excess is rounded to the nearest unit of the display list
-    /// (`SpanShareRounding::Unit`), or up to a whole twip (`UpToTwip`).
+    /// (`SpanShareRounding::Unit`), or to the nearest twip with the twips that the shares lack
+    /// given one per column from the first (`NearestTwip`).
     pub(in crate::layout) fn span_text(self, ask: SpanAsk) -> SpanText {
         let share = match self.0.span_share_rounding {
             SpanShareRounding::Unit => SpanShare::Nearest,
-            // quirk: SpanShareRounding::UpToTwip (src/quirks.rs)
-            SpanShareRounding::UpToTwip => SpanShare::UpToTwip,
+            // quirk: SpanShareRounding::NearestTwip (src/quirks.rs)
+            SpanShareRounding::NearestTwip => SpanShare::NearestTwip,
         };
         match (self.0.span_widest, ask) {
             (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => {
@@ -2110,6 +2124,18 @@ impl TableRules {
             // quirk: SpanWidest::AsCells (src/quirks.rs)
             (SpanWidest::AsCells, SpanAsk::Twips) => SpanText::Nowhere,
             (SpanWidest::AsCells, SpanAsk::Nothing) => SpanText::GrowsAsked(share),
+        }
+    }
+
+    /// Which of the bounds of a cell over several columns counts in its columns first: the
+    /// widest line of its text (`SpanBoundsOrder::WidestFirst`), or its least width
+    /// (`LeastFirst`), which, where it passes what the columns ask for together, raises their
+    /// widths before the widest line is shared in proportion to them.
+    pub(in crate::layout) const fn span_order(self) -> SpanOrder {
+        match self.0.span_bounds_order {
+            SpanBoundsOrder::WidestFirst => SpanOrder::WidestFirst,
+            // quirk: SpanBoundsOrder::LeastFirst (src/quirks.rs)
+            SpanBoundsOrder::LeastFirst => SpanOrder::LeastFirst,
         }
     }
 

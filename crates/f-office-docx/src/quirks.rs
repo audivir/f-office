@@ -7696,14 +7696,39 @@ pub enum SpanShareRounding {
     /// - status: derived
     #[default]
     Unit,
-    /// Each share rounded up to a whole twip, so that the columns together can pass the widest
-    /// line by up to one twip for each column.
+    /// Each share rounded to the nearest twip, a half up. Where the shares add up to less than
+    /// the excess, the twips that they lack go one per column from the first; where they add up
+    /// to more, the columns keep them, and the table is that much wider.
     ///
     /// - class: undocumented
     /// - status: unknown
-    UpToTwip,
+    NearestTwip,
 }
-quirk!(SpanShareRounding: Unit, UpToTwip);
+quirk!(SpanShareRounding: Unit, NearestTwip);
+
+/// Which of the bounds of a cell over several columns of a table of automatic layout counts in
+/// its columns first (`layout/table/columns.rs`, the bounds of cells over several columns): the
+/// widest line of its text or its least width. The least width, where it passes what the columns
+/// ask for together, raises their widths, so when it counts first the widest line is shared in
+/// proportion to the raised widths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpanBoundsOrder {
+    /// The widest line first, in proportion to what the columns ask for, then the least width.
+    /// This keeps F-Office's existing pages rather than asserting a behavior of the targets that
+    /// choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    WidestFirst,
+    /// The least width first, then the widest line, in proportion to the columns' widths that
+    /// the least width left.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    LeastFirst,
+}
+quirk!(SpanBoundsOrder: WidestFirst, LeastFirst);
 
 /// Whether a first-line indent that starts the first line of a paragraph right of its left
 /// indent counts in the paragraph's least width in a cell of a table of automatic layout
@@ -12361,6 +12386,8 @@ pub struct Quirks {
     pub(crate) span_widest: SpanWidest,
     /// See [`SpanShareRounding`].
     pub(crate) span_share_rounding: SpanShareRounding,
+    /// See [`SpanBoundsOrder`].
+    pub(crate) span_bounds_order: SpanBoundsOrder,
     /// See [`FirstLineLeastWidth`].
     pub(crate) first_line_least_width: FirstLineLeastWidth,
     /// See [`UnnamedEastAsianBreaks`].
@@ -13178,6 +13205,7 @@ pub const NAMES: &[&str] = &[
     SpanLeastWidth::NAME,
     SpanWidest::NAME,
     SpanShareRounding::NAME,
+    SpanBoundsOrder::NAME,
     FirstLineLeastWidth::NAME,
     UnnamedEastAsianBreaks::NAME,
     SpacedTableBreaks::NAME,
@@ -13722,6 +13750,7 @@ impl Quirks {
             span_least_width: one(variant)?,
             span_widest: one(variant)?,
             span_share_rounding: one(variant)?,
+            span_bounds_order: one(variant)?,
             first_line_least_width: one(variant)?,
             unnamed_east_asian_breaks: one(variant)?,
             spaced_table_breaks: one(variant)?,
@@ -14234,6 +14263,7 @@ impl Quirks {
             |quirks| chosen(quirks.span_least_width),
             |quirks| chosen(quirks.span_widest),
             |quirks| chosen(quirks.span_share_rounding),
+            |quirks| chosen(quirks.span_bounds_order),
             |quirks| chosen(quirks.first_line_least_width),
             |quirks| chosen(quirks.unnamed_east_asian_breaks),
             |quirks| chosen(quirks.spaced_table_breaks),
