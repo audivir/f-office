@@ -139,10 +139,10 @@ use crate::quirks::{
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
     RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest, SpanWidestAllowance,
-    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare,
-    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables,
-    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanTwipsOrder, SpanWidest,
+    SpanWidestAllowance, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
+    StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots,
+    TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
     UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
     WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
@@ -2020,6 +2020,19 @@ pub(in crate::layout) enum SpanOrder {
     /// Its least width, then the widest line of its text, shared in proportion to the widths
     /// that the least width left.
     LeastFirst,
+    /// Each cell in turn, the cells over fewer columns first: its least width, then the widest
+    /// line of its text.
+    CellByCell,
+}
+
+/// When the width in twips that a cell over several columns asks for is shared out among
+/// columns that ask for no width (`TableRules::span_twips_when`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanTwipsWhen {
+    /// Before the bounds of the cells' text over several columns count.
+    BeforeText,
+    /// After them, so that it gives only the twips that the columns lack of it.
+    AfterText,
 }
 
 /// How the least width of a cell over several columns counts in its columns' least widths
@@ -2132,6 +2145,8 @@ impl TableRules {
             SpanBoundsOrder::WidestFirst => SpanOrder::WidestFirst,
             // quirk: SpanBoundsOrder::LeastFirst (src/quirks.rs)
             SpanBoundsOrder::LeastFirst => SpanOrder::LeastFirst,
+            // quirk: SpanBoundsOrder::CellByCell (src/quirks.rs)
+            SpanBoundsOrder::CellByCell => SpanOrder::CellByCell,
         }
     }
 
@@ -2170,6 +2185,18 @@ impl TableRules {
             ColumnStretchShares::LargestFractions => TwipShares::LargestRemainder,
             // quirk: ColumnStretchShares::NearestFromFirst (src/quirks.rs)
             ColumnStretchShares::NearestFromFirst => TwipShares::NearestFromFirst,
+        }
+    }
+
+    /// When a cell over several columns of a table of automatic layout that asks for a width in
+    /// twips shares it out among its columns where some of them ask for no width: before the
+    /// text of the cells over several columns counts (`SpanTwipsOrder::BeforeText`), or after
+    /// it, giving only the twips that the columns then lack (`AfterText`).
+    pub(in crate::layout) const fn span_twips_when(self) -> SpanTwipsWhen {
+        match self.0.span_twips_order {
+            SpanTwipsOrder::BeforeText => SpanTwipsWhen::BeforeText,
+            // quirk: SpanTwipsOrder::AfterText (src/quirks.rs)
+            SpanTwipsOrder::AfterText => SpanTwipsWhen::AfterText,
         }
     }
 

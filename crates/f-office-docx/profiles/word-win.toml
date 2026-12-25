@@ -2190,11 +2190,11 @@ value = "AsCells"
 [quirks.SpanShareRounding]
 value = "NearestTwip"
 
-# The least width of a cell over several columns of a table of automatic layout counts in its
-# columns before the widest line of its text, which is then shared in proportion to the widths
-# that the least width left.
+# The cells over several columns of a table of automatic layout count in their columns one at a
+# time, the cells over fewer columns first: each cell's least width before the widest line of its
+# text, which is then shared in proportion to the widths that the least width left.
 [quirks.SpanBoundsOrder]
-value = "LeastFirst"
+value = "CellByCell"
 
 # The widest line of a cell over several columns of a table of automatic layout that passes
 # what its columns ask for together by no more than the allowance of its least width leaves the
@@ -2207,6 +2207,12 @@ value = "Allowance"
 # or pass the width by are given or taken back one per column from the first.
 [quirks.ColumnStretchShares]
 value = "NearestFromFirst"
+
+# The width in twips that a cell over several columns of a table of automatic layout asks for
+# counts after the widths that the text of the cells over several columns gives its columns:
+# only the twips that they lack of it are shared out among them.
+[quirks.SpanTwipsOrder]
+value = "AfterText"
 
 # Before mode 15, a first-line indent that starts the first line right of the left indent does
 # not count in the least width of a paragraph in a cell: its first word counts from the left
