@@ -1834,10 +1834,6 @@ fn propagate_span_bounds(
             propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
             propagate_span_mins(specs, multi_spans, span_min_cap, rules);
         }
-        SpanOrder::LeastFirst => {
-            propagate_span_mins(specs, multi_spans, span_min_cap, rules);
-            propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
-        }
         SpanOrder::InRowOrder => {
             let raw_mins = floor_span_deduced_mins(specs);
             for &k in row_order {
@@ -4328,8 +4324,8 @@ mod tests {
     }
 
     /// The least widths of four columns whose cells of one column are 1 twip wide, after a cell
-    /// over all four whose least width is 10 twips counts first, for the target whose shares of
-    /// it round as `variant` says.
+    /// over all four whose least width is 10 twips counts before its widest line, for the target
+    /// whose shares of it round as `variant` says.
     fn spanned_least_shares(variant: SpanShareRounding) -> Vec<i64> {
         let column = ColumnSpec {
             min: tw(1),
@@ -4345,7 +4341,7 @@ mod tests {
             min: tw(10),
             max: tw(10),
         }];
-        let profile = Profile::base().with_variant(SpanBoundsOrder::LeastFirst);
+        let profile = Profile::base().with_variant(SpanBoundsOrder::InRowOrder);
         let table_rules = TableRules::of(&profile.with_variant(variant).quirks());
         bounds_in_list_order(
             &mut specs,
@@ -4578,14 +4574,12 @@ mod tests {
             bounds_of_a_band_and_a_group(in_rows, false),
             [1_000, 1_000, 300]
         );
-        // The band's row first: its least width counts before the group's widest line, as
-        // where every least width counts first.
-        let band_above = bounds_of_a_band_and_a_group(in_rows, true);
+        // The band's row first: its least width raises all three columns before the group's
+        // widest line is shared in proportion to the raised widths.
         assert_eq!(
-            band_above,
-            bounds_of_a_band_and_a_group(SpanBoundsOrder::LeastFirst, true)
+            bounds_of_a_band_and_a_group(in_rows, true),
+            [1_001, 999, 733]
         );
-        assert_ne!(band_above, [1_000, 1_000, 300]);
     }
 
     /// What three columns ask for, the first 1,000 twips and the other two nothing, each with

@@ -7711,36 +7711,30 @@ pub enum SpanShareRounding {
 }
 quirk!(SpanShareRounding: Unit, NearestTwip);
 
-/// Which of the bounds of a cell over several columns of a table of automatic layout counts in
-/// its columns first (`layout/table/columns.rs`, the bounds of cells over several columns): the
-/// widest line of its text or its least width. The least width, where it passes what the columns
-/// ask for together, raises their widths, so when it counts first the widest line is shared in
-/// proportion to the raised widths.
+/// In which order the bounds of the cells over several columns of a table of automatic layout
+/// count in their columns (`layout/table/columns.rs`, the bounds of cells over several columns):
+/// the widest lines of all such cells before their least widths, or each cell in turn with all
+/// its bounds. A least width that passes what its columns ask for together raises their widths,
+/// so a widest line that counts after it is shared in proportion to the raised widths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpanBoundsOrder {
-    /// The widest line first, in proportion to what the columns ask for, then the least width.
-    /// This keeps F-Office's existing pages rather than asserting a behavior of the targets that
-    /// choose it.
+    /// The widest lines of all cells first, in proportion to what the columns ask for, then the
+    /// least widths. This keeps F-Office's existing pages rather than asserting a behavior of
+    /// the targets that choose it.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
     WidestFirst,
-    /// The least width first, then the widest line, in proportion to the columns' widths that
-    /// the least width left.
-    ///
-    /// - class: undocumented
-    /// - status: measured
-    LeastFirst,
     /// Each cell over several columns in turn, in the order of the rows and from the left in a
     /// row: the width in twips that it asks for, where some of its columns ask for no width,
     /// then its least width, then its widest line.
     ///
     /// - class: undocumented
-    /// - status: fitted
+    /// - status: measured
     InRowOrder,
 }
-quirk!(SpanBoundsOrder: WidestFirst, LeastFirst, InRowOrder);
+quirk!(SpanBoundsOrder: WidestFirst, InRowOrder);
 
 /// How far the widest line of the text of a cell over several columns of a table of automatic
 /// layout may pass what its columns ask for together and leave their widest widths as they are

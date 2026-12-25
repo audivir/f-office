@@ -2011,15 +2011,12 @@ pub(in crate::layout) enum SpanShare {
     NearestTwip,
 }
 
-/// Which of the bounds of a cell over several columns counts in its columns first
+/// In which order the bounds of the cells over several columns count in their columns
 /// (`TableRules::span_order`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum SpanOrder {
-    /// The widest line of its text, then its least width.
+    /// The widest lines of the text of all cells, then their least widths.
     WidestFirst,
-    /// Its least width, then the widest line of its text, shared in proportion to the widths
-    /// that the least width left.
-    LeastFirst,
     /// Each cell in turn, in the order of the rows and from the left in a row: the width in
     /// twips that it asks for, where some of its columns ask for no width, then its least width,
     /// then the widest line of its text.
@@ -2127,17 +2124,15 @@ impl TableRules {
         }
     }
 
-    /// Which of the bounds of a cell over several columns counts in its columns first: the
-    /// widest line of its text (`SpanBoundsOrder::WidestFirst`), or its least width
-    /// (`LeastFirst`), which, where it passes what the columns ask for together, raises their
-    /// widths before the widest line is shared in proportion to them; or each cell in turn in
-    /// the order of the rows, with its width in twips, its least width and its widest line
-    /// (`InRowOrder`).
+    /// In which order the bounds of the cells over several columns count in their columns: the
+    /// widest lines of the text of all cells, then their least widths
+    /// (`SpanBoundsOrder::WidestFirst`); or each cell in turn in the order of the rows, with its
+    /// width in twips, its least width and its widest line (`InRowOrder`), where a least width
+    /// that passes what the columns ask for together raises their widths before the widest line
+    /// is shared in proportion to them.
     pub(in crate::layout) const fn span_order(self) -> SpanOrder {
         match self.0.span_bounds_order {
             SpanBoundsOrder::WidestFirst => SpanOrder::WidestFirst,
-            // quirk: SpanBoundsOrder::LeastFirst (src/quirks.rs)
-            SpanBoundsOrder::LeastFirst => SpanOrder::LeastFirst,
             // quirk: SpanBoundsOrder::InRowOrder (src/quirks.rs)
             SpanBoundsOrder::InRowOrder => SpanOrder::InRowOrder,
         }
