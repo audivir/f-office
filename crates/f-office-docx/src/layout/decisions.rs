@@ -122,18 +122,18 @@ use crate::quirks::{
     CellFillSides, CellFrames, CellLineFills, CellPaintOrder, CellTextRoom, CellTopBand,
     CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
     ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
-    ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
-    ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline,
-    EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop, ExactRowMargin,
-    FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingOffsetCodes, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
-    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
-    FrameOffsetCodes, GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom,
-    HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline, LabelAloneRise,
-    LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit,
-    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
-    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
-    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, ColumnStretchShares, CommentFill,
+    ComputedFieldDecorations, ComputedFieldFormat, ControlObjects, DashedTableJoints,
+    EastAsianUnderline, EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop,
+    ExactRowMargin, FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing,
+    FloatingBreakTop, FloatingOffsetCodes, FloatingOffsetText, FloatingTableBreaks,
+    FloatingTableLeft, FloatingTableOverlap, FloatingTableTop, FloatingTableUpward,
+    FloatingTableWrap, FrameOffsetCodes, GrownDelimiters, HalfLineText, HeaderFooterBreak,
+    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline,
+    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
+    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
+    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
+    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
@@ -2157,6 +2157,19 @@ impl TableRules {
             SpanWidestAllowance::Spreads => Length::ZERO,
             // quirk: SpanWidestAllowance::Allowance (src/quirks.rs)
             SpanWidestAllowance::Allowance => params::SPAN_LEAST_WIDTH_ALLOWANCE,
+        }
+    }
+
+    /// How a table of automatic layout shares the width that it fits its columns to out among
+    /// them where their widest widths add up to less, each in proportion to its widest width:
+    /// each share cut down to whole twips with the twips left to the largest fractions
+    /// (`ColumnStretchShares::LargestFractions`), or each to the nearest twip with the twips
+    /// left given or taken back one per column from the first (`NearestFromFirst`).
+    pub(in crate::layout) const fn stretch_shares(self) -> TwipShares {
+        match self.0.column_stretch_shares {
+            ColumnStretchShares::LargestFractions => TwipShares::LargestRemainder,
+            // quirk: ColumnStretchShares::NearestFromFirst (src/quirks.rs)
+            ColumnStretchShares::NearestFromFirst => TwipShares::NearestFromFirst,
         }
     }
 

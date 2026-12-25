@@ -2202,6 +2202,12 @@ value = "LeastFirst"
 [quirks.SpanWidestAllowance]
 value = "Allowance"
 
+# A table of automatic layout that stretches its columns' widest widths to its preferred width
+# gives each column its share of the width to the nearest twip; the twips that the shares lack
+# or pass the width by are given or taken back one per column from the first.
+[quirks.ColumnStretchShares]
+value = "NearestFromFirst"
+
 # Before mode 15, a first-line indent that starts the first line right of the left indent does
 # not count in the least width of a paragraph in a cell: its first word counts from the left
 # indent. A hanging indent counts in every mode.

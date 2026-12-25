@@ -797,6 +797,12 @@ value = "WidestFirst"
 [quirks.SpanWidestAllowance]
 value = "Spreads"
 
+# A table of automatic layout that stretches its columns' widest widths to its preferred width
+# cuts each column's share of the width down to whole twips and gives the twips left to the
+# largest fractions.
+[quirks.ColumnStretchShares]
+value = "LargestFractions"
+
 # A first-line indent counts in the least width of a paragraph in a cell in every mode.
 [quirks.FirstLineLeastWidth]
 value = "Counted"

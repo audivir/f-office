@@ -588,7 +588,9 @@ fn cut_widest(widths: &[Length], total: Length) -> Vec<Length> {
 }
 
 /// Fits `(min_w, asked)` to `target` in whole twips:
-/// - widens proportionally when `target >= sum(asked)`,
+/// - widens proportionally when `target >= sum(asked)`, each column's share of `target` in
+///   proportion to its asked width rounded to whole twips as `stretch` says (the target's
+///   `TableRules::stretch_shares`),
 /// - shrinks `asked - min_w` proportionally when `sum(min_w) < target < sum(asked)`,
 /// - keeps `min_w` (when `allow_exceed_for_min`) or cuts widest columns when `target <= sum(min_w)`.
 fn fit_columns_to_target(
@@ -596,6 +598,7 @@ fn fit_columns_to_target(
     asked: &[Length],
     target: Length,
     allow_exceed_for_min: bool,
+    stretch: TwipShares,
 ) -> Vec<Length> {
     if asked.is_empty() {
         return Vec::new();
@@ -609,7 +612,7 @@ fn fit_columns_to_target(
         .collect();
     let asked_total: i64 = asked_t.iter().copied().sum();
     if target_t >= asked_total {
-        return twips_to_lengths(distribute_twips(target_t, &asked_t));
+        return twips_to_lengths(share_twips(target_t, &asked_t, stretch));
     }
     let min_total: i64 = min_t.iter().copied().sum();
     if target_t <= min_total {
@@ -2226,11 +2229,12 @@ fn fit_autofit_columns(
     {
         return widths;
     }
-    if let Some(widths) = fit_explicit_auto_tier(specs, target) {
+    let stretch = rules.stretch_shares();
+    if let Some(widths) = fit_explicit_auto_tier(specs, target, stretch) {
         return widths;
     }
     let asked: Vec<Length> = specs.iter().map(ColumnSpec::effective_asked).collect();
-    fit_columns_to_target(&min_w, &asked, target, preferred.is_some())
+    fit_columns_to_target(&min_w, &asked, target, preferred.is_some(), stretch)
 }
 
 fn fit_percent_tier(
@@ -2347,11 +2351,13 @@ fn fit_other_columns_around_pct(
         .iter()
         .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let without_percent = rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem));
+    let stretch = rules.stretch_shares();
+    let without_percent =
+        rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem, stretch));
     let fitted_other = without_percent.unwrap_or_else(|| {
         let other_min: Vec<Length> = other_specs.iter().map(|c| c.min).collect();
         let other_asked: Vec<Length> = other_specs.iter().map(ColumnSpec::span_asked).collect();
-        fit_columns_to_target(&other_min, &other_asked, rem, true)
+        fit_columns_to_target(&other_min, &other_asked, rem, true, stretch)
     });
     let mut out = vec![Length::ZERO; specs.len()];
     for &j in pct_indices {
@@ -2473,7 +2479,14 @@ fn scale_pct_around_other_min(
     Some(out)
 }
 
-fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Length>> {
+/// The columns of a table whose columns ask for a width and others for none: those that ask for a
+/// width keep it (or their least width where wider), and the others fit to the rest of `target`
+/// (`fit_columns_to_target`, stretched as `stretch` says), where all least widths fit.
+fn fit_explicit_auto_tier(
+    specs: &[ColumnSpec],
+    target: Length,
+    stretch: TwipShares,
+) -> Option<Vec<Length>> {
     let has_explicit = specs.iter().any(|c| !c.asked.is_auto());
     let has_auto = specs.iter().any(|c| c.asked.is_auto());
     if !has_explicit || !has_auto {
@@ -2499,7 +2512,8 @@ fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Le
         .iter()
         .filter_map(|&j| specs.get(j).map(|c| c.max.max(c.min)))
         .collect();
-    let fitted_auto = fit_columns_to_target(&auto_min, &auto_asked, target - exp_sum, true);
+    let fitted_auto =
+        fit_columns_to_target(&auto_min, &auto_asked, target - exp_sum, true, stretch);
     let mut out: Vec<Length> = specs
         .iter()
         .map(|c| c.asked.explicit().map_or(Length::ZERO, |w| w.max(c.min)))
@@ -3396,8 +3410,9 @@ mod tests {
     use super::*;
     use crate::profile::Profile;
     use crate::quirks::{
-        ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest,
-        SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest, SpanWidestAllowance,
+        ColumnStretchShares, ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips,
+        PercentRest, SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest,
+        SpanWidestAllowance,
     };
 
     fn tw(n: i64) -> Length {
@@ -3629,14 +3644,57 @@ mod tests {
 
     #[test]
     fn fit_columns_widens_shrinks_and_clamps_to_min() {
-        let wide = fit_columns_to_target(&[tw(100), tw(100)], &[tw(200), tw(600)], tw(1600), true);
-        assert_eq!(wide, vec![tw(400), tw(1200)]);
-        let shrunk =
-            fit_columns_to_target(&[tw(1000), tw(1000)], &[tw(5000), tw(3000)], tw(5000), true);
-        assert_eq!(shrunk, vec![tw(3000), tw(2000)]);
-        let floor =
-            fit_columns_to_target(&[tw(3000), tw(3000)], &[tw(4000), tw(4000)], tw(4000), true);
-        assert_eq!(floor, vec![tw(3000), tw(3000)]);
+        let fit = |min: [i64; 2], asked: [i64; 2], target: i64| {
+            fit_columns_to_target(
+                &min.map(tw),
+                &asked.map(tw),
+                tw(target),
+                true,
+                TwipShares::LargestRemainder,
+            )
+        };
+        assert_eq!(fit([100, 100], [200, 600], 1600), vec![tw(400), tw(1200)]);
+        assert_eq!(
+            fit([1000, 1000], [5000, 3000], 5000),
+            vec![tw(3000), tw(2000)]
+        );
+        assert_eq!(
+            fit([3000, 3000], [4000, 4000], 4000),
+            vec![tw(3000), tw(3000)]
+        );
+    }
+
+    /// The columns of a table whose five columns are 980, 1,062, 1,118, 1,235 and 1,022 twips
+    /// wide at their widest, stretched to 8,000 twips for the target whose shares round as
+    /// `variant` says.
+    fn stretched_columns(variant: ColumnStretchShares) -> Vec<i64> {
+        let asked = [980, 1_062, 1_118, 1_235, 1_022].map(tw);
+        let rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
+        fit_columns_to_target(
+            &[Length::ZERO; 5],
+            &asked,
+            tw(8_000),
+            true,
+            rules.stretch_shares(),
+        )
+        .into_iter()
+        .map(round_twip)
+        .collect()
+    }
+
+    #[test]
+    fn stretched_columns_take_their_shares_to_the_nearest_twip_where_the_target_says() {
+        // The shares are 1,447.30, 1,568.40, 1,651.10, 1,823.89 and 1,509.32 twips: by the
+        // largest fractions the two twips left go to the fourth and the second column; each to
+        // the nearest twip they lack one, which the first column takes.
+        assert_eq!(
+            stretched_columns(ColumnStretchShares::LargestFractions),
+            [1_447, 1_569, 1_651, 1_824, 1_509]
+        );
+        assert_eq!(
+            stretched_columns(ColumnStretchShares::NearestFromFirst),
+            [1_448, 1_568, 1_651, 1_824, 1_509]
+        );
     }
 
     #[test]
