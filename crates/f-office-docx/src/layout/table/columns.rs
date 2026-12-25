@@ -15,8 +15,8 @@ use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::{
-    AskedCell, ColumnAsk, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText, SpanTwipsWhen,
-    TableRules, TwipShares, spread_from_first,
+    AskedCell, ColumnAsk, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText, TableRules,
+    TwipShares, spread_from_first,
 };
 use crate::mode::ModeRules;
 use crate::params::{
@@ -190,7 +190,11 @@ struct ScannedTable {
     raw_dxa: Vec<Option<Length>>,
     phantom_dxa: Vec<Option<Length>>,
     raw_pct: Vec<Option<i64>>,
+    /// The cells over several columns, by their first column and then by the number of their
+    /// columns.
     multi_spans: Vec<SpanConstraint>,
+    /// The indices into `multi_spans` in the order of the rows, from the left in a row.
+    row_order: Vec<usize>,
     spacing: Option<Length>,
 }
 
@@ -833,6 +837,7 @@ fn scan_rows(grid: &TableGrid<'_>, ncols: usize, cells: &[Vec<CellContent>]) -> 
         phantom_dxa: vec![None; ncols],
         raw_pct: vec![None; ncols],
         multi_spans: Vec::new(),
+        row_order: Vec::new(),
         spacing,
     };
 
@@ -887,10 +892,32 @@ fn scan_rows(grid: &TableGrid<'_>, ncols: usize, cells: &[Vec<CellContent>]) -> 
         }
     }
 
+    sort_spans_keeping_row_order(&mut scanned);
     scanned
-        .multi_spans
-        .sort_by_key(|s| (s.first, s.end - s.first));
-    scanned
+}
+
+/// Sorts the cells over several columns of `scanned`, recorded in the order of the rows, by
+/// their first column and then by the number of their columns, and keeps where each of them
+/// stands in the order of the rows (`ScannedTable::row_order`).
+fn sort_spans_keeping_row_order(scanned: &mut ScannedTable) {
+    let mut sorted: Vec<usize> = (0..scanned.multi_spans.len()).collect();
+    sorted.sort_by_key(|&i| {
+        scanned
+            .multi_spans
+            .get(i)
+            .map_or((0, 0), |s| (s.first, s.end - s.first))
+    });
+    let mut row_order = vec![0; sorted.len()];
+    for (place, &recorded) in sorted.iter().enumerate() {
+        if let Some(slot) = row_order.get_mut(recorded) {
+            *slot = place;
+        }
+    }
+    scanned.multi_spans = sorted
+        .iter()
+        .filter_map(|&i| scanned.multi_spans.get(i).copied())
+        .collect();
+    scanned.row_order = row_order;
 }
 
 fn record_phantom_span(
@@ -1425,15 +1452,16 @@ fn assign_dxa_widths(scanned: &mut ScannedTable) {
 ///   per start column), or widens the last column when all spanned columns are already known.
 ///   When a `dxa` span crosses a mix of `pct` and non-`pct` columns, scales those columns in their
 ///   pre-`pct` widths so non-`pct` columns reflect the span before percentage columns lock.
-///   Where the target shares a span's twips after the text (`SpanTwipsWhen::AfterText`), a `dxa`
-///   span over columns that ask for no width is left out here and returned with its width, for
-///   `share_span_twips_after_text` once the bounds of the text over several columns count.
+///   Where the target counts each cell over several columns in turn in the order of the rows
+///   (`SpanOrder::InRowOrder`), a `dxa` span over columns of which some ask for no width is left
+///   out here and returned, by its index into `multi_spans`, with its width, for
+///   `propagate_span_bounds` to share in its turn.
 fn propagate_span_widths(
     scanned: &mut ScannedTable,
     preferred: Option<Length>,
     all_pct_resolved: bool,
-    when: SpanTwipsWhen,
-) -> (Option<Vec<Length>>, Vec<(SpanConstraint, Length)>) {
+    span_order: SpanOrder,
+) -> (Option<Vec<Length>>, Vec<(usize, Length)>) {
     propagate_single_unknown_spans(
         &mut scanned.specs,
         &scanned.multi_spans,
@@ -1448,9 +1476,9 @@ fn propagate_span_widths(
         preferred,
     );
     let mut pre_pct = init_pre_pct_widths(scanned, preferred);
-    let mut after_text = Vec::new();
-    let mut order: Vec<usize> = (0..scanned.multi_spans.len()).collect();
-    order.sort_by_key(|&i| {
+    let mut in_turn = Vec::new();
+    let mut widest_first: Vec<usize> = (0..scanned.multi_spans.len()).collect();
+    widest_first.sort_by_key(|&i| {
         scanned
             .multi_spans
             .get(i)
@@ -1458,7 +1486,7 @@ fn propagate_span_widths(
                 (s.first, std::cmp::Reverse(s.end - s.first))
             })
     });
-    for idx in order {
+    for idx in widest_first {
         let Some(&sc) = scanned.multi_spans.get(idx) else {
             continue;
         };
@@ -1475,30 +1503,20 @@ fn propagate_span_widths(
         {
             continue;
         }
-        if when == SpanTwipsWhen::AfterText
+        if span_order == SpanOrder::InRowOrder
             && sc.dxa.is_some()
             && scanned
                 .specs
                 .get(sc.first..sc.end)
                 .is_some_and(|slice| slice.iter().any(|s| s.asked.is_auto()))
         {
-            after_text.push((sc, span_w));
+            in_turn.push((idx, span_w));
             continue;
         }
         distribute_span_unknowns_only(&mut scanned.specs, sc, span_w);
     }
     widen_known_spans_narrowest_first(scanned, all_pct_resolved, preferred);
-    (pre_pct, after_text)
-}
-
-/// Shares the twips of each spanning cell of `after_text` (with its resolved width) among its
-/// columns once the bounds of the text over several columns count, as
-/// `distribute_span_unknowns_only` shares them: a cell whose columns already hold its width
-/// gives them nothing.
-fn share_span_twips_after_text(specs: &mut [ColumnSpec], after_text: &[(SpanConstraint, Length)]) {
-    for &(sc, span_w) in after_text {
-        distribute_span_unknowns_only(specs, sc, span_w);
-    }
+    (pre_pct, in_turn)
 }
 
 fn widen_known_spans_narrowest_first(
@@ -1778,10 +1796,15 @@ fn widen_span_last_column(specs: &mut [ColumnSpec], sc: SpanConstraint, deficit:
 /// both (`TableRules::span_share`), how far the widest line may pass the columns and leave them
 /// (`TableRules::span_text_allowance`), and which of the two counts first
 /// (`TableRules::span_order`). A least width is capped at `span_min_cap` (`span_min_cap`), where
-/// that is above zero.
+/// that is above zero. Where the target counts each cell in turn in the order of the rows
+/// (`SpanOrder::InRowOrder`), `row_order` gives that order as indices into `multi_spans`, and
+/// each cell of `in_turn` (an index with its width in twips) first shares its twips among its
+/// columns as `distribute_span_unknowns_only` does.
 fn propagate_span_bounds(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
+    row_order: &[usize],
+    in_turn: &[(usize, Length)],
     mut pre_pct: Option<Vec<Length>>,
     span_min_cap: Length,
     rules: &TableRules,
@@ -1795,11 +1818,15 @@ fn propagate_span_bounds(
             propagate_span_mins(specs, multi_spans, span_min_cap, rules);
             propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
         }
-        SpanOrder::CellByCell => {
+        SpanOrder::InRowOrder => {
             let raw_mins = floor_span_deduced_mins(specs);
-            let mut order: Vec<SpanConstraint> = multi_spans.to_vec();
-            order.sort_by_key(|sc| sc.end - sc.first);
-            for sc in order {
+            for &k in row_order {
+                let Some(&sc) = multi_spans.get(k) else {
+                    continue;
+                };
+                if let Some(&(_, span_w)) = in_turn.iter().find(|&&(i, _)| i == k) {
+                    distribute_span_unknowns_only(specs, sc, span_w);
+                }
                 propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
                 propagate_span_max(specs, sc, pre_pct.as_deref_mut(), rules);
             }
@@ -3070,20 +3097,21 @@ impl TableGrid<'_> {
         });
         let all_pct_resolved =
             resolve_percent_widths(&mut scanned, preferred, room, &self.table_rules);
-        let (pre_pct, after_text) = propagate_span_widths(
+        let (pre_pct, in_turn) = propagate_span_widths(
             &mut scanned,
             preferred,
             all_pct_resolved,
-            self.table_rules.span_twips_when(),
+            self.table_rules.span_order(),
         );
         propagate_span_bounds(
             &mut scanned.specs,
             &scanned.multi_spans,
+            &scanned.row_order,
+            &in_turn,
             pre_pct,
             span_min_cap(preferred, room),
             &self.table_rules,
         );
-        share_span_twips_after_text(&mut scanned.specs, &after_text);
         (scanned.specs, preferred)
     }
 
@@ -3512,8 +3540,22 @@ mod tests {
             phantom_dxa: vec![None; columns.len()],
             raw_pct: columns.iter().map(|&(percent, _)| Some(percent)).collect(),
             multi_spans: Vec::new(),
+            row_order: Vec::new(),
             spacing: None,
         }
+    }
+
+    /// `propagate_span_bounds` of `spans`, recorded in the rows in their order in the list, with
+    /// no cell's twips left to share.
+    fn bounds_in_list_order(
+        specs: &mut [ColumnSpec],
+        spans: &[SpanConstraint],
+        pre_pct: Option<Vec<Length>>,
+        span_min_cap: Length,
+        rules: &TableRules,
+    ) {
+        let rows: Vec<usize> = (0..spans.len()).collect();
+        propagate_span_bounds(specs, spans, &rows, &[], pre_pct, span_min_cap, rules);
     }
 
     #[test]
@@ -4153,7 +4195,7 @@ mod tests {
                 max: tw(1396),
             },
         ];
-        propagate_span_bounds(
+        bounds_in_list_order(
             &mut specs,
             &spans,
             None,
@@ -4188,7 +4230,7 @@ mod tests {
             max: least,
         }];
         let table_rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
-        propagate_span_bounds(
+        bounds_in_list_order(
             &mut specs,
             &spans,
             None,
@@ -4220,7 +4262,7 @@ mod tests {
             max: tw(6_000),
         }];
         let table_rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
-        propagate_span_bounds(
+        bounds_in_list_order(
             &mut specs,
             &spans,
             None,
@@ -4289,7 +4331,7 @@ mod tests {
         }];
         let profile = Profile::base().with_variant(SpanBoundsOrder::LeastFirst);
         let table_rules = TableRules::of(&profile.with_variant(variant).quirks());
-        propagate_span_bounds(
+        bounds_in_list_order(
             &mut specs,
             &spans,
             None,
@@ -4328,7 +4370,7 @@ mod tests {
             max: tw(3_000 + beyond),
         }];
         let table_rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
-        propagate_span_bounds(
+        bounds_in_list_order(
             &mut specs,
             &spans,
             None,
@@ -4397,6 +4439,7 @@ mod tests {
                     max: Length::ZERO,
                 },
             ],
+            row_order: vec![0, 1],
             spacing: None,
         };
         widen_known_spans_narrowest_first(&mut scanned, false, None);
@@ -4455,7 +4498,7 @@ mod tests {
             min: tw(1582),
             max: tw(2300),
         }];
-        propagate_span_bounds(
+        bounds_in_list_order(
             &mut specs,
             &spans,
             None,
@@ -4466,5 +4509,140 @@ mod tests {
         // Seeding the 6-twip content floor before sequential absorption gives the narrow
         // span-only column a higher share than starting from 0.
         assert!(specs[0].min >= tw(185));
+    }
+
+    /// What three columns with cells of their own of 300 twips ask for, after a cell over all
+    /// three whose text may not wrap (2,200 twips) and a cell over the first two whose text is
+    /// 2,000 twips wide, the first in a row above the second where `band_above`, with the bounds
+    /// of the cells over several columns counted as `variant`.
+    fn bounds_of_a_band_and_a_group(variant: SpanBoundsOrder, band_above: bool) -> [i64; 3] {
+        let column = ColumnSpec {
+            min: tw(300),
+            max: tw(300),
+            ..ColumnSpec::default()
+        };
+        let mut specs = vec![column, column, column];
+        let band = SpanConstraint {
+            first: 0,
+            end: 3,
+            dxa: None,
+            pct: None,
+            min: tw(2_200),
+            max: tw(2_200),
+        };
+        let group = SpanConstraint {
+            first: 0,
+            end: 2,
+            dxa: None,
+            pct: None,
+            min: tw(600),
+            max: tw(2_000),
+        };
+        let spans = if band_above {
+            [band, group]
+        } else {
+            [group, band]
+        };
+        bounds_in_list_order(
+            &mut specs,
+            &spans,
+            None,
+            span_min_cap(None, tw(9_000)),
+            &TableRules::of(&Profile::base().with_variant(variant).quirks()),
+        );
+        [0, 1, 2].map(|j| round_twip(specs[j].span_asked()))
+    }
+
+    #[test]
+    fn cells_over_several_columns_count_in_the_order_of_the_rows_where_the_target_says() {
+        let in_rows = SpanBoundsOrder::InRowOrder;
+        // The group's row first: it sets its columns' widths, and the band, which they then
+        // hold, gives them nothing.
+        assert_eq!(
+            bounds_of_a_band_and_a_group(in_rows, false),
+            [1_000, 1_000, 300]
+        );
+        // The band's row first: its least width counts before the group's widest line, as
+        // where every least width counts first.
+        let band_above = bounds_of_a_band_and_a_group(in_rows, true);
+        assert_eq!(
+            band_above,
+            bounds_of_a_band_and_a_group(SpanBoundsOrder::LeastFirst, true)
+        );
+        assert_ne!(band_above, [1_000, 1_000, 300]);
+    }
+
+    /// What three columns ask for, the first 1,000 twips and the other two nothing, each with
+    /// cells of its own of 300 twips, after a cell over all three that asks for 2,500 twips and
+    /// a cell over the last two whose text is 2,000 twips wide, the first in a row above the
+    /// second where `twips_above`, with each cell counted in turn in the order of the rows.
+    fn twips_of_a_cell_over_text(twips_above: bool) -> [i64; 3] {
+        let column = |asked: AskedWidth| ColumnSpec {
+            min: tw(300),
+            max: tw(300),
+            asked,
+            ..ColumnSpec::default()
+        };
+        let known = AskedWidth::Fixed {
+            width: tw(1_000),
+            from_span: false,
+        };
+        let mut scanned = ScannedTable {
+            specs: vec![
+                column(known),
+                column(AskedWidth::Auto),
+                column(AskedWidth::Auto),
+            ],
+            raw_dxa: vec![Some(tw(1_000)), None, None],
+            phantom_dxa: vec![None; 3],
+            raw_pct: vec![None; 3],
+            multi_spans: vec![
+                SpanConstraint {
+                    first: 0,
+                    end: 3,
+                    dxa: Some(tw(2_500)),
+                    pct: None,
+                    min: tw(300),
+                    max: tw(300),
+                },
+                SpanConstraint {
+                    first: 1,
+                    end: 3,
+                    dxa: None,
+                    pct: None,
+                    min: tw(600),
+                    max: tw(2_000),
+                },
+            ],
+            row_order: if twips_above { vec![0, 1] } else { vec![1, 0] },
+            spacing: None,
+        };
+        let in_rows = SpanBoundsOrder::InRowOrder;
+        let rules = TableRules::of(&Profile::base().with_variant(in_rows).quirks());
+        let (pre_pct, in_turn) =
+            propagate_span_widths(&mut scanned, None, false, rules.span_order());
+        let spans = scanned.multi_spans.clone();
+        let rows = scanned.row_order.clone();
+        propagate_span_bounds(
+            &mut scanned.specs,
+            &spans,
+            &rows,
+            &in_turn,
+            pre_pct,
+            span_min_cap(None, tw(9_000)),
+            &rules,
+        );
+        [0, 1, 2].map(|j| round_twip(scanned.specs[j].span_asked()))
+    }
+
+    #[test]
+    fn twips_of_a_cell_over_several_columns_count_in_the_order_of_the_rows() {
+        // The text's row first: the last two columns hold 2,000 twips, so the cell's 2,500
+        // give the first column, which asks for 1,000, nothing.
+        let text_above = twips_of_a_cell_over_text(false);
+        assert_eq!(text_above[0], 1_000);
+        assert_eq!(text_above[1] + text_above[2], 2_000);
+        // The twips' row first: they widen the first column too.
+        assert!(twips_of_a_cell_over_text(true)[0] > 1_000);
     }
 }

@@ -803,11 +803,6 @@ value = "Spreads"
 [quirks.ColumnStretchShares]
 value = "LargestFractions"
 
-# The width in twips that a cell over several columns of a table of automatic layout asks for
-# is shared out among its columns before the text of the cells over several columns counts.
-[quirks.SpanTwipsOrder]
-value = "BeforeText"
-
 # A first-line indent counts in the least width of a paragraph in a cell in every mode.
 [quirks.FirstLineLeastWidth]
 value = "Counted"

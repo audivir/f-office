@@ -7730,14 +7730,15 @@ pub enum SpanBoundsOrder {
     /// - class: undocumented
     /// - status: measured
     LeastFirst,
-    /// Each cell over several columns in turn, the cells over fewer columns first: its least
-    /// width, then its widest line.
+    /// Each cell over several columns in turn, in the order of the rows and from the left in a
+    /// row: the width in twips that it asks for, where some of its columns ask for no width,
+    /// then its least width, then its widest line.
     ///
     /// - class: undocumented
     /// - status: fitted
-    CellByCell,
+    InRowOrder,
 }
-quirk!(SpanBoundsOrder: WidestFirst, LeastFirst, CellByCell);
+quirk!(SpanBoundsOrder: WidestFirst, LeastFirst, InRowOrder);
 
 /// How far the widest line of the text of a cell over several columns of a table of automatic
 /// layout may pass what its columns ask for together and leave their widest widths as they are
@@ -7782,29 +7783,6 @@ pub enum ColumnStretchShares {
     NearestFromFirst,
 }
 quirk!(ColumnStretchShares: LargestFractions, NearestFromFirst);
-
-/// When the width in twips that a cell over several grid columns asks for (`w:tcW` of type
-/// `dxa`) counts in a table of automatic layout, where some of its columns ask for no width:
-/// before or after the widths that the text of the cells over several columns gives those
-/// columns (`layout/table/columns.rs`, the widths that cells over several columns give).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SpanTwipsOrder {
-    /// Before the text: the cell's width is shared out among its columns in proportion to what
-    /// they ask for at that point, the columns that ask for a width included. This keeps
-    /// F-Office's existing pages rather than asserting a behavior of the targets that choose it.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    #[default]
-    BeforeText,
-    /// After the text: the cell's width counts only where its columns, with the widths that the
-    /// text of every cell gives them, lack twips of it, and the lack is shared as before.
-    ///
-    /// - class: undocumented
-    /// - status: fitted
-    AfterText,
-}
-quirk!(SpanTwipsOrder: BeforeText, AfterText);
 
 /// Whether a first-line indent that starts the first line of a paragraph right of its left
 /// indent counts in the paragraph's least width in a cell of a table of automatic layout
@@ -12468,8 +12446,6 @@ pub struct Quirks {
     pub(crate) span_widest_allowance: SpanWidestAllowance,
     /// See [`ColumnStretchShares`].
     pub(crate) column_stretch_shares: ColumnStretchShares,
-    /// See [`SpanTwipsOrder`].
-    pub(crate) span_twips_order: SpanTwipsOrder,
     /// See [`FirstLineLeastWidth`].
     pub(crate) first_line_least_width: FirstLineLeastWidth,
     /// See [`UnnamedEastAsianBreaks`].
@@ -13290,7 +13266,6 @@ pub const NAMES: &[&str] = &[
     SpanBoundsOrder::NAME,
     SpanWidestAllowance::NAME,
     ColumnStretchShares::NAME,
-    SpanTwipsOrder::NAME,
     FirstLineLeastWidth::NAME,
     UnnamedEastAsianBreaks::NAME,
     SpacedTableBreaks::NAME,
@@ -13838,7 +13813,6 @@ impl Quirks {
             span_bounds_order: one(variant)?,
             span_widest_allowance: one(variant)?,
             column_stretch_shares: one(variant)?,
-            span_twips_order: one(variant)?,
             first_line_least_width: one(variant)?,
             unnamed_east_asian_breaks: one(variant)?,
             spaced_table_breaks: one(variant)?,
@@ -14354,7 +14328,6 @@ impl Quirks {
             |quirks| chosen(quirks.span_bounds_order),
             |quirks| chosen(quirks.span_widest_allowance),
             |quirks| chosen(quirks.column_stretch_shares),
-            |quirks| chosen(quirks.span_twips_order),
             |quirks| chosen(quirks.first_line_least_width),
             |quirks| chosen(quirks.unnamed_east_asian_breaks),
             |quirks| chosen(quirks.spaced_table_breaks),
