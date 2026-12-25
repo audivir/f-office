@@ -5979,7 +5979,9 @@ pub const MIN_TABLE_CELL_CONTENT: Length = twips(6);
 /// The most by which the least width of a cell over several columns of a table of automatic
 /// layout may pass what its columns ask for together, and leave each column the width it asks for
 /// as its least width: 4 twips, whatever the table's border lines and whatever the columns ask
-/// for. A least width that passes them by more grows their least widths to hold it.
+/// for. A least width that passes them by more grows their least widths to hold it. Where the
+/// target says so, the widest line of such a cell's text has the same allowance: by that much or
+/// less it grows no column.
 ///
 /// - unit: half-EMU
 /// - status: measured

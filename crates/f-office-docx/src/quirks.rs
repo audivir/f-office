@@ -7704,7 +7704,7 @@ pub enum SpanShareRounding {
     /// table is that much wider.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     NearestTwip,
 }
 quirk!(SpanShareRounding: Unit, NearestTwip);
@@ -7728,7 +7728,7 @@ pub enum SpanBoundsOrder {
     /// the least width left.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     LeastFirst,
 }
 quirk!(SpanBoundsOrder: WidestFirst, LeastFirst);
@@ -7749,7 +7749,7 @@ pub enum SpanWidestAllowance {
     /// twips): an excess that small grows no column.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     Allowance,
 }
 quirk!(SpanWidestAllowance: Spreads, Allowance);
