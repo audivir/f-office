@@ -139,12 +139,12 @@ use crate::quirks::{
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
     RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest, SplitMergeAlign,
-    SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
-    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint,
-    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
-    UnnamedEastAsianBreaks, VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges,
-    WrapEdgeDot, ZeroRevision,
+    SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest, SpanWidestAllowance,
+    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare,
+    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables,
+    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
+    WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{ChartManualPlotMoves, ChartRectangles};
 use crate::quirks::{CombineLayout, HorizontalRuns};
@@ -1998,14 +1998,16 @@ pub(in crate::layout) enum SpanText {
     Nowhere,
 }
 
-/// How each column of a cell over several columns rounds its share of the widest line of the
-/// cell's text beyond what the columns ask for together (`TableRules::span_text`).
+/// How each column of a cell over several columns rounds its share of the cell's least width
+/// and of the widest line of its text beyond what the columns ask for together
+/// (`TableRules::span_share`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum SpanShare {
-    /// To the nearest unit of the display list.
+    /// A share of the widest line to the nearest unit of the display list, and the shares of the
+    /// least width in whole twips, the twips left to the largest fractions.
     Nearest,
-    /// To the nearest twip, a half up; the twips that the shares lack go one per column from the
-    /// first, and twips that they pass the excess by stay.
+    /// Each share to the nearest twip, a half up; the twips that the shares lack go one per
+    /// column from the first, and twips that they pass the whole by stay.
     NearestTwip,
 }
 
@@ -2108,15 +2110,9 @@ impl TableRules {
     /// the target counts the cell as a cell of one column (`AsCells`), it counts nowhere in a
     /// cell that asks for twips, and also in the columns that ask for a width in a cell that
     /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule. Where it grows
-    /// them, each column's share of its excess is rounded to the nearest unit of the display list
-    /// (`SpanShareRounding::Unit`), or to the nearest twip with the twips that the shares lack
-    /// given one per column from the first (`NearestTwip`).
+    /// them, each column's share of its excess is rounded as `span_share` says.
     pub(in crate::layout) fn span_text(self, ask: SpanAsk) -> SpanText {
-        let share = match self.0.span_share_rounding {
-            SpanShareRounding::Unit => SpanShare::Nearest,
-            // quirk: SpanShareRounding::NearestTwip (src/quirks.rs)
-            SpanShareRounding::NearestTwip => SpanShare::NearestTwip,
-        };
+        let share = self.span_share();
         match (self.0.span_widest, ask) {
             (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => {
                 SpanText::Grows(share)
@@ -2136,6 +2132,31 @@ impl TableRules {
             SpanBoundsOrder::WidestFirst => SpanOrder::WidestFirst,
             // quirk: SpanBoundsOrder::LeastFirst (src/quirks.rs)
             SpanBoundsOrder::LeastFirst => SpanOrder::LeastFirst,
+        }
+    }
+
+    /// How each column of a cell over several columns rounds its share of the cell's least width
+    /// and of the widest line of its text: the widest line's to the nearest unit of the display
+    /// list and the least width's in whole twips by the largest fractions
+    /// (`SpanShareRounding::Unit`), or each to the nearest twip, with the twips that the shares
+    /// lack given one per column from the first and those that they pass the whole by kept
+    /// (`NearestTwip`).
+    pub(in crate::layout) const fn span_share(self) -> SpanShare {
+        match self.0.span_share_rounding {
+            SpanShareRounding::Unit => SpanShare::Nearest,
+            // quirk: SpanShareRounding::NearestTwip (src/quirks.rs)
+            SpanShareRounding::NearestTwip => SpanShare::NearestTwip,
+        }
+    }
+
+    /// How far the widest line of a cell over several columns may pass what its columns ask for
+    /// together and leave them as they are: not at all (`SpanWidestAllowance::Spreads`), or by
+    /// `SPAN_LEAST_WIDTH_ALLOWANCE`, as its least width may (`Allowance`).
+    pub(in crate::layout) const fn span_text_allowance(self) -> Length {
+        match self.0.span_widest_allowance {
+            SpanWidestAllowance::Spreads => Length::ZERO,
+            // quirk: SpanWidestAllowance::Allowance (src/quirks.rs)
+            SpanWidestAllowance::Allowance => params::SPAN_LEAST_WIDTH_ALLOWANCE,
         }
     }
 

@@ -249,23 +249,28 @@ fn span_shares(rounding: SpanShare, excess: Length, weights: &[Length]) -> Vec<L
             .iter()
             .map(|&part| share(excess, part, whole).unwrap_or(Length::ZERO))
             .collect(),
-        SpanShare::NearestTwip => nearest_twip_shares(excess, weights, whole),
+        SpanShare::NearestTwip => {
+            let units: Vec<i64> = weights.iter().map(|w| w.units()).collect();
+            nearest_twip_shares(excess, &units)
+        }
     }
 }
 
-/// The shares of `excess` among `weights` (of sum `whole`, above zero), each to the nearest twip
-/// with a half up, and the twips that they lack of `excess` at its nearest twip given one per
-/// column from the first; twips that they pass it by stay.
-fn nearest_twip_shares(excess: Length, weights: &[Length], whole: Length) -> Vec<Length> {
-    let denominator = i128::from(whole.units()) * i128::from(Length::UNITS_PER_TWIP);
+/// The shares of `whole` among `weights` (in one unit), each to the nearest twip with a half up,
+/// and the twips that they lack of `whole` at its nearest twip given one per column from the
+/// first, as many times over as they need where the weights add up to zero; twips that they pass
+/// it by stay.
+fn nearest_twip_shares(whole: Length, weights: &[i64]) -> Vec<Length> {
+    let sum: i128 = weights.iter().map(|&w| i128::from(w.max(0))).sum();
+    let denominator = sum * i128::from(Length::UNITS_PER_TWIP);
     let each: Vec<i64> = weights
         .iter()
-        .map(|part| {
-            let numerator = i128::from(excess.units()) * i128::from(part.units());
+        .map(|&w| {
+            let numerator = i128::from(whole.units()) * i128::from(w.max(0));
             i64::try_from(div_round_i128(numerator, denominator)).unwrap_or(0)
         })
         .collect();
-    let lacking = (round_twip(excess) - each.iter().sum::<i64>()).max(0);
+    let lacking = (round_twip(whole) - each.iter().sum::<i64>()).max(0);
     twips_to_lengths(spread_from_first(each, lacking))
 }
 
@@ -1739,28 +1744,28 @@ fn widen_span_last_column(specs: &mut [ColumnSpec], sc: SpanConstraint, deficit:
 
 /// Pass 4: propagates multi-column content `max` and `min` bounds into `ColumnSpec`, and ensures
 /// span-only columns with a positive deduced explicit width keep Word's 6-twip content floor.
-/// `span_least` says how a spanning cell's least width counts, from how far it passes what its
-/// columns ask for together (`TableRules::span_least`), `span_text` how the widest line of its
-/// text counts, from what it asks for (`TableRules::span_text`), and `order` which of the two
-/// counts first (`TableRules::span_order`). A least width is capped at `span_min_cap`
-/// (`span_min_cap`), where that is above zero.
+/// The target's `rules` say how a spanning cell's least width counts, from how far it passes
+/// what its columns ask for together (`TableRules::span_least`), how the widest line of its text
+/// counts, from what it asks for (`TableRules::span_text`), how each column rounds its shares of
+/// both (`TableRules::span_share`), how far the widest line may pass the columns and leave them
+/// (`TableRules::span_text_allowance`), and which of the two counts first
+/// (`TableRules::span_order`). A least width is capped at `span_min_cap` (`span_min_cap`), where
+/// that is above zero.
 fn propagate_span_bounds(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
     mut pre_pct: Option<Vec<Length>>,
     span_min_cap: Length,
-    order: SpanOrder,
-    span_least: impl Fn(Length) -> SpanLeast,
-    span_text: impl Fn(SpanAsk) -> SpanText,
+    rules: TableRules,
 ) {
-    match order {
+    match rules.span_order() {
         SpanOrder::WidestFirst => {
-            propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), span_text);
-            propagate_span_mins(specs, multi_spans, span_min_cap, span_least);
+            propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
+            propagate_span_mins(specs, multi_spans, span_min_cap, rules);
         }
         SpanOrder::LeastFirst => {
-            propagate_span_mins(specs, multi_spans, span_min_cap, span_least);
-            propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), span_text);
+            propagate_span_mins(specs, multi_spans, span_min_cap, rules);
+            propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
         }
     }
 }
@@ -1777,14 +1782,14 @@ fn span_min_cap(preferred: Option<Length>, room: Length) -> Length {
 }
 
 /// Grows the least widths of the columns of each spanning cell of `multi_spans` to hold its
-/// least width (capped at `span_min_cap` where that is above zero) as `span_least` says, after
-/// the span-only columns with a positive deduced explicit width take Word's 6-twip content
+/// least width (capped at `span_min_cap` where that is above zero) as the target's `rules` say,
+/// after the span-only columns with a positive deduced explicit width take Word's 6-twip content
 /// floor.
 fn propagate_span_mins(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
     span_min_cap: Length,
-    span_least: impl Fn(Length) -> SpanLeast,
+    rules: TableRules,
 ) {
     let raw_mins: Vec<Length> = specs.iter().map(|s| s.min).collect();
     for spec in specs.iter_mut() {
@@ -1796,22 +1801,25 @@ fn propagate_span_mins(
         }
     }
     for &sc in multi_spans {
-        if !settles_span_least(specs, &raw_mins, sc, &span_least) {
-            propagate_one_span_min(specs, &raw_mins, sc, span_min_cap);
+        if !settles_span_least(specs, &raw_mins, sc, rules) {
+            propagate_one_span_min(specs, &raw_mins, sc, span_min_cap, rules.span_share());
         }
     }
 }
 
 /// Grows the widest widths of the columns of each spanning cell of `multi_spans` by the widest
-/// line of its text where `span_text` says that it counts, from what the cell asks for. A cell
-/// that asks for nothing over columns in percents and others shares its text by
-/// `scale_mixed_pct_span` instead, with the widths before the percents (`pre_pct`).
+/// line of its text where the target's `rules` say that it counts, from what the cell asks for
+/// (`TableRules::span_text`), and where it passes what they ask for by more than the target's
+/// allowance (`TableRules::span_text_allowance`). A cell that asks for nothing over columns in
+/// percents and others shares its text by `scale_mixed_pct_span` instead, with the widths
+/// before the percents (`pre_pct`).
 fn propagate_span_maxes(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
     mut pre_pct: Option<&mut [Length]>,
-    span_text: impl Fn(SpanAsk) -> SpanText,
+    rules: TableRules,
 ) {
+    let allowance = rules.span_text_allowance();
     for sc in multi_spans {
         if sc.ask() == SpanAsk::Nothing
             && let Some(pre) = pre_pct.as_deref_mut()
@@ -1819,29 +1827,31 @@ fn propagate_span_maxes(
         {
             continue;
         }
-        match span_text(sc.ask()) {
-            SpanText::Nowhere => {}
-            SpanText::Grows(rounding) => propagate_one_span_max(specs, *sc, rounding, false),
-            SpanText::GrowsAsked(rounding) => propagate_one_span_max(specs, *sc, rounding, true),
-        }
+        let (rounding, asked_too) = match rules.span_text(sc.ask()) {
+            SpanText::Nowhere => continue,
+            SpanText::Grows(rounding) => (rounding, false),
+            SpanText::GrowsAsked(rounding) => (rounding, true),
+        };
+        propagate_one_span_max(specs, *sc, rounding, asked_too, allowance);
     }
 }
 
 /// Grows the widest widths of the columns of the spanning cell `sc` where the widest line of its
-/// text passes what they ask for together, each column in proportion to what it asks for: the
-/// columns that ask for nothing or only through cells over several columns take it, else all,
-/// each share rounded as `rounding` says. With `asked_too` (`SpanText::GrowsAsked`) each
-/// column's width from cells that ask for nothing also takes its part, so that a column that
-/// asks for a width counts it.
+/// text passes what they ask for together by more than `allowance`, each column in proportion
+/// to what it asks for: the columns that ask for nothing or only through cells over several
+/// columns take it, else all, each share rounded as `rounding` says. With `asked_too`
+/// (`SpanText::GrowsAsked`) each column's width from cells that ask for nothing also takes its
+/// part, so that a column that asks for a width counts it.
 fn propagate_one_span_max(
     specs: &mut [ColumnSpec],
     sc: SpanConstraint,
     rounding: SpanShare,
     asked_too: bool,
+    allowance: Length,
 ) {
     let slice = specs.get(sc.first..sc.end).unwrap_or(&[]);
     let cur_asked: Length = slice.iter().map(ColumnSpec::span_asked).sum();
-    if sc.max <= cur_asked {
+    if sc.max <= cur_asked + allowance {
         return;
     }
     let deficit = sc.max - cur_asked;
@@ -1876,16 +1886,16 @@ fn propagate_one_span_max(
     }
 }
 
-/// Whether `span_least` settles the least width of the spanning cell `sc` before it counts in
-/// its columns' least widths (`raw_mins` are those of their cells of one column). Where the
-/// columns do not all ask for a percent and one of them has a cell of its own, `span_least` may
-/// say, from how far the least width passes what they ask for together, that each column takes
+/// Whether the target's `rules` settle the least width of the spanning cell `sc` before it
+/// counts in its columns' least widths (`raw_mins` are those of their cells of one column).
+/// Where the columns do not all ask for a percent and one of them has a cell of its own,
+/// `TableRules::span_least` may say, from how far the least width passes what they ask for together, that each column takes
 /// its asked width as its least width, which this gives it.
 fn settles_span_least(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
     sc: SpanConstraint,
-    span_least: &impl Fn(Length) -> SpanLeast,
+    rules: TableRules,
 ) -> bool {
     let Some(slice) = specs.get_mut(sc.first..sc.end) else {
         return false;
@@ -1895,7 +1905,7 @@ fn settles_span_least(
         return false;
     }
     let asked: Length = slice.iter().map(ColumnSpec::span_asked).sum();
-    match span_least(sc.min - asked) {
+    match rules.span_least(sc.min - asked) {
         SpanLeast::Counts => false,
         SpanLeast::AskedWidths => {
             for spec in slice {
@@ -1912,6 +1922,7 @@ fn propagate_one_span_min(
     raw_mins: &[Length],
     sc: SpanConstraint,
     span_min_cap: Length,
+    rounding: SpanShare,
 ) {
     let Some(slice) = specs.get(sc.first..sc.end) else {
         return;
@@ -1931,7 +1942,7 @@ fn propagate_one_span_min(
             .map(|s| round_twip(s.span_asked() + s.min).max(0))
             .collect();
         if let Some(mut_slice) = specs.get_mut(sc.first..sc.end) {
-            apply_weighted_span_min(mut_slice, sc.min, &weights);
+            apply_weighted_span_min(mut_slice, sc.min, &weights, rounding);
         }
         return;
     }
@@ -2034,13 +2045,23 @@ fn absorb_slack_equal(slice: &mut [ColumnSpec], mut deficit: Length) -> Length {
     deficit
 }
 
-fn apply_weighted_span_min(slice: &mut [ColumnSpec], total: Length, weights: &[i64]) {
-    let parts = distribute_twips(round_twip(total).max(0), weights);
-    for (spec, part_t) in slice.iter_mut().zip(parts) {
-        if let Some(part) = Length::from_twips(part_t) {
-            spec.min = spec.min.max(part);
-            spec.max = spec.max.max(spec.min);
-        }
+/// Raises the least width of each column of `slice`, and its widest width with it, to its share
+/// of a spanning cell's least width `total` in proportion to `weights`, rounded as `rounding`
+/// says: in whole twips by the largest fractions (`SpanShare::Nearest`), or each to the nearest
+/// twip with the twips lacking given from the first (`NearestTwip`).
+fn apply_weighted_span_min(
+    slice: &mut [ColumnSpec],
+    total: Length,
+    weights: &[i64],
+    rounding: SpanShare,
+) {
+    let parts = match rounding {
+        SpanShare::Nearest => twips_to_lengths(distribute_twips(round_twip(total).max(0), weights)),
+        SpanShare::NearestTwip => nearest_twip_shares(total, weights),
+    };
+    for (spec, part) in slice.iter_mut().zip(parts) {
+        spec.min = spec.min.max(part);
+        spec.max = spec.max.max(spec.min);
     }
 }
 
@@ -2975,9 +2996,7 @@ impl TableGrid<'_> {
             &scanned.multi_spans,
             pre_pct,
             span_min_cap(preferred, room),
-            self.table_rules.span_order(),
-            |beyond| self.table_rules.span_least(beyond),
-            |ask| self.table_rules.span_text(ask),
+            self.table_rules,
         );
         (scanned.specs, preferred)
     }
@@ -3378,7 +3397,7 @@ mod tests {
     use crate::profile::Profile;
     use crate::quirks::{
         ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest,
-        SpanLeastWidth, SpanWidest,
+        SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest, SpanWidestAllowance,
     };
 
     fn tw(n: i64) -> Length {
@@ -4009,9 +4028,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9000)),
-            SpanOrder::WidestFirst,
-            |_| SpanLeast::Counts,
-            |_| SpanText::Grows(SpanShare::Nearest),
+            TableRules::of(&Profile::base().quirks()),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1396));
         assert!(specs[0].min < tw(520) && specs[1].min > tw(876));
@@ -4046,9 +4063,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9_000)),
-            table_rules.span_order(),
-            |beyond| table_rules.span_least(beyond),
-            |ask| table_rules.span_text(ask),
+            table_rules,
         );
         [specs[0].min, specs[1].min].map(round_twip)
     }
@@ -4080,9 +4095,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9_000)),
-            table_rules.span_order(),
-            |beyond| table_rules.span_least(beyond),
-            |ask| table_rules.span_text(ask),
+            table_rules,
         );
         let asked = specs.iter().map(|s| round_twip(s.effective_asked()));
         let auto = specs.iter().map(|s| round_twip(s.auto_max));
@@ -4123,6 +4136,86 @@ mod tests {
         assert_eq!(
             spanned_least_widths(SpanLeastWidth::Spread, 4),
             [1_502, 1_502]
+        );
+    }
+
+    /// The least widths of four columns whose cells of one column are 1 twip wide, after a cell
+    /// over all four whose least width is 10 twips counts first, for the target whose shares of
+    /// it round as `variant` says.
+    fn spanned_least_shares(variant: SpanShareRounding) -> Vec<i64> {
+        let column = ColumnSpec {
+            min: tw(1),
+            max: tw(1),
+            ..ColumnSpec::default()
+        };
+        let mut specs = vec![column; 4];
+        let spans = [SpanConstraint {
+            first: 0,
+            end: 4,
+            dxa: None,
+            pct: None,
+            min: tw(10),
+            max: tw(10),
+        }];
+        let profile = Profile::base().with_variant(SpanBoundsOrder::LeastFirst);
+        let table_rules = TableRules::of(&profile.with_variant(variant).quirks());
+        propagate_span_bounds(
+            &mut specs,
+            &spans,
+            None,
+            span_min_cap(None, tw(9_000)),
+            table_rules,
+        );
+        specs.iter().map(|s| round_twip(s.min)).collect()
+    }
+
+    #[test]
+    fn spanning_least_width_shares_round_to_the_nearest_twip() {
+        // Shares of 2.5 twips: by the largest fractions they add up to the least width; each to
+        // the nearest twip, they keep the two twips that pass it.
+        assert_eq!(spanned_least_shares(SpanShareRounding::Unit), [3, 3, 2, 2]);
+        assert_eq!(
+            spanned_least_shares(SpanShareRounding::NearestTwip),
+            [3, 3, 3, 3]
+        );
+    }
+
+    /// The widest widths of two columns of automatic width whose cells of one column are 1,000
+    /// and 2,000 twips wide, after a cell over both whose text is `beyond` twips wider than
+    /// both, for the target whose spanning text passes them as `variant` says.
+    fn spanned_widest_beyond(variant: SpanWidestAllowance, beyond: i64) -> [i64; 2] {
+        let column = |width: i64| ColumnSpec {
+            max: tw(width),
+            ..ColumnSpec::default()
+        };
+        let mut specs = vec![column(1_000), column(2_000)];
+        let spans = [SpanConstraint {
+            first: 0,
+            end: 2,
+            dxa: None,
+            pct: None,
+            min: Length::ZERO,
+            max: tw(3_000 + beyond),
+        }];
+        let table_rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
+        propagate_span_bounds(
+            &mut specs,
+            &spans,
+            None,
+            span_min_cap(None, tw(9_000)),
+            table_rules,
+        );
+        [specs[0].max, specs[1].max].map(round_twip)
+    }
+
+    #[test]
+    fn spanning_text_grows_its_columns_past_the_allowance() {
+        let allowance = SpanWidestAllowance::Allowance;
+        assert_eq!(spanned_widest_beyond(allowance, 4), [1_000, 2_000]);
+        assert_eq!(spanned_widest_beyond(allowance, 5), [1_002, 2_003]);
+        assert_eq!(
+            spanned_widest_beyond(SpanWidestAllowance::Spreads, 3),
+            [1_001, 2_002]
         );
     }
 
@@ -4237,9 +4330,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9352)),
-            SpanOrder::WidestFirst,
-            |_| SpanLeast::Counts,
-            |_| SpanText::Grows(SpanShare::Nearest),
+            TableRules::of(&Profile::base().quirks()),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1582));
         // Seeding the 6-twip content floor before sequential absorption gives the narrow
