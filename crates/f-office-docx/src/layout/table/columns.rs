@@ -1756,7 +1756,7 @@ fn propagate_span_bounds(
     multi_spans: &[SpanConstraint],
     mut pre_pct: Option<Vec<Length>>,
     span_min_cap: Length,
-    rules: TableRules,
+    rules: &TableRules,
 ) {
     match rules.span_order() {
         SpanOrder::WidestFirst => {
@@ -1789,7 +1789,7 @@ fn propagate_span_mins(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
     span_min_cap: Length,
-    rules: TableRules,
+    rules: &TableRules,
 ) {
     let raw_mins: Vec<Length> = specs.iter().map(|s| s.min).collect();
     for spec in specs.iter_mut() {
@@ -1817,7 +1817,7 @@ fn propagate_span_maxes(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
     mut pre_pct: Option<&mut [Length]>,
-    rules: TableRules,
+    rules: &TableRules,
 ) {
     let allowance = rules.span_text_allowance();
     for sc in multi_spans {
@@ -1895,7 +1895,7 @@ fn settles_span_least(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
     sc: SpanConstraint,
-    rules: TableRules,
+    rules: &TableRules,
 ) -> bool {
     let Some(slice) = specs.get_mut(sc.first..sc.end) else {
         return false;
@@ -2996,7 +2996,7 @@ impl TableGrid<'_> {
             &scanned.multi_spans,
             pre_pct,
             span_min_cap(preferred, room),
-            self.table_rules,
+            &self.table_rules,
         );
         (scanned.specs, preferred)
     }
@@ -4028,7 +4028,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9000)),
-            TableRules::of(&Profile::base().quirks()),
+            &TableRules::of(&Profile::base().quirks()),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1396));
         assert!(specs[0].min < tw(520) && specs[1].min > tw(876));
@@ -4063,7 +4063,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9_000)),
-            table_rules,
+            &table_rules,
         );
         [specs[0].min, specs[1].min].map(round_twip)
     }
@@ -4095,7 +4095,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9_000)),
-            table_rules,
+            &table_rules,
         );
         let asked = specs.iter().map(|s| round_twip(s.effective_asked()));
         let auto = specs.iter().map(|s| round_twip(s.auto_max));
@@ -4164,7 +4164,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9_000)),
-            table_rules,
+            &table_rules,
         );
         specs.iter().map(|s| round_twip(s.min)).collect()
     }
@@ -4203,7 +4203,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9_000)),
-            table_rules,
+            &table_rules,
         );
         [specs[0].max, specs[1].max].map(round_twip)
     }
@@ -4330,7 +4330,7 @@ mod tests {
             &spans,
             None,
             span_min_cap(None, tw(9352)),
-            TableRules::of(&Profile::base().quirks()),
+            &TableRules::of(&Profile::base().quirks()),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1582));
         // Seeding the 6-twip content floor before sequential absorption gives the narrow
