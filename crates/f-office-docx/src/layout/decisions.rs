@@ -139,11 +139,11 @@ use crate::quirks::{
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
     RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
-    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
-    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
-    VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    SpanLeastWidth, SpanShareRounding, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders,
+    SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent,
+    TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom,
+    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks,
+    VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{ChartManualPlotMoves, ChartRectangles};
 use crate::quirks::{CombineLayout, HorizontalRuns};
@@ -1987,13 +1987,24 @@ pub(in crate::layout) enum SpanAsk {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum SpanText {
     /// Where it passes what the columns ask for together, it grows their widest widths and what
-    /// the columns that only cells over several columns fill ask for.
-    Grows,
+    /// the columns that only cells over several columns fill ask for, each column by its share
+    /// of the excess, rounded as the share says.
+    Grows(SpanShare),
     /// As `Grows`, and it also counts in the columns that ask for a width, as the text of a cell
     /// of one column that asks for none does.
-    GrowsAsked,
+    GrowsAsked(SpanShare),
     /// It counts nowhere: the width that the cell asks for counts in its place.
     Nowhere,
+}
+
+/// How each column of a cell over several columns rounds its share of the widest line of the
+/// cell's text beyond what the columns ask for together (`TableRules::span_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanShare {
+    /// To the nearest unit of the display list.
+    Nearest,
+    /// Up to a whole twip.
+    UpToTwip,
 }
 
 /// How the least width of a cell over several columns counts in its columns' least widths
@@ -2083,13 +2094,22 @@ impl TableRules {
     /// counts toward its columns' widest widths: it grows them (`SpanWidest::Text`), or, where
     /// the target counts the cell as a cell of one column (`AsCells`), it counts nowhere in a
     /// cell that asks for twips, and also in the columns that ask for a width in a cell that
-    /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule.
+    /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule. Where it grows
+    /// them, each column's share of its excess is rounded to the nearest unit of the display list
+    /// (`SpanShareRounding::Unit`), or up to a whole twip (`UpToTwip`).
     pub(in crate::layout) fn span_text(self, ask: SpanAsk) -> SpanText {
+        let share = match self.0.span_share_rounding {
+            SpanShareRounding::Unit => SpanShare::Nearest,
+            // quirk: SpanShareRounding::UpToTwip (src/quirks.rs)
+            SpanShareRounding::UpToTwip => SpanShare::UpToTwip,
+        };
         match (self.0.span_widest, ask) {
-            (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => SpanText::Grows,
+            (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => {
+                SpanText::Grows(share)
+            }
             // quirk: SpanWidest::AsCells (src/quirks.rs)
             (SpanWidest::AsCells, SpanAsk::Twips) => SpanText::Nowhere,
-            (SpanWidest::AsCells, SpanAsk::Nothing) => SpanText::GrowsAsked,
+            (SpanWidest::AsCells, SpanAsk::Nothing) => SpanText::GrowsAsked(share),
         }
     }
 

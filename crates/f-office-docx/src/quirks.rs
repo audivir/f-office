@@ -7684,6 +7684,27 @@ pub enum SpanWidest {
 }
 quirk!(SpanWidest: Text, AsCells);
 
+/// How each column of a cell over several columns of a table of automatic layout rounds its
+/// share of the widest line of the cell's text beyond what the columns ask for together
+/// (`layout/table/columns.rs`, the widest widths of the columns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpanShareRounding {
+    /// Each share to the nearest unit of the display list. This keeps F-Office's existing pages
+    /// rather than asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Unit,
+    /// Each share rounded up to a whole twip, so that the columns together can pass the widest
+    /// line by up to one twip for each column.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    UpToTwip,
+}
+quirk!(SpanShareRounding: Unit, UpToTwip);
+
 /// Whether a first-line indent that starts the first line of a paragraph right of its left
 /// indent counts in the paragraph's least width in a cell of a table of automatic layout
 /// (`layout/measure.rs`, the least width of a paragraph). A hanging indent counts either way.
@@ -12338,6 +12359,8 @@ pub struct Quirks {
     pub(crate) span_least_width: SpanLeastWidth,
     /// See [`SpanWidest`].
     pub(crate) span_widest: SpanWidest,
+    /// See [`SpanShareRounding`].
+    pub(crate) span_share_rounding: SpanShareRounding,
     /// See [`FirstLineLeastWidth`].
     pub(crate) first_line_least_width: FirstLineLeastWidth,
     /// See [`UnnamedEastAsianBreaks`].
@@ -13154,6 +13177,7 @@ pub const NAMES: &[&str] = &[
     SpacedMergeBox::NAME,
     SpanLeastWidth::NAME,
     SpanWidest::NAME,
+    SpanShareRounding::NAME,
     FirstLineLeastWidth::NAME,
     UnnamedEastAsianBreaks::NAME,
     SpacedTableBreaks::NAME,
@@ -13697,6 +13721,7 @@ impl Quirks {
             spaced_merge_box: one(variant)?,
             span_least_width: one(variant)?,
             span_widest: one(variant)?,
+            span_share_rounding: one(variant)?,
             first_line_least_width: one(variant)?,
             unnamed_east_asian_breaks: one(variant)?,
             spaced_table_breaks: one(variant)?,
@@ -14208,6 +14233,7 @@ impl Quirks {
             |quirks| chosen(quirks.spaced_merge_box),
             |quirks| chosen(quirks.span_least_width),
             |quirks| chosen(quirks.span_widest),
+            |quirks| chosen(quirks.span_share_rounding),
             |quirks| chosen(quirks.first_line_least_width),
             |quirks| chosen(quirks.unnamed_east_asian_breaks),
             |quirks| chosen(quirks.spaced_table_breaks),

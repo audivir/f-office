@@ -15,7 +15,8 @@ use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::{
-    AskedCell, ColumnAsk, SpanAsk, SpanLeast, SpanText, TableRules, TwipShares, spread_from_first,
+    AskedCell, ColumnAsk, SpanAsk, SpanLeast, SpanShare, SpanText, TableRules, TwipShares,
+    spread_from_first,
 };
 use crate::mode::ModeRules;
 use crate::params::{
@@ -232,6 +233,28 @@ fn share(length: Length, part: Length, whole: Length) -> Option<Length> {
         i128::from(whole.units()),
     );
     i64::try_from(units).ok().map(Length::from_units)
+}
+
+/// The share `part / whole` of `length` rounded up to a whole twip. `None` when `whole` is not
+/// above zero or the share does not fit.
+fn share_up_to_twip(length: Length, part: Length, whole: Length) -> Option<Length> {
+    if whole <= Length::ZERO {
+        return None;
+    }
+    let numerator = i128::from(length.units()) * i128::from(part.units());
+    let denominator = i128::from(whole.units()) * i128::from(Length::UNITS_PER_TWIP);
+    let twips = -(-numerator).div_euclid(denominator);
+    Length::from_twips(i64::try_from(twips).ok()?)
+}
+
+/// The share `part / whole` of a spanning cell's `excess` that one of its columns takes, rounded
+/// as `rounding` says; zero when `whole` is not above zero or the share does not fit.
+fn span_share(rounding: SpanShare, excess: Length, part: Length, whole: Length) -> Length {
+    match rounding {
+        SpanShare::Nearest => share(excess, part, whole),
+        SpanShare::UpToTwip => share_up_to_twip(excess, part, whole),
+    }
+    .unwrap_or(Length::ZERO)
 }
 
 /// Distributes `total_twips` across `weights` in whole twips using largest-remainder (Hamilton)
@@ -1757,19 +1780,24 @@ fn propagate_span_maxes(
         }
         match span_text(sc.ask()) {
             SpanText::Nowhere => {}
-            text @ (SpanText::Grows | SpanText::GrowsAsked) => {
-                propagate_one_span_max(specs, *sc, text);
-            }
+            SpanText::Grows(rounding) => propagate_one_span_max(specs, *sc, rounding, false),
+            SpanText::GrowsAsked(rounding) => propagate_one_span_max(specs, *sc, rounding, true),
         }
     }
 }
 
 /// Grows the widest widths of the columns of the spanning cell `sc` where the widest line of its
 /// text passes what they ask for together, each column in proportion to what it asks for: the
-/// columns that ask for nothing or only through cells over several columns take it, else all.
-/// Under `SpanText::GrowsAsked` each column's width from cells that ask for nothing also takes
-/// its part, so that a column that asks for a width counts it.
-fn propagate_one_span_max(specs: &mut [ColumnSpec], sc: SpanConstraint, text: SpanText) {
+/// columns that ask for nothing or only through cells over several columns take it, else all,
+/// each share rounded as `rounding` says. With `asked_too` (`SpanText::GrowsAsked`) each
+/// column's width from cells that ask for nothing also takes its part, so that a column that
+/// asks for a width counts it.
+fn propagate_one_span_max(
+    specs: &mut [ColumnSpec],
+    sc: SpanConstraint,
+    rounding: SpanShare,
+    asked_too: bool,
+) {
     let slice = specs.get(sc.first..sc.end).unwrap_or(&[]);
     let cur_asked: Length = slice.iter().map(ColumnSpec::span_asked).sum();
     if sc.max <= cur_asked {
@@ -1797,7 +1825,7 @@ fn propagate_one_span_max(specs: &mut [ColumnSpec], sc: SpanConstraint, text: Sp
         if let Some(spec) = specs.get_mut(j) {
             let cur_j = spec.span_asked();
             let add = if w_sum > Length::ZERO {
-                share(deficit, cur_j, w_sum).unwrap_or(Length::ZERO)
+                span_share(rounding, deficit, cur_j, w_sum)
             } else {
                 deficit.div_toward_zero(count)
             };
@@ -1805,7 +1833,7 @@ fn propagate_one_span_max(specs: &mut [ColumnSpec], sc: SpanConstraint, text: Sp
             if spec.asked.is_span_deduced() {
                 spec.asked.add_explicit(add);
             }
-            if text == SpanText::GrowsAsked {
+            if asked_too {
                 spec.auto_max = spec.auto_max.max(cur_j + add);
             }
         }
@@ -3947,7 +3975,7 @@ mod tests {
             None,
             tw(9000),
             |_| SpanLeast::Counts,
-            |_| SpanText::Grows,
+            |_| SpanText::Grows(SpanShare::Nearest),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1396));
         assert!(specs[0].min < tw(520) && specs[1].min > tw(876));
@@ -4175,7 +4203,7 @@ mod tests {
             None,
             tw(9352),
             |_| SpanLeast::Counts,
-            |_| SpanText::Grows,
+            |_| SpanText::Grows(SpanShare::Nearest),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1582));
         // Seeding the 6-twip content floor before sequential absorption gives the narrow

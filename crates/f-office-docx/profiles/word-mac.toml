@@ -783,6 +783,11 @@ value = "Spread"
 [quirks.SpanWidest]
 value = "Text"
 
+# Each column's share of the widest line of a cell over several columns beyond what the columns
+# ask for together is rounded to the nearest unit of the display list.
+[quirks.SpanShareRounding]
+value = "Unit"
+
 # A first-line indent counts in the least width of a paragraph in a cell in every mode.
 [quirks.FirstLineLeastWidth]
 value = "Counted"
