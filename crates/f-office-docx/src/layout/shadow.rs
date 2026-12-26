@@ -657,54 +657,66 @@ pub(super) fn bevel_item(
     }))
 }
 
+/// Fixed-point denominator for exact isometric camera basis constants (`10^9`).
+const ISO_SCALE: i128 = 1_000_000_000;
+/// `1 / sqrt(2)` scaled by [`ISO_SCALE`].
+const ISO_INV_SQRT_2: i128 = 707_106_781;
+/// `1 / sqrt(6)` scaled by [`ISO_SCALE`].
+const ISO_INV_SQRT_6: i128 = 408_248_290;
+/// `sqrt(2 / 3)` scaled by [`ISO_SCALE`].
+const ISO_SQRT_2_3: i128 = 816_496_581;
+
+fn iso_mul(value: i128, factor: i128) -> i128 {
+    div_round_i128(value * factor, ISO_SCALE)
+}
+
 /// Orthographic affine projection mapping a shape's flat 2-D page coordinates onto the top face
-/// of an isometric 3-D shape centered at `center`.
+/// of an isometric 3-D shape centered at `center`, using pure `i128` fixed-point arithmetic.
 #[derive(Clone, Copy)]
 pub(super) struct IsoProjection {
     camera: CameraPreset,
-    center: (f64, f64),
-    top_shift_y: f64,
+    center: (i128, i128),
+    top_shift_y: i128,
 }
 
 impl IsoProjection {
     /// Builds the top-face projection for `three_d` placed inside `frame`.
     pub(super) fn of(three_d: &ShapeThreeD, frame: Edges<Length>) -> Self {
-        let z_y = (2.0_f64 / 3.0).sqrt();
-        let bh = three_d.bevel.map_or(0.0, |b| {
-            #[expect(clippy::cast_precision_loss, reason = "length fits in f64")]
-            {
-                b.height.units() as f64
-            }
-        });
-        #[expect(clippy::cast_precision_loss, reason = "page coordinates fit in f64")]
-        let cx = (frame.left.units() + frame.right.units()) as f64 * 0.5;
-        #[expect(clippy::cast_precision_loss, reason = "page coordinates fit in f64")]
-        let cy = (frame.top.units() + frame.bottom.units()) as f64 * 0.5;
+        let bh = three_d
+            .bevel
+            .map_or(0_i128, |b| i128::from(b.height.units()));
+        let cx = i128::midpoint(
+            i128::from(frame.left.units()),
+            i128::from(frame.right.units()),
+        );
+        let cy = i128::midpoint(
+            i128::from(frame.top.units()),
+            i128::from(frame.bottom.units()),
+        );
         // Extrusion extends downward from the top face; bevel height offsets both top and base.
         Self {
             camera: three_d.camera,
             center: (cx, cy),
-            top_shift_y: -bh * z_y * 0.5,
+            top_shift_y: -iso_mul(bh, ISO_SQRT_2_3) / 2,
         }
     }
 
     /// Maps a flat page point (in y-down `Length`) onto the projected isometric top face.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        reason = "projected coordinates remain well within Length range"
-    )]
     pub(super) fn map(&self, p: Point) -> Point {
-        let ux = p.x.units() as f64 - self.center.0;
-        let uy = self.center.1 - p.y.units() as f64;
-        let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
-        let inv_s6 = (1.0_f64 / 6.0).sqrt();
+        let ux = i128::from(p.x.units()) - self.center.0;
+        let uy = self.center.1 - i128::from(p.y.units());
         let (cam_x, cam_y) = match self.camera {
-            CameraPreset::IsometricTopUp => ((ux - uy) * inv_s2, (ux + uy) * inv_s6),
-            CameraPreset::IsometricTopDown => ((ux + uy) * inv_s2, (-ux + uy) * inv_s6),
+            CameraPreset::IsometricTopUp => (
+                iso_mul(ux - uy, ISO_INV_SQRT_2),
+                iso_mul(ux + uy, ISO_INV_SQRT_6),
+            ),
+            CameraPreset::IsometricTopDown => (
+                iso_mul(ux + uy, ISO_INV_SQRT_2),
+                iso_mul(-ux + uy, ISO_INV_SQRT_6),
+            ),
         };
-        let px = (self.center.0 + cam_x).round() as i64;
-        let py = (self.center.1 - self.top_shift_y - cam_y).round() as i64;
+        let px = i64::try_from(self.center.0 + cam_x).unwrap_or(i64::MAX);
+        let py = i64::try_from(self.center.1 - self.top_shift_y - cam_y).unwrap_or(i64::MAX);
         Point {
             x: Length::from_units(px),
             y: Length::from_units(py),
@@ -745,29 +757,25 @@ impl IsoProjection {
         let upm = [(false, false), (true, false), (false, true), (true, true)]
             .into_iter()
             .find_map(|(b, i)| fonts.face(&family, b, i))
-            .map(|face| f64::from(face.metrics.units_per_em))?;
-        if upm <= 0.0 {
+            .map(|face| i128::from(face.metrics.units_per_em))?;
+        if upm <= 0 {
             return None;
         }
-        #[expect(clippy::cast_precision_loss, reason = "font size fits in f64")]
-        let scale = run.size.units() as f64 / upm;
+        let size = i128::from(run.size.units());
         let mut commands = Vec::new();
         for glyph in &run.glyphs {
             let Ok(outline) = fonts.outline(run.font, glyph.id) else {
                 continue;
             };
-            #[expect(clippy::cast_precision_loss, reason = "glyph coordinates fit in f64")]
-            let (gx, gy) = (glyph.x.units() as f64, glyph.y.units() as f64);
+            let gx = i128::from(glyph.x.units());
+            let gy = i128::from(glyph.y.units());
             let pt = |[px, py]: [i32; 2]| {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "glyph outline coordinates fit in Length"
-                )]
-                let raw = Point {
-                    x: Length::from_units((gx + f64::from(px) * scale).round() as i64),
-                    y: Length::from_units((gy - f64::from(py) * scale).round() as i64),
-                };
-                self.map(raw)
+                let x = i64::try_from(gx + div_round_i128(i128::from(px) * size, upm)).unwrap_or(0);
+                let y = i64::try_from(gy - div_round_i128(i128::from(py) * size, upm)).unwrap_or(0);
+                self.map(Point {
+                    x: Length::from_units(x),
+                    y: Length::from_units(y),
+                })
             };
             for cmd in outline {
                 commands.push(match cmd {
@@ -789,13 +797,32 @@ impl IsoProjection {
     }
 }
 
+fn iso3d_picture_size(proj_w: i128, proj_h: i128) -> Option<(i128, i128, i128, i128)> {
+    if proj_w <= 0 || proj_h <= 0 {
+        return None;
+    }
+    let dpi = i128::from(SHADOW_PIXELS_PER_INCH);
+    let units_per_in = i128::from(Length::UNITS_PER_INCH);
+    let pad_px = 2_i128;
+    let raw_w = (proj_w * dpi + units_per_in - 1) / units_per_in + pad_px * 2;
+    let raw_h = (proj_h * dpi + units_per_in - 1) / units_per_in + pad_px * 2;
+    let max_side = GRADIENT_MAX_SIDE;
+    let largest = raw_w.max(raw_h);
+    Some(if largest > max_side {
+        let w = ((raw_w * max_side + largest - 1) / largest).clamp(1, max_side);
+        let h = ((raw_h * max_side + largest - 1) / largest).clamp(1, max_side);
+        (w, h, dpi * max_side, units_per_in * largest)
+    } else {
+        (
+            raw_w.clamp(1, max_side),
+            raw_h.clamp(1, max_side),
+            dpi,
+            units_per_in,
+        )
+    })
+}
+
 /// Renders an orthographic isometric 3-D shape (`Scene::Iso3D`) centered on `fill`'s frame.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    reason = "projected pixel bounds are bounded by GRADIENT_MAX_SIDE"
-)]
 pub(super) fn iso3d_item(
     three_d: &ShapeThreeD,
     fill: Rgb,
@@ -803,41 +830,36 @@ pub(super) fn iso3d_item(
     fill_rule: FillRule,
 ) -> Option<Item> {
     let frame = bounds(&[(commands.to_vec(), fill_rule)])?;
-    let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
-    let inv_s6 = (1.0_f64 / 6.0).sqrt();
-    let z_y = (2.0_f64 / 3.0).sqrt();
-    let (fw, fh) = (frame.width().units() as f64, frame.height().units() as f64);
-    let ext = three_d.extrusion_height.units() as f64;
-    let bh = three_d.bevel.map_or(0.0, |b| b.height.units() as f64);
+    let fw = i128::from(frame.width().units());
+    let fh = i128::from(frame.height().units());
+    let ext = i128::from(three_d.extrusion_height.units());
+    let bh = three_d
+        .bevel
+        .map_or(0_i128, |b| i128::from(b.height.units()));
     let total_ext = ext + bh;
-    let proj_w = (fw + fh) * inv_s2;
-    let proj_h = (fw + fh) * inv_s6 + total_ext * z_y;
-    if proj_w <= 0.0 || proj_h <= 0.0 {
-        return None;
-    }
-    let dpi = SHADOW_PIXELS_PER_INCH as f64;
-    let units_per_in = Length::UNITS_PER_INCH as f64;
-    let pad_px = 2.0_f64;
-    let raw_w = proj_w * dpi / units_per_in + pad_px * 2.0;
-    let raw_h = proj_h * dpi / units_per_in + pad_px * 2.0;
-    let max_side = GRADIENT_MAX_SIDE as f64;
-    let shrink = (max_side / raw_w.max(raw_h)).min(1.0);
-    let width = (raw_w * shrink).ceil().clamp(1.0, max_side) as u32;
-    let height = (raw_h * shrink).ceil().clamp(1.0, max_side) as u32;
-    let px_per_unit = dpi / units_per_in * shrink;
-    let (fcx, fcy) = (
-        (frame.left.units() + frame.right.units()) as f64 * 0.5,
-        (frame.top.units() + frame.bottom.units()) as f64 * 0.5,
+    let proj_w = iso_mul(fw + fh, ISO_INV_SQRT_2);
+    let proj_h = iso_mul(fw + fh, ISO_INV_SQRT_6) + iso_mul(total_ext, ISO_SQRT_2_3);
+    let (width_i, height_i, scale_num, scale_den) = iso3d_picture_size(proj_w, proj_h)?;
+    let width = u32::try_from(width_i).ok()?;
+    let height = u32::try_from(height_i).ok()?;
+    let fcx = i128::midpoint(
+        i128::from(frame.left.units()),
+        i128::from(frame.right.units()),
     );
-    let (pcx, pcy) = (f64::from(width) * 0.5, f64::from(height) * 0.5);
-    let sub = 1_024_i64;
-    let to_px_len = |px_val: f64| PixelLength::ratio((px_val * sub as f64).round() as i64, sub);
+    let fcy = i128::midpoint(
+        i128::from(frame.top.units()),
+        i128::from(frame.bottom.units()),
+    );
+    let sub = 1_024_i128;
+    let mid_across = width_i * sub / 2;
+    let mid_down = height_i * sub / 2;
+    let to_sub = |val: i128| div_round_i128(val * scale_num * sub, scale_den);
     let place = |p: Point| {
-        let sx = pcx + (p.x.units() as f64 - fcx) * px_per_unit;
-        let sy = pcy + (p.y.units() as f64 - fcy) * px_per_unit;
+        let sx = mid_across + to_sub(i128::from(p.x.units()) - fcx);
+        let sy = mid_down + to_sub(i128::from(p.y.units()) - fcy);
         Some(Place {
-            x: to_px_len(sx)?,
-            y: to_px_len(sy)?,
+            x: PixelLength::ratio(i64::try_from(sx).ok()?, i64::try_from(sub).ok()?)?,
+            y: PixelLength::ratio(i64::try_from(sy).ok()?, i64::try_from(sub).ok()?)?,
         })
     };
     let outline = Outline {
@@ -848,11 +870,14 @@ pub(super) fn iso3d_item(
         },
         stroke: PixelLength::ZERO,
     };
-    let ext_px = to_px_len(total_ext * px_per_unit)?;
+    let to_px_len = |val: i128| -> Option<PixelLength> {
+        PixelLength::ratio(i64::try_from(to_sub(val)).ok()?, i64::try_from(sub).ok()?)
+    };
+    let ext_px = to_px_len(total_ext)?;
     let bevel = three_d.bevel.and_then(|b| {
         Some((
-            to_px_len(b.width.units() as f64 * px_per_unit)?,
-            to_px_len(b.height.units() as f64 * px_per_unit)?,
+            to_px_len(i128::from(b.width.units()))?,
+            to_px_len(i128::from(b.height.units()))?,
             map_bevel_preset(b.preset),
         ))
     });
@@ -873,15 +898,15 @@ pub(super) fn iso3d_item(
             EffectAngle::from_sixty_thousandths(three_d.light_angle.sixty_thousandths()),
         )),
     };
-    let placed_w = Length::from_units((f64::from(width) / px_per_unit).round() as i64);
-    let placed_h = Length::from_units((f64::from(height) / px_per_unit).round() as i64);
+    let placed_w = div_round_i128(width_i * scale_den, scale_num);
+    let placed_h = div_round_i128(height_i * scale_den, scale_num);
     // Keep the top face anchored so extrusion extends downward and bevel height centers neatly.
-    let ext_shift_y = (ext + bh * 2.0) * z_y * 0.5;
+    let ext_shift_y = iso_mul(ext + bh * 2, ISO_SQRT_2_3) / 2;
     Some(Item::Image(ImageItem {
-        x: Length::from_units((fcx - placed_w.units() as f64 * 0.5).round() as i64),
-        y: Length::from_units((fcy + ext_shift_y - placed_h.units() as f64 * 0.5).round() as i64),
-        width: placed_w,
-        height: placed_h,
+        x: Length::from_units(i64::try_from(fcx - placed_w / 2).ok()?),
+        y: Length::from_units(i64::try_from(fcy + ext_shift_y - placed_h / 2).ok()?),
+        width: Length::from_units(i64::try_from(placed_w).ok()?),
+        height: Length::from_units(i64::try_from(placed_h).ok()?),
         clip: None,
         turn: None,
         image: Image {

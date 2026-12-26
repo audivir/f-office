@@ -2405,18 +2405,7 @@ impl Layout<'_> {
             effect_gradient.as_ref(),
             line_effect_gradient.as_ref(),
         );
-        if let Some(three_d) = look.three_d()
-            && let Some(first) = items.first_mut()
-            && let Item::Path(fill_path) = first
-            && let Some(iso) = super::shadow::iso3d_item(
-                three_d,
-                fill_path.color,
-                &fill_path.commands,
-                fill_path.fill_rule,
-            )
-        {
-            *first = iso;
-        }
+        Self::apply_iso3d(&mut items, look);
         let has_line_gradient = line_effect_gradient.is_some()
             || items
                 .get(fill_items..)
@@ -2451,6 +2440,21 @@ impl Layout<'_> {
                     *item = picture;
                 }
             }
+        }
+    }
+
+    fn apply_iso3d(items: &mut [Item], look: &f_office_drawingml::shape::ShapeLook) {
+        if let Some(three_d) = look.three_d()
+            && let Some(first) = items.first_mut()
+            && let Item::Path(fill_path) = first
+            && let Some(iso) = super::shadow::iso3d_item(
+                three_d,
+                fill_path.color,
+                &fill_path.commands,
+                fill_path.fill_rule,
+            )
+        {
+            *first = iso;
         }
     }
 

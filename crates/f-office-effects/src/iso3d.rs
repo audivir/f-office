@@ -89,8 +89,7 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
         .map(|(w, h, p)| (pixels(w.0).max(0.0), pixels(h.0).max(0.0), p));
     let top_z = 0.0;
     let winding = signed_area(&local_edges);
-    let (pic_cx, pic_cy) = (center.0, center.1);
-    let (tx, ty) = projection_offset(&local_edges, &basis, (top_z, -ext_px), (pic_cx, pic_cy));
+    let (tx, ty) = projection_offset(&local_edges, &basis, (top_z, -ext_px), center);
     let rig = RigLights::of(iso.light_rig, iso.light_angle);
     let walls = visible_walls(&local_edges, winding, &basis, (top_z, -ext_px), (tx, ty));
     let bounded: Vec<BoundedEdge> = local_edges
@@ -105,7 +104,12 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
         (columns, rows),
         (&local_edges, &bounded),
         (&basis, top_z, (tx, ty)),
-        (iso.fill, bevel_px, &rig, flat_shade),
+        TopSurface {
+            fill: iso.fill,
+            bevel: bevel_px,
+            rig: &rig,
+            flat_shade,
+        },
     );
     Ok(out)
 }
@@ -128,8 +132,8 @@ fn local_yup_edges(raw: &[Edge]) -> Option<(Vec<Edge>, (f64, f64))> {
     if !min_x.is_finite() || max_x <= min_x || max_y <= min_y {
         return None;
     }
-    let cx = (min_x + max_x) * 0.5;
-    let cy = (min_y + max_y) * 0.5;
+    let cx = f64::midpoint(min_x, max_x);
+    let cy = f64::midpoint(min_y, max_y);
     let local = raw
         .iter()
         .map(|&((ax, ay), (bx, by))| ((ax - cx, cy - ay), (bx - cx, cy - by)))
@@ -149,7 +153,7 @@ fn projection_offset(
     edges: &[Edge],
     basis: &Basis,
     (top_z, bot_z): (f64, f64),
-    (pic_cx, pic_cy): (f64, f64),
+    (center_x, center_y): (f64, f64),
 ) -> (f64, f64) {
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -166,9 +170,9 @@ fn projection_offset(
             }
         }
     }
-    let mid_x = (min_x + max_x) * 0.5;
-    let mid_y = (min_y + max_y) * 0.5;
-    (pic_cx - mid_x, pic_cy + mid_y)
+    let offset_x = center_x - f64::midpoint(min_x, max_x);
+    let offset_y = center_y + f64::midpoint(min_y, max_y);
+    (offset_x, offset_y)
 }
 
 struct WallQuad {
@@ -205,17 +209,17 @@ fn visible_walls(
         if normal[2] <= 0.0 {
             continue;
         }
-        let pa_t = basis.project([ax, ay, top_z]);
-        let pb_t = basis.project([bx, by, top_z]);
-        let pb_b = basis.project([bx, by, bot_z]);
-        let pa_b = basis.project([ax, ay, bot_z]);
-        let depth = (pa_t[2] + pb_t[2] + pb_b[2] + pa_b[2]) * 0.25;
+        let top_a = basis.project([ax, ay, top_z]);
+        let top_b = basis.project([bx, by, top_z]);
+        let bot_b = basis.project([bx, by, bot_z]);
+        let bot_a = basis.project([ax, ay, bot_z]);
+        let depth = (top_a[2] + top_b[2] + bot_b[2] + bot_a[2]) * 0.25;
         let to_screen = |p: [f64; 3]| (tx + p[0], ty - p[1]);
         let poly = [
-            to_screen(pa_t),
-            to_screen(pb_t),
-            to_screen(pb_b),
-            to_screen(pa_b),
+            to_screen(top_a),
+            to_screen(top_b),
+            to_screen(bot_b),
+            to_screen(bot_a),
         ];
         let min_x = poly.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
         let max_x = poly.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
@@ -261,17 +265,20 @@ fn paint_walls(
     }
 }
 
+#[derive(Clone, Copy)]
+struct TopSurface<'a> {
+    fill: [u8; 4],
+    bevel: Option<(f64, f64, BevelPreset)>,
+    rig: &'a RigLights,
+    flat_shade: (f64, f64),
+}
+
 fn paint_top(
     out: &mut [u8],
     (columns, rows): (usize, usize),
     (local_edges, bounded): (&[Edge], &[BoundedEdge]),
     (basis, top_z, (tx, ty)): (&Basis, f64, (f64, f64)),
-    (fill, bevel_px, rig, flat_shade): (
-        [u8; 4],
-        Option<(f64, f64, BevelPreset)>,
-        &RigLights,
-        (f64, f64),
-    ),
+    surface: TopSurface<'_>,
 ) {
     for row in 0..rows {
         let py = pixel_center(row);
@@ -285,17 +292,23 @@ fn paint_top(
             if !inside_polygon(lx, ly, local_edges) {
                 continue;
             }
-            let shade = bevel_px.map_or(flat_shade, |(w_px, h_px, preset)| {
-                shade_top(
-                    (lx, ly),
-                    bounded,
-                    (w_px, h_px, preset),
-                    basis,
-                    rig,
-                    flat_shade,
-                )
-            });
-            write_pixel(out, row * columns + col, lit_pixel(fill, shade, 1.0));
+            let shade = surface
+                .bevel
+                .map_or(surface.flat_shade, |(w_px, h_px, preset)| {
+                    shade_top(
+                        (lx, ly),
+                        bounded,
+                        (w_px, h_px, preset),
+                        basis,
+                        surface.rig,
+                        surface.flat_shade,
+                    )
+                });
+            write_pixel(
+                out,
+                row * columns + col,
+                lit_pixel(surface.fill, shade, 1.0),
+            );
         }
     }
 }
@@ -339,9 +352,8 @@ fn shade_top(
 fn inside_quad(px: f64, py: f64, poly: &[(f64, f64); 4]) -> bool {
     let mut pos = false;
     let mut neg = false;
-    for i in 0..4 {
-        let (ax, ay) = poly[i];
-        let (bx, by) = poly[(i + 1) % 4];
+    let [a, b, c, d] = *poly;
+    for ((ax, ay), (bx, by)) in [(a, b), (b, c), (c, d), (d, a)] {
         let cross = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
         if cross > 1e-9 {
             pos = true;
@@ -373,8 +385,9 @@ fn write_pixel(out: &mut [u8], idx: usize, px: [u8; 4]) {
 
 #[expect(
     clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "bounds are clamped to 0..=limit"
+    reason = "bounds are clamped to 0..=limit and picture dimensions fit in f64"
 )]
 fn floor_clamp(v: f64, limit: usize) -> usize {
     v.floor().max(0.0).min(limit as f64) as usize
@@ -382,8 +395,9 @@ fn floor_clamp(v: f64, limit: usize) -> usize {
 
 #[expect(
     clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "bounds are clamped to 0..=limit"
+    reason = "bounds are clamped to 0..=limit and picture dimensions fit in f64"
 )]
 fn ceil_clamp(v: f64, limit: usize) -> usize {
     v.ceil().max(0.0).min(limit as f64) as usize
