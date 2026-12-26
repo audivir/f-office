@@ -6337,6 +6337,28 @@ fn takes_the_device_width_of_the_targets_own_face_from_its_instructions() {
 }
 
 #[test]
+fn drops_the_device_width_inside_an_equation_including_normal_text() {
+    use crate::quirks::GridAdvances::RightEdgeSteps;
+    let theme = crate::styles::Theme::default();
+    let table = crate::styles::FontTable::default();
+    let size = 11 * f_office_units::Length::UNITS_PER_POINT;
+    let fonts = Instructed::legacy(true);
+    let settings = on_steps(|p| p.with_variant(RightEdgeSteps));
+    let mut shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
+    let mut width = |math| {
+        let props = RunProps {
+            math,
+            ..RunProps::default()
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.device_width(face, 'I', u32::from('I'), (size, 44))
+    };
+    assert_eq!(width(None), Some((17, size / 10)));
+    assert_eq!(width(Some(false)), None);
+    assert_eq!(width(Some(true)), None);
+}
+
+#[test]
 fn keeps_or_drops_the_device_width_of_a_kerned_run_by_the_targets_variant() {
     use crate::quirks::KernedDeviceWidths;
     let theme = crate::styles::Theme::default();

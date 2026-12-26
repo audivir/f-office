@@ -2368,8 +2368,8 @@ impl<'a> Shaper<'a> {
     /// dots per em, in dots, with the glyph's advance at the size `size` in half-EMUs: for the
     /// target's own face, the width that the face's instructions give in the interpreter's
     /// device-width mode. Nothing for another face, so
-    /// that it steps by the advance rounded, and nothing in a kerned run that steps without
-    /// device widths.
+    /// that it steps by the advance rounded, nothing inside an equation (`m:oMath`, including
+    /// `m:nor`), and nothing in a kerned run that steps without device widths.
     pub(crate) fn device_width(
         &self,
         face: FaceIndex,

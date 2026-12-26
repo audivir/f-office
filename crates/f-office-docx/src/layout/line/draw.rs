@@ -167,12 +167,12 @@ impl Layout<'_> {
         self.step_equation_space(edge_steps, glyph);
     }
 
-    /// Tells the device's steps how `glyph` steps when it is a glyph of an equation's math text
-    /// after another glyph of the equation's run (`Device::in_equation_run`), and keeps in
-    /// `edge_steps` where the glyph stands in the run. A run starts at a glyph of an equation's
-    /// math text after other text, after a space of the equation, at the line's first glyph or
-    /// where the steps start again; the whole dots, a half up, by which its first glyph lies
-    /// from its exact place give the frame of its later glyphs.
+    /// Tells the device's steps how `glyph` steps when it is a glyph of an equation (math text or
+    /// `m:nor`) after another glyph of the equation's run (`Device::in_equation_run`), and keeps
+    /// in `edge_steps` where the glyph stands in the run. A run starts at an equation glyph after
+    /// other text, after a space of the equation, at the line's first glyph or where the steps
+    /// start again; the whole dots, a half up, by which its first glyph lies from its exact place
+    /// give the frame of its later glyphs.
     fn step_equation_run(&self, edge_steps: &mut EdgeGlyphs, glyph: &crate::text::Glyph) {
         if edge_steps.run == EquationRun::First
             && let Some((exact, at)) = edge_steps.edge.last_placed()
@@ -202,11 +202,7 @@ impl Layout<'_> {
             },
         );
         edge_steps.run = match (in_equation, edge_steps.before, edge_steps.run) {
-            (
-                true,
-                DrawnBefore::Equation | DrawnBefore::NormalMath,
-                EquationRun::After(shift),
-            ) => {
+            (true, DrawnBefore::Equation | DrawnBefore::NormalMath, EquationRun::After(shift)) => {
                 let clamp_forward = cur_delimiter == crate::props::MathDelimiter::Open
                     || prev_delimiter == crate::props::MathDelimiter::Close;
                 self.device.in_equation_run(
@@ -234,9 +230,9 @@ impl Layout<'_> {
         edge_steps.fit_text = current;
     }
 
-    /// Tells the device's steps where `glyph` goes when it is the first glyph of an equation's
-    /// math text after spaces of the equation (`Device::after_equation_spaces`) or after other
-    /// text (`Device::after_text`), and keeps in `edge_steps` what `glyph` is.
+    /// Tells the device's steps where `glyph` goes when it is the first glyph of an equation
+    /// (math text or `m:nor`) after spaces of the equation (`Device::after_equation_spaces`) or
+    /// after other text (`Device::after_text`), and keeps in `edge_steps` what `glyph` is.
     fn step_equation_space(&self, edge_steps: &mut EdgeGlyphs, glyph: &crate::text::Glyph) {
         let drawn = self.drawn_kind(glyph);
         let edge = &mut edge_steps.edge;
