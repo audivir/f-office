@@ -2217,15 +2217,33 @@ fn apply_rounded_percent_shares(slice: &mut [ColumnSpec], total: Length, weights
             }
         })
         .collect();
+    if !each_widest_holds(slice, &parts) {
+        let excess = parts.iter().sum::<i64>() - total_t;
+        take_back_from_last(&mut parts, weights, excess);
+    }
+    for ((spec, part_t), &w) in slice.iter_mut().zip(parts).zip(weights) {
+        let least_t = round_twip(ceil_twip(spec.min));
+        let width_t = if w > 0 && least_t > part_t {
+            let lack = least_t * w_sum - total_t * w;
+            part_t + (lack + w_sum - 1) / w_sum
+        } else {
+            part_t
+        };
+        if let Some(width) = Length::from_twips(width_t) {
+            spec.min = spec.min.max(width);
+            spec.max = spec.max.max(spec.min);
+        }
+    }
+}
+
+/// Takes `excess` twips back from `parts`, one from each part of a weight above zero in
+/// `weights` in turn, from the last and again from the last while twips are left; a part at
+/// zero gives nothing.
+fn take_back_from_last(parts: &mut [i64], weights: &[i64], mut excess: i64) {
     let order: Vec<usize> = (0..parts.len())
         .rev()
         .filter(|&k| weights.get(k).is_some_and(|&w| w > 0))
         .collect();
-    let mut excess = if each_widest_holds(slice, &parts) {
-        0
-    } else {
-        parts.iter().sum::<i64>() - total_t
-    };
     while excess > 0 {
         let before = excess;
         for &k in &order {
@@ -2241,19 +2259,6 @@ fn apply_rounded_percent_shares(slice: &mut [ColumnSpec], total: Length, weights
         }
         if excess == before {
             break;
-        }
-    }
-    for ((spec, part_t), &w) in slice.iter_mut().zip(parts).zip(weights) {
-        let least_t = round_twip(ceil_twip(spec.min));
-        let width_t = if w > 0 && least_t > part_t {
-            let lack = least_t * w_sum - total_t * w;
-            part_t + (lack + w_sum - 1) / w_sum
-        } else {
-            part_t
-        };
-        if let Some(width) = Length::from_twips(width_t) {
-            spec.min = spec.min.max(width);
-            spec.max = spec.max.max(spec.min);
         }
     }
 }
