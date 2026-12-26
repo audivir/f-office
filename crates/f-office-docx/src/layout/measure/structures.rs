@@ -22,7 +22,8 @@ use crate::text::Shaper;
 use f_office_units::Length;
 
 /// The structures of each kind whose end is still to come in a paragraph, the innermost last,
-/// and the index of the shift that ends the last bar structure, with the side of its bar.
+/// and the index of the shift that ends the last bar or accent structure, with the side of its
+/// bar (accents hand back their trailing shift like bottom bars so scripts kern on the base).
 #[derive(Default)]
 pub(in crate::layout) struct OpenStructures {
     radicals: Vec<OpenRadical>,
@@ -56,7 +57,11 @@ impl OpenStructures {
                 let at = (at.0, at.1, quirks);
                 radicals::mark(at, (&mut self.radicals, pieces), *mark, props);
             }
-            Content::Accent(mark) => accents::mark(at, (&mut self.accents, pieces), *mark, props),
+            Content::Accent(mark) => {
+                if let Some(end) = accents::mark(at, (&mut self.accents, pieces), *mark, props) {
+                    self.bar_end = Some(end);
+                }
+            }
             Content::MathBar(mark) => {
                 let at = (at.0, at.1, quirks);
                 if let Some(end) = bars::mark(at, (&mut self.bars, pieces), *mark, props) {

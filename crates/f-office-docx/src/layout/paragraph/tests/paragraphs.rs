@@ -6357,6 +6357,21 @@ fn drops_the_italic_correction_before_an_ordinary_run_and_keeps_it_at_structure_
         math_run("y")
     );
     assert!(step(&after_acc, MATH_Y) - plain > DOT);
+    // When `m:acc` serves as a script's base, its trailing shift is handed back to `scripts` so
+    // the subscript does not pick up the italic correction.
+    let sub_of = |base: &str| {
+        let eq = format!(
+            "<m:sSubSup><m:e>{base}</m:e><m:sub>{}</m:sub><m:sup>{}</m:sup></m:sSubSup>",
+            math_run("1"),
+            math_run("2")
+        );
+        step(&eq, '1')
+    };
+    let acc_x = format!(
+        r#"<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e>{}</m:e></m:acc>"#,
+        math_run("x")
+    );
+    assert_eq!(sub_of(&acc_x), sub_of(&math_run("x")));
     let before_lim = format!(
         r"{}<m:limLow><m:e>{}</m:e><m:lim>{}</m:lim></m:limLow>",
         math_run("x"),

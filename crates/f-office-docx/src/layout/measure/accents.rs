@@ -4,8 +4,8 @@
 use f_office_units::Length;
 
 use super::gap_minimums;
-use super::structures::close_italic_box;
-use crate::body::AccentMark;
+use super::structures::{close_italic_box, last_italic_correction};
+use crate::body::{AccentMark, BarSide};
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
 use crate::props::RunProps;
@@ -32,7 +32,7 @@ pub(in crate::layout) fn mark(
     (open, pieces): (&mut Vec<OpenAccent>, &mut Vec<Piece>),
     mark: AccentMark,
     props: &RunProps,
-) {
+) -> Option<(usize, BarSide)> {
     match mark {
         AccentMark::Start => {
             close_italic_box(shaper, pieces);
@@ -41,6 +41,7 @@ pub(in crate::layout) fn mark(
                 base: pieces.len(),
                 character: None,
             });
+            None
         }
         // A shift keeps the character's glyph apart from the base, which takes no italic
         // correction or kerning from it.
@@ -49,12 +50,11 @@ pub(in crate::layout) fn mark(
                 accent.character = Some(pieces.len());
                 pieces.push(Piece::Shift(Length::ZERO));
             }
+            None
         }
-        AccentMark::End => {
-            if let Some(accent) = open.pop() {
-                end((shaper, device), pieces, &accent);
-            }
-        }
+        AccentMark::End => open
+            .pop()
+            .and_then(|accent| end((shaper, device), pieces, &accent)),
     }
 }
 
@@ -62,12 +62,16 @@ pub(in crate::layout) fn mark(
 /// the shift that keeps it apart from the base. The accent's glyphs then go before the base,
 /// with shifts that bring the line back to the base's start, so that the text after the accent
 /// follows the base's last glyph, as it follows a base alone.
-fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, accent: &OpenAccent) {
+fn end(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut Vec<Piece>,
+    accent: &OpenAccent,
+) -> Option<(usize, BarSide)> {
     let (Some(lengths), Some(at)) = (accent.lengths, accent.character) else {
-        return;
+        return None;
     };
     let Some(&Piece::Glyph(glyph)) = pieces.get(at + 1) else {
-        return;
+        return None;
     };
     for piece in pieces.get_mut(accent.base..at).into_iter().flatten() {
         if let Piece::Glyph(glyph) = piece
@@ -104,7 +108,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, accent:
         top,
     };
     let Some(drawn) = shaper.accent(&glyph, base, &lengths) else {
-        return;
+        return None;
     };
     pieces.truncate(at);
     let mut placed = Vec::with_capacity(2 * drawn.len() + 1);
@@ -116,5 +120,10 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, accent:
     }
     placed.push(Piece::Shift(-pen));
     pieces.splice(accent.base..accent.base, placed);
-    close_italic_box(shaper, pieces);
+    let correction = last_italic_correction(shaper, pieces);
+    if correction == Length::ZERO {
+        return None;
+    }
+    pieces.push(Piece::Shift(correction));
+    Some((pieces.len() - 1, BarSide::Bottom))
 }
