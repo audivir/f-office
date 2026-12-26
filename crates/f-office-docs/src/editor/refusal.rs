@@ -30,6 +30,10 @@ pub enum EditRefusal {
     NothingToUndo,
     /// No undone transaction is left to redo.
     NothingToRedo,
+    /// The editing mode or the person's access does not allow the command: no change in
+    /// Viewing, and for a person who may only comment, no acceptance and no review or removal
+    /// of what another person wrote.
+    NotAllowed,
 }
 
 impl EditRefusal {
@@ -55,6 +59,7 @@ impl EditRefusal {
             Self::InvalidArgument(reason) => reason.clone(),
             Self::NothingToUndo => "Nothing to undo.".to_owned(),
             Self::NothingToRedo => "Nothing to redo.".to_owned(),
+            Self::NotAllowed => "This change is not allowed in this mode.".to_owned(),
         }
     }
 }

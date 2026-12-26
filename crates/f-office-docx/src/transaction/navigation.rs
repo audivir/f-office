@@ -8,7 +8,7 @@ use f_office_xml::{ChildKeys, NodeKey, XmlPart};
 
 use super::lower::joins_next_in;
 use super::markup::w_child;
-use super::{EditPosition, EditRange, FirstLine, ListPlace, Refusal, SourceDocument};
+use super::{Block, EditPosition, EditRange, FirstLine, ListPlace, Refusal, SourceDocument};
 use crate::ns::W;
 use crate::text_source::{Affinity, is_other_story};
 
@@ -98,6 +98,31 @@ impl SourceDocument {
         ReadingOrder::within(self, node).collect()
     }
 
+    /// The blocks within `node`, the body or a table cell, in reading order: each paragraph of
+    /// [`Self::paragraphs`] and each table among its children, and those within the elements
+    /// among them that hold blocks, such as content controls, but not those within its tables.
+    pub(super) fn blocks_within(&self, node: NodeKey) -> Vec<Block> {
+        let part = self.main();
+        let mut found = Vec::new();
+        let mut stack: Vec<ChildKeys<'_>> = vec![part.children(node)];
+        while let Some(level) = stack.last_mut() {
+            let Some(child) = level.next() else {
+                stack.pop();
+                continue;
+            };
+            if part.is(child, W, "tbl") {
+                found.push(Block::Table(child));
+                continue;
+            }
+            match self.reading(child) {
+                Reading::Paragraph => found.push(Block::Paragraph(child)),
+                Reading::Holder => stack.push(part.children(child)),
+                Reading::Neither => {}
+            }
+        }
+        found
+    }
+
     /// The paragraphs of [`Self::paragraphs`] from the paragraph where `range` starts to the
     /// paragraph where it ends. The walk reads only the nodes between the two, so its work
     /// grows with the range and the depth of its ends, not with the document.
@@ -174,7 +199,7 @@ impl SourceDocument {
 
     /// The body of the main part (`w:body`): the first of its kind among the children of the
     /// root.
-    fn body(&self) -> Option<NodeKey> {
+    pub(super) fn body(&self) -> Option<NodeKey> {
         let part = self.main();
         let root = part.root_element().ok()?;
         part.children(root).find(|child| part.is(*child, W, "body"))
@@ -442,7 +467,7 @@ fn own_properties(part: &XmlPart, paragraph: NodeKey) -> Option<NodeKey> {
 
 /// The place of `node` in the part's tree: the index of each element from the top among its
 /// siblings, which orders nodes as the document does.
-fn path(part: &XmlPart, node: NodeKey) -> Vec<usize> {
+pub(super) fn path(part: &XmlPart, node: NodeKey) -> Vec<usize> {
     let mut indexes = Vec::new();
     let mut at = node;
     while let Some(parent) = part.parent(at) {

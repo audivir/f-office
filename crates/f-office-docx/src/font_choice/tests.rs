@@ -111,6 +111,25 @@ fn takes_pair_kerning_and_ligatures_from_the_font_store() {
 }
 
 #[test]
+fn kerns_by_a_small_kern_table_as_by_the_kern_table() {
+    let mut db = FontDb::new();
+    let carlito = db.add_font(CARLITO.to_vec()).unwrap()[0];
+    let environment = FontEnvironment::default();
+    let choice = FontChoice::new(&db, &environment, &with_line(HelveticaLine::TwelveTenthsEm));
+    let glyph = |ch| choice.glyph(carlito, ch).unwrap();
+    let kerning = |table| choice.kerning(carlito, glyph('A'), glyph('V'), table);
+    // Carlito's `kern` table, if it has one, is small, so it kerns by it as by the `kern` table.
+    assert!(
+        db.kern_table_bytes(carlito)
+            .is_none_or(|bytes| u16::try_from(bytes).is_ok())
+    );
+    assert_eq!(
+        kerning(KerningTable::SmallKernTable),
+        kerning(KerningTable::KernTable)
+    );
+}
+
+#[test]
 fn gives_the_ink_of_a_glyph_none_for_a_space_and_the_cause_of_an_outline_that_does_not_read() {
     let mut db = FontDb::new();
     let carlito = db.add_font(CARLITO.to_vec()).unwrap()[0];
@@ -2301,5 +2320,294 @@ fn compatifont_word_families_lists_real_word_names_and_excludes_cf_stand_ins() {
             super::is_compatifont_stand_in("Georgia"),
         ),
         (true, true, true, true, false)
+    );
+}
+
+/// Replaces `table_tag` in `font` with `table`, updating its offset and length in the SFNT table
+/// directory (the table is appended at the end, 4-byte aligned).
+fn with_table(font: &[u8], table_tag: [u8; 4], table: &[u8]) -> Vec<u8> {
+    let mut bytes = font.to_vec();
+    while !bytes.len().is_multiple_of(4) {
+        bytes.push(0);
+    }
+    let count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    let record = (0..count)
+        .map(|index| 12 + 16 * index)
+        .find(|&at| bytes.get(at..at + 4) == Some(table_tag.as_slice()))
+        .unwrap();
+    let offset = u32::try_from(bytes.len()).unwrap();
+    let length = u32::try_from(table.len()).unwrap();
+    bytes[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
+    bytes[record + 12..record + 16].copy_from_slice(&length.to_be_bytes());
+    bytes.extend_from_slice(table);
+    bytes
+}
+
+/// `font` with `family`, a Windows Unicode BMP format 4 `cmap` mapping exactly `chars` to glyph
+/// ID 1 (plus sentinel `0xFFFF`), and `OS/2` `ulUnicodeRange1..4` set to `ranges`.
+fn synthetic_script_font(
+    font: &[u8],
+    family: &str,
+    chars: &[u16],
+    ranges: u128,
+    panose: Option<[u8; 10]>,
+) -> Vec<u8> {
+    let mut bytes = with_names(font, family, "Version 1.0");
+    // Patch OS/2 ulUnicodeRange1..4 (offset 42..58) and optional PANOSE (offset 32..42).
+    let count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    let os2_rec = (0..count)
+        .map(|index| 12 + 16 * index)
+        .find(|&at| &bytes[at..at + 4] == b"OS/2")
+        .unwrap();
+    let os2_off = usize::try_from(u32::from_be_bytes(
+        bytes[os2_rec + 8..os2_rec + 12].try_into().unwrap(),
+    ))
+    .unwrap();
+    if let Some(p) = panose {
+        bytes[os2_off + 32..os2_off + 42].copy_from_slice(&p);
+    }
+    for field in 0..4_u32 {
+        let word = u32::try_from((ranges >> (field * 32)) & 0xFFFF_FFFF).unwrap();
+        let at = os2_off + 42 + usize::try_from(field).unwrap() * 4;
+        bytes[at..at + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    // Build a minimal cmap format 4 subtable mapping each BMP code unit in `chars` to glyph 1.
+    let mut codes = chars.to_vec();
+    codes.sort_unstable();
+    codes.dedup();
+    codes.push(0xFFFF);
+    let seg_count = u16::try_from(codes.len()).unwrap();
+    let mut sub = Vec::new();
+    let sub_len = 16_u16 + 8 * seg_count;
+    let search_range = 2 * (1_u16 << seg_count.ilog2());
+    sub.extend_from_slice(&4_u16.to_be_bytes()); // format
+    sub.extend_from_slice(&sub_len.to_be_bytes()); // length
+    sub.extend_from_slice(&0_u16.to_be_bytes()); // language
+    sub.extend_from_slice(&(seg_count * 2).to_be_bytes()); // segCountX2
+    sub.extend_from_slice(&search_range.to_be_bytes());
+    sub.extend_from_slice(&u16::try_from(seg_count.ilog2()).unwrap().to_be_bytes());
+    sub.extend_from_slice(&(seg_count * 2 - search_range).to_be_bytes());
+    for &c in &codes {
+        sub.extend_from_slice(&c.to_be_bytes()); // endCode
+    }
+    sub.extend_from_slice(&0_u16.to_be_bytes()); // reservedPad
+    for &c in &codes {
+        sub.extend_from_slice(&c.to_be_bytes()); // startCode
+    }
+    for &c in &codes {
+        let delta = if c == 0xFFFF {
+            1_i16
+        } else {
+            1_i16.wrapping_sub(i16::from_ne_bytes(c.to_ne_bytes()))
+        };
+        sub.extend_from_slice(&delta.to_be_bytes()); // idDelta
+    }
+    for _ in &codes {
+        sub.extend_from_slice(&0_u16.to_be_bytes()); // idRangeOffset
+    }
+    let mut cmap = Vec::new();
+    cmap.extend_from_slice(&0_u16.to_be_bytes()); // version
+    cmap.extend_from_slice(&1_u16.to_be_bytes()); // numTables
+    cmap.extend_from_slice(&3_u16.to_be_bytes()); // platformID (Windows)
+    cmap.extend_from_slice(&1_u16.to_be_bytes()); // encodingID (Unicode BMP)
+    cmap.extend_from_slice(&12_u32.to_be_bytes()); // offset
+    cmap.extend_from_slice(&sub);
+    with_table(&bytes, *b"cmap", &cmap)
+}
+
+#[test]
+fn glyph_stand_in_excludes_last_resort_and_dot_prefixed_faces_and_prefers_matching_script() {
+    use crate::params::{DEVANAGARI_RANGE_BIT, GURMUKHI_RANGE_BIT};
+    let dev_bit = 1_u128 << DEVANAGARI_RANGE_BIT;
+    let guru_bit = 1_u128 << GURMUKHI_RANGE_BIT;
+    let sans = [2, 11, 5, 2, 2, 2, 4, 2, 2, 4];
+    let serif = [2, 2, 5, 2, 2, 2, 4, 2, 2, 4];
+
+    // Mimic macOS installed fonts: .LastResort sorts before everything ('.' < 'A'),
+    // Gurmukhi MN sorts before Kohinoor Devanagari and shares danda (U+0964).
+    let mut db = FontDb::new();
+    for excluded in [".LastResort", "LastResort", "Last Resort", ".SF NS"] {
+        db.add_font(synthetic_script_font(
+            CARLITO,
+            excluded,
+            &[0x0915, 0x0964],
+            u128::MAX,
+            Some(sans),
+        ))
+        .unwrap();
+    }
+    let gurmukhi = db
+        .add_font(synthetic_script_font(
+            CARLITO,
+            "Gurmukhi MN",
+            &[0x0964, 0x0A15],
+            guru_bit,
+            Some(sans),
+        ))
+        .unwrap()[0];
+    let kohinoor = db
+        .add_font(synthetic_script_font(
+            CARLITO,
+            "Kohinoor Devanagari",
+            &[0x0915, 0x0964],
+            dev_bit,
+            Some(serif),
+        ))
+        .unwrap()[0];
+
+    let nirmala = FamilyName::from_static("Nirmala UI");
+    let has = FontEnvironment::default().with_available(vec![nirmala.clone()]);
+    let profile = with_line(HelveticaLine::TwelveTenthsEm);
+    let choice = FontChoice::new(&db, &has, &profile);
+    let ask_sans = Some(f_office_fonts::FaceClassification {
+        panose: sans,
+        east_asian: false,
+    });
+
+    // Devanagari KA picks Kohinoor Devanagari, never .LastResort / LastResort / .SF NS.
+    let ka = choice
+        .glyph_stand_in(&nirmala, '\u{0915}', (ask_sans, false), (false, false))
+        .unwrap();
+    assert_eq!(ka.font, kohinoor);
+    // Shared danda (U+0964) also prefers Kohinoor Devanagari (OS/2 bit 15) over Gurmukhi MN
+    // (OS/2 bit 17) even though Gurmukhi MN sorts earlier alphabetically AND matches PANOSE.
+    let danda = choice
+        .glyph_stand_in(&nirmala, '\u{0964}', (ask_sans, false), (false, false))
+        .unwrap();
+    assert_eq!(danda.font, kohinoor);
+    // Gurmukhi KA picks Gurmukhi MN (OS/2 bit 17).
+    let guru = choice
+        .glyph_stand_in(&nirmala, '\u{0A15}', (ask_sans, false), (false, false))
+        .unwrap();
+    assert_eq!(guru.font, gurmukhi);
+}
+
+#[test]
+fn glyph_stand_in_prefers_devanagari_sangam_mn_over_last_resort_and_gurmukhi() {
+    use crate::params::{DEVANAGARI_RANGE_BIT, GURMUKHI_RANGE_BIT};
+    let sans = [2, 11, 5, 2, 2, 2, 4, 2, 2, 4];
+    let mut db = FontDb::new();
+    db.add_font(synthetic_script_font(
+        CARLITO,
+        ".LastResort",
+        &[0x0915, 0x0964],
+        u128::MAX,
+        Some(sans),
+    ))
+    .unwrap();
+    db.add_font(synthetic_script_font(
+        CARLITO,
+        "Gurmukhi MN",
+        &[0x0964],
+        1_u128 << GURMUKHI_RANGE_BIT,
+        Some(sans),
+    ))
+    .unwrap();
+    let sangam = db
+        .add_font(synthetic_script_font(
+            CARLITO,
+            "Devanagari Sangam MN",
+            &[0x0915, 0x0964],
+            1_u128 << DEVANAGARI_RANGE_BIT,
+            Some(sans),
+        ))
+        .unwrap()[0];
+    let nirmala = FamilyName::from_static("Nirmala UI");
+    let has = FontEnvironment::default().with_available(vec![nirmala.clone()]);
+    let profile = with_line(HelveticaLine::TwelveTenthsEm);
+    let choice = FontChoice::new(&db, &has, &profile);
+    let ask_sans = Some(f_office_fonts::FaceClassification {
+        panose: sans,
+        east_asian: false,
+    });
+    for ch in ['\u{0915}', '\u{0964}'] {
+        assert_eq!(
+            choice
+                .glyph_stand_in(&nirmala, ch, (ask_sans, false), (false, false))
+                .unwrap()
+                .font,
+            sangam
+        );
+    }
+}
+
+#[test]
+fn glyph_stand_in_returns_none_when_only_excluded_faces_map_char_and_falls_back_without_bit() {
+    use crate::params::GURMUKHI_RANGE_BIT;
+    let nirmala = FamilyName::from_static("Nirmala UI");
+    let has = FontEnvironment::default().with_available(vec![nirmala.clone()]);
+    let profile = with_line(HelveticaLine::TwelveTenthsEm);
+
+    // Only excluded placeholder/private faces map U+0915 -> must return None (never tofu box).
+    let mut only_excluded = FontDb::new();
+    for name in [".LastResort", "LastResort", "Last Resort", ".SF NS"] {
+        only_excluded
+            .add_font(synthetic_script_font(
+                CARLITO,
+                name,
+                &[0x0915],
+                u128::MAX,
+                None,
+            ))
+            .unwrap();
+    }
+    let choice = FontChoice::new(&only_excluded, &has, &profile);
+    assert!(
+        choice
+            .glyph_stand_in(&nirmala, '\u{0915}', (None, false), (false, false))
+            .is_none()
+    );
+
+    // When no face sets DEVANAGARI_RANGE_BIT for U+0964, fall back to the mapping non-excluded
+    // face (Gurmukhi MN) rather than returning None.
+    let mut no_dev = FontDb::new();
+    let gurmukhi = no_dev
+        .add_font(synthetic_script_font(
+            CARLITO,
+            "Gurmukhi MN",
+            &[0x0964],
+            1_u128 << GURMUKHI_RANGE_BIT,
+            None,
+        ))
+        .unwrap()[0];
+    let choice_no_dev = FontChoice::new(&no_dev, &has, &profile);
+    assert_eq!(
+        choice_no_dev
+            .glyph_stand_in(&nirmala, '\u{0964}', (None, false), (false, false))
+            .unwrap()
+            .font,
+        gurmukhi
+    );
+}
+
+#[test]
+fn unicode_ranges_and_script_range_of_char_match_os2_bits() {
+    use crate::params::{DEVANAGARI_RANGE_BIT, GURMUKHI_RANGE_BIT};
+    let mask = (1_u128 << DEVANAGARI_RANGE_BIT) | (1_u128 << GURMUKHI_RANGE_BIT);
+    let mut db = FontDb::new();
+    let id = db
+        .add_font(synthetic_script_font(
+            CARLITO,
+            "TestDev",
+            &[0x0915],
+            mask,
+            None,
+        ))
+        .unwrap()[0];
+    assert_eq!(db.unicode_ranges(id), Some(mask));
+    assert_eq!(db.unicode_ranges(FontId::from_index(99)), None);
+    assert_eq!(
+        [
+            crate::styles::ScriptRange::of_char('\u{0915}').map(crate::styles::ScriptRange::bit),
+            crate::styles::ScriptRange::of_char('\u{0964}').map(crate::styles::ScriptRange::bit),
+            crate::styles::ScriptRange::of_char('\u{0A15}').map(crate::styles::ScriptRange::bit),
+            crate::styles::ScriptRange::of_char('a').map(crate::styles::ScriptRange::bit),
+        ],
+        [
+            Some(DEVANAGARI_RANGE_BIT),
+            Some(DEVANAGARI_RANGE_BIT),
+            Some(GURMUKHI_RANGE_BIT),
+            None,
+        ]
     );
 }

@@ -19,6 +19,7 @@
 //! as the upload of `report`, and the host gives it their responses.
 
 mod bindings;
+mod collab_bindings;
 mod content;
 mod docs_bindings;
 mod document;
@@ -33,6 +34,7 @@ pub use crate::bindings::{
     JsDocument, JsEditResult, JsFontNeed, JsOutlineEntry, JsRenderer, JsSearchMatch, JsTextRun,
     PageImage, apply_edits, redline,
 };
+pub use crate::collab_bindings::{JsAgentBatch, JsSharedDocument};
 pub use crate::content::OutlineEntry;
 pub use crate::docs_bindings::{JsDrawing, JsSession};
 pub use crate::document::{Document, Error, Renderer};

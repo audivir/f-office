@@ -25,8 +25,10 @@ use crate::reader::PartReader;
 use crate::warnings::{Drawing, Reason};
 
 mod natural;
+mod tile;
 
 pub(crate) use natural::{bullet_natural_size, scale_to_original};
+pub use tile::Tile;
 
 /// Whether a package media part path carries an `.svg` or `.svgz` file extension.
 pub(crate) fn is_svg_part(path: &str) -> bool {
@@ -92,6 +94,8 @@ pub struct Picture {
     pub glow: Option<Box<PictureGlow>>,
     /// The picture's own reflection (`a:reflection` of `pic:spPr`) that a layout can draw.
     pub reflection: Option<Box<PictureReflection>>,
+    /// The tiles in which the picture fills its frame, or `None` for one picture that fills it.
+    pub tile: Option<Tile>,
     /// The outline geometry of the picture (`Geometry::Rect` by default).
     pub geometry: Geometry,
     /// The steps of a whole in which an inline VML picture scales its image's natural size to
@@ -452,6 +456,7 @@ impl Picture {
             soft_edge: None,
             glow: None,
             reflection: None,
+            tile: None,
             geometry: Geometry::Rect,
             scale_steps: None,
             on_device_dots: false,
@@ -482,6 +487,29 @@ impl Picture {
         fill: NodeId,
         (width, height): (Length, Length),
     ) -> Option<Self> {
+        let (picture, insets) = Self::of_fill(reader, fill)?;
+        picture.filling((width, height), insets)
+    }
+
+    /// The picture in a box of `size`: in its tiles over the whole box, or stretched between the
+    /// insets `insets` ([`Self::stretched_in`]).
+    pub(crate) fn filling(&self, size: (Length, Length), insets: Edges<i64>) -> Option<Self> {
+        if self.tile.is_none() {
+            return self.stretched_in(size, insets);
+        }
+        Some(Self {
+            left: Length::ZERO,
+            top: Length::ZERO,
+            width: size.0,
+            height: size.1,
+            crop: Edges::default(),
+            ..self.clone()
+        })
+    }
+
+    /// The picture of the fill `fill` (`a:blipFill`) with its crop, in no frame yet, and the
+    /// insets of its fill rectangle. `None` without an embedded image.
+    pub(crate) fn of_fill(reader: &mut PartReader, fill: NodeId) -> Option<(Self, Edges<i64>)> {
         let doc = reader.doc;
         let blip = doc.child(fill, A, "blip")?;
         let embed = doc.attribute(blip, Some(R), "embed")?;
@@ -491,6 +519,19 @@ impl Picture {
             doc.child(fill, A, "stretch")
                 .and_then(|stretch| doc.child(stretch, A, "fillRect")),
         );
+        let mut picture = Self::new(reader.part(), embed, Edges::default(), crop);
+        picture.tile = Tile::read(reader, fill);
+        Some((picture.with_blip(reader, blip), insets))
+    }
+
+    /// The picture stretched over the fill rectangle with the insets `insets` in a box of
+    /// `width` by `height`, as [`Self::from_fill`] says.
+    pub(crate) fn stretched_in(
+        &self,
+        (width, height): (Length, Length),
+        insets: Edges<i64>,
+    ) -> Option<Self> {
+        let crop = self.crop;
         let (left, width, crop_left, crop_right) =
             stretched(width, (insets.left, insets.right), (crop.left, crop.right))?;
         let (top, height, crop_top, crop_bottom) =
@@ -501,11 +542,17 @@ impl Picture {
             right: crop_right,
             bottom: crop_bottom,
         };
-        let frame = Edges::placed(left, top, width, height)?;
-        Some(Self::new(reader.part(), embed, frame, crop).with_blip(reader, blip))
+        Some(Self {
+            left,
+            top,
+            width,
+            height,
+            crop,
+            ..self.clone()
+        })
     }
 
-    /// The image item of the picture when the drawing's box has its top left corner at `x` and
+    /// The image item of the picture, or its tiles, when the drawing's box has its top left corner at `x` and
     /// `top`, or `None` without an image or with a crop that leaves nothing. A cropped image is
     /// scaled so that its part inside the crop fills the picture, and it is clipped to the
     /// picture.
@@ -517,6 +564,14 @@ impl Picture {
         if self.color != ImageColor::Original {
             image.color = self.color.clone();
         }
+        match self.tile.filter(|_| self.turn.is_none()) {
+            Some(tile) => tile.item(image, self.shown(x, top)?),
+            None => self.one_item(image, x, top),
+        }
+    }
+
+    /// The item of the picture as [`Self::item`] gives it, with one copy of `image`.
+    fn one_item(&self, image: Image, x: Length, top: Length) -> Option<Item> {
         let whole = self.whole(x, top)?;
         let (mut image_x, mut image_y) = (whole.left, whole.top);
         let (image_width, image_height) = (whole.width(), whole.height());
@@ -1210,7 +1265,7 @@ mod tests {
     fn reads_a_crop_or_an_alpha_that_does_not_read_as_missing_with_a_warning() {
         let fill = |blip: &str, crop: &str| {
             let xml = format!(
-                r#"<a:blipFill xmlns:a="{A}" xmlns:r="{R}"><a:blip r:embed="rId1">{blip}</a:blip><a:srcRect {crop}/></a:blipFill>"#
+                r#"<a:blipFill xmlns:a="{A}" xmlns:r="{R}"><a:blip r:embed="rId1">{blip}</a:blip><a:srcRect {crop}/><a:stretch/></a:blipFill>"#
             );
             let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
             let mut reader = PartReader::new(&doc);
@@ -1233,6 +1288,22 @@ mod tests {
             fill(r#"<a:alphaModFix amt="x"/>"#, r#"l="x" t="20000""#),
             (top, 100_000, vec!["srcRect".into(), "alphaModFix".into()])
         );
+    }
+
+    #[test]
+    fn fills_the_whole_box_of_a_shape_with_tiles() {
+        let xml = format!(
+            r#"<a:blipFill xmlns:a="{A}" xmlns:r="{R}"><a:blip r:embed="rId1"/><a:srcRect t="20000"/><a:tile/></a:blipFill>"#
+        );
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let size = (Length::from_units(100_000), Length::from_units(200_000));
+        let picture =
+            Picture::from_fill(&mut PartReader::new(&doc), doc.root().unwrap(), size).unwrap();
+        assert!(picture.tile.is_some());
+        let frame = [picture.left, picture.top, picture.width, picture.height].map(Length::units);
+        assert_eq!(frame, [0, 0, 100_000, 200_000]);
+        // The crop of tiles is not drawn.
+        assert_eq!(picture.crop, Edges::default());
     }
 
     #[test]

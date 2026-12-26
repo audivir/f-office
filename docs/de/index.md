@@ -6,7 +6,9 @@ section: "Erste Schritte"
 order: 1
 ---
 
-F-Office öffnet, bearbeitet und rendert Microsoft-Word-Dokumente (`.docx`) in PDFs, Seitenbilder und Browser-Canvases mit denselben Seiten- und Zeilenumbrüchen wie Microsoft Word. Es ist kostenlos und Open Source unter der MIT-Lizenz – ganz ohne Microsoft-Lizenz oder Windows-Installation.
+F-Office ist eine kostenlose Open-Source-Layout-Engine für Microsoft-Word-Dokumente (`.docx`). Es bearbeitet Word-Dateien und zeichnet ihre Seiten mit denselben Zeilen- und Seitenumbrüchen wie Word für Windows, auch auf einem Rechner ohne Word und ohne Windows. Es gibt F-Office als Kommandozeilenprogramm, als MCP-Server für Coding-Agenten, als Rust-Bibliothek und als Pakete für den Browser, alle unter der MIT-Lizenz.
+
+Auf dieser Seite installieren Sie das Kommandozeilenprogramm `foffice` und wenden es dann auf ein erstes Dokument an, was etwa eine Minute dauert. Die Befehle legen eine leere Datei an und listen ihre Absätze und Tabellen auf. Danach wandeln sie die Datei in PDF und PNG um und prüfen ihre Struktur. Eine Tabelle weiter unten führt für jede andere Art, F-Office zu nutzen, zur passenden Anleitung.
 
 ## CLI installieren
 

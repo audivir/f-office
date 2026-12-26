@@ -94,7 +94,6 @@ jobs:
 
       - name: Build native F-Office Preview and foffice binaries (aarch64-apple-darwin)
         env:
-          FOFFICE_RELEASE_BUILD: "1"
           F_OFFICE_CHANNEL: preview
           F_OFFICE_BUILD_VERSION: ${{ needs.prepare-preview.outputs.version }}
         run: |
@@ -279,7 +278,6 @@ jobs:
 
       - name: Build native F-Office Preview and foffice CLI binaries (${{ matrix.arch }})
         env:
-          FOFFICE_RELEASE_BUILD: "1"
           F_OFFICE_CHANNEL: preview
           F_OFFICE_BUILD_VERSION: ${{ needs.prepare-preview.outputs.version }}
         run: |

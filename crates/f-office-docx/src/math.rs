@@ -569,9 +569,9 @@ fn place_edges_in(part: &mut MathPart, bordered: bool) {
     if bordered {
         return;
     }
-    let mut before: Option<bool> = None;
+    let mut before: Option<Option<crate::props::RunBorderSpec>> = None;
     for item in std::mem::take(&mut part.items) {
-        let border = has_active_border(&item);
+        let border = active_border(&item);
         if before.is_some_and(|before| before != border) {
             part.items.push(MathItem::Edge);
         }
@@ -580,16 +580,22 @@ fn place_edges_in(part: &mut MathPart, bordered: bool) {
     }
 }
 
-/// Whether `item` carries an active run border: a run's own or a structure's control properties'
-/// (`m:ctrlPr`).
-fn has_active_border(item: &MathItem) -> bool {
+/// The active run border of `item` (from a run's own properties or a structure's `m:ctrlPr`), or
+/// `None` when the item carries no active border.
+fn active_border(item: &MathItem) -> Option<crate::props::RunBorderSpec> {
     let props = match item {
         MathItem::MathRun(run) => &run.props,
         MathItem::NormalRun(run) => &run.props,
         MathItem::Structure(structure) => &structure.control.props,
-        _ => return false,
+        _ => return None,
     };
-    props.is_bordered() == Some(true)
+    props.border.as_deref().copied().filter(|spec| spec.active)
+}
+
+/// Whether `item` carries an active run border: a run's own or a structure's control properties'
+/// (`m:ctrlPr`).
+fn has_active_border(item: &MathItem) -> bool {
+    active_border(item).is_some()
 }
 
 /// Applies negative `<m:argPr><m:argSz m:val="..."/>` script-level reductions on an OMML argument.

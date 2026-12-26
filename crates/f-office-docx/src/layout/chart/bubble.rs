@@ -120,6 +120,7 @@ impl Layout<'_> {
         let sides = super::SideLines {
             left: (!chart.axis_forms.value_labels.absent()).then_some(value_lines),
             below: lines,
+            left_values: true,
         };
         let avail_w = frame.width() - CHART_BUBBLE_FRAME_INSET;
         let mut avail_h = frame.height() - CHART_BUBBLE_FRAME_INSET;
@@ -160,11 +161,11 @@ impl Layout<'_> {
                 self.horizontal_legend_room(chart, legend, frame)?,
             ),
             LegendPlace::Left | LegendPlace::Right => {
-                (self.side_legend(chart, legend)?, Length::ZERO)
+                (self.side_legend(chart, legend, frame)?, Length::ZERO)
             }
             LegendPlace::TopRight => {
-                let (top_r, bot_p) = self.top_right_legend_room(chart, legend)?;
-                (self.side_legend(chart, legend)?, top_r + bot_p)
+                let (top_r, bot_p) = self.top_right_legend_room(chart, legend, frame)?;
+                (self.side_legend(chart, legend, frame)?, top_r + bot_p)
             }
         };
         Some(inset)
@@ -196,10 +197,10 @@ impl Layout<'_> {
                 .get(ser_idx)
                 .and_then(Option::as_ref)
                 .and_then(|look| bubble_outline_edge(look, theme, &self.context.quirks));
-            for (pt_idx, ((&x_val, &y_opt), &sz_opt)) in
+            for (pt_idx, ((&x_opt, &y_opt), &sz_opt)) in
                 xs.iter().zip(&one.values).zip(sizes).enumerate()
             {
-                let (Some(y_val), Some(sz_val)) = (y_opt, sz_opt) else {
+                let (Some(x_val), Some(y_val), Some(sz_val)) = (x_opt, y_opt, sz_opt) else {
                     continue;
                 };
                 let Some(radius) = bubble_radius(
@@ -269,10 +270,10 @@ impl Layout<'_> {
             else {
                 continue;
             };
-            for (pt_idx, ((&x_val, &y_opt), &sz_opt)) in
+            for (pt_idx, ((&x_opt, &y_opt), &sz_opt)) in
                 xs.iter().zip(&one.values).zip(sizes).enumerate()
             {
-                let (Some(y_val), Some(sz_val)) = (y_opt, sz_opt) else {
+                let (Some(x_val), Some(y_val), Some(sz_val)) = (x_opt, y_opt, sz_opt) else {
                     continue;
                 };
                 let Some(radius) = bubble_radius(
@@ -303,11 +304,7 @@ impl Layout<'_> {
                 let leader = series_labels
                     .leader_lines
                     .as_ref()
-                    .map(|lines| LabelLeader {
-                        lines,
-                        start: Point { x: cx, y: cy },
-                        bar: None,
-                    });
+                    .map(|lines| LabelLeader::point(lines, Point { x: cx, y: cy }));
                 let clearance = radius + base_gap;
                 self.push_resolved_label(
                     &mut items,

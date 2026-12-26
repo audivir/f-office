@@ -102,7 +102,7 @@ pub enum WriteError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LayoutFault {
-    /// The file has no end of central directory record whose comment ends the file.
+    /// The file has no end of central directory record whose comment ends within the file.
     NoEndRecord,
     /// The file spans more than one disk.
     MultiDisk,
@@ -172,7 +172,8 @@ struct Plan {
 
 /// Writes the package `original` with `changes`: each part that no change names keeps its
 /// bytes in the ZIP file, its local header, data, data descriptor and central record, but for
-/// the offset of its local header; so do the bytes between them and the end record's comment.
+/// the offset of its local header; so do the bytes between them, the end record's comment and
+/// the bytes after that comment, which no record holds and which the package's reader skips.
 /// With no change, the result is `original`, byte for byte.
 ///
 /// A replaced part keeps its entry's place, name bytes, time, external attributes, the flag
@@ -227,6 +228,7 @@ pub fn write_package(
         (size, central),
     )?;
     out.push(&end)?;
+    out.push(slice(original, &layout.trailing)?)?;
     crate::work::written(out.bytes.len());
     Ok(out.bytes)
 }

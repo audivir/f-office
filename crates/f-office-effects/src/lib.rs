@@ -538,6 +538,12 @@ pub struct ColumnChart {
     pub vertical_gridlines: Vec<WallLine>,
     /// The columns, in the order in which they are drawn, each over those before it.
     pub columns: Vec<Column>,
+    /// The gradients of upright box columns in the right-angle projection, each with the index of
+    /// its column in [`Self::columns`], in the order of the indices. A gradient lies on a unit square,
+    /// its axis in 100,000ths from the top left corner, which is stretched over the column's front
+    /// and goes straight back: the side has the colors of the front's right edge and the top those of its
+    /// upper edge. The figure lights them as the column's fill, which any other column keeps.
+    pub gradients: Vec<(usize, SliceGradient)>,
     /// Perspective 3-D camera `(angle_of_view, margin)` when axes are not at right angles
     /// (`c:rAngAx` off), or `None` for the right-angle oblique projection (`c:rAngAx` on).
     /// When `angle_of_view` is zero, the rotated 3-D box is projected orthographically;
@@ -623,6 +629,17 @@ impl WallSurface {
 }
 
 impl ColumnChart {
+    /// The gradient of the column at `index` with its place in [`Self::gradients`], when the
+    /// column is one that takes a gradient: an upright box.
+    pub(crate) fn gradient_of(&self, index: usize) -> Option<(usize, &SliceGradient)> {
+        let column = self.columns.get(index)?;
+        if column.horizontal || column.shape != ColumnShape::Box {
+            return None;
+        }
+        let ink = (self.gradients.binary_search_by_key(&index, |(at, _)| *at)).ok()?;
+        Some((ink, &self.gradients.get(ink)?.1))
+    }
+
     /// A chart seen at `tilt` and `turn`, whose front is `front` wide and high, whose floor is
     /// `floor_depth` deep, and whose figure has `margin` at each side and `room` beyond the
     /// floor's depth, without wall fills, gridlines, or columns.
@@ -645,6 +662,7 @@ impl ColumnChart {
             gridlines: Vec::new(),
             vertical_gridlines: Vec::new(),
             columns: Vec::new(),
+            gradients: Vec::new(),
             perspective: None,
             facets: Vec::new(),
             strokes: Vec::new(),
@@ -719,6 +737,12 @@ pub struct Column {
     /// `left` to `right` instead of standing vertically along `+Y` from `bottom` to
     /// `bottom + height`.
     pub horizontal: bool,
+    /// The width and the color of the line along the visible edges of a box, which other shapes
+    /// leave out.
+    pub outline: Option<(PixelLength, [u8; 3])>,
+    /// How opaque the faces of a box of one color are with right-angle axes, from 0 to 255. Other
+    /// shapes, gradients and boxes in perspective are opaque.
+    pub opacity: u8,
 }
 
 impl Column {
@@ -741,6 +765,8 @@ impl Column {
             fill,
             shape: ColumnShape::Box,
             horizontal: false,
+            outline: None,
+            opacity: u8::MAX,
         }
     }
 
@@ -762,6 +788,20 @@ impl Column {
     #[must_use]
     pub const fn with_horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
+        self
+    }
+
+    /// Returns this column with the outline `outline`.
+    #[must_use]
+    pub const fn with_outline(mut self, outline: Option<(PixelLength, [u8; 3])>) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Returns this column with faces of the opacity `opacity`.
+    #[must_use]
+    pub const fn with_opacity(mut self, opacity: u8) -> Self {
+        self.opacity = opacity;
         self
     }
 }
@@ -802,6 +842,17 @@ pub struct PicturePoint {
     pub down: Share,
 }
 
+/// Where a point of a face of a 3-D pie lands in the picture, and how large the pie looks there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FacePoint {
+    /// The point in the picture.
+    pub point: PicturePoint,
+    /// How large a length at the point looks beside one at the face's center: 1 without
+    /// perspective, and more nearer to the viewer with it.
+    pub magnification: Share,
+}
+
 /// A linear gradient mapped across a 3-D pie [`Slice`] in its 2-D planar coordinates relative to
 /// the slice apex (`x` right, `y` down), with axis endpoints in 100,000ths of the slice radius.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -823,6 +874,26 @@ impl SliceGradient {
     }
 }
 
+/// A square tile of pixels that repeats over the faces of a 3-D pie [`Slice`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SliceTile {
+    /// The pixels of the tile's side.
+    pub side: u32,
+    /// Its pixels, row by row from the top: red, green and blue.
+    pub pixels: Vec<[u8; 3]>,
+}
+
+impl SliceTile {
+    /// The tile of `side` by `side` pixels with the colors `pixels`, or `None` when their number
+    /// is another or the tile is empty.
+    #[must_use]
+    pub fn new(side: u32, pixels: Vec<[u8; 3]>) -> Option<Self> {
+        let count = usize::try_from(side.checked_mul(side)?).ok()?;
+        (count > 0 && pixels.len() == count).then_some(Self { side, pixels })
+    }
+}
+
 /// One slice of a pie: where it starts, how wide it is and its color.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slice {
@@ -840,6 +911,9 @@ pub struct Slice {
     /// Optional linear gradient over the slice's 2-D planar coordinates, replacing `color` when
     /// present.
     pub gradient: Option<SliceGradient>,
+    /// Optional pattern tile that repeats over the slice's faces, replacing `color` when present
+    /// and no gradient does.
+    pub tile: Option<SliceTile>,
 }
 
 /// The shadow of a shape or a picture: the places that any of its outlines or its picture mask
@@ -1061,6 +1135,18 @@ impl Picture {
         pie::rim_point((self.width, self.height), pie, angle, explosion)
     }
 
+    /// Where a point of a pie's top face, or of its bottom face for `bottom`, lands in the picture.
+    /// `(across, forward)` is how far it lies to the right of the face's center and how far toward
+    /// the viewer, in 100,000ths of the slices' radius. `None` for a scene that is not a pie, a pie
+    /// that fits the picture from no view, or a point outside the picture.
+    #[must_use]
+    pub fn face_point(&self, (across, forward): (i32, i32), bottom: bool) -> Option<FacePoint> {
+        let Scene::Pie(pie) = &self.scene else {
+            return None;
+        };
+        pie::face_point((self.width, self.height), pie, (across, forward), bottom)
+    }
+
     /// Where the point of a column chart's front, `across` from the floor's front left corner
     /// and `up` from the floor, lands in the picture. `None` for a scene that is not a column
     /// chart, a chart without a front, or a point outside the picture.
@@ -1160,10 +1246,7 @@ where
                 Err(DrawError::Unfit)
             })?
         }
-        Scene::Columns(chart) => {
-            let triangles = columns::triangles((width, height), chart).ok_or(DrawError::Unfit)?;
-            samples::draw((width, height), &triangles)
-        }
+        Scene::Columns(chart) => columns::draw((width, height), chart).ok_or(DrawError::Unfit)?,
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
         Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,
@@ -1216,10 +1299,7 @@ where
         Scene::SurfaceReflection(sr) => {
             reflection::draw_surface((width, height), sr, remaining, decode_rgba)?
         }
-        Scene::Columns(chart) => {
-            let triangles = columns::triangles((width, height), chart).ok_or(DrawError::Unfit)?;
-            samples::draw((width, height), &triangles)
-        }
+        Scene::Columns(chart) => columns::draw((width, height), chart).ok_or(DrawError::Unfit)?,
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
         Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,

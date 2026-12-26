@@ -381,11 +381,15 @@ impl FlatText {
     /// a position of no paragraph of it.
     #[must_use]
     pub fn offset(&self, position: EditPosition) -> usize {
-        (self.index.get(&position.paragraph))
-            .and_then(|&at| self.paragraphs.get(at))
-            .map_or(self.len(), |paragraph| {
-                paragraph.start + position.offset.min(paragraph.text.len())
-            })
+        self.held_offset(position).unwrap_or_else(|| self.len())
+    }
+
+    /// The byte of the text at the position `position` of the body's text; none for a position
+    /// of no paragraph of it.
+    #[must_use]
+    pub fn held_offset(&self, position: EditPosition) -> Option<usize> {
+        let paragraph = self.paragraphs.get(*self.index.get(&position.paragraph)?)?;
+        Some(paragraph.start + position.offset.min(paragraph.text.len()))
     }
 
     /// The UTF-16 offset of the byte `byte`, at the start of the character that holds it.
@@ -437,6 +441,76 @@ impl fmt::Display for FlatText {
             );
         }
         Ok(())
+    }
+}
+
+/// The one stretch of the flat text that differs between two versions of the body (**Flat text
+/// change**): the bytes from `start` to `old_end` of the earlier text gave way to the bytes from
+/// `start` to `new_end` of the later one, and the text before and after the stretch is the same
+/// in both. A version that another writer made, such as another person in the live room, moves
+/// the places of the earlier text through it, so that the reader's caret, the scroll anchor and
+/// the other people's carets keep their text. Two edits apart in one version make one stretch
+/// from the first to the last, whose places go to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlatTextChange {
+    /// Where the stretch starts in both texts.
+    pub start: usize,
+    /// Where it ends in the earlier text.
+    pub old_end: usize,
+    /// Where it ends in the later text.
+    pub new_end: usize,
+}
+
+impl FlatTextChange {
+    /// The stretch that differs between `earlier` and `later`: the longest same text at their
+    /// start and then at their end, each at boundaries of the characters, not overlapping.
+    #[must_use]
+    pub fn between(earlier: &FlatText, later: &FlatText) -> Self {
+        let old = earlier.get(0..earlier.len()).unwrap_or_default();
+        let new = later.get(0..later.len()).unwrap_or_default();
+        Self::of_texts(&old, &new)
+    }
+
+    /// The stretch that differs between the texts `old` and `new`.
+    fn of_texts(old: &str, new: &str) -> Self {
+        let mut start = old
+            .bytes()
+            .zip(new.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(start) {
+            start -= 1;
+        }
+        let most = old.len().min(new.len()) - start;
+        let mut same_end = old
+            .bytes()
+            .rev()
+            .zip(new.bytes().rev())
+            .take(most)
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(old.len() - same_end) {
+            same_end -= 1;
+        }
+        Self {
+            start,
+            old_end: old.len() - same_end,
+            new_end: new.len() - same_end,
+        }
+    }
+
+    /// The place of the later text that holds the byte `at` of the earlier one: the same byte
+    /// before the stretch, the same text after it, and the stretch's new end for a byte in the
+    /// stretch, the first character that the change left.
+    #[must_use]
+    pub const fn map(&self, at: usize) -> usize {
+        if at <= self.start {
+            at
+        } else if at >= self.old_end {
+            at - self.old_end + self.new_end
+        } else {
+            self.new_end
+        }
     }
 }
 
@@ -705,5 +779,29 @@ mod tests {
             (back.to_string(), back == flat),
             ("Head\nalpha".to_owned(), true)
         );
+    }
+
+    #[test]
+    fn a_change_keeps_the_places_before_and_after_it() {
+        use super::FlatTextChange;
+        // Text typed above the reader's place moves it by its length.
+        let typed = FlatTextChange::of_texts("one\ntwo", "one\nnew\ntwo");
+        assert_eq!((typed.start, typed.old_end, typed.new_end), (4, 4, 8));
+        assert_eq!(typed.map(2), 2);
+        assert_eq!(typed.map(5), 9);
+        // A deleted place goes to the first character that the deletion left.
+        let deleted = FlatTextChange::of_texts("abcdef", "abf");
+        assert_eq!(deleted.map(3), 2);
+        assert_eq!(deleted.map(5), 2);
+        assert_eq!(deleted.map(6), 3);
+        // A repeated letter does not let the same start and end overlap.
+        let repeated = FlatTextChange::of_texts("aa", "aaa");
+        assert_eq!(
+            (repeated.start, repeated.old_end, repeated.new_end),
+            (2, 2, 3)
+        );
+        // The stretch keeps to the boundaries of the characters.
+        let wide = FlatTextChange::of_texts("x\u{e9}y", "x\u{e8}y");
+        assert_eq!((wide.start, wide.old_end, wide.new_end), (1, 3, 3));
     }
 }

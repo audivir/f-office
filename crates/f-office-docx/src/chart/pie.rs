@@ -391,7 +391,7 @@ impl PieGroup {
             &self.point_fills,
         )];
         let fills = pie_slice_fills(
-            (first.fill, first.gradient),
+            (first.fill, first.gradient, first.pattern),
             self.point_fills,
             (slice_count, slice_style, rules.draws_style_look()),
             warnings,
@@ -414,6 +414,7 @@ impl PieGroup {
         let series_fill = match fills.first().ok_or(ChartReason::NoSeries)? {
             SliceFill::Color(color) => SeriesFill::Color(color.clone()),
             SliceFill::Gradient(gradient) => SeriesFill::Gradient(gradient.clone()),
+            SliceFill::Pattern(pattern) => SeriesFill::Pattern(pattern.clone()),
         };
         let series = vec![Series {
             fill: series_fill,
@@ -500,6 +501,7 @@ struct DoughnutSeries {
     series: ChartSeries,
     points: PiePoints,
     label_position: DataLabelPosition,
+    leader_lines: Option<Look<LeaderLines>>,
 }
 
 impl DoughnutGroup {
@@ -527,19 +529,18 @@ impl DoughnutGroup {
             .into_iter()
             .map(|ser| {
                 let points = points_of(reader, ser);
-                let label_position = reader
-                    .doc
-                    .child(ser, C, "dLbls")
-                    .or(group_labels)
-                    .map_or(DataLabelPosition::Default, |labels| {
-                        DataLabelPosition::of(reader.doc, labels)
-                    });
+                let labels_node = reader.doc.child(ser, C, "dLbls").or(group_labels);
+                let label_position = labels_node.map_or(DataLabelPosition::Default, |labels| {
+                    DataLabelPosition::of(reader.doc, labels)
+                });
+                let leader_lines = labels_node.and_then(|labels| leader_lines_of(reader, labels));
                 let series =
                     ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val");
                 DoughnutSeries {
                     series,
                     points,
                     label_position,
+                    leader_lines,
                 }
             })
             .collect();
@@ -807,7 +808,8 @@ pub(super) fn doughnut_part(
     let Some(Group::Doughnut(doughnut)) = groups.into_iter().next() else {
         return Err(ChartReason::OtherGroup);
     };
-    let group = rules.doughnut_group(doughnut.first_angle, doughnut.hole_size)?;
+    let (first_angle, hole_size) = (doughnut.first_angle, doughnut.hole_size);
+    let _ = rules.doughnut_group(first_angle, hole_size, Vec::new())?;
     if doughnut.series.is_empty() {
         return Err(ChartReason::NoSeries);
     }
@@ -820,6 +822,7 @@ pub(super) fn doughnut_part(
         &text,
         &mut warnings,
     )?;
+    let group = rules.doughnut_group(first_angle, hole_size, rings.ring_outlines)?;
     radial_part(
         doc,
         RadialFrame {
@@ -851,15 +854,50 @@ type CategoryTexts = Option<super::CategoryCache>;
 struct DoughnutRings {
     series: Vec<Series>,
     outlines: Vec<Option<ShapeLook>>,
+    ring_outlines: Vec<Vec<Option<ShapeLook>>>,
     shadows: Vec<super::SeriesShadows>,
     bevels: Vec<SeriesBevels>,
     auto_fills: Vec<SeriesAutoFills>,
     first_categories: CategoryTexts,
 }
 
+/// Validated doughnut ring with drawn values before fills, outlines, and labels are resolved.
+struct PreparedDoughnutRing {
+    ring: DoughnutSeries,
+    values: Vec<Option<super::Decimal>>,
+}
+
+/// Validates every ring of `doughnut` and draws its cached values, returning the prepared rings
+/// and the widest ring's point count (`max_categories`).
+fn prepare_doughnut_rings(
+    series: Vec<DoughnutSeries>,
+    blanks: super::BlankPoints,
+    rules: PlotRules,
+) -> Result<(Vec<PreparedDoughnutRing>, usize), ChartReason> {
+    let mut prepared = Vec::with_capacity(series.len());
+    let mut max_categories = 0_usize;
+    for mut ring in series {
+        if ring.points.series_explosion > 0
+            || ring.points.point_explosions.iter().any(|&(_, e)| e > 0)
+        {
+            return Err(ChartReason::PieExplosion);
+        }
+        if !matches!(ring.series.labels, LabelMarkup::Hidden)
+            && !DOUGHNUT_LABEL_POSITIONS.contains(&ring.label_position)
+        {
+            return Err(ChartReason::PieLabels);
+        }
+        let values = std::mem::replace(&mut ring.series.values, super::CachedValues::Unread)
+            .drawn((true, false, blanks), rules)?;
+        max_categories = max_categories.max(values.len());
+        prepared.push(PreparedDoughnutRing { ring, values });
+    }
+    Ok((prepared, max_categories))
+}
+
 /// Resolves every ring series of `doughnut` into drawn [`Series`] with per-point fills, returning
-/// the first ring's per-slice outlines, the shadows of the rings ([`super::series_effects`]), and
-/// the first series' category names alongside them.
+/// the legend swatch outlines (from ring 0 across all `categories` entries), per-ring slice
+/// outlines, ring shadows and bevels, auto-fill flags, and ring 0's category names.
 fn doughnut_series(
     doughnut: DoughnutGroup,
     (blanks, palette, style_row, rules): (
@@ -873,34 +911,30 @@ fn doughnut_series(
 ) -> Result<DoughnutRings, ChartReason> {
     let count = doughnut.series.len();
     let uniform = doughnut.uniform_colors;
+    let (prepared, max_categories) = prepare_doughnut_rings(doughnut.series, blanks, rules)?;
     let mut first_categories = None;
     let mut first_outlines = Vec::new();
+    let mut ring_outlines = Vec::with_capacity(count);
     let mut drawn = Vec::with_capacity(count);
     let mut shadows = Vec::with_capacity(count);
     let mut bevels = Vec::with_capacity(count);
     let mut auto_fills = Vec::with_capacity(count);
-    for (index, ring) in doughnut.series.into_iter().enumerate() {
-        if ring.points.series_explosion > 0
-            || ring.points.point_explosions.iter().any(|&(_, e)| e > 0)
-        {
-            return Err(ChartReason::PieExplosion);
-        }
-        if !matches!(ring.series.labels, LabelMarkup::Hidden)
-            && !DOUGHNUT_LABEL_POSITIONS.contains(&ring.label_position)
-        {
-            return Err(ChartReason::PieLabels);
-        }
-        let values = ring.series.values.drawn((true, false, blanks), rules)?;
+    for (index, PreparedDoughnutRing { mut ring, values }) in prepared.into_iter().enumerate() {
         let slice_count = values.len();
+        let resolved_count = if index == 0 {
+            max_categories
+        } else {
+            slice_count
+        };
         let style = doughnut_slice_style(palette, ring.series.fill_written, uniform, index, count);
         shadows.push(SeriesEffects::from_points(
-            ring.series.shadow.clone(),
+            ring.series.shadow,
             &ring.points.fills,
             |p| p.index,
             |p| &p.shadow,
         ));
         bevels.push(SeriesEffects::from_points(
-            ring.series.bevel.clone(),
+            ring.series.bevel,
             &ring.points.fills,
             |p| p.index,
             |p| &p.bevel,
@@ -913,31 +947,43 @@ fn doughnut_series(
         let fills = slice_fills(
             ring.series.fill,
             ring.points.fills,
-            (slice_count, style),
+            (resolved_count, style),
             warnings,
         )?;
+        if let LabelMarkup::Values {
+            leader_lines: ref mut markup_leaders,
+            ..
+        } = ring.series.labels
+            && markup_leaders.is_none()
+        {
+            *markup_leaders = ring.leader_lines.map(Box::new);
+        }
         let labels = ring.series.labels.drawn(
             (&DOUGHNUT_LABEL_POSITIONS, true, false, true, rules),
             text,
             warnings,
         );
+        let outlines: Vec<Option<ShapeLook>> = ring
+            .points
+            .outlines
+            .slices(resolved_count, |slice_idx| {
+                let palette = palette?;
+                let (slot, total) = if uniform {
+                    (index, count)
+                } else {
+                    (slice_idx, resolved_count)
+                };
+                style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
+            })
+            .into_iter()
+            .map(|o| o.map(|slice| slice.look))
+            .collect();
         if index == 0 {
             first_categories = Some(ring.series.categories);
-            first_outlines = ring
-                .points
-                .outlines
-                .slices(slice_count, |slice_idx| {
-                    let palette = palette?;
-                    let (slot, total) = if uniform {
-                        (index, count)
-                    } else {
-                        (slice_idx, slice_count)
-                    };
-                    style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
-                })
-                .into_iter()
-                .map(|o| o.map(|slice| slice.look))
-                .collect();
+            ring_outlines.push(outlines.iter().take(slice_count).cloned().collect());
+            first_outlines = outlines;
+        } else {
+            ring_outlines.push(outlines);
         }
         drawn.push(Series {
             fill: SeriesFill::Points(fills),
@@ -949,6 +995,7 @@ fn doughnut_series(
     Ok(DoughnutRings {
         series: drawn,
         outlines: first_outlines,
+        ring_outlines,
         shadows: super::series_effects(shadows),
         bevels: super::series_effects(bevels),
         auto_fills,
@@ -1015,7 +1062,8 @@ pub(super) fn radial_part(
     (style_look, style_row, line_mode, rules): (bool, StyleRow, StyleLineMode, PlotRules),
     mut warnings: Warnings<DrawingMlWarning>,
 ) -> Result<Look<Part>, ChartReason> {
-    let categories = categories_of(&series, false, frame.data_table)?;
+    let allow_unequal = matches!(group, ChartGroup::Doughnut { .. });
+    let categories = categories_of(&series, allow_unequal, frame.data_table)?;
     let legend = drawn_legend(frame.legend, &frame.text);
     let label_size = legend.size;
     let title = drawn_title(frame.title, rules, &frame.text, &mut warnings)?;
@@ -1032,6 +1080,7 @@ pub(super) fn radial_part(
     let none = || ShapeLook::plain(Geometry::Line, None, None);
     let mut part = Part {
         area: lines.area,
+        corners: super::Corners::Square,
         columns: Columns {
             series,
             categories,
@@ -1062,6 +1111,7 @@ pub(super) fn radial_part(
             value_crossing: super::ValueCrossing::Start,
             axis_titles: AxisTitles::NONE,
             value_format: None,
+            x_format: None,
             category_names: category_names(first_categories, None, categories, rules),
             category_levels: None,
             value_label_fill: None,
@@ -1078,6 +1128,8 @@ pub(super) fn radial_part(
             unit_label: None,
             draw_unit_labels: false,
             plot_area_look: None,
+            plot_area_picture: None,
+            area_picture: None,
             legend_box_look: style_look
                 .then_some(legend.box_look)
                 .flatten()
@@ -1090,6 +1142,7 @@ pub(super) fn radial_part(
             style_effect_index: style_row.effect_style_index(),
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
+            backward_categories: 0,
             empty_date_slots: Vec::new(),
             date_major_ticks: Vec::new(),
             vary_points: None,
@@ -1141,15 +1194,32 @@ impl SliceStyle {
     }
 }
 
+/// What a pie's series fills its slices with: a solid color, a linear gradient or a pattern.
+type SliceSeriesFill = (
+    Look<Option<DrawColor>>,
+    Option<LinearGradient>,
+    Option<PatternFill>,
+);
+
+/// The slice fill of a point or a series without a solid fill: its gradient, else its pattern.
+fn other_slice_fill(
+    gradient: Option<LinearGradient>,
+    pattern: Option<PatternFill>,
+) -> Option<SliceFill> {
+    gradient
+        .map(SliceFill::Gradient)
+        .or_else(|| pattern.map(SliceFill::Pattern))
+}
+
 /// Resolves the [`SliceFill`] of each of `count` pie slices: its point's own solid or (when
-/// `allow_gradients` holds) linear gradient fill, else the series' solid or linear gradient fill,
-/// else, when the point names no fill, the color that `style` gives it.
+/// `all_fills` holds) linear gradient or pattern fill, else the series' fill of these kinds, else, when the point names no fill, the color that `style` gives it.
 pub(super) fn pie_slice_fills(
-    (own, own_gradient): (Look<Option<DrawColor>>, Option<LinearGradient>),
+    (own, own_gradient, own_pattern): SliceSeriesFill,
     mut point_fills: Vec<PointFill>,
-    (count, style, allow_gradients): (usize, SliceStyle, bool),
+    (count, style, all_fills): (usize, SliceStyle, bool),
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<Vec<SliceFill>, ChartReason> {
+    let own_other = other_slice_fill(own_gradient, own_pattern);
     let mut series_warnings = Some(own.warnings);
     (0..count)
         .map(|index| {
@@ -1163,8 +1233,9 @@ pub(super) fn pie_slice_fills(
                 if let Some(color) = p.fill.value {
                     return Ok(SliceFill::Color(color));
                 }
-                if allow_gradients && let Some(gradient) = p.gradient {
-                    return Ok(SliceFill::Gradient(gradient));
+                let other = other_slice_fill(p.gradient, p.pattern);
+                if let Some(fill) = other.filter(|_| all_fills) {
+                    return Ok(fill);
                 }
                 if written {
                     return Err(ChartReason::SeriesFill);
@@ -1175,8 +1246,8 @@ pub(super) fn pie_slice_fills(
             }
             if let Some(color) = &own.value {
                 Ok(SliceFill::Color(color.clone()))
-            } else if allow_gradients && let Some(gradient) = &own_gradient {
-                Ok(SliceFill::Gradient(gradient.clone()))
+            } else if let Some(fill) = own_other.as_ref().filter(|_| all_fills) {
+                Ok(fill.clone())
             } else {
                 style.color(index, count).map(SliceFill::Color)
             }

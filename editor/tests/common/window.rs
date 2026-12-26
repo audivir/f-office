@@ -14,10 +14,19 @@ pub fn open<'a>(
     docx: &[u8],
     (fonts, face_count): (FontDb, usize),
 ) -> (Entity<EditorView>, &'a mut VisualTestContext) {
-    cx.update(gpui_component::init);
     assert!(face_count > 0, "the tests need fonts");
-    let mut doc = DocSession::open_docx_bytes(fonts, face_count, docx, None)
+    let doc = DocSession::open_docx_bytes(fonts, face_count, docx, None)
         .expect("the edit session opens the document");
+    open_session(cx, doc)
+}
+
+/// An editor of the edit session `doc` in a focused window of `cx`, with the pages near its
+/// viewport drawn.
+pub fn open_session(
+    cx: &mut TestAppContext,
+    mut doc: DocSession,
+) -> (Entity<EditorView>, &mut VisualTestContext) {
+    cx.update(gpui_component::init);
     let viewport = Viewport::open(&mut doc);
     let (view, cx) = cx.add_window_view(|window, cx| {
         let view = EditorView::new(doc, viewport, cx);

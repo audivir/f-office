@@ -439,6 +439,8 @@ pub(super) struct RunBorderSeg {
     pub(super) span: (Length, Length),
     pub(super) top: Length,
     pub(super) bottom: Length,
+    pub(super) horiz_pad: Length,
+    pub(super) vert_pad: Length,
     pub(super) clamp: Option<(Length, Length)>,
 }
 
@@ -628,11 +630,10 @@ fn push_run_border_box(
     let Some(seg) = pending else {
         return;
     };
-    let pad = crate::layout::paragraph::box_corners::run_border_pad(device, seg.border);
-    let left = device.snap(seg.span.0) - pad;
-    let right = device.snap(seg.span.1) + pad;
-    let mut top = device.snap(seg.top) - pad;
-    let mut bottom = device.snap(seg.bottom) + pad;
+    let left = device.snap(seg.span.0) - seg.horiz_pad;
+    let right = device.snap(seg.span.1) + seg.horiz_pad;
+    let mut top = device.snap(seg.top) - seg.vert_pad;
+    let mut bottom = device.snap(seg.bottom) + seg.vert_pad;
     if let Some((line_top, line_bottom)) = seg.clamp {
         top = top.max(line_top);
         bottom = bottom.min(line_bottom);

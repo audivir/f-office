@@ -6,7 +6,9 @@ section: "Référence"
 order: 2
 ---
 
-Le binaire en ligne de commande `foffice` offre une conversion déterministe de documents, l'inspection, l'édition, la comparaison visuelle, la validation et un serveur MCP local.
+`foffice` est l'outil en ligne de commande de F-Office. Il crée de nouveaux fichiers Word (`.docx`), lit et modifie les fichiers existants, les convertit en PDF ou en PNG et compare deux fichiers page par page. Il vérifie aussi la structure d'un fichier et sert un aperçu local dans le navigateur, et `foffice mcp` le lance comme serveur MCP pour les agents de code. Pour une même entrée, il donne toujours la même sortie, vous pouvez donc l'utiliser dans des scripts et en CI.
+
+Cette page liste chaque commande avec des exemples. Elle explique ensuite les adresses de bloc et les formats de sortie, et se termine par les codes de sortie. Une adresse de bloc, comme `p12` ou `t2/r4/c1`, désigne un paragraphe, un tableau, une ligne ou une cellule d'un document.
 
 ## Commandes
 

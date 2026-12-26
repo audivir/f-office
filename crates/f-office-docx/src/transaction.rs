@@ -11,6 +11,7 @@
 //! version, by a transaction, an undo or a redo, takes the next **Publication revision**, which
 //! only rises: a worker's result for an older revision never replaces a newer one.
 
+mod elements;
 mod history;
 pub(crate) mod lower;
 mod markup;
@@ -28,10 +29,15 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::revisions::MarkupMode;
-use crate::sources::StoryKey;
 use crate::{BorderLine, LinkTarget};
 
+pub use crate::sources::StoryKey;
+
 pub use crate::text_source::{Affinity, TextSourceMap};
+pub use elements::{
+    Block, CellElements, GridSlot, ParagraphElements, PropertyElement, PropertyOwner, RowElements,
+    SpanLink, TableElements, TextSpan, VerticalMerge,
+};
 pub use f_office_xml::{NodeKey, XmlPart};
 pub use history::HistoryLimits;
 pub use lower::clipboard::Fragment;
@@ -52,6 +58,7 @@ pub(crate) use parts::SourceParts;
 mod query;
 pub(crate) use query::Formats;
 pub use query::format::{ListKind, SelectionFormat, TabStop, TriState};
+pub use query::review::{CommentThread, ThreadComment, TrackedChange, TrackedChangeKind};
 pub use query::{FindQuery, PageSetup, WordCount};
 
 /// A place in the text of a paragraph of a document's source (**Edit position**): the
@@ -437,6 +444,97 @@ pub enum Edit {
         /// The text whose tracked changes are rejected.
         range: EditRange,
     },
+    // Comments
+    /// Adds a comment of the source's revision author with the text `text` on `range`, as
+    /// Word's New Comment command does on a selection: the marks of its range and its reference
+    /// in the text, its text in the comments part and its open entry in the extended comments
+    /// part, which the edit makes when the source has none. The edit is no tracked change, also
+    /// while the document tracks its changes.
+    AddComment {
+        /// The text that the comment is on; a caret puts the comment at one place.
+        range: EditRange,
+        /// The text of the comment.
+        text: String,
+        /// The date of the comment, as `w:date` holds it, when the caller gives one.
+        date: Option<String>,
+    },
+    /// Adds a reply of the source's revision author with the text `text` to the thread of the
+    /// comment `comment`, as Word's Reply command does: its marks right after those of the
+    /// comment, and its entry naming the comment as its parent.
+    ReplyToComment {
+        /// The ID (`w:id`) of the comment that the reply answers.
+        comment: String,
+        /// The text of the reply.
+        text: String,
+        /// The date of the reply, as `w:date` holds it, when the caller gives one.
+        date: Option<String>,
+    },
+    /// Marks the thread of the comment `comment` resolved, or open again, as Word's Resolve
+    /// and Reopen commands do (`w15:done`).
+    ResolveComment {
+        /// The ID (`w:id`) of the comment whose thread changes.
+        comment: String,
+        /// Whether the thread is resolved.
+        resolved: bool,
+    },
+    /// Removes the comment `comment` with every reply of its thread, as Word's Delete Comment
+    /// command does: their text, their marks and their entries.
+    DeleteComment {
+        /// The ID (`w:id`) of the comment to remove.
+        comment: String,
+    },
+    /// Sets the child `name` of the properties that `owner` names to the element `xml`, or
+    /// removes it for `None`: the element takes the place of the child of that name, or its
+    /// place in the order of the schema, or the end where the schema gives none. The properties
+    /// are made when missing, and removed when the edit leaves them empty. Markup that is not
+    /// one element of the qualified name `name` is refused, and so are the properties of a
+    /// mark as a child of a paragraph's properties, which [`PropertyOwner::Mark`] names.
+    SetPropertyElement {
+        /// The properties that change.
+        owner: PropertyOwner,
+        /// The qualified name of the child, such as `w:b`.
+        name: String,
+        /// The child as XML text, or none to remove it.
+        xml: Option<String>,
+    },
+    /// Sets the grid of the table `table` (`w:tblGrid`) to one column for each width of
+    /// `widths`, in twips: the columns of the grid take the widths in their order, new columns
+    /// go at the end and the columns past the list go. The rows keep their cells, so that an
+    /// edit of the grid's count of columns comes with [`Edit::SetRowGrid`] for each row in the
+    /// same transaction. An empty list is refused.
+    SetGridColumns {
+        /// The table, or an element within it.
+        table: NodeKey,
+        /// The width of each column in twips.
+        widths: Vec<u32>,
+    },
+    /// Sets the cells of the table row `row` (`w:tr`): the columns of the grid that it leaves
+    /// out before its cells (`w:gridBefore`) and after them (`w:gridAfter`), and its cells in
+    /// their order, each a cell of the row, which keeps its content, or a new cell that holds
+    /// one empty paragraph, with the columns that it spans (`w:gridSpan`) and its vertical
+    /// merge (`w:vMerge`). The cells of the row that `cells` leaves out go. The columns must
+    /// add up to the columns of the table's grid, and a cell may be named once; a row whose
+    /// cells stand in content controls or custom XML is refused.
+    SetRowGrid {
+        /// The row, or an element within it.
+        row: NodeKey,
+        /// The columns that it leaves out before its cells.
+        before: usize,
+        /// Its cells.
+        cells: Vec<GridSlot>,
+        /// The columns that it leaves out after its cells.
+        after: usize,
+    },
+    /// Inserts a run of its own at `at` that holds the element `xml` and the properties of
+    /// the run of the place, such as a picture in its text line or a page break: an element
+    /// that stands in the text as one character. A text element, an element of properties and
+    /// markup that is not one element are refused.
+    InsertObject {
+        /// Where the run goes.
+        at: EditPosition,
+        /// The element as XML text.
+        xml: String,
+    },
 }
 
 /// A version of a document's source (**Source version**): each transaction makes a new one,
@@ -479,6 +577,35 @@ pub struct Commit {
     pub positions: PositionMap,
     /// The selection after it.
     pub selection: Option<EditRange>,
+}
+
+impl Commit {
+    /// This commit and then `later`, which starts from the version that this one made, as one:
+    /// from this one's version before to `later`'s version after, with the changes and the
+    /// moves of places of both, and the selection after `later`, else after this one.
+    #[must_use]
+    pub fn then(self, later: Self) -> Self {
+        let Self {
+            after,
+            revision,
+            changes: later_changes,
+            positions: later_positions,
+            selection,
+            ..
+        } = later;
+        let mut changes = Arc::unwrap_or_clone(self.changes);
+        changes.then(&later_changes);
+        let mut positions = self.positions;
+        positions.then(&later_positions);
+        Self {
+            before: self.before,
+            after,
+            revision,
+            changes: Arc::new(changes),
+            positions,
+            selection: selection.or(self.selection),
+        }
+    }
 }
 
 /// What a transaction changed in a story of the source (**Change set**): the text that it
@@ -624,6 +751,10 @@ pub enum HistoryMode {
     New,
     /// The transaction joins the last entry, when that entry made the current version.
     Join,
+    /// The transaction makes no entry and empties the history, since an undo of an entry
+    /// before it would bring back a version without its change: a change that comes from
+    /// outside the editing, such as another person's edit in a live room.
+    Outside,
 }
 
 /// Why a transaction changed nothing.
@@ -817,6 +948,9 @@ pub struct SourceDocument {
     /// transaction last read it or set it, so that the next transaction from that version need
     /// not read the settings part again.
     tracking: Option<(VersionId, bool)>,
+    /// Whether the source tracks the edits of its writer as changes of the revision author
+    /// whatever the switch of its settings part says (**Own tracking**).
+    own_tracking: bool,
     /// Cached body section layout for O(1) `page_setup` queries across repeated single-paragraph
     /// edits in large documents; cleared whenever any edit can change section breaks or setup.
     sections: std::cell::RefCell<Option<query::SectionCache>>,
@@ -844,6 +978,7 @@ impl SourceDocument {
             composed: None,
             author: None,
             tracking: None,
+            own_tracking: false,
             sections: std::cell::RefCell::new(None),
         }
     }
@@ -948,6 +1083,29 @@ impl SourceDocument {
     #[must_use]
     pub fn revision_author(&self) -> Option<&str> {
         self.author.as_deref()
+    }
+
+    /// Tracks the edits of the source's writer as changes of the revision author while `on`,
+    /// whatever the switch of the settings part says, as Word's Track Changes does for one
+    /// writer alone (**Own tracking**): the edits then follow the tracking policy of a document
+    /// that tracks its changes, and the settings part keeps its switch. The switch is no part
+    /// of the document: an undo or a redo keeps it.
+    pub fn set_own_tracking(&mut self, on: bool) {
+        self.own_tracking = on;
+    }
+
+    /// Whether the source tracks the edits of its writer whatever the switch of its settings
+    /// part says ([`Self::set_own_tracking`]).
+    #[must_use]
+    pub const fn own_tracking(&self) -> bool {
+        self.own_tracking
+    }
+
+    /// Whether the next edit of the content becomes a tracked change: the current version
+    /// tracks its changes, or the source tracks its writer's own edits.
+    #[must_use]
+    pub fn tracks_edits(&self) -> bool {
+        self.own_tracking || self.tracks_revisions()
     }
 
     /// Whether the current version tracks its changes: its settings part turns Word's Track
@@ -1056,7 +1214,8 @@ impl SourceDocument {
             self.numbers.clone(),
             tracking,
         )
-        .with_author(self.author.as_deref());
+        .with_author(self.author.as_deref())
+        .with_own_tracking(self.own_tracking);
         for edit in edits {
             work.edit(edit)?;
         }
@@ -1127,7 +1286,8 @@ impl SourceDocument {
             self.numbers.clone(),
             tracking,
         )
-        .with_author(self.author.as_deref());
+        .with_author(self.author.as_deref())
+        .with_own_tracking(self.own_tracking);
         for edit in edits {
             work.edit(edit)?;
         }

@@ -234,7 +234,17 @@ fn emits_floating_wmf_picture_as_vml_pict_with_crop_and_wrap() -> Result<(), Str
     let dgg = odraw_record(0x0F, 0, 0xF000, &bstore);
 
     // Floating picture shape (spid=1025, pib=1, cropLeft=10% = 6554/65536).
-    let sp = build_sp_container(1025, 75, &[(0x0104, 1), (0x0102, 6_554)]);
+    let sp = build_sp_container(
+        1025,
+        75,
+        &[
+            (0x0104, 1),
+            (0x0102, 6_554),
+            (0x0204, 0x8000),
+            (0x0205, (-76_200_i32).cast_unsigned()),
+            (0x023F, 0x0002_0002),
+        ],
+    );
     let spgr = odraw_record(0x0F, 0, 0xF003, &sp);
     let dg = odraw_record(0x0F, 0, 0xF002, &spgr);
     let mut dgg_info = dgg;
@@ -265,8 +275,9 @@ fn emits_floating_wmf_picture_as_vml_pict_with_crop_and_wrap() -> Result<(), Str
         "<w:pict><v:shape ",
         "mso-position-horizontal-relative:margin",
         "mso-position-vertical-relative:margin",
-        "z-index:-251657216",
-        "<v:imagedata r:id=\"rId4\" cropleft=\"6554f\"/>",
+        "z-index:-1\"",
+        "<v:shadow on=\"t\" color=\"#808080\" offset=\"-6.0000pt,2.0000pt\" \
+         opacity=\"32768f\"/><v:imagedata r:id=\"rId4\" cropleft=\"6554f\"/>",
         "<w10:wrap type=\"square\" side=\"both\"/>",
     ] {
         assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
@@ -431,6 +442,56 @@ fn translates_word2003_dop_compatibility_flags_to_settings_xml() -> Result<(), S
         !settings.contains("<w:adjustLineHeightInTable/>"),
         "fDontAdjustLineHeightInTable=1 must suppress adjustLineHeightInTable"
     );
+    Ok(())
+}
+
+#[test]
+fn dop_copts80_maps_top_spacing_and_exact_line_bits_correctly() -> Result<(), String> {
+    let settings_for = |bit: u32| -> Result<String, String> {
+        let mut dop = vec![0u8; 88];
+        let copts80: u32 = (0xF << 12) | (1 << 20) | (1 << bit);
+        dop[84..88].copy_from_slice(&copts80.to_le_bytes());
+        let mut b = DocBuilder::default();
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"x\r".to_vec()),
+            prc_grpprl: None,
+        });
+        b.extra = ExtraStories {
+            raw_tables: vec![(31, dop)],
+            ..Default::default()
+        };
+        let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+        read_part(&docx, "word/settings.xml")
+    };
+
+    for (bit, expected, absent_a, absent_b) in [
+        (
+            16,
+            "<w:suppressSpacingAtTopOfPage/>",
+            "<w:suppressTopSpacingWP/>",
+            "<w:noExtraLineSpacing/>",
+        ),
+        (
+            22,
+            "<w:suppressTopSpacingWP/>",
+            "<w:noExtraLineSpacing/>",
+            "<w:suppressSpacingAtTopOfPage/>",
+        ),
+        (
+            27,
+            "<w:noExtraLineSpacing/>",
+            "<w:suppressSpacingAtTopOfPage/>",
+            "<w:suppressTopSpacingWP/>",
+        ),
+    ] {
+        let xml = settings_for(bit)?;
+        assert!(
+            xml.contains(expected),
+            "bit {bit} missing {expected}: {xml}"
+        );
+        assert!(!xml.contains(absent_a), "bit {bit} unexpected {absent_a}");
+        assert!(!xml.contains(absent_b), "bit {bit} unexpected {absent_b}");
+    }
     Ok(())
 }
 
@@ -1093,7 +1154,8 @@ fn emits_hyphens_col_break_list_suppress_pseudo_inline_and_dop_hyphenation() -> 
     Ok(())
 }
 
-fn build_grouped_shape_dgg() -> Vec<u8> {
+/// A drawing whose group holds one child of `shape_type` with the child anchor `child_box`.
+fn build_grouped_shape_dgg(shape_type: u16, child_box: [i32; 4]) -> Vec<u8> {
     let mut pat_hdr = Vec::new();
     pat_hdr.extend_from_slice(&1024u32.to_le_bytes());
     pat_hdr.extend_from_slice(&0x05u32.to_le_bytes()); // fGroup | fPatriarch
@@ -1114,10 +1176,10 @@ fn build_grouped_shape_dgg() -> Vec<u8> {
     child_hdr.extend_from_slice(&1028u32.to_le_bytes());
     child_hdr.extend_from_slice(&0xA02u32.to_le_bytes());
     let mut child_anchor = Vec::new();
-    for v in [150i32, 250, 950, 650] {
+    for v in child_box {
         child_anchor.extend_from_slice(&v.to_le_bytes());
     }
-    let mut child_body = odraw_record(0x02, 202, 0xF00A, &child_hdr);
+    let mut child_body = odraw_record(0x02, shape_type, 0xF00A, &child_hdr);
     child_body.extend_from_slice(&odraw_record(0x00, 0, 0xF00F, &child_anchor));
     let child_sp = odraw_record(0x0F, 0, 0xF004, &child_body);
 
@@ -1150,7 +1212,7 @@ fn emits_odraw_grouped_shapes_and_custom_footnote_mark() -> Result<(), String> {
                 (2, build_plc(&[2, 5], &[vec![0, 0]])), // PlcffndRef: ref_cp=2 ('*'), frd=0
                 (3, build_plc(&[0, 5], &[])),           // PlcffndTxt
                 (40, build_plc(&[3, 5], &[fspa])),
-                (50, build_grouped_shape_dgg()),
+                (50, build_grouped_shape_dgg(202, [150, 250, 950, 650])),
                 (56, build_plc(&[0, 4], &[ftxbxs])),
             ],
             ..Default::default()
@@ -1168,6 +1230,258 @@ fn emits_odraw_grouped_shapes_and_custom_footnote_mark() -> Result<(), String> {
         "<w:t xml:space=\"preserve\">Grp</w:t>",
     ] {
         assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}
+
+/// The main part of the DOCX file of a document whose one floating drawing, the shape or group
+/// `spid` of `dgg_info`, has the anchor box `box_twips` in twips.
+fn floating_drawing_docx(
+    spid: u32,
+    box_twips: (i32, i32, i32, i32),
+    dgg_info: Vec<u8>,
+) -> Result<String, String> {
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![
+                (
+                    40,
+                    build_plc(&[0, 2], &[build_fspa(spid, box_twips, 3 << 5)]),
+                ),
+                (50, dgg_info),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    read_part(&docx, "word/document.xml")
+}
+
+#[test]
+fn stacks_floating_drawings_in_the_order_of_their_records() -> Result<(), String> {
+    // The patriarch, then rectangle 1026, then rectangle 1025: the later record lies above,
+    // though its anchor comes first in the text.
+    let mut patriarch_fsp = 1024_u32.to_le_bytes().to_vec();
+    patriarch_fsp.extend_from_slice(&0x0000_0005_u32.to_le_bytes());
+    let mut shapes = odraw_record(0x0F, 0, 0xF004, &odraw_record(2, 0, 0xF00A, &patriarch_fsp));
+    shapes.extend_from_slice(&build_sp_container(1026, 1, &[]));
+    shapes.extend_from_slice(&build_sp_container(1025, 1, &[]));
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(
+        0x0F,
+        0,
+        0xF002,
+        &odraw_record(0x0F, 0, 0xF003, &shapes),
+    ));
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![
+                (
+                    40,
+                    build_plc(
+                        &[0, 1, 3],
+                        &[
+                            build_fspa(1025, (0, 0, 1440, 1440), 3 << 5),
+                            build_fspa(1026, (720, 720, 2160, 2160), 3 << 5),
+                        ],
+                    ),
+                ),
+                (50, dgg_info),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    let heights: Vec<&str> = xml
+        .split("relativeHeight=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert_eq!(heights, ["2", "1"], "{xml}");
+    Ok(())
+}
+
+#[test]
+fn keeps_the_zero_height_of_a_flat_line_and_of_a_flat_child_line() -> Result<(), String> {
+    let line = build_sp_container(1025, 20, &[]);
+    let spgr = odraw_record(0x0F, 0, 0xF003, &line);
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(0x0F, 0, 0xF002, &spgr));
+    let xml = floating_drawing_docx(1025, (1440, 1000, 9000, 1000), dgg_info)?;
+    let extent = format!("<wp:extent cx=\"{}\" cy=\"0\"/>", 7560 * 635);
+    assert!(xml.contains(&extent), "missing {extent} in {xml}");
+
+    let group = build_grouped_shape_dgg(20, [150, 250, 950, 250]);
+    let xml = floating_drawing_docx(1027, (0, 0, 1440, 720), group)?;
+    let child = "<a:off x=\"150\" y=\"250\"/><a:ext cx=\"800\" cy=\"0\"/>";
+    assert!(xml.contains(child), "missing {child} in {xml}");
+    Ok(())
+}
+
+/// The main part of the DOCX file of a document whose one floating line has the properties
+/// `props`.
+fn floating_line_docx(props: &[(u16, u32)]) -> Result<String, String> {
+    let line = build_sp_container(1025, 20, props);
+    let spgr = odraw_record(0x0F, 0, 0xF003, &line);
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(0x0F, 0, 0xF002, &spgr));
+    floating_drawing_docx(1025, (1440, 1000, 9000, 1000), dgg_info)
+}
+
+#[test]
+fn takes_the_dash_of_a_line_from_its_dashing_and_not_from_its_join_style() -> Result<(), String> {
+    let dotted = floating_line_docx(&[(0x01CE, 2)])?;
+    let dot = "<a:prstDash val=\"sysDot\"/>";
+    assert!(dotted.contains(dot), "missing {dot} in {dotted}");
+
+    let mitered = floating_line_docx(&[(0x01D6, 1)])?;
+    assert!(
+        !mitered.contains("<a:prstDash"),
+        "a join style gave a dash in {mitered}"
+    );
+    Ok(())
+}
+
+#[test]
+fn gives_a_line_the_ends_of_its_cap_style() -> Result<(), String> {
+    for (style, cap) in [(0, "rnd"), (1, "sq"), (2, "flat")] {
+        let xml = floating_line_docx(&[(0x01CE, 2), (0x01D7, style)])?;
+        let line = format!("<a:ln w=\"9525\" cap=\"{cap}\">");
+        assert!(xml.contains(&line), "missing {line} in {xml}");
+    }
+    let plain = floating_line_docx(&[])?;
+    assert!(
+        plain.contains("<a:ln w=\"9525\">"),
+        "a line without a cap style gave a cap in {plain}"
+    );
+    Ok(())
+}
+
+/// The main part of the DOCX file of a document whose one floating rectangle has the
+/// properties `props`.
+fn floating_rectangle_docx(props: &[(u16, u32)]) -> Result<String, String> {
+    let rectangle = build_sp_container(1025, 1, props);
+    let spgr = odraw_record(0x0F, 0, 0xF003, &rectangle);
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(0x0F, 0, 0xF002, &spgr));
+    floating_drawing_docx(1025, (1440, 1440, 4320, 2880), dgg_info)
+}
+
+/// The `document.xml` of a document whose one paragraph holds an inline shape of the
+/// properties `props` that holds no picture, behind a `PICF` of 468 by 12 pt.
+fn inline_shape_docx(props: &[(u16, u32)]) -> Result<String, String> {
+    let mut picf = build_picf(9360, 240, &[]);
+    picf.truncate(68);
+    picf.extend_from_slice(&build_sp_container(1025, 1, props));
+    let total = i32::try_from(picf.len()).map_err(|e| e.to_string())?;
+    picf[0..4].copy_from_slice(&total.to_le_bytes());
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"\x01\r".to_vec()),
+        prc_grpprl: None,
+    });
+    b.chpx_runs = vec![ChpxSpec {
+        rel_start: 0,
+        rel_end: 1,
+        grpprl: chpx_inline_pic(0),
+    }];
+    b.sections = vec![SectionSpec {
+        cp_end: 2,
+        grpprl: Vec::new(),
+    }];
+    b.extra = ExtraStories {
+        data_stream: picf,
+        ..Default::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    read_part(&docx, "word/document.xml")
+}
+
+#[test]
+fn writes_an_inline_rule_as_a_vml_rule_of_the_size_of_its_own_properties() -> Result<(), String> {
+    // Word's own gray rule: centered and standard, 1.5 pt high, the fill on and the line off.
+    let gray = inline_shape_docx(&[
+        (0x0181, 0x00A0_A0A0),
+        (0x01BF, 0x0010_0010),
+        (0x01FF, 0x0008_0000),
+        (0x0394, 1),
+        (0x0395, 30),
+        (0x03BF, 0x2800_2800),
+    ])?;
+    let want = "style=\"width:0.0000pt;height:1.5000pt\" o:hralign=\"center\" o:hrstd=\"t\" \
+                o:hr=\"t\" fillcolor=\"#A0A0A0\" stroked=\"f\"/></w:pict>";
+    assert!(gray.contains(want), "missing {want} in {gray}");
+
+    // With `pctHR` 0 the width of `dxWidthHR`, and without `dxHeightHR` a height of 0.
+    let written = inline_shape_docx(&[(0x0393, 0), (0x0396, 4000), (0x03BF, 0x1800_1800)])?;
+    let want = "style=\"width:200.0000pt;height:0.0000pt\" o:hrpct=\"0\" o:hrnoshade=\"t\" \
+                o:hr=\"t\"/></w:pict>";
+    assert!(written.contains(want), "missing {want} in {written}");
+
+    // A shape whose fUse bit sets `fHorizRule` off is no rule.
+    let plain = inline_shape_docx(&[(0x0395, 30), (0x03BF, 0x0800_0000)])?;
+    assert!(!plain.contains("o:hr="), "a rule in {plain}");
+    Ok(())
+}
+
+#[test]
+fn casts_the_shadow_of_a_shape_at_its_offsets_in_its_color() -> Result<(), String> {
+    let on = (0x023F, 0x0002_0002);
+    let plain = floating_rectangle_docx(&[on])?;
+    let gray = "<a:effectLst><a:outerShdw blurRad=\"0\" dist=\"35921\" dir=\"2700000\" \
+                rotWithShape=\"0\"><a:srgbClr val=\"808080\"/></a:outerShdw></a:effectLst>\
+                </wps:spPr>";
+    assert!(plain.contains(gray), "missing {gray} in {plain}");
+
+    let moved = floating_rectangle_docx(&[
+        (0x0201, 0x0000_00FF),
+        (0x0204, 0x8000),
+        (0x0205, (-76_200_i32).cast_unsigned()),
+        (0x0206, (-76_200_i32).cast_unsigned()),
+        on,
+    ])?;
+    let red = "<a:outerShdw blurRad=\"0\" dist=\"107763\" dir=\"13500000\" rotWithShape=\"0\">\
+               <a:srgbClr val=\"FF0000\"><a:alpha val=\"50000\"/></a:srgbClr></a:outerShdw>";
+    assert!(moved.contains(red), "missing {red} in {moved}");
+
+    // Colors of the shape itself: its line color lightened and its fill color darkened.
+    for (color, rgb) in [(0x1060_02F2, "FF9F9F"), (0x1060_01F0, "000060")] {
+        let xml = floating_rectangle_docx(&[
+            (0x0181, 0x00FF_0000),
+            (0x01C0, 0x0000_00FF),
+            (0x0201, color),
+            on,
+        ])?;
+        let shadow = format!("rotWithShape=\"0\"><a:srgbClr val=\"{rgb}\"/>");
+        assert!(xml.contains(&shadow), "missing {shadow} in {xml}");
+    }
+
+    for props in [
+        &[(0x023F, 0x0002_0000)][..],
+        &[(0x023F, 0x0000_0002)][..],
+        &[(0x0200, 2), on][..],
+        &[][..],
+    ] {
+        let xml = floating_rectangle_docx(props)?;
+        assert!(
+            !xml.contains("<a:effectLst>"),
+            "a shadow for {props:?} in {xml}"
+        );
     }
     Ok(())
 }
@@ -1297,7 +1611,7 @@ fn emits_formcheckbox_field_rpr_spec_free_sym_and_table_border_shading_sprms() -
                 rel_start: 0,
                 rel_end: 19,
                 istd: 0,
-                grpprl: vec![0x47, 0x24, 1],
+                grpprl: vec![0x47, 0x24, 0, 0x70, 0x24, 1],
             },
             crate::builder::PapxSpec {
                 rel_start: 19,
@@ -1353,6 +1667,7 @@ fn emits_formcheckbox_field_rpr_spec_free_sym_and_table_border_shading_sprms() -
     let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
     let xml = read_part(&docx, "word/document.xml")?;
     for needle in [
+        "<w:snapToGrid w:val=\"0\"/>",
         "<w:mirrorIndents/>",
         "<w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:fldChar w:fldCharType=\"begin\"><w:ffData><w:checkBox><w:sizeAuto/><w:default w:val=\"1\"/><w:checked w:val=\"1\"/></w:checkBox></w:ffData></w:fldChar></w:r>",
         "<w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:fldChar w:fldCharType=\"end\"/></w:r>",
@@ -2396,7 +2711,7 @@ fn build_doc8_dgg_and_spa() -> (Vec<u8>, Vec<u8>) {
             (0x01C0, 0x00FF_0000), // blue line
             (0x01CB, 38_100),      // 3 pt
             (0x01CD, 3),           // thinThick
-            (0x01D6, 1),           // sysDash
+            (0x01CE, 1),           // lineDashing: sysDash
         ],
     );
     // Shape 2 (spid=1026, msospt=136 plain WordArt / watermark): "DRAFT" in Arial at 50% opacity.
@@ -2596,6 +2911,180 @@ fn decodes_shading_patterns_inline_fopt_crop_ww8_dop_zero_tab_and_odraw_style_wo
     ] {
         assert!(doc_xml.contains(needle), "{msg}: {doc_xml}");
     }
+    Ok(())
+}
+
+#[test]
+fn emits_non_136_wordart_msospt_as_vml_textpath_with_escaped_newlines() -> Result<(), String> {
+    let mut fsp = [0u8; 8];
+    fsp[0..4].copy_from_slice(&1026u32.to_le_bytes());
+    fsp[4..8].copy_from_slice(&0x0000_0A00u32.to_le_bytes());
+    let mut sp_body = odraw_record(2, 172, 0xF00A, &fsp);
+    let text_utf16: Vec<u8> = "Line 1\r\nLine 2\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let font_utf16: Vec<u8> = "Arial Black\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    sp_body.extend_from_slice(&build_fopt_with_complex(
+        &[(0x0181, 0x0000_0000)],
+        &[(0x00C0, &text_utf16), (0x00C5, &font_utf16)],
+    ));
+    let sp = odraw_record(0x0F, 0, 0xF004, &sp_body);
+    let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &sp));
+
+    let mut plcf_spa = Vec::new();
+    for cp in [0u32, 2] {
+        plcf_spa.extend_from_slice(&cp.to_le_bytes());
+    }
+    let mut fspa = [0u8; 26];
+    fspa[0..4].copy_from_slice(&1026u32.to_le_bytes());
+    fspa[4..8].copy_from_slice(&100i32.to_le_bytes());
+    fspa[8..12].copy_from_slice(&200i32.to_le_bytes());
+    fspa[12..16].copy_from_slice(&2100i32.to_le_bytes());
+    fspa[16..20].copy_from_slice(&1200i32.to_le_bytes());
+    fspa[20..22].copy_from_slice(&((2u16 << 1) | (2u16 << 3) | (3u16 << 5)).to_le_bytes());
+    plcf_spa.extend_from_slice(&fspa);
+
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(40, plcf_spa), (50, dg)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+
+    for (needle, msg) in [
+        (
+            "type=\"#_x0000_t172\"",
+            "msospt=172 must emit VML t172 shape",
+        ),
+        ("font-family:&quot;Arial Black&quot;", "must emit gtextFont"),
+        (
+            "string=\"Line 1&#xA;Line 2\"",
+            "must escape newlines in string attr",
+        ),
+    ] {
+        assert!(doc_xml.contains(needle), "{msg}: {doc_xml}");
+    }
+    assert!(
+        !doc_xml.contains("prst=\"rect\""),
+        "WordArt must not fall back to a DrawingML rect: {doc_xml}"
+    );
+    Ok(())
+}
+
+/// The `document.xml` of a document whose text holds one floating shape for each of `shapes`,
+/// each a `WordArt` shape of its type with its simple properties, the text "Up" and the face
+/// Arial Black.
+fn wordart_document(shapes: &[(u16, &[(u16, u32)])]) -> Result<String, String> {
+    let text_utf16: Vec<u8> = "Up\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let font_utf16: Vec<u8> = "Arial Black\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut spgr = Vec::new();
+    let mut plcf_spa = Vec::new();
+    for cp in 0..=u32::try_from(shapes.len()).unwrap_or(0) {
+        plcf_spa.extend_from_slice(&cp.to_le_bytes());
+    }
+    for (index, (spt, simple)) in (0u32..).zip(shapes) {
+        let spid = 1026 + index;
+        let mut fsp = [0u8; 8];
+        fsp[0..4].copy_from_slice(&spid.to_le_bytes());
+        fsp[4..8].copy_from_slice(&0x0000_0A00u32.to_le_bytes());
+        let mut sp_body = odraw_record(2, *spt, 0xF00A, &fsp);
+        sp_body.extend_from_slice(&build_fopt_with_complex(
+            simple,
+            &[(0x00C0, &text_utf16), (0x00C5, &font_utf16)],
+        ));
+        spgr.extend_from_slice(&odraw_record(0x0F, 0, 0xF004, &sp_body));
+        let mut fspa = [0u8; 26];
+        fspa[0..4].copy_from_slice(&spid.to_le_bytes());
+        fspa[12..16].copy_from_slice(&2100i32.to_le_bytes());
+        fspa[16..20].copy_from_slice(&1200i32.to_le_bytes());
+        plcf_spa.extend_from_slice(&fspa);
+    }
+    let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &spgr));
+    let mut text = vec![0x08; shapes.len()];
+    text.push(b'\r');
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(text),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(40, plcf_spa), (50, dg)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    read_part(&docx, "word/document.xml")
+}
+
+#[test]
+fn writes_the_shape_type_rails_and_text_looks_of_wordart() -> Result<(), String> {
+    let doc_xml = wordart_document(&[(
+        172,
+        &[
+            (0x0147, 20_000),      // adjustValue
+            (0x00C2, 4),           // gtextAlign: letter justify
+            (0x00C3, 0x0020_8000), // gtextSize: 32.5 pt
+            (0x00FF, 0xFFFF_5730), // on, kern, stretch, shrink, best fit, bold, italic
+            (0x01BF, 0x0010_0000), // fFilled off
+            (0x01C0, 0x0000_00FF), // red line
+            (0x01CB, 12_700),      // 1 pt
+        ],
+    )])?;
+    for needle in [
+        r#"<v:shapetype xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" id="_x0000_t172" coordsize="21600,21600" o:spt="172" adj="12000" path="m0@0l21600,m,21600l21600@1e">"#,
+        r#"<v:h position="topLeft,#0" yrange="0,15429"/>"#,
+        r##"type="#_x0000_t172""##,
+        r##" adj="20000" fillcolor="#FFFFFF" filled="f" strokecolor="#FF0000" strokeweight="1.0000pt">"##,
+        r#"<v:textpath style="font-family:&quot;Arial Black&quot;;font-size:32.5pt;font-weight:bold;font-style:italic;v-text-kern:t;v-text-align:letter-justify" on="t" fitshape="t" trim="t" fitpath="t" string="Up"/>"#,
+    ] {
+        assert!(doc_xml.contains(needle), "{needle}: {doc_xml}");
+    }
+    Ok(())
+}
+
+#[test]
+fn writes_each_wordart_shape_type_once_in_a_part() -> Result<(), String> {
+    let doc_xml = wordart_document(&[
+        (136, &[(0x01FF, 0x0008_0000)]),
+        (136, &[]),
+        (173, &[]),
+        (150, &[]),
+    ])?;
+    let count = |needle: &str| doc_xml.matches(needle).count();
+    assert_eq!(
+        [
+            count("<v:shapetype "),
+            count(r#"id="_x0000_t136""#),
+            count(r#"id="_x0000_t173""#),
+            count(r#"stroked="f""#),
+            count("font-size:36pt"),
+        ],
+        [2, 1, 1, 1, 4],
+        "{doc_xml}"
+    );
+    // The shape type of plain text is Word's own.
+    assert!(
+        doc_xml.contains(
+            r##"<v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>"##
+        ),
+        "{doc_xml}"
+    );
     Ok(())
 }
 
@@ -2949,56 +3438,58 @@ fn decodes_tc80_and_tsetbrc_nil_versus_inherit_cell_borders() -> Result<(), Stri
     Ok(())
 }
 
-#[test]
-fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
+/// A `.doc` file of `n_fib` with one table row of one cell, whose row mark holds `extra_sprms`
+/// after its cell edges.
+fn one_row_table_doc(n_fib: u16, extra_sprms: &[u8]) -> Vec<u8> {
     use crate::builder::{DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec};
 
-    let build_one_row_doc = |n_fib: u16, extra_sprms: &[u8]| -> Vec<u8> {
-        let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
-        ttp.extend_from_slice(&0xD608u16.to_le_bytes());
-        let mut body = vec![1u8];
-        body.extend_from_slice(&0i16.to_le_bytes());
-        body.extend_from_slice(&4320i16.to_le_bytes());
-        body.extend_from_slice(&[0u8; 20]);
-        ttp.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
-        ttp.extend_from_slice(&body);
-        ttp.extend_from_slice(extra_sprms);
+    let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+    ttp.extend_from_slice(&0xD608u16.to_le_bytes());
+    let mut body = vec![1u8];
+    body.extend_from_slice(&0i16.to_le_bytes());
+    body.extend_from_slice(&4320i16.to_le_bytes());
+    body.extend_from_slice(&[0u8; 20]);
+    ttp.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
+    ttp.extend_from_slice(&body);
+    ttp.extend_from_slice(extra_sprms);
 
-        DocBuilder {
-            n_fib,
-            pieces: vec![PieceSpec {
-                encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07\r".to_vec()),
-                prc_grpprl: None,
-            }],
-            papx_runs: vec![
-                PapxSpec {
-                    rel_start: 0,
-                    rel_end: 2,
-                    istd: 0,
-                    grpprl: vec![0x16, 0x24, 1],
-                },
-                PapxSpec {
-                    rel_start: 2,
-                    rel_end: 3,
-                    istd: 0,
-                    grpprl: ttp,
-                },
-                PapxSpec {
-                    rel_start: 3,
-                    rel_end: 4,
-                    istd: 0,
-                    grpprl: Vec::new(),
-                },
-            ],
-            sections: vec![SectionSpec {
-                cp_end: 4,
+    DocBuilder {
+        n_fib,
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![
+            PapxSpec {
+                rel_start: 0,
+                rel_end: 2,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1],
+            },
+            PapxSpec {
+                rel_start: 2,
+                rel_end: 3,
+                istd: 0,
+                grpprl: ttp,
+            },
+            PapxSpec {
+                rel_start: 3,
+                rel_end: 4,
+                istd: 0,
                 grpprl: Vec::new(),
-            }],
-            ..DocBuilder::default()
-        }
-        .build()
-    };
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 4,
+            grpprl: Vec::new(),
+        }],
+        ..DocBuilder::default()
+    }
+    .build()
+}
 
+#[test]
+fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
     let only_90 = [0x03, 0x34, 1];
     let modern_1_then_90_0 = [0x66, 0x34, 1, 0x03, 0x34, 0];
     let modern_1_then_modern_0 = [0x66, 0x34, 1, 0x66, 0x34, 0];
@@ -3023,13 +3514,88 @@ fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
             "Word 2002 lets 0x3466=0 clear 0x3466=1",
         ),
     ] {
-        let docx = to_docx(&build_one_row_doc(n_fib, sprms)).map_err(|e| e.to_string())?;
+        let docx = to_docx(&one_row_table_doc(n_fib, sprms)).map_err(|e| e.to_string())?;
         let xml = read_part(&docx, "word/document.xml")?;
         assert_eq!(
             xml.contains("<w:cantSplit/>"),
             expect_cant_split,
             "{label}: {xml}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn reads_table_jc_by_file_version() -> Result<(), String> {
+    let jc90 = |v: u8| [0x00, 0x54, v, 0];
+    let jc = |v: u8| [0x8A, 0x54, v, 0];
+    let bidi = [0x0B, 0x56, 1, 0];
+    let join = |parts: &[&[u8]]| parts.concat();
+
+    for (n_fib, sprms, expect_jc, label) in [
+        (
+            0x00C1,
+            join(&[&jc90(2)]),
+            Some("right"),
+            "Word 97 reads 0x5400",
+        ),
+        (
+            0x00D9,
+            join(&[&jc90(2), &bidi]),
+            Some("left"),
+            "Word 2000 reads 0x5400=2 as the right of the page",
+        ),
+        (
+            0x00D9,
+            join(&[&jc90(0), &bidi]),
+            Some("right"),
+            "Word 2000 reads 0x5400=0 as the left of the page",
+        ),
+        (
+            0x00C1,
+            join(&[&jc(2), &bidi]),
+            Some("left"),
+            "Word 97 reads 0x548A as a side of the page",
+        ),
+        (
+            0x00C1,
+            join(&[&jc90(2), &jc(0)]),
+            Some("left"),
+            "Word 97 takes the last of 0x5400 and 0x548A",
+        ),
+        (0x0101, join(&[&jc90(2)]), None, "Word 2002 ignores 0x5400"),
+        (
+            0x010C,
+            join(&[&jc90(2), &bidi]),
+            None,
+            "Word 2003 ignores 0x5400 in a right-to-left table",
+        ),
+        (
+            0x010C,
+            join(&[&jc(2), &bidi]),
+            Some("right"),
+            "Word 2003 counts 0x548A from the leading edge",
+        ),
+        (
+            0x0101,
+            join(&[&jc(0), &jc90(2)]),
+            Some("left"),
+            "Word 2002 ignores 0x5400 after 0x548A",
+        ),
+    ] {
+        let docx = to_docx(&one_row_table_doc(n_fib, &sprms)).map_err(|e| e.to_string())?;
+        let xml = read_part(&docx, "word/document.xml")?;
+        let start = xml
+            .find("<w:tblPr>")
+            .ok_or_else(|| format!("{label}: no tblPr"))?;
+        let end = xml[start..]
+            .find("</w:tblPr>")
+            .ok_or_else(|| format!("{label}: open tblPr"))?;
+        let tbl_pr = &xml[start..start + end];
+        let found = ["left", "center", "right"]
+            .into_iter()
+            .find(|v| tbl_pr.contains(&format!("<w:jc w:val=\"{v}\"/>")));
+        assert_eq!(found, expect_jc, "{label}: {tbl_pr}");
     }
     Ok(())
 }
@@ -3134,6 +3700,399 @@ fn emits_wrap_tight_and_through_with_default_and_custom_odraw_wrap_polygon() -> 
              </wp:wrapPolygon></wp:wrapThrough>"
         ),
         "missing custom wrapThrough polygon in {xml_through}"
+    );
+    Ok(())
+}
+
+fn build_picture_bullets_plf_lst() -> Vec<u8> {
+    let mut plf_lst = Vec::new();
+    plf_lst.extend_from_slice(&1u16.to_le_bytes());
+    let mut lstf = vec![0u8; 28];
+    lstf[0..4].copy_from_slice(&77u32.to_le_bytes());
+    for i in 0..9usize {
+        let off = 8 + i * 2;
+        lstf[off..off + 2].copy_from_slice(&0x0FFFu16.to_le_bytes());
+    }
+    plf_lst.extend_from_slice(&lstf);
+    for (idx, pbi) in [(0usize, Some((1i32, 1u16))), (1, Some((0, 0)))]
+        .into_iter()
+        .chain((2..9).map(|i| (i, None)))
+    {
+        let mut chpx = Vec::new();
+        if let Some((bullet_idx, flags)) = pbi {
+            chpx.extend_from_slice(&0x6887u16.to_le_bytes());
+            chpx.extend_from_slice(&bullet_idx.to_le_bytes());
+            chpx.extend_from_slice(&0x4888u16.to_le_bytes());
+            chpx.extend_from_slice(&flags.to_le_bytes());
+        }
+        let mut lvlf = vec![0u8; 28];
+        lvlf[0..4].copy_from_slice(&1u32.to_le_bytes());
+        lvlf[4] = 23; // bullet
+        lvlf[24] = u8::try_from(chpx.len()).unwrap_or(0);
+        let _ = idx;
+        plf_lst.extend_from_slice(&lvlf);
+        plf_lst.extend_from_slice(&chpx);
+        plf_lst.extend_from_slice(&1u16.to_le_bytes());
+        plf_lst.extend_from_slice(&0xF0B7u16.to_le_bytes());
+    }
+    plf_lst
+}
+
+fn build_picture_bullets_test_doc() -> Vec<u8> {
+    let png_sig: &[u8] = b"\x89PNG\r\n\x1A\n\0\0\0\rIHDR";
+    let pic0 = build_picf(720, 600, &build_bitmap_blip(0xF01E, 0x06E0, png_sig));
+    let pic1 = build_picf(135, 210, &build_bitmap_blip(0xF01E, 0x06E0, png_sig));
+    let off1 = u32::try_from(pic0.len()).unwrap_or(0);
+    let mut data_stream = Vec::new();
+    data_stream.extend_from_slice(&pic0);
+    data_stream.extend_from_slice(&pic1);
+
+    let mut plf_lfo = Vec::new();
+    plf_lfo.extend_from_slice(&1u32.to_le_bytes());
+    let mut lfo = vec![0u8; 16];
+    lfo[0..4].copy_from_slice(&77u32.to_le_bytes());
+    plf_lfo.extend_from_slice(&lfo);
+    plf_lfo.extend_from_slice(&0u32.to_le_bytes());
+
+    let mut chpx0 = chpx_inline_pic(0);
+    chpx0.extend_from_slice(&[0x3C, 0x08, 0x01]);
+    let mut chpx1 = chpx_inline_pic(off1);
+    chpx1.extend_from_slice(&[0x3C, 0x08, 0x01]);
+
+    DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Hi\x01\x01\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 2,
+                rel_end: 3,
+                grpprl: chpx0,
+            },
+            ChpxSpec {
+                rel_start: 3,
+                rel_end: 4,
+                grpprl: chpx1,
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 5,
+            grpprl: Vec::new(),
+        }],
+        extra: ExtraStories {
+            data_stream,
+            raw_tables: vec![
+                (21, build_sttbf_bkmk(&["_PictureBullets"])),
+                (22, build_plc(&[2, 5], &[vec![0, 0, 0, 0]])),
+                (23, build_plc(&[4, 5], &[])),
+                (73, build_picture_bullets_plf_lst()),
+                (74, plf_lfo),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build()
+}
+
+#[test]
+fn emits_picture_bullets_from_hidden_bookmark() -> Result<(), String> {
+    let docx = to_docx(&build_picture_bullets_test_doc()).map_err(|e| e.to_string())?;
+    let num_xml = read_part(&docx, "word/numbering.xml")?;
+    let num_rels = read_part(&docx, "word/_rels/numbering.xml.rels")?;
+    let ct_xml = read_part(&docx, "[Content_Types].xml")?;
+    assert!(
+        num_xml.contains("<w:numPicBullet w:numPicBulletId=\"1\"><w:drawing>"),
+        "expected referenced numPicBulletId=1 in {num_xml}"
+    );
+    assert!(
+        !num_xml.contains("numPicBulletId=\"0\""),
+        "unused picture bullet 0 should not be emitted in {num_xml}"
+    );
+    assert!(
+        num_xml.contains("cx=\"85725\" cy=\"133350\""),
+        "expected 135x210 twip extent (85725x133350 EMU) in {num_xml}"
+    );
+    assert_eq!(
+        num_xml.matches("<w:lvlPicBulletId w:val=\"1\"/>").count(),
+        1,
+        "expected exactly one lvlPicBulletId=1 (ilvl 0 only) in {num_xml}"
+    );
+    assert!(
+        !num_xml.contains("lvlPicBulletId w:val=\"0\""),
+        "fPicBullet=0 level must not emit lvlPicBulletId in {num_xml}"
+    );
+    assert!(
+        num_rels.contains("Target=\"media/image1.png\""),
+        "expected media/image1.png in numbering.xml.rels: {num_rels}"
+    );
+    assert!(
+        ct_xml.contains("Extension=\"png\""),
+        "expected png content type in {ct_xml}"
+    );
+    Ok(())
+}
+
+#[test]
+fn emits_ascii_and_hansi_font_slots_independently() -> Result<(), String> {
+    let chpx_ascii_only = [0x4F, 0x4A, 0x01, 0x00].to_vec(); // sprmCRgFtc0 = Arial
+    let chpx_both = [
+        0x4F, 0x4A, 0x01, 0x00, // sprmCRgFtc0 = Arial
+        0x51, 0x4A, 0x02, 0x00, // sprmCRgFtc2 = Courier New
+    ]
+    .to_vec();
+    let chpx_default = [0x3D, 0x4A, 0x02, 0x00].to_vec(); // sprmCFtcDefault = Courier New
+
+    let doc = DocBuilder {
+        fonts: vec![
+            "Times New Roman".to_owned(),
+            "Arial".to_owned(),
+            "Courier New".to_owned(),
+        ],
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::Utf16("a\u{0103}b\u{021B}c\r".to_owned()),
+            prc_grpprl: None,
+        }],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 0,
+                rel_end: 4,
+                grpprl: chpx_ascii_only,
+            },
+            ChpxSpec {
+                rel_start: 4,
+                rel_end: 8,
+                grpprl: chpx_both,
+            },
+            ChpxSpec {
+                rel_start: 8,
+                rel_end: 10,
+                grpprl: chpx_default,
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 6,
+            grpprl: Vec::new(),
+        }],
+        ..DocBuilder::default()
+    }
+    .build();
+
+    let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    assert!(
+        xml.contains(
+            "<w:rFonts w:ascii=\"Arial\"/></w:rPr><w:t xml:space=\"preserve\">a\u{0103}</w:t>"
+        ),
+        "sprmCRgFtc0 alone must not emit w:hAnsi so high-ANSI inherits: {xml}"
+    );
+    assert!(
+        xml.contains(
+            "<w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Courier New\"/></w:rPr><w:t xml:space=\"preserve\">b\u{021B}</w:t>"
+        ),
+        "sprmCRgFtc0 + sprmCRgFtc2 must emit independent ascii and hAnsi slots: {xml}"
+    );
+    assert!(
+        xml.contains(
+            "<w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:eastAsia=\"Courier New\"/></w:rPr><w:t xml:space=\"preserve\">c</w:t>"
+        ),
+        "sprmCFtcDefault must populate unset ascii/hAnsi/eastAsia slots: {xml}"
+    );
+    Ok(())
+}
+
+#[test]
+fn emits_theme_font_lang_east_asia_from_fib_lid_fe() -> Result<(), String> {
+    let base_doc = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::Utf16("Hi\r".to_owned()),
+            prc_grpprl: None,
+        }],
+        sections: vec![SectionSpec {
+            cp_end: 3,
+            grpprl: Vec::new(),
+        }],
+        ..DocBuilder::default()
+    }
+    .build();
+    // WordDocument is sector 0 (offset 512) in DocBuilder's default V3 FAT layout.
+    assert_eq!(base_doc.get(512..514), Some(&0xA5ECu16.to_le_bytes()[..]));
+
+    // lidFE = 0 must omit w:themeFontLang.
+    let docx0 = to_docx(&base_doc).map_err(|e| e.to_string())?;
+    let settings0 = read_part(&docx0, "word/settings.xml")?;
+    assert!(
+        !settings0.contains("w:themeFontLang"),
+        "lidFE=0 must omit w:themeFontLang: {settings0}"
+    );
+
+    for (lcid, tag) in [
+        (0x0411u16, "ja-JP"),
+        (0x0804u16, "zh-CN"),
+        (0x0404u16, "zh-TW"),
+        (0x0412u16, "ko-KR"),
+    ] {
+        let mut doc = base_doc.clone();
+        // FibRgW97.lidFE sits at WordDocument offset 0x22 + 13 * 2 = 0x3C.
+        if let Some(slot) = doc.get_mut(512 + 0x3C..512 + 0x3E) {
+            slot.copy_from_slice(&lcid.to_le_bytes());
+        }
+        let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+        let settings = read_part(&docx, "word/settings.xml")?;
+        let expected = format!("</w:compat><w:themeFontLang w:eastAsia=\"{tag}\"/></w:settings>");
+        assert!(
+            settings.contains(&expected),
+            "expected {expected} for lidFE=0x{lcid:04X}: {settings}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn emits_odraw_picture_luminance_grayscale_and_bilevel_effects() -> Result<(), String> {
+    let png_raw = build_tiny_png([0x20, 0x40, 0x80]);
+    let blip = build_bitmap_blip(0xF01E, 0x06E0, &png_raw);
+    let fbse = build_fbse(&blip);
+    let bstore = odraw_record(0x0F, 1, 0xF001, &fbse);
+    let dgg = odraw_record(0x0F, 0, 0xF000, &bstore);
+
+    // Shape 1025: standard Word washout watermark (pictureContrast=19661, pictureBrightness=22938)
+    let sp_washout =
+        build_sp_container(1025, 75, &[(0x0104, 1), (0x0108, 19_661), (0x0109, 22_938)]);
+    // Shape 1026: grayscale + high contrast (2.0 = 131072) + dark brightness (-0.25 = -16384) + bi-level
+    let neg_bright = u32::from_ne_bytes((-16_384i32).to_ne_bytes());
+    let sp_combo = build_sp_container(
+        1026,
+        75,
+        &[
+            (0x0104, 1),
+            (0x0108, 131_072),
+            (0x0109, neg_bright),
+            (0x013F, 0x0003_0003),
+        ],
+    );
+    let mut spgr = Vec::new();
+    spgr.extend_from_slice(&sp_washout);
+    spgr.extend_from_slice(&sp_combo);
+    let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &spgr));
+    let mut dgg_info = dgg;
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&dg);
+
+    let fspa_1 = build_fspa(1025, (0, 0, 2000, 2000), 0x0074);
+    let fspa_2 = build_fspa(1026, (2500, 0, 4500, 2000), 0x0074);
+    let plc_spa = build_plc(&[0, 1, 3], &[fspa_1, fspa_2]);
+
+    let doc = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        sections: vec![SectionSpec {
+            cp_end: 3,
+            grpprl: Vec::new(),
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(40, plc_spa), (50, dgg_info)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build();
+
+    let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    assert!(
+        xml.contains(
+            "<a:blip r:embed=\"rId4\"><a:lum bright=\"70002\" contrast=\"-70000\"/></a:blip>"
+        ),
+        "washout picture must emit a:lum bright=70002 contrast=-70000: {xml}"
+    );
+    assert!(
+        xml.contains(
+            "<a:blip r:embed=\"rId5\"><a:grayscl/><a:lum bright=\"-50000\" contrast=\"50000\"/><a:biLevel thresh=\"50000\"/></a:blip>"
+        ),
+        "combined grayscale+lum+bilevel must emit in Word pipeline order: {xml}"
+    );
+    Ok(())
+}
+
+#[test]
+fn emits_dop_and_section_footnote_endnote_properties() -> Result<(), String> {
+    use crate::builder::{DocBuilder, PieceEncoding, PieceSpec, SectionSpec};
+
+    // DOP: fpc=2 (beneathText), rncFtn=2 (eachPage), nFtn=5, rncEdn=1 (eachSect),
+    // nEdn=3, epc=0 (sectEnd), Dop97 nfcFtnRef=4 (lowerLetter), nfcEdnRef=1 (upperRoman).
+    let mut dop = vec![0u8; 500];
+    dop[0..2].copy_from_slice(&(2u16 << 5).to_le_bytes());
+    dop[2..4].copy_from_slice(&((5u16 << 2) | 2).to_le_bytes());
+    dop[52..54].copy_from_slice(&((3u16 << 2) | 1).to_le_bytes());
+    dop[54..56].copy_from_slice(&0u16.to_le_bytes());
+    dop[492..494].copy_from_slice(&4u16.to_le_bytes());
+    dop[494..496].copy_from_slice(&1u16.to_le_bytes());
+
+    let parsed = crate::dop::DocProps::parse(&dop);
+    let settings = parsed.emit_settings_xml();
+    assert_eq!(
+        (
+            settings.contains(
+                "<w:footnotePr><w:pos w:val=\"beneathText\"/><w:numFmt w:val=\"lowerLetter\"/>\
+                 <w:numStart w:val=\"5\"/><w:numRestart w:val=\"eachPage\"/></w:footnotePr>"
+            ),
+            settings.contains(
+                "<w:endnotePr><w:pos w:val=\"sectEnd\"/><w:numFmt w:val=\"upperRoman\"/>\
+                 <w:numStart w:val=\"3\"/><w:numRestart w:val=\"eachSect\"/></w:endnotePr><w:compat>"
+            ),
+        ),
+        (true, true),
+        "unexpected settings.xml note props: {settings}"
+    );
+
+    // Section SPRMs: sprmSFEndnote=0 (noEndnote), sprmSRncFtn=2 (eachPage), sprmSNFtn=7,
+    // sprmSNfcFtnRef=2 (lowerRoman), sprmSRncEdn=1 (eachSect), sprmSNEdn=4, sprmSNfcEdnRef=3.
+    let mut sepx = Vec::new();
+    sepx.extend_from_slice(&[0x12, 0x30, 0]);
+    sepx.extend_from_slice(&[0x3C, 0x30, 2]);
+    sepx.extend_from_slice(&[0x3E, 0x30, 1]);
+    sepx.extend_from_slice(&0x503Fu16.to_le_bytes());
+    sepx.extend_from_slice(&7u16.to_le_bytes());
+    sepx.extend_from_slice(&0x5040u16.to_le_bytes());
+    sepx.extend_from_slice(&2u16.to_le_bytes());
+    sepx.extend_from_slice(&0x5041u16.to_le_bytes());
+    sepx.extend_from_slice(&4u16.to_le_bytes());
+    sepx.extend_from_slice(&0x5042u16.to_le_bytes());
+    sepx.extend_from_slice(&3u16.to_le_bytes());
+
+    let doc = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Hello\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        sections: vec![SectionSpec {
+            cp_end: 6,
+            grpprl: sepx,
+        }],
+        ..DocBuilder::default()
+    }
+    .build();
+
+    let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    assert_eq!(
+        (
+            doc_xml.contains(
+                "<w:sectPr><w:footnotePr><w:numFmt w:val=\"lowerRoman\"/>\
+                 <w:numStart w:val=\"7\"/><w:numRestart w:val=\"eachPage\"/></w:footnotePr>"
+            ),
+            doc_xml.contains(
+                "<w:endnotePr><w:numFmt w:val=\"upperLetter\"/>\
+                 <w:numStart w:val=\"4\"/><w:numRestart w:val=\"eachSect\"/></w:endnotePr>"
+            ),
+            doc_xml.contains("<w:noEndnote/>"),
+        ),
+        (true, true, true),
+        "unexpected sectPr note props: {doc_xml}"
     );
     Ok(())
 }

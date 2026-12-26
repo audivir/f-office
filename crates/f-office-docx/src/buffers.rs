@@ -38,6 +38,20 @@ pub fn mark(blocks: &mut [Block], counting: &Counting<'_>) {
     mark_text_boxes(blocks, counting);
 }
 
+/// Which of the page parts of a story of a binary Word file, given by their lengths in
+/// characters, start a text buffer of [`TEXT_BUFFER_LENGTH`] characters (`crate::page_part_buffers`).
+pub(crate) fn page_part_buffers(parts: &[usize]) -> Vec<bool> {
+    let mut filled = 0;
+    parts
+        .iter()
+        .map(|&length| {
+            let starts = filled > 0 && filled + length > TEXT_BUFFER_LENGTH;
+            filled = if starts { length } else { filled + length };
+            starts
+        })
+        .collect()
+}
+
 /// Marks every block in `blocks` as [`mark`] does, returning the text-buffer fill after each
 /// top-level block so later edits can resume marking from the edited block.
 pub(crate) fn mark_with_fills(blocks: &mut [Block], counting: &Counting<'_>) -> Vec<usize> {
@@ -313,7 +327,11 @@ fn mark_run(
             .sum::<usize>();
     let (open, held) = open_marks(run, counting);
     let overflows = *filled + length > TEXT_BUFFER_LENGTH + open;
-    run.starts_buffer = starts_carried || overflows;
+    // Word gathers the text of a binary Word file in buffers of the file's pages, which the
+    // file's conversion marks on the runs that start a text object (`Run::starts_object`), so
+    // no run of such a document starts a buffer of the markup.
+    run.starts_buffer = counting.settings.text_store() == crate::TextStore::PackageMarkup
+        && (starts_carried || overflows);
     if overflows {
         *carried |= run.content.is_empty() || length > TEXT_BUFFER_LENGTH;
         *filled = held
@@ -425,7 +443,8 @@ fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
         | Content::Overstrike(_)
         | Content::FieldLock
         | Content::DropDown(_)
-        | Content::DropDownMark(_) => 0,
+        | Content::DropDownMark(_)
+        | Content::Bidi(_) => 0,
         Content::Tab
         | Content::PositionTab { .. }
         | Content::LineBreak
@@ -563,6 +582,37 @@ mod tests {
         );
         let starts = read_starts(&body, counting);
         Some(511 - starts.last()?.first()?)
+    }
+
+    /// Word gathers the page parts of a binary Word file in buffers of 512 characters, and a
+    /// part that does not fit in the rest of one starts the next, from an empty first buffer.
+    #[test]
+    fn starts_a_buffer_at_each_page_part_that_does_not_fit() {
+        assert_eq!(
+            super::page_part_buffers(&[384, 128, 600, 100, 412, 1]),
+            [false, false, true, true, false, true]
+        );
+        assert_eq!(super::page_part_buffers(&[700]), [false]);
+        assert_eq!(super::page_part_buffers(&[]), [false; 0]);
+    }
+
+    /// No run of a document whose text the pages of a binary Word file hold starts a buffer of
+    /// the markup: the conversion marks where its text objects start.
+    #[test]
+    fn starts_no_buffer_of_the_markup_for_the_pages_of_a_binary_file() {
+        let counting = |store| super::Counting {
+            settings: text_only().settings.with_text_store(store),
+            target: &|_| 0,
+        };
+        let between = "<w:p><w:r><w:t>x</w:t></w:r></w:p>";
+        assert_eq!(
+            trailing_run_start(between, &counting(crate::TextStore::PackageMarkup)),
+            [80]
+        );
+        assert_eq!(
+            trailing_run_start(between, &counting(crate::TextStore::BinaryPages)),
+            [0; 0]
+        );
     }
 
     /// The counts that Word gives where a buffer starts inside a field or a hyperlink: a field

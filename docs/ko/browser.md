@@ -6,7 +6,9 @@ section: "SDK"
 order: 6
 ---
 
-F-Office는 WebAssembly로 컴파일되어 웹 앱이 서버 업로드 없이 완전히 클라이언트 측에서 `.docx` 파일을 열고 검색하며 렌더링하고 내보낼 수 있게 합니다. [Word에서 PDF 변환기](https://f-office.org/ko/word-to-pdf)에서 직접 체험해 보세요.
+F-Office의 브라우저용 패키지는 엔진을 WebAssembly로 사용자의 브라우저에서 실행합니다. 웹 앱은 이 패키지로 Word(`.docx`) 파일을 열고, 페이지를 그리고, 검색하고, PDF로 내보낼 수 있으며, 파일은 서버에 업로드되지 않습니다. 이 사이트의 [Word에서 PDF 변환기](https://f-office.org/ko/word-to-pdf)도 이렇게 동작합니다.
+
+이 페이지에서는 패키지를 나열하고 React 전체 뷰어와 헤드리스 React 컴포넌트를 보여 줍니다. 이어서 저수준 엔진 `@f-office/core`를 보여 주고, 마지막으로 Vite와 Content Security Policy 설정, 그리고 F-Office에 필요한 브라우저를 설명합니다.
 
 ## 패키지
 

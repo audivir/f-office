@@ -6,7 +6,7 @@ id = "word-win"
 inherits = "word-mac"
 version = 1
 product = "Word for Windows, Microsoft 365 Apps"
-builds = "16.0.20527.20150"
+builds = "16.0.20729.20116"
 renderer = "Windows 11 25H2, PDF export"
 
 # The font environment, in place of the inherited one: the families that the target lacks, its
@@ -20,6 +20,9 @@ environment = "fonts/word-win.toml"
 zone_minutes = 480
 # Default decimal and group separators for chart number formatting.
 number_separators = ".,"
+# The region that Windows is set to, English (Singapore): the month names and the order of the
+# short date in chart labels.
+region = "en-SG"
 
 # The printer that Word lays out for has 600 dots per inch, and the layout device takes its
 # grid: glyphs step by whole dots of 0.12 pt, and text is drawn at the font size rounded to the
@@ -277,13 +280,6 @@ value = "LinesAndCells"
 # glyphs upright and the others turned with their line.
 [quirks.VerticalSection]
 value = "TurnedPage"
-
-# The theme of the default template of Word for Windows without a signed-in account is the
-# Office theme of 2013 to 2022, with Calibri and Calibri Light: a document without default run
-# properties and without a theme part draws its text in Calibri, and its theme colors take the
-# colors of that theme.
-[quirks.TemplateTheme]
-value = "Office2013"
 
 # Each glyph of a line goes one step after the glyph before: the distance between the two
 # plus 0.005 pt, rounded to the nearest dot. The glyph moves a dot when its right edge would
@@ -584,6 +580,12 @@ value = "FaceValues"
 [quirks.TableLines]
 value = "RoundsCenters"
 
+# The line that closes a table below a last row of single auto lines, without diagonal lines,
+# under a row with the same cell edges and vertical lines or none on its page, starts its width
+# rounded to the nearest dot, a half up, above its end.
+[quirks.PlainRowClosing]
+value = "NearestWidth"
+
 # A table border of two or three lines with gaps as wide as its lines (double, triple) is
 # placed as one line as wide as all its parts, each part as wide as its line on the device,
 # and its lines lie in it one after the other: each gap is as wide as the lines.
@@ -658,6 +660,11 @@ value = "VerticalAlternates"
 # centred across the line, and takes the single line of its face along it.
 [quirks.HorizontalRuns]
 value = "Upright"
+
+# Two-in-one combined text (w:eastAsianLayout w:combine="1") stacks into two half-size rows with
+# optional full-size brackets on the baseline.
+[quirks.CombineLayout]
+value = "Stacked"
 
 # A phonetic guide's base text narrower than its guide text spreads as the guide's alignment
 # (w:rubyAlign) says, with the spread of a narrower guide text.
@@ -996,6 +1003,13 @@ value = "PartsRounded"
 [quirks.GridMultipleLine]
 value = "PartsRounded"
 
+# The band of run highlights and run shading on a line of a line grid that is not of exact
+# spacing starts at the nearest dot of the exact top of the line's single text centered in its
+# steps, or at its text band's top where that is higher, and ends at its rounded descent below
+# its baseline, one dot lower where its box rounds one dot taller than its steps.
+[quirks.GridBand]
+value = "CenteredText"
+
 # The top of a line's box on a line grid, above its paragraph's space before, takes the dot
 # nearest to the sum that the device adds down the page in whole 1/4096 pt (the top margin, each
 # length of whole twips and each line of whole steps above, in a table cell with the move of its
@@ -1063,6 +1077,11 @@ value = "TwipHigher"
 [quirks.FloatingTableLeft]
 value = "TwipLeft"
 
+# An offset across of 0, -4, -8, -12 or -16 twips aligns a floating table left, center, right,
+# inside or outside.
+[quirks.FloatingOffsetCodes]
+value = "Alignments"
+
 # Before mode 15, a floating table placed at an offset across starts its first cell's text at
 # its place plus its indent, as an explicit indent there starts a table in the text.
 [quirks.FloatingOffsetText]
@@ -1095,6 +1114,11 @@ value = "LineRoomAdded"
 # A frame placed at an offset across lies one twip left of its offset.
 [quirks.FrameLeft]
 value = "TwipLeft"
+
+# An offset across of 0, -4, -8, -12 or -16 twips aligns a frame left, center, right, inside or
+# outside.
+[quirks.FrameOffsetCodes]
+value = "Alignments"
 
 # The box of the last paragraph of a frame with a height that its paragraphs do not fill reaches
 # down to the frame's bottom: its bottom line lies on that bottom, and its side lines and fill
@@ -1867,6 +1891,11 @@ value = "LineBox"
 [quirks.ChartAreaLine]
 value = "Last"
 
+# The PDF writer leaves the lines, the bars and the other rectangles of a chart where the chart's
+# layout puts them.
+[quirks.ChartRectangles]
+value = "InPlace"
+
 # An inline chart, its area's line too, shows nothing above or below the box of its line, the
 # box that cuts an inline picture, outside a text box, a frame and a table cell.
 [quirks.InlineChartClip]
@@ -2066,6 +2095,12 @@ value = "InsideCell"
 [quirks.OutsideCellDrawings]
 value = "RowFlow"
 
+# Word for Windows keeps every line of a table cell out of the wrap of a floating drawing that
+# the cell anchors, also the lines of paragraphs before the anchoring one, wherever the drawing's
+# place down counts from: from its paragraph, the margin or the page.
+[quirks.CellUpwardWraps]
+value = "AnyPlace"
+
 # Word for Windows moves an inline table of the body for a square or top and bottom wrap that
 # starts inside the table's height too: before mode 15 the rows that it meets, from mode 15 the
 # whole table.
@@ -2106,6 +2141,13 @@ value = "FromLineEdge"
 [quirks.SpacedCellText]
 value = "InsideLines"
 
+# In a row with cell spacing, the text edge of a cell is one length past the page column's edge:
+# the edge of the cell's box, its left line and its left margin together, which alone rounds in
+# fixed-point points, so that a text edge on exactly half a dot falls as that length's rounding
+# says.
+[quirks.SpacedCellEdge]
+value = "OneLength"
+
 # A column of a table of fixed layout with cell spacing, also of zero, whose cell gives a width
 # in twips is that width plus twice the spacing, and once more at the table's first and last
 # column.
@@ -2127,6 +2169,32 @@ value = "EachRow"
 # through the spacing.
 [quirks.SpacedMergeBox]
 value = "OneBox"
+
+# The least width of a cell over several columns of a table of automatic layout counts in its
+# columns' least widths only where it passes what they ask for together by more than 4 twips.
+[quirks.SpanLeastWidth]
+value = "Allowance"
+
+# A cell over several columns of a table of automatic layout counts toward its columns' widest
+# widths as a cell of one column does: a cell that asks for a width in twips counts that width,
+# and the widest line of its text grows none of its columns; a cell that asks for none counts the
+# widest line of its text, also in the columns that ask for a width.
+[quirks.SpanWidest]
+value = "AsCells"
+
+# Before mode 15, a first-line indent that starts the first line right of the left indent does
+# not count in the least width of a paragraph in a cell: its first word counts from the left
+# indent. A hanging indent counts in every mode.
+[quirks.FirstLineLeastWidth]
+value = "ByMode"
+
+# Where neither a paragraph nor the settings name an East Asian language, it breaks between East
+# Asian characters as where only the settings name one, with no kinsoku sets, in its lines and
+# its least width in a cell, where the document's run defaults name an East Asian font in their
+# East Asian slot, also those of Word's template in a document without its own; without such a
+# font, `w:useFELayout` makes only its least width break so.
+[quirks.UnnamedEastAsianBreaks]
+value = "ByDefaults"
 
 # Each page's part of a table with cell spacing has the table's outline as a table of its own:
 # the table's top line at a page's top with the boxes one spacing below it, the table's bottom
@@ -2294,6 +2362,24 @@ value = "PixelLineTop"
 [quirks.AlignedCheckBoxEnd]
 value = "BoxStep"
 
+# A centered or right-aligned line whose written text ends with an inline picture or OLE object
+# after a glyph ends its written text at the dot where the text before the object ends, plus the
+# object's whole-dot width: the step of the device's steps across a DrawingML picture, else the
+# width on the nearest dot. It moves from there as other such lines.
+[quirks.AlignedObjectEnd]
+value = "ObjectStep"
+
+# On a centered or right-aligned line that the device moved from its exact start, a DrawingML
+# picture keeps its place in the line laid out from that start; the glyphs and VML pictures move.
+[quirks.AlignedDrawingPicture]
+value = "ExactPlace"
+
+# After an inline VML picture or OLE object that the line's text continues after, the device's
+# whole-dot steps of the glyphs go on across it as across a DrawingML picture, by its width on
+# the nearest dot.
+[quirks.VmlObjectSteps]
+value = "NearestDotStep"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]
@@ -2422,10 +2508,10 @@ value = "Joined"
 [quirks.TableJunctionSquares]
 value = "Owned"
 
-# Of two lines of one width where two cells meet, a solid side over a dashed one, and of one
-# style the darker color.
-[quirks.CellLineTies]
-value = "SolidThenDarker"
+# Where two cells meet, the heavier line, its width times its style's number; of one weight the
+# later style, and of one style the darker color.
+[quirks.CellLineConflicts]
+value = "Weighed"
 
 # The endnotes' separator goes to the next page with the first endnote when the first lines
 # of the endnote do not fit below it.
@@ -2905,6 +2991,21 @@ value = "SpacingControlAlone"
 # width where the spacing control does not compress them.
 [quirks.AutoSpaceShrink]
 value = "AnySpacingControl"
+
+# The fills and lines of a run (its underline, strike lines, highlight and shading) span its
+# glyphs' steps on the line: they run on to the next glyph's place where another glyph of the line
+# follows its last one, so that a share of justification's room or an automatic space after that
+# glyph counts in, and they start no earlier than the end of the line's lead, where an opening
+# mark that starts a line of a w:topLinePunct paragraph gives up its blank half.
+[quirks.RunLineSpan]
+value = "Steps"
+
+# Before compatibility mode 15, a compressed mark that starts its line, and whose script splits a
+# mark's share between its two sides inside the line (a Traditional Chinese comma, full stop,
+# semicolon or colon, a Japanese colon), gives up half its share before it, past the line's start,
+# and the rest after it, as inside the line; the glyphs after it keep their places.
+[quirks.StartMarkShare]
+value = "HalfBefore"
 
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a

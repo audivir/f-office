@@ -9,7 +9,8 @@ use f_office_paint::{
 };
 use f_office_units::Length;
 use pdf_writer::types::{
-    ColorSpaceOperand, FunctionShadingType, LineJoinStyle, PaintType, TextRenderingMode, TilingType,
+    ColorSpaceOperand, FunctionShadingType, LineJoinStyle, PaintType, TabOrder, TextRenderingMode,
+    TilingType,
 };
 use pdf_writer::{Chunk, Content, Filter, Finish, Name, Rect, Ref, Str};
 
@@ -17,6 +18,7 @@ use crate::fonts::UsedFonts;
 use crate::images::EmittedImages;
 use crate::navigation::{PdfLink, emit_page_links};
 use crate::stream::{StreamPdf, deflate};
+use crate::structure::ItemMark;
 use crate::{
     Anchor, Error, FillAnchor, SideStart, Warning, Warnings, clip_commands, decimal, points,
     printed, side_scale, stop_offset, text, to_f32, turn_entries, upright_run, upright_start,
@@ -123,15 +125,38 @@ impl PageBounds {
     }
 }
 
-/// Streams one [`Page`] straight to `state.pdf` using its pre-allocated `leaf_ref`, emitting
-/// any link annotations targeting the page.
+/// Where a page goes in the document: its own object, the page tree, and the object and the
+/// height of every page, which its link annotations point at.
+pub(crate) struct PagePlace<'a> {
+    pub(crate) leaf: Ref,
+    pub(crate) tree: Ref,
+    pub(crate) page_refs: &'a [Ref],
+    pub(crate) page_heights: &'a [Length],
+}
+
+/// The marked content of a page: the mark of each of its items, or nothing for a page without
+/// marks, and its key in the parent tree when it has marked content of the structure.
+pub(crate) struct PageMarks<'a> {
+    pub(crate) marks: &'a [ItemMark],
+    pub(crate) struct_parents: Option<i32>,
+}
+
+/// Where the drawing of a page went.
+enum PageDrawing {
+    /// Into the form `Fm0`, which the page's content stream paints.
+    Form(Ref),
+    /// Into the page's own content stream, with the page's resources on the page, so that the
+    /// marked-content identifiers of a tagged page belong to the page.
+    Direct,
+}
+
+/// Streams one [`Page`] straight to `state.pdf` using its pre-allocated object, emitting any
+/// link annotations targeting the page.
 pub(crate) fn write_page<W: Write>(
     page: &Page,
-    leaf_ref: Ref,
-    pages_ref: Ref,
+    place: &PagePlace<'_>,
     page_links: &[&PdfLink],
-    page_refs: &[Ref],
-    page_heights: &[Length],
+    marks: &PageMarks<'_>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(), Error> {
     let width = points(page.width());
@@ -146,11 +171,75 @@ pub(crate) fn write_page<W: Write>(
         resources: PageResources::default(),
         bounds: PageBounds::new(width, height),
     };
-    let mut painted = page.painted().into_iter();
-    write_items(&mut ctx, &mut painted, state)?;
+    let (content_ref, drawing) = emit_drawing(&mut ctx, page, marks.marks, state)?;
 
+    // Emit clickable link annotations for this page (if any).
+    let annot_refs = emit_page_links(
+        page_links,
+        page.height(),
+        place.page_refs,
+        place.page_heights,
+        &mut state.pdf,
+    )?;
+
+    // Emit the Page dictionary immediately.
+    let mut dict_chunk = Chunk::new();
+    let mut entry = dict_chunk.page(place.leaf);
+    entry
+        .parent(place.tree)
+        .media_box(Rect::new(0.0, 0.0, width, height))
+        .contents(content_ref);
+    match drawing {
+        PageDrawing::Form(form_ref) => {
+            entry.resources().x_objects().pair(Name(b"Fm0"), form_ref);
+        }
+        PageDrawing::Direct => write_resources(entry.resources(), &ctx.resources),
+    }
+    if !annot_refs.is_empty() {
+        entry.annotations(annot_refs);
+    }
+    if let Some(key) = marks.struct_parents {
+        entry
+            .struct_parents(key)
+            .tab_order(TabOrder::StructureOrder);
+    }
+    entry.finish();
+    state.pdf.emit(place.leaf, &dict_chunk)?;
+    Ok(())
+}
+
+/// Writes the drawing of a page and its content stream, and returns the content stream and
+/// where the drawing went: into the form `Fm0` for a page without marks, else into the content
+/// stream itself.
+fn emit_drawing<W: Write>(
+    ctx: &mut PageCtx,
+    page: &Page,
+    marks: &[ItemMark],
+    state: &mut DocState<'_, '_, W>,
+) -> Result<(Ref, PageDrawing), Error> {
+    if marks.is_empty() {
+        let mut painted = page.painted().into_iter();
+        write_items(ctx, &mut painted, state)?;
+        return emit_form_drawing(ctx, state);
+    }
+    write_marked_items(ctx, page, marks, state)?;
+    let bytes = deflate(&std::mem::replace(&mut ctx.content, Content::new()).finish())?;
+    let content_ref = state.pdf.alloc();
+    let mut chunk = Chunk::new();
+    chunk
+        .stream(content_ref, &bytes)
+        .filter(Filter::FlateDecode);
+    state.pdf.emit(content_ref, &chunk)?;
+    Ok((content_ref, PageDrawing::Direct))
+}
+
+/// Writes the drawing of a page as the form `Fm0` and the page's content stream that paints it.
+fn emit_form_drawing<W: Write>(
+    ctx: &mut PageCtx,
+    state: &mut DocState<'_, '_, W>,
+) -> Result<(Ref, PageDrawing), Error> {
     // Emit the page Form XObject immediately.
-    let form_bytes = deflate(&ctx.content.finish())?;
+    let form_bytes = deflate(&std::mem::replace(&mut ctx.content, Content::new()).finish())?;
     let form_ref = state.pdf.alloc();
     let mut form_chunk = Chunk::new();
     let mut form = form_chunk.form_xobject(form_ref, &form_bytes);
@@ -169,29 +258,33 @@ pub(crate) fn write_page<W: Write>(
     let mut stream_chunk = Chunk::new();
     stream_chunk.stream(content_ref, &page_stream_bytes);
     state.pdf.emit(content_ref, &stream_chunk)?;
+    Ok((content_ref, PageDrawing::Form(form_ref)))
+}
 
-    // Emit clickable link annotations for this page (if any).
-    let annot_refs = emit_page_links(
-        page_links,
-        page.height(),
-        page_refs,
-        page_heights,
-        &mut state.pdf,
-    )?;
-
-    // Emit the Page dictionary immediately.
-    let mut dict_chunk = Chunk::new();
-    let mut entry = dict_chunk.page(leaf_ref);
-    entry
-        .parent(pages_ref)
-        .media_box(Rect::new(0.0, 0.0, width, height))
-        .contents(content_ref);
-    entry.resources().x_objects().pair(Name(b"Fm0"), form_ref);
-    if !annot_refs.is_empty() {
-        entry.annotations(annot_refs);
+/// Writes each item of a tagged page inside the marked-content sequence of its mark. Items of
+/// one mark that follow one another share one sequence, and each sequence holds whole items, so
+/// that it nests with the saved states, clips and groups of its items.
+fn write_marked_items<W: Write>(
+    ctx: &mut PageCtx,
+    page: &Page,
+    marks: &[ItemMark],
+    state: &mut DocState<'_, '_, W>,
+) -> Result<(), Error> {
+    let mut current = ItemMark::Unmarked;
+    for (item, &mark) in page.items().iter().zip(marks) {
+        if mark != current {
+            if current != ItemMark::Unmarked {
+                ctx.content.end_marked_content();
+            }
+            mark.open(&mut ctx.content);
+            current = mark;
+        }
+        let mut painted = item.painted().into_iter();
+        write_items(ctx, &mut painted, state)?;
     }
-    entry.finish();
-    state.pdf.emit(leaf_ref, &dict_chunk)?;
+    if current != ItemMark::Unmarked {
+        ctx.content.end_marked_content();
+    }
     Ok(())
 }
 
