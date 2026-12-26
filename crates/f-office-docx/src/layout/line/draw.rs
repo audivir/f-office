@@ -196,6 +196,11 @@ impl Layout<'_> {
             crate::props::MathDelimiter::None
         };
         let prev_delimiter = std::mem::replace(&mut edge_steps.prev_math_delimiter, cur_delimiter);
+        let prev_phantom_exit = std::mem::replace(
+            &mut edge_steps.prev_phantom_exit,
+            in_equation && glyph.phantom_edge.is_exit(),
+        );
+        let cur_phantom_enter = in_equation && glyph.phantom_edge.is_enter();
         let prev_italic = std::mem::replace(
             &mut edge_steps.prev_math_italic,
             if in_equation {
@@ -217,6 +222,7 @@ impl Layout<'_> {
                 let boundary = Self::equation_boundary(
                     (prev_delimiter, cur_delimiter),
                     (entering_typed_space, leaving_typed_space),
+                    (cur_phantom_enter, prev_phantom_exit),
                 );
                 let script_lead = edge_steps.take_script_lead();
                 self.device.in_equation_run(
@@ -237,14 +243,15 @@ impl Layout<'_> {
     }
 
     /// Selects the boundary rule for stepping between `prev_delimiter` and `cur_delimiter`
-    /// across typed-space transitions inside an equation run.
+    /// across typed-space and phantom transitions inside an equation run.
     fn equation_boundary(
         (prev_delimiter, cur_delimiter): (crate::props::MathDelimiter, crate::props::MathDelimiter),
         (entering_typed_space, leaving_typed_space): (bool, bool),
+        (cur_phantom_enter, prev_phantom_exit): (bool, bool),
     ) -> crate::grid::EquationBoundary {
         use crate::grid::EquationBoundary;
         use crate::props::MathDelimiter;
-        if cur_delimiter == MathDelimiter::FuncOpen {
+        if cur_delimiter == MathDelimiter::FuncOpen || cur_phantom_enter {
             EquationBoundary::SnapExact
         } else if entering_typed_space {
             EquationBoundary::ClampOrSnapItalic
@@ -253,6 +260,8 @@ impl Layout<'_> {
             || leaving_typed_space
         {
             EquationBoundary::ClampForward
+        } else if prev_phantom_exit {
+            EquationBoundary::ClampAfterItalic
         } else {
             EquationBoundary::None
         }
@@ -395,6 +404,24 @@ impl Layout<'_> {
                 (&mut edge_steps, &mut steps, &mut objects),
                 (&mut run, &mut drawn, &mut line_marks),
             ) else {
+                if let Some(phantom) = self.hidden_phantom_glyph(&placed.piece) {
+                    let (size, _, _) = self.face_numbers(&phantom);
+                    self.step_equation_end(&mut edge_steps, &phantom, x);
+                    self.place_line_glyph(
+                        (line, origin, index, placed, &phantom),
+                        (x, size, stretch, false, &marks, false),
+                        (
+                            &mut edge_steps,
+                            &mut steps,
+                            &mut device_stretches,
+                            &from_right,
+                            trailing,
+                            &parts,
+                        ),
+                        None,
+                        x,
+                    );
+                }
                 continue;
             };
             edge_steps.at_label(glyph.label, run.as_mut());
@@ -554,6 +581,7 @@ impl Layout<'_> {
             line_marks,
         );
         let glyph = self.drawn_glyph(&placed.piece);
+        let is_hidden_phantom = self.hidden_phantom_glyph(&placed.piece).is_some();
         if glyph.is_none() && !handled_tab && placed.advance != Length::ZERO {
             if run.is_some() {
                 edge_steps.finish(run.as_mut());
@@ -564,12 +592,14 @@ impl Layout<'_> {
             }
         }
         self.draw_object_and_lines(&placed.piece, x, origin, edge_steps, line_marks);
-        if glyph.is_none() {
+        if glyph.is_none() && !is_hidden_phantom {
             edge_steps.note_object_start(&self.device, (index, placed, x));
             *drawn = None;
             objects.restart();
             let step = self.object_step(placed);
             edge_steps.gap(&self.device, (index, placed, origin), step, run.as_mut());
+        } else if is_hidden_phantom {
+            objects.restart();
         }
         glyph
     }
@@ -1682,6 +1712,20 @@ impl Layout<'_> {
             steps.object_started(objects.reason(), glyph_run, glyph);
         }
         started
+    }
+
+    /// The glyph of a piece, when it belongs to an unshown equation phantom (`m:phant` with
+    /// `m:show` off): the line draws no ink for it, yet still steps its device edge as Word does.
+    fn hidden_phantom_glyph(&self, piece: &Piece) -> Option<crate::text::Glyph> {
+        let Piece::Glyph(glyph) = *piece else {
+            return None;
+        };
+        let phantom = self
+            .shaper
+            .faces()
+            .get(glyph.face)
+            .is_some_and(|face| face.math.phantom);
+        phantom.then_some(glyph)
     }
 
     /// The glyph of a piece, when the line draws it. The text of a phantom of an equation that
@@ -5041,6 +5085,8 @@ struct EdgeGlyphs {
     run: EquationRun,
     /// Delimiter character role of the previous equation glyph ([`Layout::step_equation_run`]).
     prev_math_delimiter: crate::props::MathDelimiter,
+    /// Whether the previous equation glyph ended an `m:phant` element's content.
+    prev_phantom_exit: bool,
     /// `MATH` italic correction carried by the previous equation glyph.
     prev_math_italic: Length,
     /// The line's spaces at its end that the writer writes at its left

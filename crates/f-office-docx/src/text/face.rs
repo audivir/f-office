@@ -1103,6 +1103,7 @@ impl Glyph {
             east_asian_language: None,
             unit_mirror: None,
             trailing_italic: TrailingItalic::Pending,
+            phantom_edge: PhantomEdge::None,
             math_italic: Length::ZERO,
             run_border: None,
             fit_text: None,
@@ -1472,6 +1473,8 @@ pub struct Glyph {
     /// (at the end of a math script), so cross-run and enclosing-structure passes do not add it
     /// a second time.
     pub(crate) trailing_italic: TrailingItalic,
+    /// Whether this glyph starts or ends an `m:phant` element's content.
+    pub(crate) phantom_edge: PhantomEdge,
     /// The `MATH` table italic correction added to `advance` at the nominal size (for example
     /// after an italic letter before an upright delimiter or structure); zero when none was added.
     pub(crate) math_italic: Length,
@@ -1727,6 +1730,43 @@ pub(crate) enum TrailingItalic {
     Pending,
     /// Already applied by script layout; do not apply again.
     Applied,
+}
+
+/// Whether a glyph starts or ends an `m:phant` element's content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PhantomEdge {
+    #[default]
+    None,
+    /// First glyph inside an `m:phant`: snaps directly to `snap(x + shift)` on entry.
+    Enter,
+    /// Last glyph inside an `m:phant`: clamps forward after stepping its italic correction on exit.
+    Exit,
+    /// Single-glyph `m:phant`: both enters and exits a phantom boundary.
+    Both,
+}
+
+impl PhantomEdge {
+    pub(crate) const fn is_enter(self) -> bool {
+        matches!(self, Self::Enter | Self::Both)
+    }
+
+    pub(crate) const fn is_exit(self) -> bool {
+        matches!(self, Self::Exit | Self::Both)
+    }
+
+    pub(crate) const fn with_enter(self) -> Self {
+        match self {
+            Self::Exit | Self::Both => Self::Both,
+            Self::None | Self::Enter => Self::Enter,
+        }
+    }
+
+    pub(crate) const fn with_exit(self) -> Self {
+        match self {
+            Self::Enter | Self::Both => Self::Both,
+            Self::None | Self::Exit => Self::Exit,
+        }
+    }
 }
 
 /// The mirrored glyph that a bracket takes in place of its own.

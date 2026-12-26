@@ -314,8 +314,11 @@ pub enum EquationBoundary {
     /// `MATH` italic correction (entering a typed breakable math space).
     ClampOrSnapItalic,
     /// Snap directly to `snap(x + shift)` even with zero italic correction (entering a
-    /// base-height delimiter that begins `m:func/m:e`).
+    /// base-height delimiter that begins `m:func/m:e` or entering `m:phant`).
     SnapExact,
+    /// Step the previous glyph's italic correction as usual, then clamp forward to at least
+    /// `snap(x + shift)` (leaving `m:phant`).
+    ClampAfterItalic,
 }
 
 /// Parameters for stepping a glyph inside an equation's run ([`EdgeSteps::at_equation_run_step`]).
@@ -1323,7 +1326,7 @@ impl EdgeSteps {
             limit,
         );
         let boundary_at = match step.boundary {
-            EquationBoundary::None => None,
+            EquationBoundary::None | EquationBoundary::ClampAfterItalic => None,
             EquationBoundary::SnapExact => Some(device.snap(x_box + step.shift)),
             EquationBoundary::ClampOrSnapItalic if ic != Length::ZERO => {
                 Some(device.snap(x_box + step.shift))
@@ -1344,11 +1347,19 @@ impl EdgeSteps {
                 });
             }
             at
-        } else if ic != Length::ZERO {
-            let ic_step = device.snap(drawn_distance(prev.out_scale, ic));
-            self.run_checked_place(device, prev_end + ic_step, x_box + step.shift, limit)
         } else {
-            prev_end
+            let stepped = if ic != Length::ZERO {
+                let ic_step = device.snap(drawn_distance(prev.out_scale, ic));
+                self.run_checked_place(device, prev_end + ic_step, x_box + step.shift, limit)
+            } else {
+                prev_end
+            };
+            if step.boundary == EquationBoundary::ClampAfterItalic {
+                let snapped = device.snap(x_box + step.shift);
+                stepped.max(snapped)
+            } else {
+                stepped
+            }
         }
     }
 

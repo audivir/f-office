@@ -7682,6 +7682,7 @@ fn text_glyph(
         east_asian_language: None,
         unit_mirror: None,
         trailing_italic: face::TrailingItalic::Pending,
+        phantom_edge: face::PhantomEdge::None,
         math_italic: Length::ZERO,
         run_border: None,
         fit_text: None,
