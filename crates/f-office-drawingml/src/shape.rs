@@ -1613,7 +1613,7 @@ impl ShapeLook {
         };
         let colors = theme.map_or_else(SchemeColors::default, |t| t.colors);
         let (grad_frame, shown, exact_quarters) = self.stroke_gradient_frames(bounds);
-        self.resolve_linear_gradient_in(&grad, &colors, grad_frame, shown, exact_quarters)
+        self.resolve_linear_gradient_in(grad, &colors, grad_frame, shown, exact_quarters)
     }
 
     /// Resolves the opaque linear gradient stops and final-page axis for this shape's stroke

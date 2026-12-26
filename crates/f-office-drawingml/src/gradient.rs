@@ -376,11 +376,12 @@ fn expanded_tile_stops(
         let mirrored = k.rem_euclid(2) == 1;
         let tile_idx = k - k_min;
         for i in 0..base_stops.len() {
-            let stop = &base_stops[if mirrored {
+            let index = if mirrored {
                 base_stops.len() - 1 - i
             } else {
                 i
-            }];
+            };
+            let stop = base_stops.get(index)?;
             let local = if mirrored {
                 end - i128::from(stop.place)
             } else {
