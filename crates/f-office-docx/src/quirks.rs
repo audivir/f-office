@@ -7689,8 +7689,30 @@ pub enum PercentSpanLeast {
     /// - class: undocumented
     /// - status: measured
     PercentSharesKeptWhereEachWidestHolds,
+    /// The cells over the columns, in the order of their rows and whatever width they ask for,
+    /// raise no least width before the fit; a cell spreads its least width over the columns only
+    /// where it passes their least widths together as the earlier cells that spread left them.
+    /// For a cell that spreads, each column's share of its whole least width by its percent is
+    /// rounded down to whole twips. Where the cell is not narrower than the columns' largest
+    /// widths together (each the larger of the width of its own cells without a break and its
+    /// least width so far), the twips that the rounding leaves go one each to the columns under
+    /// the cell from its first; where it is narrower, each column whose largest width is above
+    /// its least width takes them divided by the number of such columns, rounded up, so that
+    /// together they can take more than are left. Each such twip raises the least width of the
+    /// column that takes it by one twip before the fit. The columns are then fit without the
+    /// cells, and each column under a cell that spreads is at least the larger of its own least
+    /// width and its share with its leftover twips. A column below that widens: the columns after
+    /// it pay, from the next on to the table's end, each down to its own such floor in turn; what
+    /// they cannot pay, the columns before it pay in equal parts, each down to its own such
+    /// floor; and what none pays widens the table. A table that then overflows its room where its
+    /// columns' least widths would shrinks each column's width without its cell margins in
+    /// proportion.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    SharesPaidRightThenLeft,
 }
-quirk!(PercentSpanLeast: WhatTheyLack, PercentSharesKeptWhereEachWidestHolds);
+quirk!(PercentSpanLeast: WhatTheyLack, PercentSharesKeptWhereEachWidestHolds, SharesPaidRightThenLeft);
 
 /// How the text of a cell over several columns of a table of automatic layout counts toward the
 /// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).

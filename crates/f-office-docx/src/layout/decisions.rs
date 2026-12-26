@@ -11,6 +11,7 @@ use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
+use std::ops::Range;
 
 use crate::Fonts;
 use crate::body::{BarSide, Content, RubyAlign, Run};
@@ -2050,6 +2051,20 @@ pub(in crate::layout) enum PercentLeast {
     /// least content width of a column with no cell over it alone: it takes its share and keeps
     /// that floor where the share is narrower, without growing past it.
     RoundedShares,
+    /// It counts in no least width before the columns are fit: the cells that pass their columns'
+    /// least widths spread over them by their percents, and their shares widen the fitted columns
+    /// (`TableRules::percent_span_payers`).
+    AfterTheFit,
+}
+
+/// The columns of a table that pay for a column that widens to its share of a cell over several
+/// columns that all ask for a percent (`TableRules::percent_span_payers`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::layout) struct ShortfallPayers {
+    /// The columns that pay first, each down to its own floor in turn.
+    pub(in crate::layout) in_order: Range<usize>,
+    /// The columns that pay what is left in equal parts, each down to its own floor.
+    pub(in crate::layout) equally: Range<usize>,
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -2130,12 +2145,37 @@ impl TableRules {
     /// (`PercentSpanLeast::WhatTheyLack`); or each column's share rounded up, with the twips that
     /// the shares pass the cell's least width by taken back from the last column in a cell where
     /// a column at its widest so far is narrower than its share
-    /// (`PercentSharesKeptWhereEachWidestHolds`).
+    /// (`PercentSharesKeptWhereEachWidestHolds`); or not before the fit, which the cell's shares
+    /// widen afterwards (`SharesPaidRightThenLeft`).
     pub(in crate::layout) const fn percent_least(self) -> PercentLeast {
         match self.0.percent_span_least {
             PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
             // quirk: PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds (src/quirks.rs)
             PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds => PercentLeast::RoundedShares,
+            // quirk: PercentSpanLeast::SharesPaidRightThenLeft (src/quirks.rs)
+            PercentSpanLeast::SharesPaidRightThenLeft => PercentLeast::AfterTheFit,
+        }
+    }
+
+    /// The columns that pay when column `short` of a table of automatic layout of `count`
+    /// columns widens after the fit to its share of the least width of a cell over several
+    /// columns that all ask for a percent (`PercentLeast::AfterTheFit`): the columns after
+    /// `short` to the table's end in order, as moving its right edge takes them, and then the
+    /// columns before it in equal parts (`PercentSpanLeast::SharesPaidRightThenLeft`). `None`
+    /// where such a cell counts in its columns' least widths before the fit instead.
+    pub(in crate::layout) fn percent_span_payers(
+        self,
+        short: usize,
+        count: usize,
+    ) -> Option<ShortfallPayers> {
+        match self.0.percent_span_least {
+            PercentSpanLeast::WhatTheyLack
+            | PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds => None,
+            // quirk: PercentSpanLeast::SharesPaidRightThenLeft (src/quirks.rs)
+            PercentSpanLeast::SharesPaidRightThenLeft => Some(ShortfallPayers {
+                in_order: short + 1..count.max(short + 1),
+                equally: 0..short,
+            }),
         }
     }
 

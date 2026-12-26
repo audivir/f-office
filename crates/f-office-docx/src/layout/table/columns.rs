@@ -15,8 +15,8 @@ use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::{
-    AskedCell, ColumnAsk, PercentLeast, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText,
-    TableRules, TwipShares, spread_from_first,
+    AskedCell, ColumnAsk, PercentLeast, ShortfallPayers, SpanAsk, SpanLeast, SpanOrder, SpanShare,
+    SpanText, TableRules, TwipShares, spread_from_first,
 };
 use crate::mode::ModeRules;
 use crate::params::{
@@ -99,6 +99,8 @@ struct ColumnSpec {
     min: Length,
     /// Widest unwrapped content width across all cells in this column (including margins/spacing).
     max: Length,
+    /// `max` of the column's own cells, before the cells over several columns widen it.
+    own_max: Length,
     /// Widest unwrapped content width contributed specifically by `tcW="auto"` cells.
     auto_max: Length,
     /// Maximum cell padding (margins, borders, and spacing) for overflow `min` scaling.
@@ -131,6 +133,7 @@ impl ColumnSpec {
     fn without_spacing(&mut self, sp: Length) {
         self.min = (self.min - sp).max(Length::ZERO);
         self.max = (self.max - sp).max(Length::ZERO);
+        self.own_max = (self.own_max - sp).max(Length::ZERO);
         self.auto_max = (self.auto_max - sp).max(Length::ZERO);
         self.pad = (self.pad - sp).max(Length::ZERO);
         if let AskedWidth::Fixed { width, .. } | AskedWidth::Percent { width, .. } = &mut self.asked
@@ -779,8 +782,17 @@ pub(super) fn intrinsic_table_bounds(
             max: total + outer_extra,
         };
     }
-    let (specs, _) = grid.collect_autofit_columns(ncols, None, Length::ZERO, cells);
-    let min_sum: Length = specs.iter().map(|c| c.min).sum();
+    let (mut specs, _, held) = grid.collect_autofit_columns(ncols, None, Length::ZERO, cells);
+    let spread = spread_held_cells(&mut specs, held);
+    let min_sum: Length = if spread.is_empty() {
+        specs.iter().map(|c| c.min).sum()
+    } else {
+        let mut floors: Vec<i64> = specs.iter().map(|s| round_twip(s.min).max(0)).collect();
+        for cell in &spread {
+            cell.raise(&mut floors);
+        }
+        twips_to_lengths(floors).into_iter().sum()
+    };
     let asked_sum: Length = specs
         .iter()
         .map(|c| {
@@ -1819,7 +1831,9 @@ fn widen_span_last_column(specs: &mut [ColumnSpec], sc: SpanConstraint, deficit:
 /// that is above zero. Where the target counts each cell in turn in the order of the rows
 /// (`SpanOrder::InRowOrder`), `row_order` gives that order as indices into `multi_spans`, and
 /// each cell of `in_turn` (an index with its width in twips) first shares its twips among its
-/// columns as `distribute_span_unknowns_only` does.
+/// columns as `distribute_span_unknowns_only` does. Each column keeps the widest width of its own
+/// cells first (`ColumnSpec::own_max`). Returns the cells whose least widths count only after the
+/// fit (`held_percent_spans`).
 fn propagate_span_bounds(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
@@ -1828,7 +1842,10 @@ fn propagate_span_bounds(
     mut pre_pct: Option<Vec<Length>>,
     span_min_cap: Length,
     rules: &TableRules,
-) {
+) -> Vec<SpanConstraint> {
+    for spec in specs.iter_mut() {
+        spec.own_max = spec.max;
+    }
     match rules.span_order() {
         SpanOrder::WidestFirst => {
             propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
@@ -1848,6 +1865,31 @@ fn propagate_span_bounds(
             }
         }
     }
+    held_percent_spans(specs, multi_spans, row_order, rules)
+}
+
+/// The cells of `multi_spans` over columns that all ask for a percent, in the order of the rows
+/// (`row_order`), whose least widths the target's `rules` count only after the fit
+/// (`PercentLeast::AfterTheFit`, `widen_to_shares`); none where they count before it.
+fn held_percent_spans(
+    specs: &[ColumnSpec],
+    multi_spans: &[SpanConstraint],
+    row_order: &[usize],
+    rules: &TableRules,
+) -> Vec<SpanConstraint> {
+    if rules.percent_least() != PercentLeast::AfterTheFit {
+        return Vec::new();
+    }
+    row_order
+        .iter()
+        .filter_map(|&k| multi_spans.get(k))
+        .filter(|sc| {
+            specs
+                .get(sc.first..sc.end)
+                .is_some_and(|slice| slice.iter().all(|s| s.asked.is_pct()))
+        })
+        .copied()
+        .collect()
 }
 
 /// Gives each span-only column with a positive deduced explicit width Word's 6-twip content
@@ -2032,8 +2074,9 @@ fn settles_span_least(
 /// Grows the least widths of the columns of the spanning cell `sc` to hold its least width
 /// (capped at `span_min_cap` where that is above zero); `raw_mins` are the columns' least widths
 /// from their cells of one column. Where every column asks for a percent, the target's `rules`
-/// say how the cell's least width counts there (`TableRules::percent_least`); elsewhere each
-/// column's share is rounded as they say (`TableRules::span_share`).
+/// say how the cell's least width counts there, or that it counts only after the fit
+/// (`TableRules::percent_least`); elsewhere each column's share is rounded as they say
+/// (`TableRules::span_share`).
 fn propagate_one_span_min(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
@@ -2091,6 +2134,8 @@ fn propagate_one_span_min(
                 return;
             }
             PercentLeast::WhatTheyLack => {}
+            // The cell's shares widen the columns after the fit (`widen_to_shares`).
+            PercentLeast::AfterTheFit => return,
         }
     }
     let use_min_weights = !all_pct && all_have_single_min;
@@ -2411,6 +2456,256 @@ fn distribute_span_min_overflow(slice: &mut [ColumnSpec], orig_min: &[Length], d
             spec.min += add;
             spec.max = spec.max.max(spec.min);
         }
+    }
+}
+
+/// The fitted `widths` of a table of automatic layout after the cells over several columns that
+/// all ask for a percent and spread their least widths over them (`spread`, in the order of the
+/// rows). Each column under such a cell is at least the larger of its own least width and its
+/// floor of the cell (`SpreadCell`). A column below that widens, and the columns that `rules`
+/// name pay its shortfall, each down to its own such floor; what none pays widens the table.
+/// Where the table's least widths would shrink to its room (`shrinks`), a table that then
+/// overflows `room` keeps each column's padding and shrinks the rest of each column in
+/// proportion.
+fn widen_to_shares(
+    widths: Vec<Length>,
+    specs: &[ColumnSpec],
+    spread: &[SpreadCell],
+    (room, shrinks): (Length, bool),
+    rules: &TableRules,
+) -> Vec<Length> {
+    if spread.is_empty() {
+        return widths;
+    }
+    let count = widths.len();
+    let mut out: Vec<i64> = widths.iter().map(|&w| round_twip(w)).collect();
+    let mut floors: Vec<i64> = specs.iter().map(|s| round_twip(s.min).max(0)).collect();
+    for cell in spread {
+        cell.raise(&mut floors);
+        for short in cell.first..cell.first + cell.floors.len() {
+            let (Some(&width), Some(&floor)) = (out.get(short), floors.get(short)) else {
+                continue;
+            };
+            if width >= floor {
+                continue;
+            }
+            let Some(payers) = rules.percent_span_payers(short, count) else {
+                continue;
+            };
+            if let Some(slot) = out.get_mut(short) {
+                *slot = floor;
+            }
+            pay_shortfall(&mut out, &floors, &payers, floor - width);
+        }
+    }
+    let total: i64 = out.iter().sum();
+    let widths = twips_to_lengths(out);
+    if shrinks && room > Length::ZERO && total > round_twip(room) {
+        let pads: Vec<Length> = specs.iter().map(|s| s.pad).collect();
+        return scale_overflow_min(&widths, &pads, room);
+    }
+    widths
+}
+
+/// A cell over several columns that all ask for a percent that spreads its least width over them
+/// (`spread_held_cells`): its first column, and the floor in twips of each of its columns after
+/// the fit, its share of the cell's least width with the twips of the rounding that it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SpreadCell {
+    first: usize,
+    floors: Vec<i64>,
+}
+
+impl SpreadCell {
+    /// Raises `floors`, the least widths in twips of a table's columns, to the cell's floors.
+    fn raise(&self, floors: &mut [i64]) {
+        for (floor, &share) in floors.iter_mut().skip(self.first).zip(&self.floors) {
+            *floor = (*floor).max(share);
+        }
+    }
+}
+
+/// The cells of `held` (in the order of the rows) that spread their least widths over their
+/// columns by shares (`least_shares`), each where its least width is wider than the sum of its
+/// columns' least widths so far: each column's least width raised by each earlier cell that spread
+/// to its share where that is larger, and by the twips that it took. A cell that is not narrower
+/// than the sum of its columns' largest widths so far (each the larger of `own_max` and the
+/// column's least width so far) gives the twips that the rounding of its shares leaves one each
+/// to its columns from its first; a narrower cell gives them to the columns whose largest width
+/// is above their least width (`growth_takes`). Each such twip also raises the least width of the
+/// column that takes it, before the fit.
+fn spread_held_cells(specs: &mut [ColumnSpec], held: Vec<SpanConstraint>) -> Vec<SpreadCell> {
+    let mut widths = SpreadWidths::new(specs);
+    let mut spread = Vec::new();
+    for sc in held {
+        if let Some(cell) = widths.spread(specs, sc) {
+            spread.push(cell);
+        }
+    }
+    for (spec, taken) in specs.iter_mut().zip(widths.taken) {
+        spec.min += Length::from_twips(taken).unwrap_or(Length::ZERO);
+        spec.max = spec.max.max(spec.min);
+    }
+    spread
+}
+
+/// The widths in twips of a table's columns while `spread_held_cells` spreads its cells, in the
+/// order of the rows: each column's least and largest width so far, and the twips that it took of
+/// the rounding of the shares of the cells so far.
+struct SpreadWidths {
+    least: Vec<i64>,
+    largest: Vec<i64>,
+    taken: Vec<i64>,
+}
+
+impl SpreadWidths {
+    /// The widths of `specs` before any cell spreads: each column's least width, and its largest
+    /// width as the larger of `own_max` and its least width.
+    fn new(specs: &[ColumnSpec]) -> Self {
+        Self {
+            least: specs.iter().map(|s| round_twip(s.min)).collect(),
+            largest: specs
+                .iter()
+                .map(|s| round_twip(s.own_max.max(s.min)))
+                .collect(),
+            taken: vec![0; specs.len()],
+        }
+    }
+
+    /// Spreads the least width of the cell `sc` over its columns, as `spread_held_cells` says,
+    /// and returns its floors; `None` where the cell has no shares or is not wider than the sum
+    /// of its columns' least widths so far.
+    fn spread(&mut self, specs: &[ColumnSpec], sc: SpanConstraint) -> Option<SpreadCell> {
+        let shares = least_shares(specs, sc)?;
+        let least_now = self.least.get(sc.first..sc.end)?;
+        let largest_now = self.largest.get(sc.first..sc.end)?;
+        let width = round_twip(sc.min);
+        if width <= least_now.iter().sum::<i64>() {
+            return None;
+        }
+        let raised: Vec<i64> = least_now
+            .iter()
+            .zip(&shares.down)
+            .map(|(&now, &down)| now.max(down))
+            .collect();
+        let takes = if width >= largest_now.iter().sum::<i64>() {
+            first_takes(shares.leftover, raised.len())
+        } else {
+            growth_takes(shares.leftover, &raised, largest_now)
+        };
+        for (column, (&base, &take)) in (sc.first..).zip(raised.iter().zip(&takes)) {
+            self.take(column, base, take);
+        }
+        let floors = shares.down.iter().zip(&takes).map(|(d, t)| d + t).collect();
+        Some(SpreadCell {
+            first: sc.first,
+            floors,
+        })
+    }
+
+    /// Sets the least width of `column` to `base` and the `take` twips that it takes, and raises
+    /// its largest width to that where it is smaller.
+    fn take(&mut self, column: usize, base: i64, take: i64) {
+        if let Some(slot) = self.least.get_mut(column) {
+            *slot = base + take;
+        }
+        if let Some(slot) = self.largest.get_mut(column) {
+            *slot = (*slot).max(base + take);
+        }
+        if let Some(slot) = self.taken.get_mut(column) {
+            *slot += take;
+        }
+    }
+}
+
+/// The twips of `count` columns that take `leftover` twips one each from the first.
+fn first_takes(leftover: usize, count: usize) -> Vec<i64> {
+    (0..count)
+        .map(|column| i64::from(column < leftover))
+        .collect()
+}
+
+/// The twips that each of the columns of a cell takes of the `leftover` twips that the rounding
+/// of its shares leaves, where the cell is narrower than its columns' `largest` widths: each
+/// column whose largest width is above its least width (`raised`) takes the leftover twips
+/// divided by the number of such columns, rounded up, so that together they can take more
+/// twips than are left. Where no column's largest width is above its least width, the columns
+/// take them one each from the first.
+fn growth_takes(leftover: usize, raised: &[i64], largest: &[i64]) -> Vec<i64> {
+    let grows: Vec<bool> = raised
+        .iter()
+        .zip(largest)
+        .map(|(&now, &most)| most > now)
+        .collect();
+    let count = grows.iter().filter(|&&grows| grows).count();
+    if count == 0 {
+        return first_takes(leftover, raised.len());
+    }
+    let each = i64::try_from(leftover.div_ceil(count)).unwrap_or(0);
+    grows
+        .iter()
+        .map(|&grows| if grows { each } else { 0 })
+        .collect()
+}
+
+/// The shares in whole twips of the least width of a cell over several columns that all ask for
+/// a percent, by those percents: each share rounded down, and the twips that the rounding leaves.
+struct LeastShares {
+    /// Each column's share, rounded down.
+    down: Vec<i64>,
+    /// The twips that the rounding leaves, which the columns take as `spread_held_cells` says.
+    leftover: usize,
+}
+
+/// The shares of the least width of the cell over `sc` by the percents of its columns of
+/// `specs`; `None` where its columns ask for no percent.
+fn least_shares(specs: &[ColumnSpec], sc: SpanConstraint) -> Option<LeastShares> {
+    let slice = specs.get(sc.first..sc.end)?;
+    let weights: Vec<i64> = slice
+        .iter()
+        .map(|s| s.asked.percent_fiftieths().unwrap_or(0).max(0))
+        .collect();
+    let weight_sum: i64 = weights.iter().sum();
+    if weight_sum <= 0 {
+        return None;
+    }
+    let least = round_twip(sc.min).max(0);
+    let down: Vec<i64> = weights.iter().map(|&w| least * w / weight_sum).collect();
+    let left = least - down.iter().sum::<i64>();
+    Some(LeastShares {
+        down,
+        leftover: usize::try_from(left).unwrap_or(0),
+    })
+}
+
+/// Takes `shortfall` twips from the columns `payers` of `widths`, each down to its floor in
+/// `floors`: from those that pay in order one after another, then from those that pay equally
+/// in equal parts, as the fit of percent columns takes an overflow; what none can pay stays, and
+/// the table widens by it.
+fn pay_shortfall(widths: &mut [i64], floors: &[i64], payers: &ShortfallPayers, mut shortfall: i64) {
+    for payer in payers.in_order.clone() {
+        if shortfall <= 0 {
+            break;
+        }
+        let (Some(width), Some(&floor)) = (widths.get_mut(payer), floors.get(payer)) else {
+            continue;
+        };
+        let pay = shortfall.min(*width - floor).max(0);
+        *width -= pay;
+        shortfall -= pay;
+    }
+    let (Some(widths), Some(floors)) = (
+        widths.get_mut(payers.equally.clone()),
+        floors.get(payers.equally.clone()),
+    ) else {
+        return;
+    };
+    while shortfall > 0 {
+        let paid = subtract_pct_overflow_round(widths, floors, shortfall);
+        if paid == 0 {
+            break;
+        }
+        shortfall -= paid;
     }
 }
 
@@ -3173,11 +3468,13 @@ impl TableGrid<'_> {
             .filter(|w| *w > Length::ZERO);
 
         let spacing = self.table_rules.cell_width_spacing(self.column_spacing());
-        let (mut specs, preferred) = self.collect_autofit_columns(ncols, preferred, room, cells);
+        let (mut specs, preferred, held) =
+            self.collect_autofit_columns(ncols, preferred, room, cells);
         let parts: Vec<Length> = (0..ncols)
             .map(|col| spacing_for_column(col, ncols, spacing))
             .collect();
         let total_spacing: Length = parts.iter().copied().sum();
+        let nested = column.cell.is_some();
         if total_spacing > Length::ZERO
             && room > total_spacing
             && preferred.is_none_or(|p| p > total_spacing)
@@ -3185,12 +3482,36 @@ impl TableGrid<'_> {
             for (spec, &sp) in specs.iter_mut().zip(&parts) {
                 spec.without_spacing(sp);
             }
+            let held: Vec<SpanConstraint> = held
+                .into_iter()
+                .map(|sc| SpanConstraint {
+                    min: (sc.min
+                        - parts
+                            .get(sc.first..sc.end)
+                            .unwrap_or(&[])
+                            .iter()
+                            .copied()
+                            .sum::<Length>())
+                    .max(Length::ZERO),
+                    ..sc
+                })
+                .collect();
             let inner_preferred = preferred.map(|p| p - total_spacing);
-            return fit_autofit_columns(
+            let inner_room = room - total_spacing;
+            let spread = spread_held_cells(&mut specs, held);
+            let fitted = fit_autofit_columns(
                 &mut specs,
                 inner_preferred,
-                room - total_spacing,
-                column.cell.is_some(),
+                inner_room,
+                nested,
+                &self.table_rules,
+            );
+            let shrinks = inner_preferred.is_none_or(|p| p <= inner_room) || nested;
+            return widen_to_shares(
+                fitted,
+                &specs,
+                &spread,
+                (inner_room, shrinks),
                 &self.table_rules,
             )
             .into_iter()
@@ -3198,27 +3519,25 @@ impl TableGrid<'_> {
             .map(|(w, sp)| w + sp)
             .collect();
         }
-        fit_autofit_columns(
-            &mut specs,
-            preferred,
-            room,
-            column.cell.is_some(),
-            &self.table_rules,
-        )
+        let spread = spread_held_cells(&mut specs, held);
+        let fitted = fit_autofit_columns(&mut specs, preferred, room, nested, &self.table_rules);
+        let shrinks = preferred.is_none_or(|p| p <= room) || nested;
+        widen_to_shares(fitted, &specs, &spread, (room, shrinks), &self.table_rules)
     }
 
     /// Runs passes 1 through 4 to produce resolved per-column `ColumnSpec`s for an autofit table,
     /// with the preferred width that the table fits them to: `preferred`, or for a table without
     /// one whose cells ask for a percent, the width that its implied width gives as the target
     /// says (`TableRules::implied_table_width`). A spanning cell's least width counts as the
-    /// target says (`TableRules::span_least`).
+    /// target says (`TableRules::span_least`); the third part holds the cells over percent
+    /// columns whose least widths the target counts only after the fit (`widen_to_shares`).
     fn collect_autofit_columns(
         &self,
         ncols: usize,
         preferred: Option<Length>,
         room: Length,
         cells: &[Vec<CellContent>],
-    ) -> (Vec<ColumnSpec>, Option<Length>) {
+    ) -> (Vec<ColumnSpec>, Option<Length>, Vec<SpanConstraint>) {
         let mut scanned = scan_rows(self, ncols, cells);
         let preferred = preferred.or_else(|| {
             let implied =
@@ -3229,7 +3548,7 @@ impl TableGrid<'_> {
             resolve_percent_widths(&mut scanned, preferred, room, &self.table_rules);
         let (pre_pct, in_turn) =
             propagate_span_widths(&mut scanned, preferred, all_pct_resolved, &self.table_rules);
-        propagate_span_bounds(
+        let held = propagate_span_bounds(
             &mut scanned.specs,
             &scanned.multi_spans,
             &scanned.row_order,
@@ -3238,7 +3557,7 @@ impl TableGrid<'_> {
             span_min_cap(preferred, room),
             &self.table_rules,
         );
-        (scanned.specs, preferred)
+        (scanned.specs, preferred, held)
     }
 
     /// The room of the columns of a table that fits them to their content, from the table's
