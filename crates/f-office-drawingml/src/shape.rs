@@ -1360,8 +1360,6 @@ impl ShapeLook {
         exact_quarters: Option<i64>,
     ) -> Result<Option<ResolvedGradient>, OutOfRange> {
         let (_, _, rot_with_shape) = grad.linear_params();
-        let box_corners =
-            |box_: Edges<Length>| (point(box_.left, box_.top), point(box_.right, box_.bottom));
         if !rot_with_shape {
             let bounds = match exact_quarters {
                 Some(_) => box_corners(shown),
@@ -1433,8 +1431,6 @@ impl ShapeLook {
         shown: Edges<Length>,
         exact_quarters: Option<i64>,
     ) -> Result<Option<(Point, Point)>, OutOfRange> {
-        let box_corners =
-            |box_: Edges<Length>| (point(box_.left, box_.top), point(box_.right, box_.bottom));
         if !rot_with_shape {
             let bounds = match exact_quarters {
                 Some(_) => box_corners(shown),
@@ -2236,6 +2232,10 @@ fn shown_box(frame: Edges<Length>, quarters: i64) -> Edges<Length> {
 }
 
 /// Center point of `edges`.
+fn box_corners(box_: Edges<Length>) -> (Point, Point) {
+    (point(box_.left, box_.top), point(box_.right, box_.bottom))
+}
+
 fn box_center(edges: Edges<Length>) -> Point {
     point(
         edges.left + edges.width().div_toward_zero(2),
