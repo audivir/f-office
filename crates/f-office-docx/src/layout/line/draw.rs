@@ -214,11 +214,18 @@ impl Layout<'_> {
                     && edge_steps.before != DrawnBefore::EquationTypedSpace;
                 let leaving_typed_space = kind != DrawnBefore::EquationTypedSpace
                     && edge_steps.before == DrawnBefore::EquationTypedSpace;
-                let entering_func_delim = cur_delimiter == crate::props::MathDelimiter::FuncOpen;
-                let clamp_forward = cur_delimiter.is_open()
+                let boundary = if cur_delimiter == crate::props::MathDelimiter::FuncOpen {
+                    crate::grid::EquationBoundary::SnapExact
+                } else if entering_typed_space {
+                    crate::grid::EquationBoundary::ClampOrSnapItalic
+                } else if cur_delimiter.is_open()
                     || prev_delimiter == crate::props::MathDelimiter::Close
-                    || entering_typed_space
-                    || leaving_typed_space;
+                    || leaving_typed_space
+                {
+                    crate::grid::EquationBoundary::ClampForward
+                } else {
+                    crate::grid::EquationBoundary::None
+                };
                 let script_lead = edge_steps.take_script_lead();
                 self.device.in_equation_run(
                     &mut edge_steps.edge,
@@ -226,9 +233,7 @@ impl Layout<'_> {
                         shift,
                         prev_delimiter: prev_delimiter != crate::props::MathDelimiter::None,
                         prev_italic,
-                        clamp_forward,
-                        snap_prev_italic: entering_typed_space,
-                        snap_exact: entering_func_delim,
+                        boundary,
                         script_lead,
                     },
                 );

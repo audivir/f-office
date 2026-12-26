@@ -31,7 +31,9 @@ mod tables;
 
 pub use heights::LowBaseline;
 pub(crate) use steps::Exact;
-pub use steps::{EdgeCheck, EdgeSteps, EquationRunStep, GlyphExtra, counted_spacing_excess};
+pub use steps::{
+    EdgeCheck, EdgeSteps, EquationBoundary, EquationRunStep, GlyphExtra, counted_spacing_excess,
+};
 
 /// A layout device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

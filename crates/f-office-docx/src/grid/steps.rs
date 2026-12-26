@@ -300,6 +300,24 @@ struct EquationPrevGlyph {
     extra_dots: Length,
 }
 
+/// How a boundary transition inside an equation's run places the next glyph relative to
+/// `snap(x + shift)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EquationBoundary {
+    /// Keep the checked step from the previous glyph's advance and italic correction.
+    #[default]
+    None,
+    /// Clamp forward to `snap(x + shift)` without moving backward (delimiter boundaries and
+    /// leaving a typed breakable math space).
+    ClampForward,
+    /// Clamp forward, or snap directly to `snap(x + shift)` when the previous glyph carried a
+    /// `MATH` italic correction (entering a typed breakable math space).
+    ClampOrSnapItalic,
+    /// Snap directly to `snap(x + shift)` even with zero italic correction (entering a
+    /// base-height delimiter that begins `m:func/m:e`).
+    SnapExact,
+}
+
 /// Parameters for stepping a glyph inside an equation's run ([`EdgeSteps::at_equation_run_step`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EquationRunStep {
@@ -311,17 +329,8 @@ pub struct EquationRunStep {
     /// The `MATH` italic correction carried in the previous glyph's advance, stepped separately
     /// from its own advance.
     pub prev_italic: Length,
-    /// Whether this transition crosses a delimiter object boundary (entering an opening
-    /// delimiter or leaving a closing delimiter) or a typed math space boundary, clamping forward
-    /// to `snap(x + shift)`.
-    pub clamp_forward: bool,
-    /// When `clamp_forward` is set and the previous glyph carried a `MATH` italic correction
-    /// (`prev_italic > 0`), snap directly to `snap(x + shift)` instead of keeping an ahead
-    /// step (used when entering a typed breakable math space).
-    pub snap_prev_italic: bool,
-    /// When `clamp_forward` is set, snap directly to `snap(x + shift)` even when `prev_italic` is
-    /// zero (used when entering a base-height delimiter that begins `m:func/m:e`).
-    pub snap_exact: bool,
+    /// Boundary rule relative to `snap(x + shift)`.
+    pub boundary: EquationBoundary,
     /// When entering a stacked script part (`m:sub` or `m:sup`) across a lead shift `lead` with
     /// base `MATH` italic correction `italic`, step `base.advance`, then `italic`, then
     /// `lead - italic` separately through the run's edge check.
@@ -584,9 +593,7 @@ impl EdgeSteps {
             shift,
             prev_delimiter: false,
             prev_italic: Length::ZERO,
-            clamp_forward: false,
-            snap_prev_italic: false,
-            snap_exact: false,
+            boundary: EquationBoundary::None,
             script_lead: None,
         });
     }
@@ -1315,13 +1322,17 @@ impl EdgeSteps {
             (x_box - ic) + step.shift,
             limit,
         );
-        if step.clamp_forward {
-            let snapped = device.snap(x_box + step.shift);
-            let at = if step.snap_exact || (step.snap_prev_italic && ic != Length::ZERO) {
-                snapped
-            } else {
-                prev_end.max(snapped)
-            };
+        let boundary_at = match step.boundary {
+            EquationBoundary::None => None,
+            EquationBoundary::SnapExact => Some(device.snap(x_box + step.shift)),
+            EquationBoundary::ClampOrSnapItalic if ic != Length::ZERO => {
+                Some(device.snap(x_box + step.shift))
+            }
+            EquationBoundary::ClampForward | EquationBoundary::ClampOrSnapItalic => {
+                Some(prev_end.max(device.snap(x_box + step.shift)))
+            }
+        };
+        if let Some(at) = boundary_at {
             if at != prev_end {
                 let edge = prev_end - (x_box + step.shift);
                 let delta = device.count(at - prev_end, Rounding::HalfUp);
@@ -2291,7 +2302,7 @@ pub(in crate::grid) mod tests {
 
     #[test]
     fn steps_delimiter_edges_by_device_width_separate_italic_and_forward_clamp() {
-        use super::EquationRunStep;
+        use super::{EquationBoundary, EquationRunStep};
         let device = Device::per_inch(600).unwrap();
         let dot = device.dots(1).units();
         let u = Length::from_units;
@@ -2308,9 +2319,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: true,
             prev_italic: Length::ZERO,
-            clamp_forward: false,
-            snap_prev_italic: false,
-            snap_exact: false,
+            boundary: EquationBoundary::None,
             script_lead: None,
         });
         let at1 = edge.place(&device, numbers, x0 + brace_adv, brace_adv);
@@ -2327,9 +2336,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: false,
             prev_italic: j_ic,
-            clamp_forward: false,
-            snap_prev_italic: false,
-            snap_exact: false,
+            boundary: EquationBoundary::None,
             script_lead: None,
         });
         let at_close = edge.place(&device, numbers, x0 + j_adv + j_ic, brace_adv);
@@ -2348,9 +2355,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: true,
             prev_italic: Length::ZERO,
-            clamp_forward: true,
-            snap_prev_italic: false,
-            snap_exact: false,
+            boundary: EquationBoundary::ClampForward,
             script_lead: None,
         });
         let at_next = edge.place(&device, numbers, x0 + u(132_893), u(30_480));
@@ -2365,9 +2370,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: true,
             prev_italic: Length::ZERO,
-            clamp_forward: true,
-            snap_prev_italic: false,
-            snap_exact: false,
+            boundary: EquationBoundary::ClampForward,
             script_lead: None,
         });
         let at_next2 = edge.place(&device, numbers, x0 + u(147_523), u(30_480));
@@ -2385,9 +2388,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: false,
             prev_italic: z_ic,
-            clamp_forward: true,
-            snap_prev_italic: true,
-            snap_exact: false,
+            boundary: EquationBoundary::ClampOrSnapItalic,
             script_lead: None,
         });
         let at_sp = edge.place(&device, numbers, x_ic + z_adv + z_ic, u(61_570));
@@ -2404,9 +2405,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: false,
             prev_italic: Length::ZERO,
-            clamp_forward: true,
-            snap_prev_italic: false,
-            snap_exact: true,
+            boundary: EquationBoundary::SnapExact,
             script_lead: None,
         });
         let at_open = edge.place(&device, numbers, x_fn + s_adv, u(115_000));
@@ -2415,7 +2414,7 @@ pub(in crate::grid) mod tests {
 
     #[test]
     fn steps_stacked_script_lead_separately() {
-        use super::EquationRunStep;
+        use super::{EquationBoundary, EquationRunStep};
         let dot = 3_048; // 0.12 pt at 600 dpi
         let u = Length::from_units;
         let device = Device::per_inch(600).unwrap();
