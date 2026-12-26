@@ -3052,6 +3052,11 @@ value = "Steps"
 [quirks.StartMarkShare]
 value = "HalfBefore"
 
+# Word for Windows makes the bold of every face whose weight class is below 600 itself, whatever its
+# PANOSE weight, such as Impact and the heavy Japanese HG faces.
+[quirks.SyntheticBoldFace]
+value = "WeightClass"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main

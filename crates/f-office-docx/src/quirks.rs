@@ -11012,6 +11012,24 @@ pub enum StartMarkShare {
 }
 quirk!(StartMarkShare: AllAfter, HalfBefore);
 
+/// Which faces Word makes bold itself where a run asks for bold and its family has no bold face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntheticBoldFace {
+    /// A face whose weight class and PANOSE weight both say that it is lighter than bold. An old
+    /// heavy face with a weight class of 400 and the PANOSE weight of a black face stays as it
+    /// is.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    BothWeights,
+    /// Every face whose weight class is below 600, whatever its PANOSE weight.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    WeightClass,
+}
+quirk!(SyntheticBoldFace: BothWeights, WeightClass);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13124,6 +13142,8 @@ pub struct Quirks {
     pub(crate) run_line_span: RunLineSpan,
     /// See [`StartMarkShare`].
     pub(crate) start_mark_share: StartMarkShare,
+    /// See [`SyntheticBoldFace`].
+    pub(crate) synthetic_bold_face: SyntheticBoldFace,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -13633,6 +13653,7 @@ pub const NAMES: &[&str] = &[
     AutoSpaceShrink::NAME,
     RunLineSpan::NAME,
     StartMarkShare::NAME,
+    SyntheticBoldFace::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -14182,6 +14203,7 @@ impl Quirks {
             auto_space_shrink: one(variant)?,
             run_line_span: one(variant)?,
             start_mark_share: one(variant)?,
+            synthetic_bold_face: one(variant)?,
         })
     }
 }
@@ -14699,6 +14721,7 @@ impl Quirks {
             |quirks| chosen(quirks.auto_space_shrink),
             |quirks| chosen(quirks.run_line_span),
             |quirks| chosen(quirks.start_mark_share),
+            |quirks| chosen(quirks.synthetic_bold_face),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

@@ -10,6 +10,7 @@ use f_office_units::scale::THOUSANDTHS;
 
 use super::Origin;
 use super::aligned_tabs::TabTexts;
+use super::bold_outline::BoldOutline;
 use super::rules;
 use super::shadow_path::{self, DevicePlace};
 use super::shift::{inner_mark_shrink_leading, inner_mark_shrink_trailing};
@@ -23,6 +24,7 @@ use crate::layout::{CellGlyphs, Layout, TurnedGlyphs, Within, decisions};
 use crate::lines::{Line, Piece, Placed, Step, is_space, is_trailing_space};
 use crate::params;
 use crate::props::TabKind;
+use crate::text::BoldDrawing;
 use crate::text::{
     DrawnTextFill, Face, FaceIndex, FontSide, HorizontalPart, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
     TextRelief,
@@ -2816,6 +2818,8 @@ impl Layout<'_> {
         if let Some((places, size, turn)) = outline_inputs.as_ref() {
             self.emit_run_effects(&face, (*size, *turn), baseline, places);
         }
+        let bold_outline = (face.bold_drawing == BoldDrawing::TextToo)
+            .then(|| BoldOutline::of(self.device.snap(face.size)));
         let (filled, emit_glyphs) =
             self.emit_special_text_fill(&face, span, baseline, outline_inputs.as_ref());
         if face.outline_path_fill.is_some() {
@@ -2835,7 +2839,13 @@ impl Layout<'_> {
             let emphasis_marks = face.emphasis.map_or_default(|em| {
                 build_emphasis_marks(&self.device, &face, em, &glyphs, &advances)
             });
-            self.emit_glyph_run(&face, glyphs, &horizontal, &upright_places, pushed);
+            let runs = match bold_outline {
+                Some(form) => form.runs(glyphs, &face),
+                None => vec![glyphs],
+            };
+            for run in runs {
+                self.emit_glyph_run(&face, run, &horizontal, &upright_places, pushed);
+            }
             self.items.extend(emphasis_marks);
         }
         self.items.set_source(shown);
@@ -3117,25 +3127,43 @@ impl Layout<'_> {
         baseline: Length,
         places: &[DevicePlace],
     ) {
+        let bold = (face.bold_drawing != BoldDrawing::Line).then(|| BoldOutline::of(size));
+        let moved: Vec<DevicePlace>;
+        let (places, size, line) = match bold {
+            Some(form) => {
+                moved = places.iter().map(|&place| form.place(place)).collect();
+                (moved.as_slice(), form.size, form.line)
+            }
+            None => (places, size, Length::ZERO),
+        };
         let glyphs = (self.shaper.fonts(), face, size, turn);
         if let Some(reflection) = face.reflection {
             let y = baseline - self.device.face_rise(face);
-            self.items
-                .extend(shadow_path::reflection_item(glyphs, reflection, y, places));
+            self.items.extend(shadow_path::reflection_item(
+                glyphs,
+                reflection,
+                (y, line),
+                places,
+            ));
         }
         match (face.shadow, face.glow) {
             (Some(shadow), Some(glow)) => {
+                self.items.extend(shadow_path::shadow_with_glow(
+                    glyphs,
+                    (shadow, line),
+                    glow,
+                    places,
+                ));
                 self.items
-                    .extend(shadow_path::shadow_with_glow(glyphs, shadow, glow, places));
-                self.items
-                    .extend(shadow_path::glow_item(glyphs, glow, places));
+                    .extend(shadow_path::glow_item(glyphs, (glow, line), places));
             }
             (Some(shadow), None) => {
-                self.items.extend(shadow_path::item(glyphs, shadow, places));
+                self.items
+                    .extend(shadow_path::item(glyphs, (shadow, line), places));
             }
             (None, Some(glow)) => {
                 self.items
-                    .extend(shadow_path::glow_item(glyphs, glow, places));
+                    .extend(shadow_path::glow_item(glyphs, (glow, line), places));
             }
             (None, None) => {}
         }

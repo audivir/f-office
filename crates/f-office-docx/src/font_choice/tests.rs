@@ -2611,3 +2611,27 @@ fn unicode_ranges_and_script_range_of_char_match_os2_bits() {
         ]
     );
 }
+
+#[test]
+fn a_heavy_face_of_a_light_weight_class_is_made_bold_by_the_weight_class_alone() {
+    use crate::quirks::SyntheticBoldFace;
+    use crate::text::BoldFaces;
+    let mut db = FontDb::new();
+    let regular = db.add_font(CARLITO.to_vec()).unwrap()[0];
+    let mut info = db.info(regular).unwrap().clone();
+    let base = Profile::base();
+    let both = BoldFaces::of(&base.with_variant(SyntheticBoldFace::BothWeights).quirks());
+    let class = BoldFaces::of(&base.with_variant(SyntheticBoldFace::WeightClass).quirks());
+    // The weight class, the PANOSE weight, and whether each rule makes the bold.
+    for (weight, panose, by_both, by_class) in [
+        (400, 5, true, true),
+        (400, 10, false, true),
+        (599, 8, false, true),
+        (600, 5, false, false),
+        (900, 10, false, false),
+    ] {
+        (info.weight, info.panose_weight) = (weight, panose);
+        let made = (both.makes_bold(&info), class.makes_bold(&info));
+        assert_eq!(made, (by_both, by_class), "{weight} {panose}");
+    }
+}

@@ -62,6 +62,8 @@ pub struct Face {
     /// paths at exact device coordinates (`GroupPlaces::Own`), without the text writer's page
     /// offsets or adjustments.
     pub(crate) outline_path_fill: Option<Rgb>,
+    /// What of a synthetic bold run the target draws with the outline of the bold itself.
+    pub(crate) bold_drawing: BoldDrawing,
     /// How each glyph's interior is filled (`w14:textFill`).
     pub text_fill: DrawnTextFill,
     /// Whether the run has an effect that F-Office does not draw, such as a reflection.
@@ -358,6 +360,20 @@ pub struct DrawnShadow {
     pub color: Rgb,
     /// Whether the target draws it as filled paths or as an effect picture.
     pub form: ShadowForm,
+}
+
+/// What of a run the target draws with the outline of the bold that it makes itself, where it
+/// draws paths or pictures of the glyphs, and what as text with a line along the glyphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoldDrawing {
+    /// Nothing: the run is not of a synthetic bold face, or the target only strokes its text.
+    #[default]
+    Line,
+    /// The shadow, the glow and the reflection of the text, which itself keeps its line.
+    Effects,
+    /// Also the text: the run has a line of its own that the target draws as a path
+    /// (`w14:textOutline`), or a 3-D format that shows (`w14:props3d`).
+    TextToo,
 }
 
 /// Legacy WordprocessingML embossed or imprinted relief (`w:emboss`, `w:imprint`).
@@ -2027,6 +2043,7 @@ impl Face {
             math: MathFace::default(),
             outline: None,
             outline_path_fill: None,
+            bold_drawing: BoldDrawing::Line,
             text_fill: DrawnTextFill::Solid,
             effect: false,
             shadow_room: ShadowRoom::default(),

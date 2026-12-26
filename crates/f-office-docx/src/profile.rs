@@ -909,6 +909,12 @@ impl Profile {
         crate::text::StandInLines::of(&self.quirks)
     }
 
+    /// Which faces the target makes bold itself, which only the font choice reads.
+    #[must_use]
+    pub(crate) const fn bold_faces(&self) -> crate::text::BoldFaces {
+        crate::text::BoldFaces::of(&self.quirks)
+    }
+
     /// How the target's PDF writer writes the page size. Only the output stage reads it.
     #[must_use]
     pub const fn writer(&self) -> Writer {

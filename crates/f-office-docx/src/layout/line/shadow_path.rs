@@ -56,7 +56,7 @@ pub(super) fn glyph_outlines(
 /// nothing; `None` when no glyph draws.
 pub(super) fn item(
     glyphs: (&dyn Fonts, &Face, Length, Option<Turn>),
-    shadow: DrawnShadow,
+    (shadow, bold): (DrawnShadow, Length),
     places: &[DevicePlace],
 ) -> Option<Item> {
     let shift = match shadow.form {
@@ -69,11 +69,7 @@ pub(super) fn item(
     }
     match shadow.form {
         ShadowForm::Paths => Some(Item::Group(Group {
-            items: vec![Item::Path(PathItem {
-                commands,
-                color: shadow.color,
-                fill_rule: FillRule::NonZero,
-            })],
+            items: shadow_paths(glyphs, (shadow, bold), places, commands),
             clip: None,
             places: GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
@@ -85,7 +81,7 @@ pub(super) fn item(
         } => super::super::shadow::stroked_picture(
             &commands,
             FillRule::NonZero,
-            outline_width,
+            outline_width + bold,
             ShadowOffset {
                 across: shadow.across,
                 down: shadow.down,
@@ -99,10 +95,53 @@ pub(super) fn item(
     }
 }
 
+/// The items of a sharp shadow: the filled path `commands` of the glyphs' outlines, and for glyphs
+/// of a synthetic bold, whose line is `bold` wide, that line along them.
+fn shadow_paths(
+    (_, face, size, turn): (&dyn Fonts, &Face, Length, Option<Turn>),
+    (shadow, bold): (DrawnShadow, Length),
+    places: &[DevicePlace],
+    commands: Vec<PathCommand>,
+) -> Vec<Item> {
+    let path = Item::Path(PathItem {
+        commands,
+        color: shadow.color,
+        fill_rule: FillRule::NonZero,
+    });
+    if bold <= Length::ZERO {
+        return vec![path];
+    }
+    let glyphs = places
+        .iter()
+        .map(|place| f_office_paint::Glyph {
+            id: place.glyph,
+            x: place.x + shadow.across,
+            y: place.y + shadow.down,
+            text_start: 0,
+            text_end: 0,
+        })
+        .collect();
+    vec![Item::Glyphs(f_office_paint::GlyphRun {
+        font: face.font,
+        size,
+        color: shadow.color,
+        text: String::new(),
+        glyphs,
+        outline: Some(f_office_paint::Outline {
+            width: bold,
+            color: shadow.color,
+            join: f_office_paint::Join::Miter,
+        }),
+        filled: true,
+        effect: false,
+        turn,
+    })]
+}
+
 /// The effect picture of a text glow (`w14:glow`) around the glyphs `places` of a run.
 pub(super) fn glow_item(
     glyphs: (&dyn Fonts, &Face, Length, Option<Turn>),
-    glow: DrawnGlow,
+    (glow, bold): (DrawnGlow, Length),
     places: &[DevicePlace],
 ) -> Option<Item> {
     if glow.radius <= Length::ZERO || glow.opacity.share() <= 0 {
@@ -113,7 +152,7 @@ pub(super) fn glow_item(
         return None;
     }
     let half = glow.radius.div_round(2);
-    let outline_width = glyphs.1.outline.map_or(Length::ZERO, |line| line.width);
+    let outline_width = glyphs.1.outline.map_or(Length::ZERO, |line| line.width) + bold;
     super::super::shadow::stroked_effect_picture(
         &commands,
         FillRule::NonZero,
@@ -136,7 +175,7 @@ pub(super) fn glow_item(
 pub(super) fn reflection_item(
     glyphs: (&dyn Fonts, &Face, Length, Option<Turn>),
     reflection: DrawnReflection,
-    baseline: Length,
+    (baseline, bold): (Length, Length),
     places: &[DevicePlace],
 ) -> Option<Item> {
     let mut commands = glyph_outlines(glyphs, (Length::ZERO, Length::ZERO), places);
@@ -148,7 +187,7 @@ pub(super) fn reflection_item(
     super::super::shadow::reflection_picture(
         &commands,
         FillRule::NonZero,
-        reflection.outline_width,
+        reflection.outline_width + bold,
         (
             clip_y,
             baseline + reflection.fade_start,
@@ -186,12 +225,12 @@ fn mirror_commands_y(commands: &mut [PathCommand], pivot_y: Length) {
 /// glow radius and the shadow's blur radius.
 pub(super) fn shadow_with_glow(
     glyphs: (&dyn Fonts, &Face, Length, Option<Turn>),
-    shadow: DrawnShadow,
+    (shadow, bold): (DrawnShadow, Length),
     glow: DrawnGlow,
     places: &[DevicePlace],
 ) -> Option<Item> {
     if glow.radius <= Length::ZERO {
-        return item(glyphs, shadow, places);
+        return item(glyphs, (shadow, bold), places);
     }
     let commands = glyph_outlines(glyphs, (Length::ZERO, Length::ZERO), places);
     if commands.is_empty() {
@@ -216,7 +255,7 @@ pub(super) fn shadow_with_glow(
     super::super::shadow::stroked_effect_picture(
         &commands,
         FillRule::NonZero,
-        outline_width,
+        outline_width + bold,
         ShadowOffset {
             across: shadow.across,
             down: shadow.down,

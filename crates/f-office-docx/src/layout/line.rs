@@ -19,6 +19,7 @@ use super::notes::Foot;
 
 mod aligned;
 mod aligned_tabs;
+mod bold_outline;
 pub(super) mod centered;
 pub(super) mod color_emoji;
 pub(super) mod draw;

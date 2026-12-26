@@ -2845,6 +2845,14 @@ impl UnsupportedProperties {
         }
     }
 
+    /// Whether the run has a 3-D format that shows (`w14:props3d`).
+    pub(crate) fn shows_depth(&self) -> bool {
+        let depth = UnsupportedProperty::Effect(TextEffect::Depth);
+        self.0
+            .iter()
+            .any(|(set, shows)| *set == depth && shows.value)
+    }
+
     /// Leaves the shadow of the run's text (`w14:shadow`) out, as one that F-Office draws.
     pub(crate) fn shadow_drawn(&mut self) {
         let shadow = UnsupportedProperty::Effect(TextEffect::Shadow);

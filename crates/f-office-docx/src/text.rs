@@ -960,7 +960,7 @@ pub(crate) use vertical_assembly::fake_parentheses;
 pub use accent::{AccentBase, AccentLengths, StretchStackLengths};
 pub use bar::BarLengths;
 use decisions::Invisible;
-pub(crate) use decisions::StandInLines;
+pub(crate) use decisions::{BoldFaces, StandInLines};
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     AutoSpaceAtEnd, BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland,
@@ -1022,10 +1022,10 @@ pub(crate) use face::MathPlace;
 #[cfg(test)]
 pub use face::MathRole;
 pub use face::{
-    DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces, FontSide,
-    Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorBreakKeep,
-    OperatorRank, PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom,
-    SpaceKind, Standing, TextPlace, TextRelief,
+    BoldDrawing, DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces,
+    FontSide, Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph,
+    OperatorBreakKeep, OperatorRank, PunctuationHalf, RoomLimit, RunDirection, RunLines,
+    ShadowForm, ShadowRoom, SpaceKind, Standing, TextPlace, TextRelief,
 };
 use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
@@ -3572,6 +3572,7 @@ impl<'a> Shaper<'a> {
             },
             outline: None,
             outline_path_fill: None,
+            bold_drawing: face::BoldDrawing::Line,
             text_fill: DrawnTextFill::Solid,
             effect: props.effect.unwrap_or(false),
             shadow_room: ShadowRoom::default(),
@@ -3705,6 +3706,10 @@ impl<'a> Shaper<'a> {
         face.text_fill = text_fill;
         face.outline = drawn_outline;
         face.outline_path_fill = outline_path_fill;
+        face.bold_drawing = self.settings.bold_drawing(
+            face.standing.synthetic_bold,
+            (outline_path_fill, props.unsupported.shows_depth()),
+        );
         face.color_emoji = if matches!(props.color, None | Some(crate::props::Color::Auto))
             && face.text_fill == DrawnTextFill::Solid
             && face.outline.is_none()

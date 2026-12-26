@@ -109,7 +109,11 @@ fn draws_the_glyphs_moved_by_the_offset_as_one_path_that_the_writer_leaves_in_pl
         },
     ];
     let face = face();
-    let drawn = item((&Squares, &face, units(10_000), None), shadow, &places);
+    let drawn = item(
+        (&Squares, &face, units(10_000), None),
+        (shadow, Length::ZERO),
+        &places,
+    );
     let Some(Item::Group(Group {
         items,
         clip: None,
@@ -143,7 +147,11 @@ fn draws_the_glyphs_moved_by_the_offset_as_one_path_that_the_writer_leaves_in_pl
         y: Length::ZERO,
     }];
     assert_eq!(
-        item((&Squares, &face, units(10_000), None), shadow, &none),
+        item(
+            (&Squares, &face, units(10_000), None),
+            (shadow, Length::ZERO),
+            &none
+        ),
         None
     );
 }
@@ -171,7 +179,11 @@ fn draws_an_outlined_run_shadow_as_an_effect_picture() {
         y: Length::from_points(90).unwrap(),
     }];
     let face = face();
-    let Some(Item::Image(image)) = item((&Squares, &face, size, None), shadow, &places) else {
+    let Some(Item::Image(image)) = item(
+        (&Squares, &face, size, None),
+        (shadow, Length::ZERO),
+        &places,
+    ) else {
         panic!("expected an effect picture image item");
     };
     assert_eq!(image.image.format, ImageFormat::EffectPicture);
@@ -193,4 +205,33 @@ fn draws_an_outlined_run_shadow_as_an_effect_picture() {
     // Center pixel is fully opaque in the shadow color.
     let mid = ((15 * 31 + 15) * 4) as usize;
     assert_eq!(&drawn.pixels[mid..mid + 4], &[68, 114, 196, 255]);
+}
+
+#[test]
+fn a_sharp_shadow_of_a_synthetic_bold_strokes_its_glyphs_with_the_line_of_the_bold() {
+    let shadow = DrawnShadow {
+        across: units(30),
+        down: units(20),
+        color: Rgb { r: 1, g: 2, b: 3 },
+        form: ShadowForm::Paths,
+    };
+    let places = [DevicePlace {
+        glyph: 1,
+        x: units(100),
+        y: units(10_000),
+    }];
+    let glyphs: (&dyn Fonts, &Face, Length, Option<Turn>) =
+        (&Squares, &face(), units(10_000), None);
+    let Some(Item::Group(Group { items, .. })) = item(glyphs, (shadow, units(200)), &places) else {
+        panic!("a group");
+    };
+    let [Item::Glyphs(run)] = items.as_slice() else {
+        panic!("one run: {items:?}");
+    };
+    assert_eq!(run.color, shadow.color);
+    let line = run.outline.map(|line| (line.width, line.color));
+    assert_eq!(line, Some((units(200), shadow.color)));
+    let place = run.glyphs.first().map(|glyph| (glyph.x, glyph.y));
+    assert_eq!(place, Some((units(130), units(10_020))));
+    assert_eq!(run.text, "");
 }

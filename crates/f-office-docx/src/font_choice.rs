@@ -26,7 +26,7 @@ use f_office_units::scale::THOUSANDTHS;
 use crate::character_class::CharacterClass;
 use crate::params::{STRIKEOUT_WITHOUT_OS2, UNDERLINE_WITHOUT_POST};
 use crate::profile::Profile;
-use crate::text::{PanoseClass, StandInLines};
+use crate::text::{BoldFaces, PanoseClass, StandInLines};
 use crate::{ChosenFace, FaceMetrics, Fonts, KerningTable, OutlineCommand, SubstituteLayout};
 use f_office_warnings::Name;
 pub(crate) use file_metrics::TargetFileMetrics;
@@ -89,6 +89,8 @@ pub struct FontChoice<'a> {
     descriptions: Cow<'static, [Description]>,
     /// The target's rule for the line metrics of stand-ins.
     stand_in_lines: StandInLines,
+    /// Which faces the target makes bold itself.
+    bold_faces: BoldFaces,
     /// Word's numbers of the symbol fonts, for their symbol stand-in faces.
     symbols: Arc<SymbolFonts>,
     /// The face of the database that draws the symbol stand-in faces, without which a symbol
@@ -664,6 +666,7 @@ impl<'a> FontChoice<'a> {
                 .collect(),
             descriptions,
             stand_in_lines: profile.stand_in_lines(),
+            bold_faces: profile.bold_faces(),
             symbols: profile.symbol_fonts(),
             symbol_drawing: SymbolDrawing::of(db),
             file_metrics: profile.file_metrics(),
@@ -834,7 +837,7 @@ impl<'a> FontChoice<'a> {
             let chosen = ChosenFace {
                 font,
                 metrics,
-                synthetic_bold: bold && info.light(),
+                synthetic_bold: bold && self.bold_faces.makes_bold(info),
                 synthetic_italic: italic && !info.italic,
                 stands_in: true,
             };
@@ -946,7 +949,7 @@ impl<'a> FontChoice<'a> {
         {
             return None;
         }
-        let synthetic_bold = bold && info.light();
+        let synthetic_bold = bold && self.bold_faces.makes_bold(info);
         let synthetic_italic = italic && !info.italic;
         let own = self.metrics(font)?;
         // Word's line for the family holds over its own file only where the document names the
@@ -1232,7 +1235,7 @@ impl<'a> FontChoice<'a> {
         Some(ChosenFace {
             font,
             metrics,
-            synthetic_bold: bold && info.light(),
+            synthetic_bold: bold && self.bold_faces.makes_bold(info),
             synthetic_italic: italic && !info.italic,
             stands_in: true,
         })
@@ -1260,7 +1263,7 @@ impl<'a> FontChoice<'a> {
         let chosen = self.draw_stand_in(face.family, &drawn_with, style, not_loaded)?;
         let info = self.db.info(chosen.font)?;
         Some(ChosenFace {
-            synthetic_bold: bold && info.light(),
+            synthetic_bold: bold && self.bold_faces.makes_bold(info),
             synthetic_italic: italic && !info.italic,
             ..chosen
         })

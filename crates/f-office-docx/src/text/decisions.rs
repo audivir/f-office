@@ -5,7 +5,9 @@
 use f_office_fonts::{FamilyName, KerningSource};
 use f_office_units::Length;
 
-use super::face::{DrawnGlow, DrawnReflection, DrawnShadow, EmphasisStyle, TextRelief};
+use super::face::{
+    BoldDrawing, DrawnGlow, DrawnReflection, DrawnShadow, EmphasisStyle, TextRelief,
+};
 use super::script::{InvisibleKind, invisible_kind, mirror};
 use super::{
     AUTOMATIC_HYPHEN, Edges, HintLanguage, HintedLatin, HintedSet, LINE_END_HYPHEN,
@@ -26,6 +28,7 @@ use crate::props::{
     EastAsianLanguage, EastAsianScript, EmphasisMark, HighlightColor, OutlineColor, RunProps,
     Strike, TextGlow, TextReflection, TextShadow, ThemeBidiScript, Underline,
 };
+use crate::quirks::SyntheticBoldFace;
 use crate::quirks::{
     ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
     DisplayFractionRoom, EmphasisMarks, ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances,
@@ -887,6 +890,29 @@ impl ShaperSettings {
         // quirk: SyntheticBoldWidth::CountsAFontUnit (src/quirks.rs)
         (self.quirks.synthetic_bold_width == SyntheticBoldWidth::CountsAFontUnit)
             .then_some((size, units_per_em))
+    }
+
+    /// What of a run the target draws with the outline of the bold that it makes itself, where
+    /// the run is of a synthetic bold face when `synthetic`: under
+    /// `SyntheticBoldWidth::CountsAFontUnit` the effects of the text, and the text too where the
+    /// target draws it as a path in a color or as a picture of its 3-D format; and nothing under
+    /// the other variants.
+    pub(crate) fn bold_drawing(
+        self,
+        synthetic: bool,
+        (path_fill, depth): (Option<f_office_paint::Rgb>, bool),
+    ) -> BoldDrawing {
+        match self.quirks.synthetic_bold_width {
+            // quirk: SyntheticBoldWidth::CountsAFontUnit (src/quirks.rs)
+            SyntheticBoldWidth::CountsAFontUnit if synthetic => {
+                if path_fill.is_some() || depth {
+                    BoldDrawing::TextToo
+                } else {
+                    BoldDrawing::Effects
+                }
+            }
+            _ => BoldDrawing::Line,
+        }
     }
 
     /// The advance of a synthetic bold glyph inside a turned frame (`tbRlV`, `tbRl`, `btLr`)
@@ -1776,6 +1802,27 @@ impl SingleLine {
 /// which are those of the base target, in place of the line of the face that draws them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StandInLines(HelveticaLine);
+
+/// Which faces the target makes bold itself ([`SyntheticBoldFace`]), which only the font choice
+/// reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BoldFaces(SyntheticBoldFace);
+
+impl BoldFaces {
+    /// The rule of the target with `quirks`.
+    pub(crate) const fn of(quirks: &crate::quirks::Quirks) -> Self {
+        Self(quirks.synthetic_bold_face)
+    }
+
+    /// Whether the target makes the bold of `face` itself where a run asks for bold.
+    pub(crate) const fn makes_bold(self, face: &f_office_fonts::FaceInfo) -> bool {
+        match self.0 {
+            SyntheticBoldFace::BothWeights => face.light(),
+            // quirk: SyntheticBoldFace::WeightClass (src/quirks.rs)
+            SyntheticBoldFace::WeightClass => !face.bold(),
+        }
+    }
+}
 
 impl StandInLines {
     /// The rule of the target with `quirks`.
