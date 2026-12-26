@@ -488,6 +488,49 @@ fn applies_fixed_point_unpremultiply_and_black_matte_floor_quantization() {
 }
 
 #[test]
+fn bakes_alpha_mod_fix_using_two_step_weighted_pipeline() {
+    assert_eq!(
+        super::alpha_mod_factor(ImageFormat::Png, AlphaMix::Plain, Opacity::clamped(60_000)),
+        None
+    );
+    assert_eq!(
+        super::alpha_mod_factor(ImageFormat::Png, AlphaMix::Weighted, Opacity::FULL),
+        None
+    );
+    assert_eq!(
+        super::alpha_mod_factor(
+            ImageFormat::Jpeg,
+            AlphaMix::Weighted,
+            Opacity::clamped(60_000)
+        ),
+        None
+    );
+    let factor = super::alpha_mod_factor(
+        ImageFormat::Png,
+        AlphaMix::Weighted,
+        Opacity::clamped(60_000),
+    )
+    .unwrap_or(0);
+    assert_eq!(factor, 153);
+    assert_eq!(
+        super::alpha_mod_factor(
+            ImageFormat::Png,
+            AlphaMix::Weighted,
+            Opacity::clamped(50_000)
+        ),
+        Some(127)
+    );
+    // Straight RGBA -> apply_alpha_mod(153) -> PDF `/Matte [0 0 0]` floor matches Word exact.
+    let baked = super::apply_alpha_mod(
+        vec![237, 125, 49, 110, 47, 85, 151, 255, 255, 0, 128, 254],
+        factor,
+    );
+    let (matte_rgb, matte_alpha) = super::premultiply_on_black(&baked);
+    assert_eq!(matte_rgb, vec![60, 31, 11, 27, 50, 90, 150, 0, 75]);
+    assert_eq!(matte_alpha, vec![66, 153, 152]);
+}
+
+#[test]
 fn takes_a_part_of_the_mean_of_the_area_from_the_whole_file_at_its_scale() {
     // A column of 6 grays and its part of rows 1 to 5 written as 2 rows. Cut first, the area
     // mean gives 90 and 210. At the part's scale, the whole column goes to 3 rows (30, 150,
