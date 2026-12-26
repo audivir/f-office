@@ -1768,6 +1768,71 @@ fn iso3d_round_trips_and_draws_solid_top_and_walls() {
 }
 
 #[test]
+fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
+    let make = |bevel| {
+        let pic = Picture {
+            width: 120,
+            height: 120,
+            scene: Scene::Iso3D(Iso3D::new(
+                Outline {
+                    segments: vec![
+                        Segment::Move(Place {
+                            x: PixelLength::from_pixels(20).unwrap(),
+                            y: PixelLength::from_pixels(35).unwrap(),
+                        }),
+                        Segment::Line(Place {
+                            x: PixelLength::from_pixels(100).unwrap(),
+                            y: PixelLength::from_pixels(35).unwrap(),
+                        }),
+                        Segment::Line(Place {
+                            x: PixelLength::from_pixels(100).unwrap(),
+                            y: PixelLength::from_pixels(85).unwrap(),
+                        }),
+                        Segment::Line(Place {
+                            x: PixelLength::from_pixels(20).unwrap(),
+                            y: PixelLength::from_pixels(85).unwrap(),
+                        }),
+                        Segment::Close,
+                    ],
+                    rule: FillRule::NonZero,
+                    stroke: PixelLength::ZERO,
+                },
+                [68, 114, 196, 255],
+                IsoCamera::TopUp,
+                PixelLength::from_pixels(10).unwrap(),
+                bevel,
+                LightRig::ThreePt,
+                Angle(0),
+            )),
+        };
+        let encoded = pic.encode();
+        let rgba = draw(&encoded, u64::MAX).expect("iso3d should draw");
+        let ys: Vec<usize> = (0..120)
+            .filter(|&y| (0..120).any(|x| rgba.pixels[(y * 120 + x) * 4 + 3] > 0))
+            .collect();
+        (*ys.first().unwrap(), *ys.last().unwrap())
+    };
+    let (top0, bot0) = make(None);
+    let (top_b, bot_b) = make(Some((
+        PixelLength::from_pixels(8).unwrap(),
+        PixelLength::from_pixels(12).unwrap(),
+        BevelPreset::Circle,
+    )));
+    // With z-displaced bevel, total height increases by less than the flat ext+bh bound and the
+    // far rim drops relative to the un-beveled top plane.
+    let h0 = bot0 - top0;
+    let hb = bot_b - top_b;
+    assert!(
+        hb > h0 && hb < h0 + 10,
+        "expected bevel height growth between 1 and 9 px (h0={h0}, hb={hb})"
+    );
+    assert!(
+        top_b > top0,
+        "expected far-side bevel rim to drop below flat top (top0={top0}, top_b={top_b})"
+    );
+}
+
+#[test]
 fn fits_a_pie_together_with_the_disc_under_it_as_word_does() {
     let mut picture = picture();
     // Word draws the pie of a chart of 432 by 360 pt at a tilt of 30 with 1,109 by 653 pixels

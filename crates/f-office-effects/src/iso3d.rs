@@ -126,11 +126,14 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
     let bevel_px = iso
         .bevel
         .map(|(w, h, p)| (pixels(w.0).max(0.0), pixels(h.0).max(0.0), p));
+    let bevel_h = bevel_px.map_or(0.0, |(_, h, _)| h);
     let top_z = 0.0;
+    let wall_top = -bevel_h;
+    let wall_bot = -(bevel_h + ext_px);
     let winding = signed_area(&local_edges);
-    let (tx, ty) = projection_offset(&local_edges, &basis, (top_z, -ext_px), center);
+    let (tx, ty) = projection_offset(&local_edges, &basis, (top_z, wall_bot), center);
     let rig = RigLights::of(iso.light_rig, iso.light_angle);
-    let walls = visible_walls(&local_edges, winding, &basis, (top_z, -ext_px), (tx, ty));
+    let walls = visible_walls(&local_edges, winding, &basis, (wall_top, wall_bot), (tx, ty));
     let bounded: Vec<BoundedEdge> = local_edges
         .iter()
         .map(|&e| BoundedEdge::from_edge(e, bevel_px.map_or(0.0, |(w, _, _)| w)))
@@ -146,6 +149,7 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
         TopSurface {
             fill: iso.fill,
             bevel: bevel_px,
+            camera: iso.camera,
             rig: &rig,
             flat_shade,
         },
@@ -308,6 +312,7 @@ fn paint_walls(
 struct TopSurface<'a> {
     fill: [u8; 4],
     bevel: Option<(f64, f64, BevelPreset)>,
+    camera: IsoCamera,
     rig: &'a RigLights,
     flat_shade: (f64, f64),
 }
@@ -319,30 +324,42 @@ fn paint_top(
     (basis, top_z, (tx, ty)): (&Basis, f64, (f64, f64)),
     surface: TopSurface<'_>,
 ) {
+    let ray_dx = match surface.camera {
+        IsoCamera::TopUp => -1.0,
+        IsoCamera::TopDown => 1.0,
+    };
+    let ray_dy = -1.0;
     for row in 0..rows {
         let py = pixel_center(row);
         let cy_up = ty - py;
         for col in 0..columns {
             let px = pixel_center(col);
             let cx = px - tx;
-            let Some((lx, ly)) = basis.unproject_top(cx, cy_up, top_z) else {
+            let Some((lx0, ly0)) = basis.unproject_top(cx, cy_up, top_z) else {
                 continue;
             };
-            if !inside_polygon(lx, ly, local_edges) {
-                continue;
-            }
-            let shade = surface
-                .bevel
-                .map_or(surface.flat_shade, |(w_px, h_px, preset)| {
-                    shade_top(
-                        (lx, ly),
-                        bounded,
+            let shade = match surface.bevel {
+                Some((w_px, h_px, preset)) if w_px > 0.0 && h_px > 0.0 => {
+                    let Some(s) = trace_bevel(
+                        (lx0, ly0),
+                        (ray_dx, ray_dy),
+                        (local_edges, bounded),
                         (w_px, h_px, preset),
                         basis,
                         surface.rig,
                         surface.flat_shade,
-                    )
-                });
+                    ) else {
+                        continue;
+                    };
+                    s
+                }
+                _ => {
+                    if !inside_polygon(lx0, ly0, local_edges) {
+                        continue;
+                    }
+                    surface.flat_shade
+                }
+            };
             write_pixel(
                 out,
                 row * columns + col,
@@ -350,6 +367,90 @@ fn paint_top(
             );
         }
     }
+}
+
+/// Normalized bevel height `z / h` in `0.0..=1.0` at normalized inward distance `u` in `0.0..=1.0`.
+fn profile_height(preset: BevelPreset, u: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    match preset {
+        BevelPreset::Circle | BevelPreset::SoftRound => {
+            let one_minus = 1.0 - u;
+            (1.0 - one_minus * one_minus).max(0.0).sqrt()
+        }
+        BevelPreset::Slope | BevelPreset::RelaxedInset => u,
+    }
+}
+
+/// Intersects the orthographic camera ray passing through `(lx0, ly0, 0)` with the 3-D top
+/// surface: flat at `z = 0` for `d >= w_px`, and curving down to `z = -h_px` at the outer rim
+/// (`d = 0`). Moving along local `z` shifts `(lx, ly)` by `(ray_dx, ray_dy) * z`.
+fn trace_bevel(
+    (lx0, ly0): (f64, f64),
+    (ray_dx, ray_dy): (f64, f64),
+    (local_edges, bounded): (&[Edge], &[BoundedEdge]),
+    (w_px, h_px, preset): (f64, f64, BevelPreset),
+    basis: &Basis,
+    rig: &RigLights,
+    flat_shade: (f64, f64),
+) -> Option<(f64, f64)> {
+    const STEPS: usize = 24;
+    // Signed clearance above surface along the camera ray: negative means ray is below surface.
+    let eval = |z: f64| -> Option<(f64, f64, f64)> {
+        let (lx, ly) = (lx0 + ray_dx * z, ly0 + ray_dy * z);
+        if !inside_polygon(lx, ly, local_edges) {
+            return None;
+        }
+        let surface_z = match nearest_edge((lx, ly), bounded, w_px) {
+            Some((dist, _, _)) => -h_px * (1.0 - profile_height(preset, dist / w_px)),
+            None => 0.0,
+        };
+        Some((z - surface_z, lx, ly))
+    };
+    if let Some((g0, _, _)) = eval(0.0)
+        && g0 >= 0.0
+        && g0 <= 1e-6
+    {
+        return Some(flat_shade);
+    }
+    let mut prev_z = 0.0;
+    let mut prev_above = eval(0.0).is_none_or(|(g, _, _)| g > 0.0);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "STEPS is a small fixed constant (24)"
+    )]
+    let step_dz = h_px / STEPS as f64;
+    for i in 1..=STEPS {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "i is in 1..=24"
+        )]
+        let z = -(i as f64 * step_dz);
+        let hit = eval(z);
+        let now_above = hit.is_none_or(|(g, _, _)| g > 0.0);
+        if prev_above && !now_above {
+            let (mut lo, mut hi) = (z, prev_z);
+            for _ in 0..6 {
+                let mid = f64::midpoint(lo, hi);
+                if eval(mid).is_none_or(|(g, _, _)| g > 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            let (_, lx, ly) = eval(lo)?;
+            return Some(shade_top(
+                (lx, ly),
+                bounded,
+                (w_px, h_px, preset),
+                basis,
+                rig,
+                flat_shade,
+            ));
+        }
+        prev_z = z;
+        prev_above = now_above;
+    }
+    None
 }
 
 fn shade_top(

@@ -677,9 +677,6 @@ pub(super) struct IsoProjection {
 impl IsoProjection {
     /// Builds the top-face projection for `three_d` placed inside `frame`.
     pub(super) fn of(three_d: &ShapeThreeD, frame: Edges<Length>) -> Self {
-        let bh = three_d
-            .bevel
-            .map_or(0_i128, |b| i128::from(b.height.units()));
         let cx = i128::midpoint(
             i128::from(frame.left.units()),
             i128::from(frame.right.units()),
@@ -688,11 +685,12 @@ impl IsoProjection {
             i128::from(frame.top.units()),
             i128::from(frame.bottom.units()),
         );
-        // Extrusion extends downward from the top face; bevel height offsets both top and base.
+        // The flat top face (z = 0) stays anchored at the frame center; bevel and extrusion drop
+        // downward along -Z.
         Self {
             camera: three_d.camera,
             center: (cx, cy),
-            top_shift_y: -EffectIsoCamera::vertical_drop(bh) / 2,
+            top_shift_y: 0,
         }
     }
 
@@ -858,7 +856,7 @@ pub(super) fn iso3d_item(
     let to_px_len = |val: i128| -> Option<PixelLength> {
         PixelLength::ratio(i64::try_from(val * scale_num).ok()?, scale_den_i64)
     };
-    let ext_px = to_px_len(total_ext)?;
+    let ext_px = to_px_len(ext)?;
     let bevel = three_d.bevel.and_then(|b| {
         Some((
             to_px_len(i128::from(b.width.units()))?,
@@ -882,8 +880,8 @@ pub(super) fn iso3d_item(
     };
     let placed_w = div_round_i128(width_i * scale_den, scale_num);
     let placed_h = div_round_i128(height_i * scale_den, scale_num);
-    // Keep the top face anchored so extrusion extends downward and bevel height centers neatly.
-    let ext_shift_y = EffectIsoCamera::vertical_drop(ext + bh * 2) / 2;
+    // Anchor the flat top face (z = 0) on the frame center so bevel and extrusion drop downward.
+    let ext_shift_y = EffectIsoCamera::vertical_drop(total_ext) / 2;
     Some(Item::Image(ImageItem {
         x: Length::from_units(i64::try_from(fcx - placed_w / 2).ok()?),
         y: Length::from_units(i64::try_from(fcy + ext_shift_y - placed_h / 2).ok()?),
