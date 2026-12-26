@@ -623,6 +623,9 @@ pub enum MathBoxMark {
     /// A zero-width math structure-box boundary (`m:box`, `m:sSub`/`m:sSup`/`m:sSubSup` base
     /// entry) where a preceding slanted math glyph receives its `MATH` italic correction.
     BoxEdge,
+    /// The end of a structure in no other structure, which gives its line the room of a line at
+    /// the structure's own size, whatever the size of the letters in it.
+    LineRoom,
 }
 
 /// A place in a phantom of an equation (`m:phant`), as [`crate::math`] reads it: the layout

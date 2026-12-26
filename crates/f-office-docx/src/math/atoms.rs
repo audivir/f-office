@@ -159,6 +159,19 @@ pub(super) enum StructureKind {
 }
 
 impl StructureKind {
+    /// Whether the structure has no sign of its own size that gives its line room, as the bar of
+    /// a fraction, a delimiter, or the space of a function does.
+    pub(super) const fn lacks_line_room(&self) -> bool {
+        !matches!(
+            self,
+            Self::Fraction(_)
+                | Self::Function(_)
+                | Self::Delimiter(_)
+                | Self::Nary(_)
+                | Self::Grid(_)
+        )
+    }
+
     /// The parts of the structure, such as the numerator and the denominator of a fraction, the
     /// elements of a delimiter or the cells of a matrix.
     pub(super) fn parts_mut(&mut self) -> Vec<&mut MathPart> {

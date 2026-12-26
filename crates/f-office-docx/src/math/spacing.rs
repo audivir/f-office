@@ -182,6 +182,8 @@ struct PrevState {
     trailing_punct: TrailingPunct,
     /// Whether a math structure immediately precedes (with or without intervening typed spaces).
     after_structure: AfterStructure,
+    /// The number of structures around the current item.
+    depth: usize,
 }
 
 /// What the immediately preceding emitted text was, for the thin space before a structure
@@ -212,6 +214,14 @@ enum TrailingPunct {
 }
 
 impl PrevState {
+    /// The state at the start of a part that takes no spacing from what stands before it.
+    fn fresh(&self) -> Self {
+        Self {
+            depth: self.depth,
+            ..Self::default()
+        }
+    }
+
     const fn after_operand(&self) -> bool {
         !matches!(self.operand, OperandState::None)
     }
@@ -298,7 +308,7 @@ impl PrevState {
     fn on_edge(&mut self) {
         *self = Self {
             preceding: Preceding::Edge,
-            ..Self::default()
+            ..self.fresh()
         };
     }
 
@@ -759,7 +769,14 @@ fn emit_item(
         }
         MathItem::Structure(structure) => {
             let is_op_emu = matches!(&structure.kind, StructureKind::MathBox(b) if b.op_emu);
+            let depth = state.depth;
+            state.depth = depth + 1;
             emit_structure(structure, (rest, next_item, next_tail), ctx, state, runs);
+            state.depth = depth;
+            if depth == 0 && structure.kind.lacks_line_room() {
+                let room = Content::MathBox(MathBoxMark::LineRoom);
+                runs.push(structure.control.mark(room));
+            }
             if !is_op_emu {
                 state.after_structure = AfterStructure::Immediate;
             }
@@ -1472,7 +1489,7 @@ fn emit_border_box(
 ) {
     if b.flags.is_empty() {
         if let Some(content) = &b.content {
-            let mut inner = PrevState::default();
+            let mut inner = state.fresh();
             let inner_ctx = PartEmitContext {
                 script: control.script,
                 outer_next: NextAfter::from_continued(ctx.outer_followed),
@@ -1560,7 +1577,7 @@ fn emit_math_box(
 ) {
     emit_math_box_start(control, b, state, runs);
     let before_content = runs.len();
-    let mut inner = PrevState::default();
+    let mut inner = state.fresh();
     emit_part(
         &b.content,
         &PartEmitContext::closed(control.script),
@@ -1654,7 +1671,7 @@ fn emit_phantom(
     // state before it. Another phantom is spaced as one operand, and its content as a part of
     // its own, without those thin spaces.
     let content = p.content.as_ref();
-    let mut own = PrevState::default();
+    let mut own = state.fresh();
     let inner = if p.transparent {
         emit_fraction_space_before_base(control, content, state, runs);
         state.wants_fraction_space = false;
@@ -1838,7 +1855,7 @@ fn emit_delimiter_elements(
         let elem_ctx =
             PartEmitContext::delimiter_element(d.elem_script, continued, has_following_token);
         if isolate {
-            let mut part_state = PrevState::default();
+            let mut part_state = state.fresh();
             emit_part_or_placeholder(control, Some(element), &elem_ctx, &mut part_state, runs);
             *state = part_state;
         } else {

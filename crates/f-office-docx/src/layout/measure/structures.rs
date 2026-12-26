@@ -152,7 +152,9 @@ mod tests {
     use f_office_units::Length;
 
     use super::ending_glyph;
+    use crate::layout::testing::FakeScripts;
     use crate::lines::Piece;
+    use crate::ns::{M, W};
     use crate::text::{FaceIndex, Glyph};
 
     #[test]
@@ -169,5 +171,45 @@ mod tests {
         assert_eq!(ending_glyph(&[letter(), shift]), None);
         assert_eq!(ending_glyph(&[part()]), None);
         assert_eq!(ending_glyph(&[]), None);
+    }
+
+    #[test]
+    fn structures_give_their_line_the_room_of_the_equations_size_once() {
+        // the letters are smaller than the equation, whose size is that of the paragraph.
+        const X: &str = r#"<m:r><w:rPr><w:sz w:val="8"/></w:rPr><m:t>x</m:t></m:r>"#;
+        let struts = |math: &str| {
+            let xml = format!(
+                r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath>{math}</m:oMath></w:p></w:hdr>"#
+            );
+            super::super::tests::measured(&xml, &FakeScripts, Clone::clone, |layout, pieces| {
+                pieces
+                    .iter()
+                    .filter_map(|piece| match piece {
+                        Piece::Strut(face) => layout.shaper.faces().get(*face),
+                        _ => None,
+                    })
+                    .map(|face| (face.size, face.rise))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let equation = crate::props::RunProps::default().drawn_half_points();
+        let room = vec![(Length::from_half_points(equation).unwrap(), Length::ZERO)];
+        let bar = |base: &str| format!("<m:bar><m:e>{base}</m:e></m:bar>");
+        let script = |base: &str| format!("<m:sSup><m:e>{base}</m:e><m:sup>{X}</m:sup></m:sSup>");
+        let limit =
+            |base: &str| format!("<m:limLow><m:e>{base}</m:e><m:lim>{X}</m:lim></m:limLow>");
+        let nested = [
+            bar(&bar(X)),
+            script(&bar(X)),
+            bar(&script(X)),
+            limit(&script(X)),
+        ];
+        for math in [bar(X), script(X), limit(X)].iter().chain(&nested) {
+            assert_eq!(struts(math), room, "{math}");
+        }
+        assert_eq!(struts(&(bar(X) + &bar(X))).len(), 2);
+        // plain letters size their line alone, and a delimiter has its signs.
+        assert_eq!(struts(X), []);
+        assert_eq!(struts(&format!("<m:d><m:e>{}</m:e></m:d>", bar(X))), []);
     }
 }

@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Lines of equation structures around letters of another size**: a bar, a box, a border box, an accent, a brace, a limit, a root, a phantom or scripts give their line at least the room of a line at the size of the equation, and the scripts of letters of another size than their equation only the room of their ink, as in Word.
 - **Space above the first line of a page**: honored `w:compat/w:suppressTopSpacing`, which takes away the room that at-least and exact line spacing puts above the first line of each page and column, and cuts pictures on that line off at the top margin.
 - **Shading of paragraphs with at-least spacing**: the fill starts at the text's single line, as in Word, and no longer covers the room that at-least spacing puts above it.
 - **References to text**: a `REF` field without `\* MERGEFORMAT` shows a copy of the text or the equation part that its bookmark holds, with its formatting, as Word updates it, and with `\* MERGEFORMAT` the bookmark's text in the formatting of the stored result, or with `\* CHARFORMAT` in that of the field's code; `\* Upper`, `Lower`, `FirstCap` and `Caps` change its letters, and the last of several format switches counts.
@@ -50,6 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Display equations after a page break**: a display equation that starts a page after a page break keeps the part of its space before that is larger than the space after of the paragraph before the break, as in Word, which leaves out that of text.
 - **Equations beside each other**: adjacent equations of a line, also those of one display, are spaced as one equation, such as with a thin space between a fraction and the equation after it, as in Word.
 - **Math in another size than its equation**: the gap above larger or smaller letters takes the math font's leading at the size of the equation, as in Word, and not at the size of the letters.
+||||||| 5b09f67e
 
 ## [0.15.0] - 2026-12-26
 

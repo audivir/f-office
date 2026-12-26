@@ -11055,6 +11055,33 @@ fn typed_math_spaces_keep_run_size_when_off_equation_size() {
 }
 
 #[test]
+fn scripts_off_the_equation_size_take_the_room_of_their_raised_ink_alone() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| p.with_variant(ScriptRoom::Ink));
+    let mut shaper = super::Shaper::new(&Operators, &theme, &table, &settings);
+    let script = MathScript::default().inside(MathStep::Superscript, None);
+    let mut face = |equation: i32| {
+        let props = RunProps {
+            math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(equation).boxed()),
+            math: Some(true),
+            ..math_run(script)
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.faces[face.0]
+    };
+    let size = i32::try_from(math_run(script).drawn_half_points()).unwrap();
+    let (own, off) = (face(size), face(size - 4));
+    assert!(matches!(own.math.room, MathRoom::LinesAndInk { .. }));
+    assert_eq!(own.raised, Length::ZERO);
+    assert!(matches!(off.math.room, MathRoom::Ink { .. }));
+    assert!(off.rise > Length::ZERO);
+    assert_eq!(off.raised, off.rise);
+}
+
+#[test]
 fn off_equation_size_math_runs_take_ink_room() {
     let (theme, table) = (
         crate::styles::Theme::default(),

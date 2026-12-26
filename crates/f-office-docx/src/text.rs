@@ -3643,6 +3643,11 @@ impl<'a> Shaper<'a> {
                 font: origin != FaceOrigin::Own,
             },
         };
+        // a script that gives its line only the room of its ink takes that room where it stands.
+        let in_script = (props.math_script).is_some_and(crate::props::MathScript::in_script);
+        if in_script && !in_fraction && matches!(face.math.room, MathRoom::Ink { .. }) {
+            face.raised = face.rise;
+        }
         face.emphasis = self.resolve_emphasis(props, &face);
         self.apply_face_effects(&mut face, props);
         self.intern(&face)

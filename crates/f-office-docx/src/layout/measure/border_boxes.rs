@@ -67,6 +67,12 @@ pub(in crate::layout) fn mark(
                 close_italic_box(shaper, pieces);
             }
         }
+        MathBoxMark::LineRoom => {
+            if props.hidden != Some(true) {
+                close_italic_box(shaper, pieces);
+                pieces.extend(shaper.face(props, true).map(Piece::Strut));
+            }
+        }
     }
 }
 
