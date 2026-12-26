@@ -133,7 +133,13 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
     let winding = signed_area(&local_edges);
     let (tx, ty) = projection_offset(&local_edges, &basis, (top_z, wall_bot), center);
     let rig = RigLights::of(iso.light_rig, iso.light_angle);
-    let walls = visible_walls(&local_edges, winding, &basis, (wall_top, wall_bot), (tx, ty));
+    let walls = visible_walls(
+        &local_edges,
+        winding,
+        &basis,
+        (wall_top, wall_bot),
+        (tx, ty),
+    );
     let bounded: Vec<BoundedEdge> = local_edges
         .iter()
         .map(|&e| BoundedEdge::from_edge(e, bevel_px.map_or(0.0, |(w, _, _)| w)))
@@ -420,10 +426,7 @@ fn trace_bevel(
     )]
     let step_dz = h_px / STEPS as f64;
     for i in 1..=STEPS {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "i is in 1..=24"
-        )]
+        #[expect(clippy::cast_precision_loss, reason = "i is in 1..=24")]
         let z = -(i as f64 * step_dz);
         let hit = eval(z);
         let now_above = hit.is_none_or(|(g, _, _)| g > 0.0);
