@@ -7682,7 +7682,7 @@ pub enum PercentSpanLeast {
     /// cells changes nothing.
     ///
     /// - class: undocumented
-    /// - status: fitted
+    /// - status: measured
     PercentShares,
 }
 quirk!(PercentSpanLeast: WhatTheyLack, PercentShares);
