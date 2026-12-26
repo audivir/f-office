@@ -6447,6 +6447,12 @@ impl<'a> Shaper<'a> {
             .math_script
             .and_then(|script| script.steps_with_control_sizes().next())
             .and_then(|(_, size)| size)
+            .or_else(|| {
+                props
+                    .math_space_size
+                    .as_deref()
+                    .and_then(crate::props::MathSpaceSize::half_points)
+            })
             .filter(|half_points| *half_points > 0)
             .and_then(Length::from_half_points)
             .unwrap_or_else(|| full_size(props));
