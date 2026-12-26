@@ -1805,14 +1805,18 @@ impl ShapeLook {
         style: &DashStyle,
     ) -> Vec<Item> {
         if style.cap == StrokeCap::Round && half > Length::ZERO {
-            // `bands` runs outward (+half) to inward (-half); `compound_round_dashes` expects
-            // increasing signed distances along the outward normal (-dy, dx).
+            // `compound_dashed_outline_points` runs clockwise, so the `(-dy, dx)` normal points
+            // inward. `bands` runs outward (+half) to inward (-half); negating maps them to
+            // increasing inward distances so thinThick/thickThin keep their outer band outside.
             let mut edges = Vec::with_capacity(bands.len() * 2);
-            for &(outer, inner) in bands.iter().rev() {
-                edges.push(inner);
-                edges.push(outer);
+            for &(outer, inner) in bands {
+                edges.push(-outer);
+                edges.push(-inner);
             }
-            let points = self.dashed_outline_points(shown);
+            let mut points = self.compound_dashed_outline_points(shown);
+            // Word for Windows places the round-capped dash body start one full outline width
+            // (`2 * half`) past the starting corner along the clockwise compound outline.
+            rotate_closed_polyline(&mut points, half * 2);
             if let Some(commands) =
                 stroke::compound_round_dashes(&points, half, &edges, &style.pattern, MAX_DASHES)
             {
@@ -1915,6 +1919,28 @@ impl ShapeLook {
         compound_line(ends, half, color, parts, sign)
     }
 
+    /// Closed clockwise centerline polyline for compound dashed outlines: `rect` (and zero-radius
+    /// `roundRect` / fallback presets) starts at the bottom-left corner `(left, bottom)`,
+    /// rounded `roundRect` at `(left, bottom - r)`, and `ellipse` at `(left, cy)`.
+    fn compound_dashed_outline_points(&self, shown: Edges<Length>) -> Vec<Point> {
+        match self.geometry {
+            Geometry::RoundRect(adjust) if round_rect_radius(shown, adjust) > Length::ZERO => {
+                let mut pts = self.dashed_outline_points(shown);
+                // `dashed_outline_points` ends at `(left, bottom - r)` -> `(left, top + r)`.
+                if pts.len() >= 3 {
+                    pts.pop();
+                    pts.rotate_right(1);
+                    if let Some(&first) = pts.first() {
+                        pts.push(first);
+                    }
+                }
+                pts
+            }
+            Geometry::Ellipse => self.dashed_outline_points(shown),
+            _ => rect_compound_dash_points(shown),
+        }
+    }
+
     /// The flattened centerline polyline of a closed preset shape, matching the starting corner
     /// and winding direction used by Word's PDF dash phase.
     fn dashed_outline_points(&self, shown: Edges<Length>) -> Vec<Point> {
@@ -1926,12 +1952,7 @@ impl ShapeLook {
         } = shown;
         match self.geometry {
             Geometry::RoundRect(adjust) => {
-                let shorter = (right - left).min(bottom - top);
-                let share = adjust.clamp(0, HALF_SIDE_SHARE);
-                let r = (shorter * share)
-                    .div_toward_zero(DRAWING_WHOLE)
-                    .min(shorter.div_toward_zero(2))
-                    .max(Length::ZERO);
+                let r = round_rect_radius(shown, adjust);
                 if r == Length::ZERO {
                     return rect_dash_points(shown);
                 }
@@ -2970,6 +2991,96 @@ fn line_decorations(
         ReadEnds::Unsupported => StrokeEnds::Own(LineEnds::default()),
     };
     (dash, cap, ends, dash_style, ends_style)
+}
+
+/// Corner radius of a `roundRect` outline for the given preset adjustment.
+fn round_rect_radius(shown: Edges<Length>, adjust: i64) -> Length {
+    let shorter = (shown.right - shown.left).min(shown.bottom - shown.top);
+    let share = adjust.clamp(0, HALF_SIDE_SHARE);
+    (shorter * share)
+        .div_toward_zero(DRAWING_WHOLE)
+        .min(shorter.div_toward_zero(2))
+        .max(Length::ZERO)
+}
+
+/// Closed clockwise centerline polyline of a rectangle starting at bottom-left in y-down coords.
+fn rect_compound_dash_points(shown: Edges<Length>) -> Vec<Point> {
+    let Edges {
+        left,
+        top,
+        right,
+        bottom,
+    } = shown;
+    vec![
+        point(left, bottom),
+        point(left, top),
+        point(right, top),
+        point(right, bottom),
+        point(left, bottom),
+    ]
+}
+
+/// Rotates a closed polyline (`pts.first() == pts.last()`) forward along its perimeter by
+/// `shift` (modulo the total perimeter), using exact `i128` segment lengths.
+fn rotate_closed_polyline(pts: &mut Vec<Point>, shift: Length) {
+    if pts.len() < 3 || shift <= Length::ZERO {
+        return;
+    }
+    let Some((total, seg_lens)) = polyline_lengths(pts) else {
+        return;
+    };
+    if total <= 0 {
+        return;
+    }
+    let mut rem = i128::from(shift.units()).rem_euclid(total);
+    if rem == 0 {
+        return;
+    }
+    let Some((seg_idx, start_pt)) = find_split_point(pts, &seg_lens, &mut rem) else {
+        return;
+    };
+    let mut out = Vec::with_capacity(pts.len() + 1);
+    out.push(start_pt);
+    if let Some(tail) = pts.get(seg_idx + 1..) {
+        out.extend_from_slice(tail);
+    }
+    if let Some(head) = pts.get(1..=seg_idx) {
+        out.extend_from_slice(head);
+    }
+    out.push(start_pt);
+    *pts = out;
+}
+
+fn polyline_lengths(pts: &[Point]) -> Option<(i128, Vec<i128>)> {
+    let mut lens = Vec::with_capacity(pts.len().saturating_sub(1));
+    let mut total = 0_i128;
+    for pair in pts.windows(2) {
+        let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {
+            continue;
+        };
+        let len = i128::from(hypot_length(b.x - a.x, b.y - a.y).units());
+        lens.push(len);
+        total = total.checked_add(len)?;
+    }
+    Some((total, lens))
+}
+
+fn find_split_point(pts: &[Point], seg_lens: &[i128], rem: &mut i128) -> Option<(usize, Point)> {
+    for (i, &len) in seg_lens.iter().enumerate() {
+        if *rem < len && len > 0 {
+            let (Some(&a), Some(&b)) = (pts.get(i), pts.get(i + 1)) else {
+                return None;
+            };
+            let lerp = |u0: Length, u1: Length| {
+                let d = i128::from((u1 - u0).units());
+                let v = i128::from(u0.units()) + f_office_units::fixed::rounded(d * *rem, len);
+                Some(Length::from_units(i64::try_from(v).ok()?))
+            };
+            return Some((i, point(lerp(a.x, b.x)?, lerp(a.y, b.y)?)));
+        }
+        *rem -= len;
+    }
+    None
 }
 
 /// Centerline polyline of a rectangle matching PDF `re` (bottom-left counter-clockwise in y-down).

@@ -1778,3 +1778,69 @@ fn round_capped_compound_dashed_shape_uses_shared_caps() {
     let tri_flat = draw("tri", "flat", cust, &[1, 1, 2, 1, 1]);
     assert_eq!(tri_flat.len(), 3);
 }
+
+#[test]
+fn round_capped_compound_dashed_rect_starts_cw_from_bottom_left() {
+    let emu = |v| Length::from_emus(v).unwrap();
+    let w = emu(57_150); // 4.5 pt
+    let h = emu(914_400); // 72 pt
+    let frame = Edges::placed(Length::ZERO, Length::ZERO, emu(3_657_600), h).unwrap();
+    let cust =
+        r#"<a:custDash><a:ds d="400000" sp="200000"/><a:ds d="100000" sp="200000"/></a:custDash>"#;
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}">{RECT}<a:noFill/><a:ln w="57150" cmpd="tri" cap="rnd"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill>{cust}</a:ln></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let look = ShapeLook::read(&doc, (doc.root().ok(), None), &mut warnings);
+    let line = look
+        .drawn_with_theme(
+            &ShapeTheme::default(),
+            frame,
+            None,
+            Some((rgb(0x1F, 0x4E, 0x79), w)),
+            &[1, 1, 2, 1, 1],
+        )
+        .unwrap()
+        .line;
+    let Item::Path(ref p) = line[0] else {
+        panic!("expected combined compound round-dash path");
+    };
+    let mut rotated = look.compound_dashed_outline_points(frame);
+    super::rotate_closed_polyline(&mut rotated, w);
+    assert_eq!(
+        rotated.first().copied(),
+        Some(super::point(Length::ZERO, h - w))
+    );
+    assert_eq!(
+        rotated.get(1).copied(),
+        Some(super::point(Length::ZERO, Length::ZERO))
+    );
+    // Zero-radius roundRect must also stay clockwise (bottom-left -> top-left) so negated band
+    // distances never swap thinThick/thickThin outer and inner strokes.
+    let rr0_xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst></a:prstGeom></a:spPr>"#
+    );
+    let rr0_doc = Document::parse(rr0_xml.as_bytes(), &Limits::default()).unwrap();
+    let rr0 = ShapeLook::read(&rr0_doc, (rr0_doc.root().ok(), None), &mut warnings);
+    let rr0_pts = rr0.compound_dashed_outline_points(frame);
+    assert_eq!(
+        rr0_pts.first().copied(),
+        Some(super::point(Length::ZERO, h))
+    );
+    assert_eq!(
+        rr0_pts.get(1).copied(),
+        Some(super::point(Length::ZERO, Length::ZERO))
+    );
+    // First MoveTo on the left edge sits at bottom - w (4.5 pt above BL) or its cap radius.
+    let first_y = p
+        .commands
+        .iter()
+        .find_map(|c| match *c {
+            PathCommand::LineTo(pt) | PathCommand::MoveTo(pt) => Some(pt.y.units()),
+            _ => None,
+        })
+        .unwrap();
+    assert!((first_y - (h - w).units()).abs() <= w.units());
+    assert!(p.commands.len() > 20);
+}
