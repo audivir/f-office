@@ -2394,8 +2394,17 @@ pub(in crate::grid) mod tests {
         let at_sp = edge.place(&device, numbers, x_ic + z_adv + z_ic, u(61_570));
         assert_eq!((at_sp - at_z).units() / dot, 54);
         assert_eq!(at_sp, device.snap(x_ic + z_adv + z_ic));
+    }
 
-        // 5. Entering a function argument's opening delimiter (clamp_forward + snap_exact):
+    #[test]
+    fn snaps_func_argument_open_delimiter_to_exact_dot() {
+        use super::{EquationBoundary, EquationRunStep};
+        let dot = 3_048; // 0.12 pt at 600 dpi
+        let u = Length::from_units;
+        let device = Device::per_inch(600).unwrap();
+        let numbers = NUMBERS_AT_600_DPI;
+        let x0 = u(dot * 2_470);
+        // Entering a function argument's opening delimiter (EquationBoundary::SnapExact):
         // snaps directly to `snap(x + shift)` even with zero italic correction.
         let mut edge = EdgeSteps::default();
         let x_fn = x0 + u(2_971); // +0.97 dots ahead of grid -> snaps to +1 dot
