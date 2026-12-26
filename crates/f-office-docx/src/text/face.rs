@@ -1719,46 +1719,70 @@ impl SeaLineBreak {
     }
 }
 
-/// Packed single-byte flags for a math glyph's trailing italic correction and `m:phant` edge
-/// role, keeping `size_of::<Glyph>()` unchanged.
+/// Single-byte combination of a math glyph's trailing italic correction state and `m:phant` edge
+/// role, keeping `size_of::<Glyph>()` unchanged with no bit-mask literals.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct MathGlyphMarks(u8);
+pub(crate) enum MathGlyphMarks {
+    #[default]
+    Pending,
+    PendingInside,
+    PendingEnter,
+    PendingExit,
+    PendingBoth,
+    Applied,
+    AppliedInside,
+    AppliedEnter,
+    AppliedExit,
+    AppliedBoth,
+}
 
 impl MathGlyphMarks {
-    const TRAILING_APPLIED: u8 = 1 << 7;
-    const PHANTOM_MASK: u8 = 0x07;
-
     pub(crate) const fn trailing_italic(self) -> TrailingItalic {
-        if self.0 & Self::TRAILING_APPLIED != 0 {
-            TrailingItalic::Applied
-        } else {
-            TrailingItalic::Pending
+        match self {
+            Self::Pending
+            | Self::PendingInside
+            | Self::PendingEnter
+            | Self::PendingExit
+            | Self::PendingBoth => TrailingItalic::Pending,
+            Self::Applied
+            | Self::AppliedInside
+            | Self::AppliedEnter
+            | Self::AppliedExit
+            | Self::AppliedBoth => TrailingItalic::Applied,
         }
     }
 
     pub(crate) const fn set_trailing_applied(&mut self) {
-        self.0 |= Self::TRAILING_APPLIED;
+        *self = Self::from_parts(TrailingItalic::Applied, self.phantom_edge());
     }
 
     pub(crate) const fn phantom_edge(self) -> PhantomEdge {
-        match self.0 & Self::PHANTOM_MASK {
-            1 => PhantomEdge::Inside,
-            2 => PhantomEdge::Enter,
-            3 => PhantomEdge::Exit,
-            4 => PhantomEdge::Both,
-            _ => PhantomEdge::None,
+        match self {
+            Self::Pending | Self::Applied => PhantomEdge::None,
+            Self::PendingInside | Self::AppliedInside => PhantomEdge::Inside,
+            Self::PendingEnter | Self::AppliedEnter => PhantomEdge::Enter,
+            Self::PendingExit | Self::AppliedExit => PhantomEdge::Exit,
+            Self::PendingBoth | Self::AppliedBoth => PhantomEdge::Both,
         }
     }
 
     pub(crate) const fn set_phantom_edge(&mut self, edge: PhantomEdge) {
-        let code = match edge {
-            PhantomEdge::None => 0,
-            PhantomEdge::Inside => 1,
-            PhantomEdge::Enter => 2,
-            PhantomEdge::Exit => 3,
-            PhantomEdge::Both => 4,
-        };
-        self.0 = (self.0 & !Self::PHANTOM_MASK) | code;
+        *self = Self::from_parts(self.trailing_italic(), edge);
+    }
+
+    const fn from_parts(italic: TrailingItalic, edge: PhantomEdge) -> Self {
+        match (italic, edge) {
+            (TrailingItalic::Pending, PhantomEdge::None) => Self::Pending,
+            (TrailingItalic::Pending, PhantomEdge::Inside) => Self::PendingInside,
+            (TrailingItalic::Pending, PhantomEdge::Enter) => Self::PendingEnter,
+            (TrailingItalic::Pending, PhantomEdge::Exit) => Self::PendingExit,
+            (TrailingItalic::Pending, PhantomEdge::Both) => Self::PendingBoth,
+            (TrailingItalic::Applied, PhantomEdge::None) => Self::Applied,
+            (TrailingItalic::Applied, PhantomEdge::Inside) => Self::AppliedInside,
+            (TrailingItalic::Applied, PhantomEdge::Enter) => Self::AppliedEnter,
+            (TrailingItalic::Applied, PhantomEdge::Exit) => Self::AppliedExit,
+            (TrailingItalic::Applied, PhantomEdge::Both) => Self::AppliedBoth,
+        }
     }
 }
 
