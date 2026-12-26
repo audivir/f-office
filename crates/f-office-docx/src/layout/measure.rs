@@ -342,9 +342,10 @@ fn name_joined_runs(pieces: &mut [Piece], firsts: &[(usize, u32)]) {
     }
 }
 
-/// Records a run index whose `w:rPr/w:snapToGrid` turns off the section's character grid.
+/// Records a run index whose `w:rPr/w:snapToGrid` turns off the section's character grid, or whose
+/// text is the guide text of a phonetic guide, which takes no pitch of the grid.
 fn record_off_grid(off_grid: &mut Vec<u32>, index: u32, props: &RunProps) {
-    if props.snap_to_grid == Some(false) {
+    if props.snap_to_grid == Some(false) || props.ruby_raise.is_some() {
         off_grid.push(index);
     }
 }

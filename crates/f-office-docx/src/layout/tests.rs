@@ -7047,10 +7047,11 @@ fn a_line_breaks_before_or_after_a_phonetic_guide_but_not_inside_it() {
 }
 
 #[test]
-fn the_base_text_and_the_guide_text_of_a_phonetic_guide_fit_their_widths_apart() {
+fn a_phonetic_guide_ignores_the_spacing_and_the_fit_of_its_guide_text() {
     use super::testing::{NORMAL, find, lay_out};
-    // Base and guide text name the same 42 pt fit width with the same identifier (`w:id`): each
-    // fits it on its own, so that both end where the guide ends, 42 pt after it starts.
+    // Base and guide text name the same 42 pt fit width with the same identifier (`w:id`): only
+    // the base text fits it. The unspaced guide text spreads over the 42 pt as `distributeSpace`
+    // says.
     let fit = r#"<w:fitText w:val="840" w:id="7"/>"#;
     let body = format!(
         r#"<w:p><w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="distributeSpace"/><w:hps w:val="14"/><w:hpsRaise w:val="26"/><w:hpsBaseText w:val="28"/></w:rubyPr><w:rt><w:r><w:rPr><w:spacing w:val="140"/><w:sz w:val="14"/>{fit}</w:rPr><w:t>abc</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:spacing w:val="140"/><w:sz w:val="28"/>{fit}</w:rPr><w:t>D</w:t></w:r><w:r><w:rPr><w:sz w:val="28"/>{fit}</w:rPr><w:t>E</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>X</w:t></w:r></w:p>"#
@@ -7060,9 +7061,10 @@ fn the_base_text_and_the_guide_text_of_a_phonetic_guide_fit_their_widths_apart()
     let at = |ch: char| find(&list, ch).1 - left;
     let point = Length::UNITS_PER_POINT;
     // The fake face's letters are half an em wide: 7 pt for the base text, 3.5 pt for the guide.
-    assert_eq!(at('a'), 0);
     assert_eq!(at('E') + 7 * point, 42 * point);
-    assert_eq!(at('c') + 7 * point / 2, 42 * point);
+    let gap = (42 * point - 3 * 7 * point / 2) / 3;
+    assert_eq!(at('a'), gap / 2);
+    assert_eq!(at('c') - at('a'), 2 * (gap + 7 * point / 2));
     assert_eq!(at('X'), 42 * point);
 }
 

@@ -1316,6 +1316,7 @@ fn read_ruby(reader: &mut PartReader, node: NodeId, runs: &mut Vec<Run>, run: &m
     runs.push(mark(RubyMark::Guide));
     for mut guide in ruby_text_runs(reader, doc.child(node, W, "rt")) {
         guide.props.ruby_raise = Some(raise);
+        guide.props.ignore_spacing_and_fit();
         if size.is_some() {
             guide.props.size = size;
             guide.props.size_cs = size;

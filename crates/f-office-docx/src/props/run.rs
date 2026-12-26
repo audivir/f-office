@@ -2189,6 +2189,16 @@ impl RunProps {
         self.east_asian_layout.as_deref().and_then(|l| l.fit_text)
     }
 
+    /// Turns off the character spacing (`w:spacing`) and the fit to a width (`w:fitText`) of the
+    /// run and of its styles, as Word does for the guide text of a phonetic guide.
+    pub(crate) fn ignore_spacing_and_fit(&mut self) {
+        self.spacing = Some(Length::ZERO);
+        self.east_asian_layout.get_or_insert_default().fit_text = Some(FitText {
+            width: Length::ZERO,
+            id: 0,
+        });
+    }
+
     fn read_east_asian_layout(&mut self, reader: &mut PartReader, node: NodeId) {
         let doc = reader.doc;
         let combine = match doc
