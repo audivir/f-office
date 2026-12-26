@@ -1581,9 +1581,10 @@ fn unpremultiply_fixed_point(mut samples: Vec<u8>) -> Vec<u8> {
     samples
 }
 
-/// Word for Windows's 8-bit `a:alphaModFix` scale factor (`floor(share * 255 / 100_000)`), or
-/// `None` when `alpha_mix` is not `Weighted`, `format` is outside the PNG/BMP/GIF/TIFF rewrite
-/// set, or the image is fully opaque.
+/// Word for Windows's 8-bit `a:alphaModFix` scale factor via 16-bit fixed-point conversion
+/// `(((share << 16) / 100_000) * 255 + 32_768) >> 16`, or `None` when `alpha_mix` is not
+/// `Weighted`, `format` is outside the PNG/BMP/GIF/TIFF rewrite set, or the image is fully
+/// opaque.
 fn alpha_mod_factor(format: ImageFormat, alpha_mix: AlphaMix, opacity: Opacity) -> Option<u8> {
     if alpha_mix != AlphaMix::Weighted
         || !matches!(
@@ -1597,8 +1598,9 @@ fn alpha_mod_factor(format: ImageFormat, alpha_mix: AlphaMix, opacity: Opacity) 
     if share >= f_office_units::scale::DRAWING_WHOLE {
         return None;
     }
-    let factor = (share.max(0) * 255) / f_office_units::scale::DRAWING_WHOLE;
-    u8::try_from(factor).ok()
+    let fixed = (share.max(0) << 16) / f_office_units::scale::DRAWING_WHOLE;
+    let factor = (fixed * 255 + 32_768) >> 16;
+    u8::try_from(factor.min(255)).ok()
 }
 
 /// Bakes an `a:alphaModFix` byte factor into straight RGBA samples using a two-step GDI+

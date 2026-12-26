@@ -512,14 +512,28 @@ fn bakes_alpha_mod_fix_using_two_step_weighted_pipeline() {
     )
     .unwrap_or(0);
     assert_eq!(factor, 153);
-    assert_eq!(
-        super::alpha_mod_factor(
-            ImageFormat::Png,
-            AlphaMix::Weighted,
-            Opacity::clamped(50_000)
-        ),
-        Some(127)
-    );
+    for (share, expected) in [
+        (10_000, 25),
+        (25_000, 64),
+        (30_000, 76),
+        (35_000, 89),
+        (50_000, 128),
+        (60_000, 153),
+        (70_000, 178),
+        (75_000, 191),
+        (90_000, 229),
+        (99_900, 255),
+    ] {
+        assert_eq!(
+            super::alpha_mod_factor(
+                ImageFormat::Png,
+                AlphaMix::Weighted,
+                Opacity::clamped(share)
+            ),
+            Some(expected),
+            "share={share}"
+        );
+    }
     // Straight RGBA -> apply_alpha_mod(153) -> PDF `/Matte [0 0 0]` floor matches Word exact.
     let baked = super::apply_alpha_mod(
         vec![237, 125, 49, 110, 47, 85, 151, 255, 255, 0, 128, 254],
