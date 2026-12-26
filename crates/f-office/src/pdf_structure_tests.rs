@@ -13,7 +13,7 @@ use hayro::hayro_syntax::object::{
 };
 use hayro::hayro_syntax::xref::XRef;
 
-use super::{Document, Options};
+use super::{Document, Options, Warning};
 use crate::pdf_tests::draw_pdf;
 use crate::test_fonts::{CARLITO_FONTS, CARLITO_RUN, carlito};
 
@@ -297,6 +297,19 @@ fn states_the_language_of_the_default_paragraph_style_over_the_document_defaults
     let complex = r#"<w:lang w:bidi="he-IL"/>"#;
     assert_eq!(language(complex, "").as_deref(), Some("he-IL"));
     assert_eq!(language("", ""), None);
+}
+
+#[test]
+fn leaves_a_page_whose_item_sources_do_not_match_its_items_untagged_with_a_warning() {
+    let mut document = open(&docx(&paragraph("", "Words"), ("", "")));
+    assert!(document.write_pdf().unwrap().warnings.is_empty());
+    document.item_sources[0].pop();
+    let pdf = document.write_pdf().unwrap();
+    assert_eq!(pdf.warnings.len(), 1);
+    assert_eq!(pdf.warnings.count(&Warning::UntaggedPage { page: 1 }), 1);
+    let read = read(&pdf.value);
+    assert_eq!(read.tree, "Document");
+    assert_eq!(read.pages, [Vec::<String>::new()]);
 }
 
 /// Words enough for a paragraph of about `lines` lines on the narrow page of [`SECTION`].

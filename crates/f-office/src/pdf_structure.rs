@@ -16,7 +16,7 @@ use f_office_pdf::{
     PdfStructure,
 };
 
-use crate::Document;
+use crate::{Document, Warned, Warning, Warnings};
 
 /// The place of the root element in the structure's elements.
 const ROOT: usize = 0;
@@ -32,31 +32,32 @@ const HEADING_ROLES: [PdfStructRole; 6] = [
     PdfStructRole::H6,
 ];
 
-/// The logical structure of the tagged PDF of `document`. A page whose item sources the
-/// layout did not give, one for each of its items, has no marked content; a document without
-/// item sources has no structure elements, only its language.
-pub(crate) fn build(document: &Document) -> PdfStructure {
-    let language = document.language.clone();
-    if document.item_sources.is_empty() {
-        return PdfStructure::new(language, Vec::new(), Vec::new());
-    }
+/// The logical structure of the tagged PDF of `document`, with a warning for each page whose
+/// item sources the layout did not give, one for each of its items: such a page has no marked
+/// content.
+pub(crate) fn build(document: &Document) -> Warned<PdfStructure> {
     let mut builder = Builder::new();
+    let mut warnings = Warnings::new();
     let page_tags = document
         .list
         .pages()
         .iter()
-        .zip(&document.item_sources)
         .enumerate()
-        .map(|(page, (items, sources))| {
+        .map(|(page, items)| {
             let items = items.items();
-            if sources.len() == items.len() {
-                builder.page_tags(page, items, sources)
-            } else {
-                Vec::new()
+            match document.item_sources.get(page) {
+                Some(sources) if sources.len() == items.len() => {
+                    builder.page_tags(page, items, sources)
+                }
+                _ => {
+                    warnings.push(Warning::UntaggedPage { page: page + 1 });
+                    Vec::new()
+                }
             }
         })
         .collect();
-    PdfStructure::new(language, builder.nodes, page_tags)
+    let structure = PdfStructure::new(document.language.clone(), builder.nodes, page_tags);
+    Warned::new(structure, warnings)
 }
 
 /// The elements of the structure being built, in the order in which the pages first show

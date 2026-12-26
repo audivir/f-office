@@ -379,7 +379,8 @@ fn classify_warning(
             Some("Original embedded image kept"),
             count,
         ),
-        Warning::SignatureBroken | Warning::NoteKept => {}
+        // These change nothing that the pages show.
+        Warning::SignatureBroken | Warning::NoteKept | Warning::UntaggedPage { .. } => {}
     }
 }
 

@@ -176,6 +176,12 @@ pub enum Warning {
     /// A removed or replaced element held the reference of a footnote or an endnote, whose note
     /// stays in its part ([`edit::apply`]).
     NoteKept,
+    /// A page of the tagged PDF whose content carries no marks, because the layout did not say
+    /// what each of its items shows ([`Document::write_pdf`]).
+    UntaggedPage {
+        /// The page's number, counted from 1.
+        page: usize,
+    },
 }
 
 impl Warning {
@@ -190,6 +196,7 @@ impl Warning {
             Self::PictureNotWrittenAgain { .. } => "picture-not-written-again",
             Self::SignatureBroken => "signature-broken",
             Self::NoteKept => "note-kept",
+            Self::UntaggedPage { .. } => "untagged-page",
         }
     }
 }
@@ -209,6 +216,10 @@ impl fmt::Display for Warning {
             ),
             Self::NoteKept => f.write_str(
                 "a removed block held the reference of a footnote or an endnote, and the note stays in its part: remove it by its part and path if it must go",
+            ),
+            Self::UntaggedPage { page } => write!(
+                f,
+                "page {page} of the tagged PDF carries no marks: the layout did not say what each of its items shows"
             ),
         }
     }
@@ -610,10 +621,17 @@ impl Document {
         let navigation = pdf_nav::build(self);
         let structure = pdf_structure::build(self);
         let pdf = f_office_docx::timing::span("pdf", || {
-            f_office_pdf::write_pdf_with_structure(&self.list, &self.fonts, &navigation, &structure)
+            f_office_pdf::write_pdf_with_structure(
+                &self.list,
+                &self.fonts,
+                &navigation,
+                &structure.value,
+            )
         })
         .map_err(Error::Pdf)?;
-        Ok(Warned::new(pdf.value, pdf.warnings.map(Warning::Pdf)))
+        let mut warnings = structure.warnings;
+        warnings.extend(pdf.warnings, Warning::Pdf);
+        Ok(Warned::new(pdf.value, warnings))
     }
 
     /// Streams the pages directly as a tagged PDF 1.7 document into `writer` without buffering
@@ -632,12 +650,14 @@ impl Document {
                 &self.list,
                 &self.fonts,
                 &navigation,
-                &structure,
+                &structure.value,
                 writer,
             )
         })
         .map_err(Error::Pdf)?;
-        Ok(Warned::new((), pdf.warnings.map(Warning::Pdf)))
+        let mut warnings = structure.warnings;
+        warnings.extend(pdf.warnings, Warning::Pdf);
+        Ok(Warned::new((), warnings))
     }
 
     /// Explicitly refreshes cached `=` formulas, `SEQ` counters, and two-pass `TOC`/`TOF` fields
