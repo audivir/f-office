@@ -313,7 +313,7 @@ mod tests {
         use f_office_units::Length;
 
         use crate::layout::testing::{SHALLOW_SHORT, SHALLOW_TALL, on_base_with};
-        use crate::quirks::BarStructureDots;
+        use crate::quirks::{BarStructureDots, InkRoomShift};
 
         let device = on_base_with(Clone::clone).0;
         let measure_box = |ch: char, variant: BarStructureDots| {
@@ -323,7 +323,7 @@ mod tests {
             super::super::tests::measured(
                 &xml,
                 &FakeScripts,
-                |p| p.with_variant(variant),
+                |p| p.with_variant(variant).with_variant(InkRoomShift::Drawn),
                 |_, pieces| {
                     let top_bar = pieces
                         .iter()

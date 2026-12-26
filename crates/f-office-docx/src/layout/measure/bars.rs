@@ -132,7 +132,7 @@ mod tests {
     use crate::lines::Piece;
     use crate::ns::{M, W};
     use crate::profile::Profile;
-    use crate::quirks::BarStructureDots;
+    use crate::quirks::{BarStructureDots, InkRoomShift};
 
     /// The bar of a bar structure: its top, its thickness, the room below it and the white space
     /// above it in the layout, and the top with which the device draws it.
@@ -239,10 +239,13 @@ mod tests {
     fn draws_a_bar_on_the_dots_from_the_boxes_of_the_glyphs_of_its_base() {
         let device = on_base_with(Clone::clone).0;
         // The top of the underbar under the glyph of `ch` at 10 pt in the layout and as the
-        // device draws it, with the quirk `variant`.
+        // device draws it, with the quirk `variant`, where the line takes
+        // the ink as drawn.
         let tops = |ch: char, variant: BarStructureDots| {
             let base = format!(r#"<m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>{ch}</m:t></m:r>"#);
-            let (drawn, _) = bars_on(&bar("bot", &base), |p| p.with_variant(variant));
+            let (drawn, _) = bars_on(&bar("bot", &base), |p| {
+                p.with_variant(variant).with_variant(InkRoomShift::Drawn)
+            });
             drawn.first().map(|bar| (bar.top, bar.drawn_top))
         };
         let under = |ch, variant| tops(ch, variant).map(|(_, drawn)| drawn);
@@ -271,8 +274,6 @@ mod tests {
 
     #[test]
     fn keeps_exact_bar_edge_for_line_room_under_ink_room_shift_exact() {
-        use crate::quirks::InkRoomShift;
-
         let device = on_base_with(Clone::clone).0;
         let top_for = |dots: BarStructureDots, shift: InkRoomShift| {
             let base = format!(
