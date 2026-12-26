@@ -7685,16 +7685,37 @@ pub enum PercentSpanLeast {
     /// - status: measured
     PercentShares,
     /// Where the cell's least width passes the columns' least widths together, each column takes
-    /// its share of it in proportion to its percent, rounded up, wherever that share is more than
-    /// its own least width, after the twips by which the shares together pass the cell's least
-    /// width are taken back, one from each column in turn: first from the columns whose own least
-    /// width already passes their share, from the last, then from the others, from the last.
+    /// its share of it in proportion to its percent, rounded up, after the twips by which the
+    /// shares together pass the cell's least width are taken back, one from each column in turn,
+    /// from the last. A column whose own least width passes its share grows from that share by
+    /// its least width less its exact share, rounded up: one twip wider than its least width
+    /// where its share kept all its twips.
     ///
     /// - class: undocumented
     /// - status: fitted
     PercentSharesTakenBack,
+    /// As `PercentSharesTakenBack` where each column of the cell has a percent of its own; where
+    /// a column's percent is deduced from a cell over several columns, no column gives a twip
+    /// back, and the shares keep their rounded-up twips.
+    ///
+    /// - class: undocumented
+    /// - status: fitted
+    PercentSharesKeptWhereDeduced,
+    /// As `PercentSharesTakenBack` where each column of the cell has a percent of its own; where
+    /// a column's percent is deduced from a cell over several columns, only the columns whose
+    /// percent is deduced give twips back, from the last.
+    ///
+    /// - class: undocumented
+    /// - status: fitted
+    PercentSharesTakenFromDeduced,
 }
-quirk!(PercentSpanLeast: WhatTheyLack, PercentShares, PercentSharesTakenBack);
+quirk!(
+    PercentSpanLeast: WhatTheyLack,
+    PercentShares,
+    PercentSharesTakenBack,
+    PercentSharesKeptWhereDeduced,
+    PercentSharesTakenFromDeduced
+);
 
 /// How the text of a cell over several columns of a table of automatic layout counts toward the
 /// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).

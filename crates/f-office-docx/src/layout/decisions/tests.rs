@@ -1,18 +1,19 @@
 //! The layout's target decisions on the variants of their quirks.
 
 use super::{
-    AskedCell, ChartUnits, ColumnAsk, GridTies, SingleUnderline, SliceStroke, SolidPaint,
-    TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, aligned_object_end,
-    aligned_picture_shift, area_share, box_top_inset, chart_unit_label, chart_units,
-    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
-    end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
-    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark,
-    lone_mark_start, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
-    own_size_share, play_emf, play_wmf, property_date, run_marks_follow_steps, screen_form_share,
-    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
-    unhung_mark_lead, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
-    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
+    AskedCell, ChartUnits, ColumnAsk, GridTies, PercentLeast, PercentTakeBack, SingleUnderline,
+    SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end,
+    aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
+    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
+    compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
+    grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
+    kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
+    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
+    property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
+    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
+    top_band_rows, translucent_paint, unhung_mark_lead, unnamed_east_asian_breaks, upright_across,
+    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step,
+    wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -33,11 +34,11 @@ use crate::quirks::{
     EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
     FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
     InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
-    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
-    RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct, TranslucentPaint,
-    TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UnnamedEastAsianBreaks,
-    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
-    WmfForm, WmfShapeEdges, WrapEdgeMove,
+    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PercentSpanLeast,
+    PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct,
+    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach,
+    UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms, VmlObjectSteps,
+    VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
@@ -1799,5 +1800,32 @@ fn shares_narrowed_percent_twips_in_the_form_of_each_variant() {
         ),
     ] {
         assert_eq!(narrowed(variant), form);
+    }
+}
+
+#[test]
+fn takes_back_the_twips_of_rounded_up_percent_shares_from_the_columns_of_each_variant() {
+    let least = |variant: PercentSpanLeast| {
+        TableRules::of(&Profile::base().with_variant(variant).quirks()).percent_least()
+    };
+    assert_eq!(
+        least(PercentSpanLeast::WhatTheyLack),
+        PercentLeast::WhatTheyLack
+    );
+    for (variant, take_back) in [
+        (
+            PercentSpanLeast::PercentSharesTakenBack,
+            PercentTakeBack::FromLast,
+        ),
+        (
+            PercentSpanLeast::PercentSharesKeptWhereDeduced,
+            PercentTakeBack::NoneWhereDeduced,
+        ),
+        (
+            PercentSpanLeast::PercentSharesTakenFromDeduced,
+            PercentTakeBack::FromDeduced,
+        ),
+    ] {
+        assert_eq!(least(variant), PercentLeast::SharesTakenBack(take_back));
     }
 }

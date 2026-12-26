@@ -15,8 +15,8 @@ use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::{
-    AskedCell, ColumnAsk, PercentLeast, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText,
-    TableRules, TwipShares, spread_from_first,
+    AskedCell, ColumnAsk, PercentLeast, PercentTakeBack, SpanAsk, SpanLeast, SpanOrder, SpanShare,
+    SpanText, TableRules, TwipShares, spread_from_first,
 };
 use crate::mode::ModeRules;
 use crate::params::{
@@ -48,8 +48,14 @@ enum AskedWidth {
     Auto,
     /// Explicit width in twips (`w:tcW w:type="dxa"`) or deduced from a multi-column span.
     Fixed { width: Length, from_span: bool },
-    /// Percentage width (`w:tcW w:type="pct"`), resolved to twips against the target width.
-    Percent { fiftieths: i64, width: Length },
+    /// Percentage width (`w:tcW w:type="pct"`), resolved to twips against the target width;
+    /// `from_span` where no cell of the one column asks for it and it is deduced from a cell over
+    /// several columns, less the percents of its other columns.
+    Percent {
+        fiftieths: i64,
+        width: Length,
+        from_span: bool,
+    },
 }
 
 impl AskedWidth {
@@ -65,6 +71,18 @@ impl AskedWidth {
         matches!(
             self,
             Self::Fixed {
+                from_span: true,
+                ..
+            }
+        )
+    }
+
+    /// Whether it is a percent that no cell of the one column asks for, deduced from a cell over
+    /// several columns.
+    const fn is_deduced_percent(self) -> bool {
+        matches!(
+            self,
+            Self::Percent {
                 from_span: true,
                 ..
             }
@@ -190,6 +208,9 @@ struct ScannedTable {
     raw_dxa: Vec<Option<Length>>,
     phantom_dxa: Vec<Option<Length>>,
     raw_pct: Vec<Option<i64>>,
+    /// Whether each column's percent is deduced from a cell over several columns, where no cell
+    /// of the one column asks for one.
+    pct_from_span: Vec<bool>,
     /// The cells over several columns, by their first column and then by the number of their
     /// columns.
     multi_spans: Vec<SpanConstraint>,
@@ -836,6 +857,7 @@ fn scan_rows(grid: &TableGrid<'_>, ncols: usize, cells: &[Vec<CellContent>]) -> 
         raw_dxa: vec![None; ncols],
         phantom_dxa: vec![None; ncols],
         raw_pct: vec![None; ncols],
+        pct_from_span: vec![false; ncols],
         multi_spans: Vec::new(),
         row_order: Vec::new(),
         spacing,
@@ -1163,8 +1185,13 @@ fn resolve_percent_widths(
     all_pct
 }
 
+/// Deduces the percent of each column that no cell of its own asks for from a cell over several
+/// columns whose other columns all have percents, marking it as deduced
+/// (`ScannedTable::pct_from_span`), and where every column then has a percent, gives the last
+/// column of a cell over several columns what the cell asks for beyond its columns' percents.
 fn propagate_exact_percent_spans(scanned: &mut ScannedTable) {
     let ncols = scanned.specs.len();
+    let own: Vec<bool> = scanned.raw_pct.iter().map(Option::is_some).collect();
     for _ in 0..ncols {
         let mut changed = false;
         for sc in &scanned.multi_spans {
@@ -1180,6 +1207,14 @@ fn propagate_exact_percent_spans(scanned: &mut ScannedTable) {
         if !changed {
             break;
         }
+    }
+    for ((from_span, own), pct) in scanned
+        .pct_from_span
+        .iter_mut()
+        .zip(own)
+        .zip(&scanned.raw_pct)
+    {
+        *from_span = !own && pct.is_some();
     }
     if scanned.raw_pct.iter().all(Option::is_some) && scanned.raw_dxa.iter().all(Option::is_none) {
         for sc in &scanned.multi_spans {
@@ -1340,19 +1375,20 @@ fn clamped_percents(percents: impl Iterator<Item = i64>) -> Vec<i64> {
         .collect()
 }
 
-/// Sets the asked width of the percent column `col` of `ncols`, of `pct` fiftieths, to `twips`
-/// and the cell spacing beside it.
+/// Sets the asked width of the percent column `col` of `ncols`, of `pct` fiftieths (deduced from
+/// a cell over several columns where `from_span`), to `twips` and the cell spacing beside it.
 fn assign_percent_twips(
     spec: &mut ColumnSpec,
     (col, ncols): (usize, usize),
     spacing: Option<Length>,
-    pct: i64,
+    (pct, from_span): (i64, bool),
     twips: i64,
 ) {
     if let Some(len) = Length::from_twips(twips) {
         spec.asked = AskedWidth::Percent {
             fiftieths: pct,
             width: len + spacing_for_column(col, ncols, spacing),
+            from_span,
         };
     }
 }
@@ -1379,16 +1415,17 @@ fn assign_percent_widths(
     let mut widths = rules
         .percent_twips(table_twips, &takes, FULL_PERCENT)
         .into_iter();
-    for (j, ((spec, pct), dxa)) in scanned
+    for (j, (((spec, pct), dxa), &from_span)) in scanned
         .specs
         .iter_mut()
         .zip(&scanned.raw_pct)
         .zip(&scanned.raw_dxa)
+        .zip(&scanned.pct_from_span)
         .enumerate()
     {
         if let Some(pct) = *pct {
             if let Some(twips) = widths.next() {
-                assign_percent_twips(spec, (j, ncols), scanned.spacing, pct, twips);
+                assign_percent_twips(spec, (j, ncols), scanned.spacing, (pct, from_span), twips);
             }
         } else if let Some(dxa) = *dxa {
             spec.asked = AskedWidth::Fixed {
@@ -1414,13 +1451,19 @@ fn assign_all_percent_widths(scanned: &mut ScannedTable, table_twips: i64, rules
             .sum();
         if table_twips - clamped_sum > i64::try_from(ncols).unwrap_or(0) {
             let parts = share_twips(table_twips, &pcts, rules.widened_percent_twips());
-            for (j, ((spec, pct), part)) in
-                scanned.specs.iter_mut().zip(pcts).zip(parts).enumerate()
+            for (j, (((spec, pct), part), &from_span)) in scanned
+                .specs
+                .iter_mut()
+                .zip(pcts)
+                .zip(parts)
+                .zip(&scanned.pct_from_span)
+                .enumerate()
             {
                 if let Some(len) = Length::from_twips(part) {
                     spec.asked = AskedWidth::Percent {
                         fiftieths: pct,
                         width: len + spacing_for_column(j, ncols, scanned.spacing),
+                        from_span,
                     };
                 }
             }
@@ -1428,9 +1471,16 @@ fn assign_all_percent_widths(scanned: &mut ScannedTable, table_twips: i64, rules
         }
     }
     let takes = clamped_percents(pcts.iter().copied());
-    for (j, ((spec, pct), take)) in scanned.specs.iter_mut().zip(pcts).zip(takes).enumerate() {
+    for (j, (((spec, pct), take), &from_span)) in scanned
+        .specs
+        .iter_mut()
+        .zip(pcts)
+        .zip(takes)
+        .zip(&scanned.pct_from_span)
+        .enumerate()
+    {
         let twips = div_round(table_twips.saturating_mul(take), FULL_PERCENT);
-        assign_percent_twips(spec, (j, ncols), scanned.spacing, pct, twips);
+        assign_percent_twips(spec, (j, ncols), scanned.spacing, (pct, from_span), twips);
     }
 }
 
@@ -2086,8 +2136,8 @@ fn propagate_one_span_min(
                 apply_weighted_span_min(mut_slice, eff_min, &weights, share);
                 return;
             }
-            PercentLeast::SharesTakenBack => {
-                apply_percent_shares_taken_back(mut_slice, eff_min, &weights);
+            PercentLeast::SharesTakenBack(giving) => {
+                apply_percent_shares_taken_back(mut_slice, eff_min, &weights, giving);
                 return;
             }
             PercentLeast::WhatTheyLack if eff_min > cur_asked => {
@@ -2199,10 +2249,17 @@ fn apply_weighted_span_min(
 /// Raises the least width of each column of `slice`, and its widest width with it, to its share
 /// of a spanning cell's least width `total` in proportion to `weights`, each rounded up to whole
 /// twips, after the twips by which those shares together pass `total` in whole twips are taken
-/// back, one from each column in turn: first from the columns whose least width already passes
-/// their share, from the last, then from the others, from the last, again from the start while
-/// twips are left. A column of no weight takes nothing and gives nothing back.
-fn apply_percent_shares_taken_back(slice: &mut [ColumnSpec], total: Length, weights: &[i64]) {
+/// back one from each column in turn, from the last and again from the last while twips are
+/// left, from the columns that `take_back` names. A column whose own least width in whole twips
+/// passes its share grows from that share by its least width less its exact share, rounded up,
+/// so that it ends one twip wider than its least width where its share kept all its twips. A
+/// column of no weight takes nothing and gives nothing back.
+fn apply_percent_shares_taken_back(
+    slice: &mut [ColumnSpec],
+    total: Length,
+    weights: &[i64],
+    take_back: PercentTakeBack,
+) {
     let w_sum: i64 = weights.iter().copied().filter(|&w| w > 0).sum();
     if w_sum <= 0 {
         return;
@@ -2218,18 +2275,20 @@ fn apply_percent_shares_taken_back(slice: &mut [ColumnSpec], total: Length, weig
             }
         })
         .collect();
-    let passes_share = |k: &usize| {
-        slice
-            .get(*k)
-            .zip(parts.get(*k))
-            .is_some_and(|(spec, &part)| round_twip(spec.min) > part)
-    };
-    let (passing, others): (Vec<usize>, Vec<usize>) =
-        (0..parts.len()).rev().partition(passes_share);
-    let order: Vec<usize> = passing
-        .into_iter()
-        .chain(others)
+    let deduced: Vec<bool> = slice
+        .iter()
+        .zip(weights)
+        .map(|(spec, &w)| w > 0 && spec.asked.is_deduced_percent())
+        .collect();
+    let any_deduced = deduced.contains(&true);
+    let order: Vec<usize> = (0..parts.len())
+        .rev()
         .filter(|&k| weights.get(k).is_some_and(|&w| w > 0))
+        .filter(|&k| match take_back {
+            PercentTakeBack::FromLast => true,
+            PercentTakeBack::NoneWhereDeduced => !any_deduced,
+            PercentTakeBack::FromDeduced => !any_deduced || deduced.get(k) == Some(&true),
+        })
         .collect();
     let mut excess = parts.iter().sum::<i64>() - total_t;
     while excess > 0 {
@@ -2249,9 +2308,16 @@ fn apply_percent_shares_taken_back(slice: &mut [ColumnSpec], total: Length, weig
             break;
         }
     }
-    for (spec, part_t) in slice.iter_mut().zip(parts) {
-        if let Some(part) = Length::from_twips(part_t) {
-            spec.min = spec.min.max(part);
+    for ((spec, part_t), &w) in slice.iter_mut().zip(parts).zip(weights) {
+        let least_t = round_twip(ceil_twip(spec.min));
+        let width_t = if w > 0 && least_t > part_t {
+            let lack = least_t * w_sum - total_t * w;
+            part_t + (lack + w_sum - 1) / w_sum
+        } else {
+            part_t
+        };
+        if let Some(width) = Length::from_twips(width_t) {
+            spec.min = spec.min.max(width);
             spec.max = spec.max.max(spec.min);
         }
     }
@@ -3631,6 +3697,7 @@ mod tests {
             raw_dxa: vec![None; columns.len()],
             phantom_dxa: vec![None; columns.len()],
             raw_pct: columns.iter().map(|&(percent, _)| Some(percent)).collect(),
+            pct_from_span: vec![false; columns.len()],
             multi_spans: Vec::new(),
             row_order: Vec::new(),
             spacing: None,
@@ -3979,6 +4046,7 @@ mod tests {
                 asked: AskedWidth::Percent {
                     fiftieths: 2000,
                     width: tw(3738),
+                    from_span: false,
                 },
                 ..ColumnSpec::default()
             },
@@ -4162,6 +4230,7 @@ mod tests {
             asked: AskedWidth::Percent {
                 fiftieths,
                 width: tw(9_000 * fiftieths / 5_000),
+                from_span: false,
             },
             ..ColumnSpec::default()
         };
@@ -4512,6 +4581,7 @@ mod tests {
             raw_dxa: vec![None; 3],
             phantom_dxa: vec![None; 3],
             raw_pct: vec![None; 3],
+            pct_from_span: vec![false; 3],
             multi_spans: vec![
                 // Outer 3-col span appears before inner 2-col span; both ask for +1 twip.
                 SpanConstraint {
@@ -4545,18 +4615,26 @@ mod tests {
     /// twips) and whose cells of one column are 650 twips wide, after a cell over the first two
     /// whose least width is 3,064 twips and one over the last two whose least width is `second`
     /// twips, in the order of the rows, the first cell above where `first_above` says, for the
-    /// target whose least widths over columns in percents count as `variant` says.
-    fn percent_least_widths(variant: PercentSpanLeast, second: i64, first_above: bool) -> Vec<i64> {
-        let column = ColumnSpec {
-            min: tw(650),
-            max: tw(650),
-            asked: AskedWidth::Percent {
-                fiftieths: 700,
-                width: tw(1_310),
-            },
-            ..ColumnSpec::default()
-        };
-        let mut specs = vec![column; 3];
+    /// target whose least widths over columns in percents count as `variant` says. The columns
+    /// of `deduced` have their percent from a cell over several columns.
+    fn percent_least_widths(
+        variant: PercentSpanLeast,
+        second: i64,
+        first_above: bool,
+        deduced: &[usize],
+    ) -> Vec<i64> {
+        let mut specs: Vec<ColumnSpec> = (0..3)
+            .map(|k| ColumnSpec {
+                min: tw(650),
+                max: tw(650),
+                asked: AskedWidth::Percent {
+                    fiftieths: 700,
+                    width: tw(1_310),
+                    from_span: deduced.contains(&k),
+                },
+                ..ColumnSpec::default()
+            })
+            .collect();
         let span = |first: usize, least: i64| SpanConstraint {
             first,
             end: first + 2,
@@ -4584,37 +4662,70 @@ mod tests {
         // either order, whatever the first cell gave the second column.
         let shares = PercentSpanLeast::PercentShares;
         assert_eq!(
-            percent_least_widths(shares, 2_410, true),
+            percent_least_widths(shares, 2_410, true, &[]),
             [1_532, 1_532, 1_205]
         );
         assert_eq!(
-            percent_least_widths(shares, 2_410, false),
+            percent_least_widths(shares, 2_410, false, &[]),
             [1_532, 1_532, 1_205]
         );
         // Without them, after the first cell the third column takes only what the two lack of
         // 2,410 twips, as the second column holds 1,532 of them.
         let lack = PercentSpanLeast::WhatTheyLack;
-        assert_eq!(percent_least_widths(lack, 2_410, true), [1_532, 1_532, 878]);
         assert_eq!(
-            percent_least_widths(lack, 2_410, false),
+            percent_least_widths(lack, 2_410, true, &[]),
+            [1_532, 1_532, 878]
+        );
+        assert_eq!(
+            percent_least_widths(lack, 2_410, false, &[]),
             [1_532, 1_532, 1_205]
         );
     }
 
     #[test]
-    fn shares_rounded_up_give_back_the_twips_over_the_least_width_where_the_target_says() {
+    fn shares_rounded_up_give_back_their_twips_from_the_last_and_grow_a_kept_column() {
         // The halves of 2,411 twips round up to 1,206 each, one twip more than the cell's least
-        // width. Below the first cell, the second column already passes its share, so it gives
-        // the twip back and the third keeps 1,206; above it, no column passes its share yet, so
-        // the last column gives it back.
+        // width, which the last column gives back. Below the first cell, the second column keeps
+        // its 1,532 twips, more than its share: it grows from its share of 1,206 by 1,532 less
+        // 1,205.5, rounded up, to 1,533. Above it, no column keeps more than its share.
         let taken_back = PercentSpanLeast::PercentSharesTakenBack;
         assert_eq!(
-            percent_least_widths(taken_back, 2_411, true),
-            [1_532, 1_532, 1_206]
+            percent_least_widths(taken_back, 2_411, true, &[]),
+            [1_532, 1_533, 1_205]
         );
         assert_eq!(
-            percent_least_widths(taken_back, 2_411, false),
+            percent_least_widths(taken_back, 2_411, false, &[]),
             [1_532, 1_532, 1_205]
+        );
+    }
+
+    #[test]
+    fn columns_with_deduced_percents_change_which_shares_give_back_their_twips() {
+        let taken_back = PercentSpanLeast::PercentSharesTakenBack;
+        let kept = PercentSpanLeast::PercentSharesKeptWhereDeduced;
+        let from_deduced = PercentSpanLeast::PercentSharesTakenFromDeduced;
+        // Where every column has a percent of its own, all three give the twip back from the
+        // last column.
+        for variant in [taken_back, kept, from_deduced] {
+            assert_eq!(
+                percent_least_widths(variant, 2_411, true, &[]),
+                [1_532, 1_533, 1_205]
+            );
+        }
+        // Where the second column's percent is deduced, the last column still gives the twip
+        // back; or none does, and the third keeps 1,206; or the second gives it back, from its
+        // share, so that it grows from 1,205 to 1,532.
+        assert_eq!(
+            percent_least_widths(taken_back, 2_411, true, &[1]),
+            [1_532, 1_533, 1_205]
+        );
+        assert_eq!(
+            percent_least_widths(kept, 2_411, true, &[1]),
+            [1_532, 1_533, 1_206]
+        );
+        assert_eq!(
+            percent_least_widths(from_deduced, 2_411, true, &[1]),
+            [1_532, 1_532, 1_206]
         );
     }
 
@@ -4625,6 +4736,7 @@ mod tests {
                 asked: AskedWidth::Percent {
                     fiftieths: 435,
                     width: tw(833),
+                    from_span: false,
                 },
                 ..ColumnSpec::default()
             },
@@ -4632,6 +4744,7 @@ mod tests {
                 asked: AskedWidth::Percent {
                     fiftieths: 26,
                     width: tw(50),
+                    from_span: false,
                 },
                 ..ColumnSpec::default()
             },
@@ -4763,6 +4876,7 @@ mod tests {
             raw_dxa: vec![Some(tw(1_000)), None, None],
             phantom_dxa: vec![None; 3],
             raw_pct: vec![None; 3],
+            pct_from_span: vec![false; 3],
             multi_spans: vec![
                 SpanConstraint {
                     first: 0,
