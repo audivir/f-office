@@ -319,6 +319,10 @@ pub struct EquationRunStep {
     /// (`prev_italic > 0`), snap directly to `snap(x + shift)` instead of keeping an ahead
     /// step (used when entering a typed breakable math space).
     pub snap_prev_italic: bool,
+    /// When entering a stacked script part (`m:sub` or `m:sup`) across a lead shift `lead` with
+    /// base `MATH` italic correction `italic`, step `base.advance`, then `italic`, then
+    /// `lead - italic` separately through the run's edge check.
+    pub script_lead: Option<(Length, Length)>,
 }
 
 /// What the edge check of the right-edge steps found at a glyph that the steps placed from the
@@ -579,6 +583,7 @@ impl EdgeSteps {
             prev_italic: Length::ZERO,
             clamp_forward: false,
             snap_prev_italic: false,
+            script_lead: None,
         });
     }
 
@@ -1282,6 +1287,16 @@ impl EdgeSteps {
         step: EquationRunStep,
     ) -> Length {
         let dist = x_box - prev.exact - extra_len;
+        if let Some((lead, italic)) = step.script_lead
+            && (lead != Length::ZERO || italic != Length::ZERO)
+        {
+            return self.place_script_lead_step(
+                device,
+                prev,
+                (x_box, dist, limit),
+                (step.shift, lead, italic),
+            );
+        }
         let ic = step.prev_italic.clamp(Length::ZERO, dist.max(Length::ZERO));
         let dist_no_ic = dist - ic;
         let own_step = if step.prev_delimiter {
@@ -1320,6 +1335,38 @@ impl EdgeSteps {
         } else {
             prev_end
         }
+    }
+
+    /// Steps from a stacked script's base glyph to its script's first glyph in three separate
+    /// checked steps: the base's own advance (`dist - lead`), its `MATH` italic correction
+    /// (`italic`, zero for `m:sub`), and the remaining corner kern (`lead - italic`).
+    fn place_script_lead_step(
+        &mut self,
+        device: &Device,
+        prev: EquationPrevGlyph,
+        (x_box, dist, limit): (Length, Length, Length),
+        (shift, lead, italic): (Length, Length, Length),
+    ) -> Length {
+        let adv = dist - lead;
+        let adv_step = device.snap(drawn_distance(prev.out_scale, adv));
+        let mut exact = prev.exact + adv;
+        let mut at = self.run_checked_place(
+            device,
+            prev.drawn + adv_step + prev.extra_dots,
+            exact + shift,
+            limit,
+        );
+        if italic != Length::ZERO {
+            exact += italic;
+            let ic_step = device.snap(drawn_distance(prev.out_scale, italic));
+            at = self.run_checked_place(device, at + ic_step, exact + shift, limit);
+        }
+        let kern = lead - italic;
+        if kern != Length::ZERO {
+            let kern_step = device.snap(drawn_distance(prev.out_scale, kern));
+            at = self.run_checked_place(device, at + kern_step, x_box + shift, limit);
+        }
+        at
     }
 
     /// The place of a glyph of an equation's run that the steps placed at `at`, moved one dot
@@ -2259,6 +2306,7 @@ pub(in crate::grid) mod tests {
             prev_italic: Length::ZERO,
             clamp_forward: false,
             snap_prev_italic: false,
+            script_lead: None,
         });
         let at1 = edge.place(&device, numbers, x0 + brace_adv, brace_adv);
         assert_eq!((at1 - at0).units() / dot, 52);
@@ -2276,6 +2324,7 @@ pub(in crate::grid) mod tests {
             prev_italic: j_ic,
             clamp_forward: false,
             snap_prev_italic: false,
+            script_lead: None,
         });
         let at_close = edge.place(&device, numbers, x0 + j_adv + j_ic, brace_adv);
         assert_eq!((at_close - at_j).units() / dot, 37);
@@ -2295,6 +2344,7 @@ pub(in crate::grid) mod tests {
             prev_italic: Length::ZERO,
             clamp_forward: true,
             snap_prev_italic: false,
+            script_lead: None,
         });
         let at_next = edge.place(&device, numbers, x0 + u(132_893), u(30_480));
         assert_eq!((at_next - at_c).units() / dot, 44);
@@ -2310,6 +2360,7 @@ pub(in crate::grid) mod tests {
             prev_italic: Length::ZERO,
             clamp_forward: true,
             snap_prev_italic: false,
+            script_lead: None,
         });
         let at_next2 = edge.place(&device, numbers, x0 + u(147_523), u(30_480));
         assert_eq!((at_next2 - at_c2).units() / dot, 49);
@@ -2328,10 +2379,57 @@ pub(in crate::grid) mod tests {
             prev_italic: z_ic,
             clamp_forward: true,
             snap_prev_italic: true,
+            script_lead: None,
         });
         let at_sp = edge.place(&device, numbers, x_ic + z_adv + z_ic, u(61_570));
         assert_eq!((at_sp - at_z).units() / dot, 54);
         assert_eq!(at_sp, device.snap(x_ic + z_adv + z_ic));
+    }
+
+    #[test]
+    fn steps_stacked_script_lead_separately() {
+        let dot = 3_048; // 0.12 pt at 600 dpi
+        let u = Length::from_units;
+        let device = Device::per_inch(600).unwrap();
+        let numbers = NUMBERS_AT_600_DPI;
+
+        // 1. Subscript with negative corner kern: steps adv (51.30 dots -> 51) and kern
+        // (-2.78 dots -> -3) separately (= 48 dots), instead of rounding 48.52 -> 49.
+        let x0 = u(dot * 2_600);
+        let y_adv = u(156_345); // ~51.29 dots
+        let y_kern = u(-8_458); // ~-2.78 dots
+        let mut edge = EdgeSteps::default();
+        let at_y = edge.place(&device, numbers, x0, y_adv);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: Length::ZERO,
+            clamp_forward: false,
+            snap_prev_italic: false,
+            script_lead: Some((y_kern, Length::ZERO)),
+        });
+        let at_sub = edge.place(&device, numbers, x0 + y_adv + y_kern, u(128_000));
+        assert_eq!((at_sub - at_y).units() / dot, 48);
+
+        // 2. Superscript with adv, italic correction, and corner kern: confirm the 3-step checked
+        // placement produces 49 + 3 + 4 = 56 dots from the base dot.
+        let x_base = u(dot * 2_715 + 1_800);
+        let x_adv = u(148_705); // 48.788 dots -> rounds to 49
+        let x_ic = u(8_458); // 2.775 dots -> rounds to 3
+        let x_kern = u(13_269); // 4.353 dots -> rounds to 4
+        let mut edge = EdgeSteps::default();
+        let at_b = edge.place(&device, numbers, x_base, x_adv);
+        assert_eq!((at_b - x_base).units(), dot - 1_800);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: x_ic,
+            clamp_forward: false,
+            snap_prev_italic: false,
+            script_lead: Some((x_ic + x_kern, x_ic)),
+        });
+        let at_sup = edge.place(&device, numbers, x_base + x_adv + x_ic + x_kern, u(98_000));
+        assert_eq!((at_sup - at_b).units() / dot, 56);
     }
 
     #[test]

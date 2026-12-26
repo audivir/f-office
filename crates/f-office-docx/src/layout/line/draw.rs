@@ -218,6 +218,7 @@ impl Layout<'_> {
                     || prev_delimiter == crate::props::MathDelimiter::Close
                     || entering_typed_space
                     || leaving_typed_space;
+                let script_lead = edge_steps.script_lead.take();
                 self.device.in_equation_run(
                     &mut edge_steps.edge,
                     crate::grid::EquationRunStep {
@@ -226,6 +227,7 @@ impl Layout<'_> {
                         prev_italic,
                         clamp_forward,
                         snap_prev_italic: entering_typed_space,
+                        script_lead,
                     },
                 );
                 EquationRun::After(shift)
@@ -407,9 +409,6 @@ impl Layout<'_> {
             let previous = drawn.filter(|_| !stand_in || !off_grid);
             let stepped = edge_steps.numbers.is_some() && from_right.place(index).is_none();
             let pdf_steps = drawn_x(&self.device, previous, (x, placed.advance), (size, em));
-            let _dbg_prev = edge_steps.edge.last_placed();
-            let _dbg_run = edge_steps.run;
-            let _dbg_ic = edge_steps.prev_math_italic;
             let at = self.place_line_glyph(
                 (line, origin, index, placed, &glyph),
                 (x, size, stretch, starts, &marks, right_to_left),
@@ -426,23 +425,6 @@ impl Layout<'_> {
             );
             let next = (line, exact.as_slice(), index, at);
             self.flush_to_step(ended_before.take(), next, origin, &mut line_marks);
-            if std::env::var_os("DBG_SS").is_some()
-                && matches!(glyph.ch, '𝑦' | '𝑘' | '𝑚' | '𝑥' | '𝑠' | 'b' | 'm')
-                && (x.units() as f64 / 25400.0) > 312.0
-                && (x.units() as f64 / 25400.0) < 335.0
-            {
-                eprintln!(
-                    "G ch={:?} x={:.4} at={:.4} prev={:?} run={:?} prev_ic={:.4} adv={:.4}",
-                    glyph.ch,
-                    x.units() as f64 / 25400.0,
-                    at.units() as f64 / 25400.0,
-                    _dbg_prev
-                        .map(|(e, a)| (e.units() as f64 / 25400.0, a.units() as f64 / 25400.0)),
-                    _dbg_run,
-                    _dbg_ic.units() as f64 / 25400.0,
-                    placed.advance.units() as f64 / 25400.0,
-                );
-            }
             let records = edge_steps.records(stepped, from_right.take_check(index));
             drawn = Some(Drawn { at, ..pdf_steps });
             if stepped {
@@ -5053,6 +5035,12 @@ struct EdgeGlyphs {
     /// Whether the next `Piece::Shift` is the lead shift of a stacked script's part and must keep
     /// the base cursor instead of resetting steps.
     script_shift: bool,
+    /// `MATH` italic correction of the base glyph for the pending stacked script part (`0` for
+    /// `m:sub`).
+    script_italic: Length,
+    /// `(lead, base_italic)` carried from the stacked script's lead `Piece::Shift` to its first
+    /// glyph.
+    script_lead: Option<(Length, Length)>,
 }
 
 /// Cursor state saved right before a stacked script's subscript and restored before its
@@ -5562,12 +5550,18 @@ impl EdgeGlyphs {
         let keeps_script_cursor =
             std::mem::take(&mut self.script_shift) && matches!(placed.piece, Piece::Shift(_));
         if keeps_script_cursor {
+            if let Piece::Shift(lead) = placed.piece {
+                let italic = std::mem::take(&mut self.script_italic);
+                self.script_lead = Some((lead, italic));
+            }
             if placed.advance != Length::ZERO {
                 self.objects.restart();
                 self.finish(run);
             }
             return;
         }
+        self.script_italic = Length::ZERO;
+        self.script_lead = None;
         self.tabs.at_piece(&placed.piece, device, &self.edge);
         if placed.advance != Length::ZERO {
             let label = std::mem::take(&mut self.after_label);
@@ -5612,6 +5606,8 @@ impl EdgeGlyphs {
                     prev_math_delimiter: self.prev_math_delimiter,
                 });
                 self.script_shift = true;
+                self.script_italic = Length::ZERO;
+                self.script_lead = None;
             }
             crate::lines::ScriptPart::Restore(italic) => {
                 if let Some(saved) = self.script_bases.last().copied() {
@@ -5622,10 +5618,14 @@ impl EdgeGlyphs {
                     self.prev_math_italic = italic;
                 }
                 self.script_shift = true;
+                self.script_italic = italic;
+                self.script_lead = None;
             }
             crate::lines::ScriptPart::End => {
                 let _ = self.script_bases.pop();
                 self.script_shift = false;
+                self.script_italic = Length::ZERO;
+                self.script_lead = None;
             }
         }
     }
