@@ -136,13 +136,13 @@ use crate::quirks::{
     NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
-    ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
-    RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest, SpanWidestAllowance,
-    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare,
-    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables,
-    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    ParagraphPartFrames, PartTopBand, PatternFills, PercentSpanLeast, PictureLinePlace,
+    PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
+    RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox,
+    SpacedTableBreaks, SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest,
+    SpanWidestAllowance, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
+    StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots,
+    TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
     UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
     WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
@@ -2034,6 +2034,19 @@ pub(in crate::layout) enum SpanLeast {
     AskedWidths,
 }
 
+/// How the least width of a cell over several columns that all ask for a percent counts in their
+/// least widths, where it passes them together (`TableRules::percent_least`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum PercentLeast {
+    /// Where it passes what the columns ask for together, each takes its share in proportion to
+    /// its percent, rounded up; where it passes only their least widths, they take what they lack
+    /// from what they ask for beyond them.
+    WhatTheyLack,
+    /// Each column takes its share in proportion to its percent, rounded as the inner rule says,
+    /// wherever that is more than its own least width.
+    Shares(SpanShare),
+}
+
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum ClipOpening {
@@ -2103,6 +2116,20 @@ impl TableRules {
                 SpanLeast::AskedWidths
             }
             SpanLeastWidth::Spread | SpanLeastWidth::Allowance => SpanLeast::Counts,
+        }
+    }
+
+    /// How the least width of a cell over several columns that all ask for a percent counts in
+    /// their least widths, where it passes them together: in proportion to their percents,
+    /// rounded up, where it passes what they ask for together, else as what they lack
+    /// (`PercentSpanLeast::WhatTheyLack`); or each column's share in proportion to its percent,
+    /// rounded as `span_share` says, wherever that is more than the column's own
+    /// (`PercentShares`).
+    pub(in crate::layout) const fn percent_least(self) -> PercentLeast {
+        match self.0.percent_span_least {
+            PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
+            // quirk: PercentSpanLeast::PercentShares (src/quirks.rs)
+            PercentSpanLeast::PercentShares => PercentLeast::Shares(self.span_share()),
         }
     }
 

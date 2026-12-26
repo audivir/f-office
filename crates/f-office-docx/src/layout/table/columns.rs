@@ -15,8 +15,8 @@ use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::{
-    AskedCell, ColumnAsk, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText, TableRules,
-    TwipShares, spread_from_first,
+    AskedCell, ColumnAsk, PercentLeast, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText,
+    TableRules, TwipShares, spread_from_first,
 };
 use crate::mode::ModeRules;
 use crate::params::{
@@ -1878,7 +1878,7 @@ fn propagate_span_min(
     rules: &TableRules,
 ) {
     if !settles_span_least(specs, raw_mins, sc, rules) {
-        propagate_one_span_min(specs, raw_mins, sc, span_min_cap, rules.span_share());
+        propagate_one_span_min(specs, raw_mins, sc, span_min_cap, rules);
     }
 }
 
@@ -2029,13 +2029,19 @@ fn settles_span_least(
     }
 }
 
+/// Grows the least widths of the columns of the spanning cell `sc` to hold its least width
+/// (capped at `span_min_cap` where that is above zero); `raw_mins` are the columns' least widths
+/// from their cells of one column. Where every column asks for a percent, the target's `rules`
+/// say how the cell's least width counts there (`TableRules::percent_least`); elsewhere each
+/// column's share is rounded as they say (`TableRules::span_share`).
 fn propagate_one_span_min(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
     sc: SpanConstraint,
     span_min_cap: Length,
-    rounding: SpanShare,
+    rules: &TableRules,
 ) {
+    let rounding = rules.span_share();
     let Some(slice) = specs.get(sc.first..sc.end) else {
         return;
     };
@@ -2070,13 +2076,22 @@ fn propagate_one_span_min(
     let Some(mut_slice) = specs.get_mut(sc.first..sc.end) else {
         return;
     };
-    if all_pct && eff_min > cur_asked {
+    if all_pct {
         let weights: Vec<i64> = mut_slice
             .iter()
             .map(|spec| spec.asked.percent_fiftieths().unwrap_or(0).max(0))
             .collect();
-        apply_weighted_span_min_ceil(mut_slice, eff_min, &weights);
-        return;
+        match rules.percent_least() {
+            PercentLeast::Shares(share) => {
+                apply_weighted_span_min(mut_slice, eff_min, &weights, share);
+                return;
+            }
+            PercentLeast::WhatTheyLack if eff_min > cur_asked => {
+                apply_weighted_span_min_ceil(mut_slice, eff_min, &weights);
+                return;
+            }
+            PercentLeast::WhatTheyLack => {}
+        }
     }
     let use_min_weights = !all_pct && all_have_single_min;
     let remaining = if !all_pct && !all_have_single_min {
@@ -3523,8 +3538,8 @@ mod tests {
     use crate::profile::Profile;
     use crate::quirks::{
         ColumnStretchShares, ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips,
-        PercentRest, SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest,
-        SpanWidestAllowance,
+        PercentRest, PercentSpanLeast, SpanBoundsOrder, SpanLeastWidth, SpanShareRounding,
+        SpanWidest, SpanWidestAllowance,
     };
 
     fn tw(n: i64) -> Length {
@@ -4459,6 +4474,57 @@ mod tests {
         assert_eq!(scanned.specs[0].asked.explicit(), Some(tw(1000)));
         assert_eq!(scanned.specs[1].asked.explicit(), Some(tw(1001)));
         assert_eq!(scanned.specs[2].asked.explicit(), Some(tw(1000)));
+    }
+
+    /// The least widths of three columns that each ask for 700 fiftieths of a percent (1,310
+    /// twips) and whose cells of one column are 650 twips wide, after a cell over the first two
+    /// whose least width is 3,064 twips and one over the last two whose least width is 2,410, in
+    /// the order of the rows, the first cell above where `first_above` says, for the target whose
+    /// least widths over columns in percents count as `variant` says.
+    fn percent_least_widths(variant: PercentSpanLeast, first_above: bool) -> Vec<i64> {
+        let column = ColumnSpec {
+            min: tw(650),
+            max: tw(650),
+            asked: AskedWidth::Percent {
+                fiftieths: 700,
+                width: tw(1_310),
+            },
+            ..ColumnSpec::default()
+        };
+        let mut specs = vec![column; 3];
+        let span = |first: usize, least: i64| SpanConstraint {
+            first,
+            end: first + 2,
+            dxa: None,
+            pct: Some(1_400),
+            min: tw(least),
+            max: tw(least),
+        };
+        let mut spans = vec![span(0, 3_064), span(1, 2_410)];
+        if !first_above {
+            spans.reverse();
+        }
+        let profile = Profile::base()
+            .with_variant(SpanBoundsOrder::InRowOrder)
+            .with_variant(SpanShareRounding::NearestTwip);
+        let table_rules = TableRules::of(&profile.with_variant(variant).quirks());
+        let cap = span_min_cap(Some(tw(9_360)), tw(9_360));
+        bounds_in_list_order(&mut specs, &spans, None, cap, &table_rules);
+        specs.iter().map(|s| round_twip(s.min)).collect()
+    }
+
+    #[test]
+    fn cells_over_columns_in_percents_take_their_shares_where_the_target_says() {
+        // With the shares, the second cell gives the third column its half of 2,410 twips in
+        // either order, whatever the first cell gave the second column.
+        let shares = PercentSpanLeast::PercentShares;
+        assert_eq!(percent_least_widths(shares, true), [1_532, 1_532, 1_205]);
+        assert_eq!(percent_least_widths(shares, false), [1_532, 1_532, 1_205]);
+        // Without them, after the first cell the third column takes only what the two lack of
+        // 2,410 twips, as the second column holds 1,532 of them.
+        let lack = PercentSpanLeast::WhatTheyLack;
+        assert_eq!(percent_least_widths(lack, true), [1_532, 1_532, 878]);
+        assert_eq!(percent_least_widths(lack, false), [1_532, 1_532, 1_205]);
     }
 
     #[test]

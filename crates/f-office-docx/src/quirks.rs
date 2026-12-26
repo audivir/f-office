@@ -7660,6 +7660,33 @@ pub enum SpanLeastWidth {
 }
 quirk!(SpanLeastWidth: Spread, Allowance);
 
+/// How the least width of a cell over several columns of a table of automatic layout counts in
+/// its columns' least widths where every one of them asks for a percent
+/// (`layout/table/columns.rs`, the least widths of the columns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PercentSpanLeast {
+    /// Where the cell's least width passes what its columns ask for together, each column takes
+    /// its share of it in proportion to its percent, rounded up; where it passes only their least
+    /// widths, they take what they lack from what they ask for beyond their least widths. This
+    /// keeps F-Office's existing pages rather than asserting a behavior of the targets that
+    /// choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    WhatTheyLack,
+    /// Where the cell's least width passes the columns' least widths together, each column takes
+    /// its share of it in proportion to its percent, rounded as the shares of a spanning cell
+    /// round, wherever that share is more than its own least width: what another cell gave one
+    /// of the columns takes nothing from the shares of the others, so that the order of the
+    /// cells changes nothing.
+    ///
+    /// - class: undocumented
+    /// - status: fitted
+    PercentShares,
+}
+quirk!(PercentSpanLeast: WhatTheyLack, PercentShares);
+
 /// How the text of a cell over several columns of a table of automatic layout counts toward the
 /// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12432,6 +12459,8 @@ pub struct Quirks {
     pub(crate) spaced_merge_box: SpacedMergeBox,
     /// See [`SpanLeastWidth`].
     pub(crate) span_least_width: SpanLeastWidth,
+    /// See [`PercentSpanLeast`].
+    pub(crate) percent_span_least: PercentSpanLeast,
     /// See [`SpanWidest`].
     pub(crate) span_widest: SpanWidest,
     /// See [`SpanShareRounding`].
@@ -13257,6 +13286,7 @@ pub const NAMES: &[&str] = &[
     OwnRowSpacing::NAME,
     SpacedMergeBox::NAME,
     SpanLeastWidth::NAME,
+    PercentSpanLeast::NAME,
     SpanWidest::NAME,
     SpanShareRounding::NAME,
     SpanBoundsOrder::NAME,
@@ -13804,6 +13834,7 @@ impl Quirks {
             own_row_spacing: one(variant)?,
             spaced_merge_box: one(variant)?,
             span_least_width: one(variant)?,
+            percent_span_least: one(variant)?,
             span_widest: one(variant)?,
             span_share_rounding: one(variant)?,
             span_bounds_order: one(variant)?,
@@ -14319,6 +14350,7 @@ impl Quirks {
             |quirks| chosen(quirks.own_row_spacing),
             |quirks| chosen(quirks.spaced_merge_box),
             |quirks| chosen(quirks.span_least_width),
+            |quirks| chosen(quirks.percent_span_least),
             |quirks| chosen(quirks.span_widest),
             |quirks| chosen(quirks.span_share_rounding),
             |quirks| chosen(quirks.span_bounds_order),

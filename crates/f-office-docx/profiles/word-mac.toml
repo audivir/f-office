@@ -777,6 +777,12 @@ value = "EachRow"
 [quirks.SpanLeastWidth]
 value = "Spread"
 
+# Where every column of a cell over several columns asks for a percent and the cell's least width
+# passes what they ask for together, each takes its share in proportion to its percent, rounded
+# up; where it passes only their least widths, they take what they lack.
+[quirks.PercentSpanLeast]
+value = "WhatTheyLack"
+
 # The widest line of the text of a cell over several columns of a table of automatic layout grows
 # its columns where it passes what they ask for together, the columns that only such cells fill
 # in what they ask for.

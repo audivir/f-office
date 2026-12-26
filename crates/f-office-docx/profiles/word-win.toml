@@ -2176,6 +2176,12 @@ value = "OneBox"
 [quirks.SpanLeastWidth]
 value = "Allowance"
 
+# Where every column of a cell over several columns asks for a percent, each column takes its
+# share of the cell's least width in proportion to its percent, rounded as the shares of such a
+# cell round, wherever that is more than its own least width, whatever other cells gave it.
+[quirks.PercentSpanLeast]
+value = "PercentShares"
+
 # A cell over several columns of a table of automatic layout counts toward its columns' widest
 # widths as a cell of one column does: a cell that asks for a width in twips counts that width,
 # and the widest line of its text grows none of its columns; a cell that asks for none counts the
