@@ -7,7 +7,7 @@
 use f_office_units::Length;
 
 use super::gap_minimums;
-use super::structures::last_italic_correction;
+use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{LimitMark, LimitSide};
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
@@ -35,6 +35,7 @@ pub(in crate::layout) fn mark(
 ) {
     match mark {
         LimitMark::Start(side) => {
+            close_italic_box(shaper, pieces);
             let lengths = shaper.limit_lengths(props, side == LimitSide::Lower);
             let leading = shaper.equation_leading(props).unwrap_or(Length::ZERO);
             let before_base = pieces.len();

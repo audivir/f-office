@@ -116,4 +116,5 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, accent:
     }
     placed.push(Piece::Shift(-pen));
     pieces.splice(accent.base..accent.base, placed);
+    close_italic_box(shaper, pieces);
 }

@@ -6046,8 +6046,8 @@ fn a_phantom_that_is_not_shown_draws_no_line_of_its_content() {
 #[test]
 fn the_letter_before_a_phantom_takes_its_italic_correction() {
     use testing::{FakeScripts, MATH_X};
-    // At 10 pt, x, a phantom of x that is not shown and takes no width, then 2: the 2 starts
-    // after the 5 pt of x and its italic correction, 1 pt, as after x alone.
+    // At 10 pt, x followed directly by 2 in the next math run skips the italic correction (5 pt),
+    // while a zero-width hidden phantom closes x's italic box before 2 (6 pt).
     let (x, two) = (math_run("x"), math_run("2"));
     let gap = |between: &str| {
         let list = equation_list(&format!("{x}{between}{two}"), &FakeScripts);
@@ -6056,10 +6056,10 @@ fn the_letter_before_a_phantom_takes_its_italic_correction() {
     let phantom = format!(
         r#"<m:phant><m:phantPr><m:show m:val="0"/><m:zeroWid/></m:phantPr><m:e>{x}</m:e></m:phant>"#
     );
-    for between in ["", &phantom] {
-        let found = gap(between);
-        assert!((found - points(6)).abs() <= DOT, "{between} {found}");
-    }
+    let plain = gap("");
+    assert!((plain - points(5)).abs() <= DOT, "plain {plain}");
+    let boxed = gap(&phantom);
+    assert!((boxed - points(6)).abs() <= DOT, "phantom {boxed}");
 }
 
 #[test]
@@ -6318,16 +6318,52 @@ fn ends_a_bar_and_a_root_past_the_italic_correction_that_a_subscript_on_an_overb
 }
 
 #[test]
-fn keeps_the_italic_correction_before_a_digit_that_starts_the_next_math_run() {
+fn drops_the_italic_correction_before_an_ordinary_run_and_keeps_it_at_structure_boundaries() {
     use testing::{FakeScripts, MATH_X};
-    let step = |equation: &str| {
+    const MATH_Y: char = '\u{1D466}';
+    let step = |equation: &str, ch: char| {
         let list = equation_list(equation, &FakeScripts);
-        find_all(&list, '2')[0].1 - find_all(&list, MATH_X)[0].1
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
     };
-    let plain = step(&math_run("x2"));
-    // Two runs of the same properties, measured as one text, keep x's correction between them.
-    let joined = step(&format!("{}{}", math_run("x"), math_run("2")));
-    assert!(joined - plain > DOT, "{joined} {plain}");
+    let plain = step(&math_run("x2"), '2');
+    // Adjacent math runs share the same italic-correction rule as one run before ordinary glyphs.
+    let joined_digit = step(&format!("{}{}", math_run("x"), math_run("2")), '2');
+    assert_eq!(joined_digit, plain);
+    let plain_word = format!(
+        r#"{}<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r>"#,
+        math_run("x")
+    );
+    assert_eq!(step(&plain_word, 'a'), plain);
+    // Normal text (`m:nor`) inside an equation also drops the italic correction, even in another
+    // font without a MATH table.
+    let normal_other_font = format!(
+        r#"{}<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Plain" w:hAnsi="Plain"/></w:rPr><m:t>a</m:t></m:r>"#,
+        math_run("x")
+    );
+    assert!((step(&normal_other_font, 'a') - plain).abs() <= DOT);
+    // Math structures close the preceding slanted glyph's italic box before their content starts,
+    // and `m:acc` closes its base before the run after it.
+    let bar = format!(
+        r#"{}<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>{}</m:e></m:bar>"#,
+        math_run("x"),
+        math_run("x")
+    );
+    let list = equation_list(&bar, &FakeScripts);
+    let xs = find_all(&list, MATH_X);
+    assert!(xs[1].1 - xs[0].1 - plain > DOT, "{xs:?} {plain}");
+    let after_acc = format!(
+        r#"<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e>{}</m:e></m:acc>{}"#,
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&after_acc, MATH_Y) - plain > DOT);
+    let before_lim = format!(
+        r#"{}<m:limLow><m:e>{}</m:e><m:lim>{}</m:lim></m:limLow>"#,
+        math_run("x"),
+        math_run("y"),
+        math_run("1")
+    );
+    assert!(step(&before_lim, MATH_Y) - plain > DOT);
 }
 
 #[test]

@@ -5404,7 +5404,11 @@ impl<'a> Shaper<'a> {
         };
         let same_lifted_border = l.math.outer == crate::props::EquationOuter::FirstBorder
             && r.math.outer == crate::props::EquationOuter::Following;
-        if (l.font == r.font && (l.size != right_size || crate::math::ordinary(right.ch)))
+        if (l.font == r.font && l.size != right_size)
+            || (l.math.outer.in_equation()
+                && r.math.outer.in_equation()
+                && l.size == right_size
+                && crate::math::ordinary(right.ch))
             || right.part
             || r.math_symbol.is_some()
             || (l.border_spec != r.border_spec && !same_lifted_border)
@@ -5484,11 +5488,11 @@ impl<'a> Shaper<'a> {
     }
 
     /// Adds the italic correction that [`Self::correct_italics`] leaves out inside one run, when
-    /// `right` is the first glyph of a run measured in one text with the run of `left`. Since
-    /// Word drops the correction before ordinary glyphs of the same font across adjacent math
-    /// runs as well, this now delegates directly to [`Self::correct_italic`].
+    /// `right` is the first glyph of a run measured in one text with the run of `left`. When both
+    /// glyphs belong to the same equation at the same size, [`Self::correct_italic`] leaves out
+    /// the correction before an ordinary glyph as well.
     pub fn correct_italic_at_join(&self, left: &mut Glyph, right: &Glyph) {
-        if crate::math::ordinary(right.ch) && !self.same_font(left, right) {
+        if crate::math::ordinary(right.ch) {
             self.correct_italic(left, right);
         }
     }
