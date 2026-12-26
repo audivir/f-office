@@ -373,28 +373,43 @@ fn expanded_tile_stops(
     let denom = count.checked_mul(end)?;
     let mut stops = Vec::with_capacity(usize::try_from(count).ok()? * base_stops.len());
     for k in k_min..=k_max {
-        let mirrored = k.rem_euclid(2) == 1;
-        let tile_idx = k - k_min;
-        for i in 0..base_stops.len() {
-            let index = if mirrored {
-                base_stops.len() - 1 - i
-            } else {
-                i
-            };
-            let stop = base_stops.get(index)?;
-            let local = if mirrored {
-                end - i128::from(stop.place)
-            } else {
-                i128::from(stop.place)
-            };
-            let place = rounded((tile_idx * end + local).checked_mul(end)?, denom);
-            stops.push(GradientStop::new(
-                u32::try_from(place.clamp(0, end)).ok()?,
-                stop.color,
-            ));
-        }
+        push_tile_stops(
+            &mut stops,
+            base_stops,
+            k - k_min,
+            k.rem_euclid(2) == 1,
+            denom,
+        )?;
     }
     Some(stops)
+}
+
+fn push_tile_stops(
+    out: &mut Vec<GradientStop>,
+    base_stops: &[GradientStop],
+    tile_idx: i128,
+    mirrored: bool,
+    denom: i128,
+) -> Option<()> {
+    let end = i128::from(GradientStop::END);
+    for i in 0..base_stops.len() {
+        let stop = base_stops.get(if mirrored {
+            base_stops.len() - 1 - i
+        } else {
+            i
+        })?;
+        let local = if mirrored {
+            end - i128::from(stop.place)
+        } else {
+            i128::from(stop.place)
+        };
+        let place = rounded((tile_idx * end + local).checked_mul(end)?, denom);
+        out.push(GradientStop::new(
+            u32::try_from(place.clamp(0, end)).ok()?,
+            stop.color,
+        ));
+    }
+    Some(())
 }
 
 /// The path geometry of a DrawingML `<a:path path="...">` gradient fill.

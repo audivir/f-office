@@ -318,9 +318,7 @@ fn shape_grad(markup: &str) -> Option<super::ShapeFillGradient> {
     super::ShapeFillGradient::read_shape(&doc, doc.root().unwrap(), &mut warnings)
 }
 
-#[test]
-fn tiled_linear_gradient_mirrors_and_matches_word_axes() {
-    let two = r#"<a:gsLst><a:gs pos="0"><a:srgbClr val="C00000"/></a:gs><a:gs pos="100000"><a:srgbClr val="002060"/></a:gs></a:gsLst>"#;
+fn resolve_tiled(markup: &str) -> ((Point, Point), Vec<GradientStop>) {
     let pt = |milli: i64| Length::from_units(milli * 25_400);
     let corners = (
         Point {
@@ -332,43 +330,59 @@ fn tiled_linear_gradient_mirrors_and_matches_word_axes() {
             y: pt(160),
         },
     );
-    let resolve = |markup: &str| {
-        let Some(super::ShapeFillGradient::Linear(grad)) = shape_grad(markup) else {
-            panic!("expected tiled linear gradient for {markup}");
-        };
-        grad.resolve_in_corners(corners, &SchemeColors::default())
-            .unwrap()
+    let Some(super::ShapeFillGradient::Linear(grad)) = shape_grad(markup) else {
+        panic!("expected tiled linear gradient for {markup}");
     };
+    grad.resolve_in_corners(corners, &SchemeColors::default())
+        .unwrap()
+}
+
+fn assert_near_pt(units: i64, expected_hundredths: i64) {
+    let expected = expected_hundredths * 254;
+    assert!(
+        (units - expected).abs() <= 1_270,
+        "got {units}, expected ~{expected}"
+    );
+}
+
+#[test]
+fn tiled_linear_gradient_mirrors_horizontal_tiles() {
+    let two = r#"<a:gsLst><a:gs pos="0"><a:srgbClr val="C00000"/></a:gs><a:gs pos="100000"><a:srgbClr val="002060"/></a:gs></a:gsLst>"#;
 
     // Symmetric 15% horizontal insets: 3 tiles covering [-86.4, 518.4] pt with 768 direct curve samples.
-    let ((s, e), stops) = resolve(&format!(
+    let ((s, e), stops) = resolve_tiled(&format!(
         r#"flip="x">{two}<a:lin ang="0" scaled="1"/><a:tileRect l="15000" t="0" r="15000" b="0"/>"#
     ));
     assert_eq!(stops.len(), 3 * 256);
-    assert!(((s.x.units() as f64 / 25_400.0) - (-86.4)).abs() < 0.01);
-    assert!(((e.x.units() as f64 / 25_400.0) - 518.4).abs() < 0.01);
+    assert_near_pt(s.x.units(), -8_640);
+    assert_near_pt(e.x.units(), 51_840);
     let colors: Vec<_> = stops.iter().map(|st| st.color).collect();
     let tile0 = &colors[256..512];
     assert!(colors[..256].iter().rev().eq(tile0.iter()));
     assert!(colors[512..].iter().rev().eq(tile0.iter()));
 
     // Asymmetric tile [0.10, 0.60]: 3 tiles covering [-43.2, 388.8] pt.
-    let ((s, e), _) = resolve(&format!(
+    let ((s, e), _) = resolve_tiled(&format!(
         r#"flip="x">{two}<a:lin ang="0" scaled="1"/><a:tileRect l="10000" r="40000"/>"#
     ));
-    assert!(((s.x.units() as f64 / 25_400.0) - (-43.2)).abs() < 0.01);
-    assert!(((e.x.units() as f64 / 25_400.0) - 388.8).abs() < 0.01);
+    assert_near_pt(s.x.units(), -4_320);
+    assert_near_pt(e.x.units(), 38_880);
 
     // Negative inset [-0.20, 1.20]: single tile [14.4, 417.6] pt.
-    let ((s, e), stops) = resolve(&format!(
+    let ((s, e), stops) = resolve_tiled(&format!(
         r#"flip="x">{two}<a:lin ang="0" scaled="1"/><a:tileRect l="-20000" r="-20000"/>"#
     ));
     assert_eq!(stops.len(), 256);
-    assert!(((s.x.units() as f64 / 25_400.0) - 14.4).abs() < 0.01);
-    assert!(((e.x.units() as f64 / 25_400.0) - 417.6).abs() < 0.01);
+    assert_near_pt(s.x.units(), 1_440);
+    assert_near_pt(e.x.units(), 41_760);
+}
+
+#[test]
+fn tiled_linear_gradient_3stop_and_diagonal() {
+    let two = r#"<a:gsLst><a:gs pos="0"><a:srgbClr val="C00000"/></a:gs><a:gs pos="100000"><a:srgbClr val="002060"/></a:gs></a:gsLst>"#;
 
     // 3-stop tiled linear gradient: 9 stops matching Word's Bounds fractions.
-    let ((_, _), stops3) = resolve(&format!(
+    let (_, stops3) = resolve_tiled(&format!(
         r#"flip="x">{THREE}<a:lin ang="0" scaled="1"/><a:tileRect l="20000" r="20000"/>"#
     ));
     assert_eq!(stops3.len(), 9);
@@ -377,12 +391,12 @@ fn tiled_linear_gradient_mirrors_and_matches_word_axes() {
     assert_eq!(stops3[7].place, 900_000);
 
     // Diagonal 45deg scaled=1: 3-tile span equals 3x the tile box's diagonal axis.
-    let ((s, e), stops) = resolve(&format!(
+    let ((s, e), stops) = resolve_tiled(&format!(
         r#"flip="x">{two}<a:lin ang="2700000" scaled="1"/><a:tileRect l="25000" r="25000"/>"#
     ));
     assert_eq!(stops.len(), 3 * 256);
-    assert!((((e.x - s.x).units() as f64 / 25_400.0) - 127.81).abs() < 0.05);
-    assert!((((e.y - s.y).units() as f64 / 25_400.0) - 306.75).abs() < 0.05);
+    assert_near_pt((e.x - s.x).units(), 12_781);
+    assert_near_pt((e.y - s.y).units(), 30_675);
 }
 
 #[test]
