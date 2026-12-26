@@ -81,8 +81,6 @@ jobs:
             editor -> target
 
       - name: Build native f-office-editor and foffice CLI binaries (aarch64-apple-darwin)
-        env:
-          FOFFICE_RELEASE_BUILD: "1"
         run: |
           cargo build \
             --manifest-path editor/Cargo.toml \

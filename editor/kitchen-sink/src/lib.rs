@@ -270,16 +270,18 @@ fn list_item(num: u32, level: u32, text: &str) -> String {
 const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 
 /// The styles part, as Word writes it for a new document: document defaults equal to those of
-/// Word's own template (the theme's minor font at 12 pt, kerning from 1 pt and standard
-/// ligatures; 8 pt after a paragraph and lines of 278/240), and the four default styles; with
-/// the region's heading style, Word's Heading 2, whose paragraphs are kept with the next one
-/// and keep their lines together. The other paragraphs lay out as without the part, and an edit
-/// that adds a style changes the part, as in a document that Word saved.
+/// Word's own template (12 pt, kerning from 1 pt and standard ligatures; 8 pt after a paragraph
+/// and lines of 278/240), and the four default styles; with the region's heading style, Word's
+/// Heading 2, whose paragraphs are kept with the next one and keep their lines together. The
+/// defaults name Calibri for Latin text in place of the theme's minor font, so that the test
+/// font Carlito, which stands for Calibri, draws the documents whatever template theme the
+/// layout takes for a document without a theme part. The other paragraphs lay out as without
+/// the part, and an edit that adds a style changes the part, as in a document that Word saved.
 fn styles_part() -> String {
     format!(
         concat!(
             r#"<w:styles xmlns:w="{MAIN}" xmlns:w14="{W14}"><w:docDefaults><w:rPrDefault><w:rPr>"#,
-            r#"<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/>"#,
+            r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>"#,
             r#"<w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/>"#,
             r#"<w14:ligatures w14:val="standard"/></w:rPr></w:rPrDefault>"#,
             r#"<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="278" w:lineRule="auto"/>"#,

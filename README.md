@@ -28,6 +28,8 @@
   ·
   <a href="https://f-office.org/dev/features">Features</a>
   ·
+  <a href="#benchmarks-and-performance">Benchmarks</a>
+  ·
   <a href="BENCHMARKING.md">Benchmarking</a>
   ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -55,6 +57,47 @@ https://raw.githubusercontent.com/f-hq/f-office/main/AGENT_ENTRYPOINT.md
 
 Follow it exactly. Ask before uploading any file to Fidelity Check.
 ```
+
+## Benchmarks and performance
+
+### Word4Word Bench
+
+[Word4Word Bench](https://github.com/f-hq/word4word-bench) is an open Harbor benchmark that tests how well a DOCX editor lets coding agents read and preserve Microsoft Word layouts. It covers 30 tasks across 24 real Word documents of 30 to 120 pages in five languages (English, Spanish, Slovak, Arabic, and Russian): page-lookup questions, text edits that must keep every page break fixed, style-level layout changes, table-of-contents updates, and page-targeted comments. Every expected answer comes from printing the documents in Microsoft Word for Windows.
+
+In runs with GPT-6.1 Sol (`openai/gpt-6.1-sol`) in Codex 0.178.0 (3 tries per task, 90 runs per setup; F-Office `0.10.0` vs LibreOffice `26.8` with Carlito and Caladea), F-Office passed every task in both setups:
+
+| Word processor | Tool-only (official) | Open setup (Python and zip) |
+| --- | ---: | ---: |
+| F-Office (`foffice` CLI) | **100%** (90/90) | **100%** (90/90) |
+| LibreOffice 26.8 | 3.33% (3/90) | 24.44% (22/90) |
+
+<p align="center">
+  <a href="https://f-office.org/blog/word4word-bench">
+    <img src="https://f-office.org/blog/word4word-bench-scores.svg" alt="Word4Word Bench scores: F-Office 100% in tool-only and open setups; LibreOffice 3.33% tool-only and 24.44% open" width="720">
+  </a>
+</p>
+
+Giving the LibreOffice agent Python and zip tools lets it patch XML directly instead of saving through LibreOffice, recovering pure text edits (60%) and most style edits (75%). Page-lookup questions (8.3%), table-of-contents updates (0%), and page-targeted comments (0%) still fail because the agent cannot see where Microsoft Word breaks pages.
+
+<p align="center">
+  <a href="https://f-office.org/blog/word4word-bench">
+    <img src="https://f-office.org/blog/word4word-bench-by-task.svg" alt="Word4Word Bench scores by task type: F-Office 100% across all five categories; LibreOffice fails page questions, contents lists, and page comments" width="720">
+  </a>
+</p>
+
+Read the full write-up in the [Word4Word Bench blog post](https://f-office.org/blog/word4word-bench), inspect the tasks and containers on [GitHub (`f-hq/word4word-bench`)](https://github.com/f-hq/word4word-bench) or [Hugging Face (`f-hq/word4word-bench`)](https://huggingface.co/datasets/f-hq/word4word-bench), and browse every agent transcript in the [published run traces (`f-hq/word4word-bench-runs`)](https://huggingface.co/datasets/f-hq/word4word-bench-runs).
+
+### Speed and runtime
+
+On Word4Word Bench, tasks have a 60-minute limit. With F-Office alone, the agent finished in a median of **42 seconds** per task (slowest run 102 seconds) using a median of **6 shell commands**. In LibreOffice's open setup, median time rose to **72 seconds** and **9 commands** while scoring 24.44%.
+
+F-Office is a standalone Rust binary with no C, JVM, or office-suite runtime to boot per invocation. In the browser, the WebAssembly build (`@f-office/core`) uses lazy ZIP reading, Page-1-first progressive layout, and tiled rendering so documents open and export to PDF locally with no server round-trip.
+
+### Run your own benchmarks
+
+Before building a conversion or redline benchmark harness, read [BENCHMARKING.md](BENCHMARKING.md) for target matching (`--target word-win`), font modes (matching Windows/Office fonts vs bundled open Compatifont faces), markup modes (`--markup`), and the provenance checklist.
+
+For public Word-for-Windows PDF conversion and redline references with SHA-256 provenance, see [`osolmaz/neurotic_docx_bench` (`word-win` branch)](https://github.com/osolmaz/neurotic_docx_bench/tree/word-win) and [`osolmaz/neurotic_docx_bench-word-win`](https://huggingface.co/datasets/osolmaz/neurotic_docx_bench-word-win). To check a single document side by side against Microsoft Word in your browser, drop it on [Fidelity Check](https://f-office.org/check).
 
 ## Install F-Office Desktop
 

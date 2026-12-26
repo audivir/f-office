@@ -6,7 +6,9 @@ section: "指南"
 order: 3
 ---
 
-F-Office 专为需要在未安装 Microsoft Word 的环境中读取、编辑并视觉验证 Word 文档的编程代理而设计。
+Claude Code、Codex、Cursor、Gemini CLI 等编程代理可以借助 F-Office，在没有安装 Microsoft Word 的计算机上读取和编辑 Word 文档。代理按地址读取文档中的段落和表格，只修改它指定的块，然后绘制修改过的页面进行查看。文件中的其他内容，例如样式和图片，都保持原样。代理通过 MCP 服务器 `foffice mcp` 工作，或者在 shell 中运行 `foffice` 命令。
+
+本页介绍如何通过 MCP 连接代理或安装代理技能指南，接着逐一说明常用编辑循环的四个步骤，并解释为什么使用地址比手动编辑文件的 XML 更安全。
 
 ## 通过 MCP 连接
 

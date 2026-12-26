@@ -11,6 +11,7 @@ use f_office_xml::NodeKey;
 
 use super::super::{Affinity, Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument};
 use crate::package_check::PackageCheck;
+use crate::revisions::MarkupMode;
 use crate::testing::{self, Builder, CONTENT_TYPES_PART, DOCUMENT, WordParts};
 use crate::{Options, PreparedDocx, Target, TextBlockKind};
 
@@ -104,6 +105,17 @@ fn zipped(builder: Builder) -> Vec<u8> {
 pub(super) fn open(bytes: &[u8]) -> SourceDocument {
     let package = Package::open(bytes, &Limits::default()).unwrap();
     PreparedDocx::open(package, &Options::base())
+        .unwrap()
+        .source_document()
+        .unwrap()
+}
+
+/// The source of the package `bytes` in the view of the text with every change accepted.
+pub(super) fn open_accepted(bytes: &[u8]) -> SourceDocument {
+    let package = Package::open(bytes, &Limits::default()).unwrap();
+    let mut options = Options::base();
+    options.markup_mode = MarkupMode::NoMarkup;
+    PreparedDocx::open(package, &options)
         .unwrap()
         .source_document()
         .unwrap()

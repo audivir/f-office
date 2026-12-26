@@ -40,7 +40,10 @@ fn reads_a_header_part_once_for_the_sections_that_share_it() {
         &crate::body::TEST_PARAGRAPH_IDS,
     );
     let refs = References {
-        default: Some("h1".to_owned()),
+        default: Some(crate::body::Reference {
+            id: "h1".to_owned(),
+            inherited: false,
+        }),
         ..References::default()
     };
     let sections: Vec<Stories> = (0..3)

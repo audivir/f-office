@@ -8,7 +8,13 @@ use crate::reader::PartReader;
 use crate::testing::Replaced as _;
 use crate::warnings::ChartReason;
 use f_office_drawingml::shape::CompoundLine;
+use f_office_units::Length;
 use f_office_xml::{Document, Limits};
+
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
 
 /// The part that the base target, whose quirk is `ChartPlotArea::DefaultChart`, draws of a
 /// chart, or why it does not draw it.
@@ -403,9 +409,9 @@ fn reads_a_clustered_column_chart() {
     );
     assert_eq!(
         columns.title.as_ref().map(|t| (t.lines, t.size)),
-        Some((1, 28))
+        Some((1, half_points(28)))
     );
-    assert_eq!(columns.label_size, 18);
+    assert_eq!(columns.label_size, half_points(18));
     assert_eq!(
         columns.series[1].values[1],
         Some(Decimal::parse("4.4").unwrap())
@@ -525,7 +531,7 @@ fn reads_legend_entry_txpr_and_delete_overrides() {
                 index: 0,
                 deleted: false,
                 style: Some(super::LegendEntryStyle {
-                    size: Some(24),
+                    size: Some(half_points(24)),
                     bold: Some(true),
                     italic: Some(false),
                     caps: None,
@@ -749,6 +755,7 @@ fn shown_rich(lines: &[&str], bold: bool) -> super::TitleText {
         complex: super::ComplexText {
             font: None,
             lang: Some("en-US".to_owned()),
+            breaks_as: Some(crate::props::EastAsianLanguage::NonEastAsian),
         },
         ..shown(lines, bold)
     }
@@ -773,9 +780,63 @@ fn reads_the_kern_of_a_title_from_its_places() {
     // 0 kerns no size.
     let zero = rich_title("", r#" kern="0""#, "", &["A"]);
     assert_eq!(kern(&zero), Some(0));
-    // A title that writes none is kerned from 12 pt.
+    // A title that writes none is kerned from 12 pt when its paragraph carries `<a:defRPr>`.
     let none = rich_title("", "", "", &["A"]);
     assert_eq!(kern(&none), Some(CHART_TITLE_KERN));
+}
+
+#[test]
+fn requires_def_rpr_for_implicit_rich_title_kerning() {
+    use crate::params::CHART_TITLE_KERN;
+    use crate::quirks::ChartTitleText;
+    let kern = |xml: &str| {
+        read_title(xml, ChartTitleText::Drawn)
+            .ok()
+            .flatten()
+            .and_then(|title| title.text)
+            .map(|text| text.kern)
+    };
+    // A rich title whose paragraph omits `<a:defRPr>` does not kern, even when `<c:txPr>` writes
+    // `kern="1200"`, unless the run itself sets `kern`.
+    let no_def_rpr = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>"#,
+        r#"<a:r><a:rPr lang="en-US" sz="1400" b="1"/><a:t>A</a:t></a:r>"#,
+        r#"</a:p></c:rich></c:tx>"#,
+        r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr kern="1200"/></a:pPr></a:p></c:txPr>"#,
+        r#"</c:title>"#,
+    );
+    assert_eq!(kern(no_def_rpr), Some(0));
+    let explicit_run = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>"#,
+        r#"<a:r><a:rPr lang="en-US" sz="1400" b="1" kern="1200"/><a:t>A</a:t></a:r>"#,
+        r#"</a:p></c:rich></c:tx></c:title>"#,
+    );
+    assert_eq!(kern(explicit_run), Some(CHART_TITLE_KERN));
+    // Mixed paragraphs: paragraph 2 without `<a:defRPr>` inherits paragraph 1's `<a:defRPr/>`
+    // default (both kern from 12 pt); an explicit `<a:defRPr kern="0"/>` on paragraph 2 disables
+    // kerning on paragraph 2 alone.
+    let inherited = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>"#,
+        r#"<a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US" sz="1400"/><a:t>A</a:t></a:r></a:p>"#,
+        r#"<a:p><a:r><a:rPr lang="en-US" sz="1400"/><a:t>B</a:t></a:r></a:p>"#,
+        r#"</c:rich></c:tx></c:title>"#,
+    );
+    assert_eq!(kern(inherited), Some(CHART_TITLE_KERN));
+    let mixed = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>"#,
+        r#"<a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US" sz="1400"/><a:t>A</a:t></a:r></a:p>"#,
+        r#"<a:p><a:pPr><a:defRPr kern="0"/></a:pPr><a:r><a:rPr lang="en-US" sz="1400"/><a:t>B</a:t></a:r></a:p>"#,
+        r#"</c:rich></c:tx></c:title>"#,
+    );
+    let styled = read_title(mixed, ChartTitleText::Drawn)
+        .ok()
+        .flatten()
+        .and_then(|t| t.text)
+        .and_then(|t| t.styled_lines)
+        .expect("mixed-kern paragraphs emit styled_lines");
+    assert_eq!(styled.len(), 2);
+    assert_eq!(styled[0].runs[0].kern, CHART_TITLE_KERN);
+    assert_eq!(styled[1].runs[0].kern, 0);
 }
 
 #[test]
@@ -793,8 +854,7 @@ fn reads_the_text_of_a_title_where_the_target_draws_it() {
         title(&default, ChartTitleText::Drawn),
         Ok(Some(Title {
             lines: 2,
-            size: 40,
-            exact_size: None,
+            size: half_points(40),
             font: crate::props::FontRef::MinorLatin,
             text: Some(shown_rich(&["A", "B c"], false)),
             corner: None,
@@ -805,7 +865,7 @@ fn reads_the_text_of_a_title_where_the_target_draws_it() {
     let run = rich_title("", r#" sz="2000" b="0""#, r#" sz="1400" b="1""#, &["A"]);
     assert_eq!(
         title(&run, ChartTitleText::Unknown).map(|t| t.map(|t| (t.size, t.text))),
-        Ok(Some((28, None)))
+        Ok(Some((half_points(28), None)))
     );
     assert_eq!(
         title(&run, ChartTitleText::Drawn).map(|t| t.and_then(|t| t.text)),
@@ -815,7 +875,7 @@ fn reads_the_text_of_a_title_where_the_target_draws_it() {
     let plain = rich_title("", "", "", &["A"]);
     assert_eq!(
         title(&plain, ChartTitleText::Drawn).map(|t| t.map(|t| (t.size, t.text))),
-        Ok(Some((20, Some(shown_rich(&["A"], true)))))
+        Ok(Some((half_points(20), Some(shown_rich(&["A"], true)))))
     );
     // The cached text of a reference, with the title's own text properties.
     let reference = r#"<c:title><c:tx><c:strRef><c:f>Sheet1!$F$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>R</c:v></c:pt></c:strCache></c:strRef></c:tx><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr></a:p></c:txPr></c:title>"#;
@@ -876,12 +936,12 @@ fn takes_18_pt_for_a_title_without_a_size_only_under_c14_style() {
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
             .map(|p| p.columns.title.map(|t| t.size))
     };
-    assert_eq!(styled(r#"<c:style val="2"/>"#), Ok(Some(20)));
+    assert_eq!(styled(r#"<c:style val="2"/>"#), Ok(Some(half_points(20))));
     assert_eq!(
         styled(
             r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="c14" xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:style val="130"/></mc:Choice><mc:Fallback><c:style val="30"/></mc:Fallback></mc:AlternateContent>"#
         ),
-        Ok(Some(36))
+        Ok(Some(half_points(36)))
     );
 }
 
@@ -900,7 +960,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             .with_title_text(quirk)
             .with_saving_application(saving);
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
-            .map(|p| p.columns.title.map(|t| (t.size, t.exact_size)))
+            .map(|p| p.columns.title.map(|t| t.size))
     };
 
     let plain = rich_title("", "", "", &["A"]);
@@ -912,7 +972,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
     // without c14:style, including under bare c:style and empty chartSpace c:txPr.
     assert_eq!(
         read_size("", &plain, "", EarlyWord, ChartTitleText::Drawn),
-        Ok(Some((36, None)))
+        Ok(Some(half_points(36)))
     );
     assert_eq!(
         read_size(
@@ -922,7 +982,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((36, None)))
+        Ok(Some(half_points(36)))
     );
     assert_eq!(
         read_size(
@@ -932,7 +992,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((36, None)))
+        Ok(Some(half_points(36)))
     );
     // Explicit chartSpace sz still scales at 1.2 * S (14.4 pt), and explicit title sz still wins.
     assert_eq!(
@@ -943,10 +1003,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((
-            29,
-            Some(f_office_units::Length::from_units(365_760))
-        )))
+        Ok(Some(Length::from_units(365_760)))
     );
     assert_eq!(
         read_size(
@@ -956,13 +1013,13 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((28, None)))
+        Ok(Some(half_points(28)))
     );
     // Later applications stay at 10 pt (20 half-pts) without c14:style; Unknown quirk leaves
     // unsized titles out with UnknownTitle.
     assert_eq!(
         read_size("", &plain, "", Other, ChartTitleText::Drawn),
-        Ok(Some((20, None)))
+        Ok(Some(half_points(20)))
     );
     assert_eq!(
         read_size(
@@ -1038,7 +1095,7 @@ fn keeps_no_text_of_a_title_that_it_does_not_draw() {
     for xml in [manual_target, field] {
         assert_eq!(
             title(&xml, ChartTitleText::Drawn).map(|t| t.map(|t| (t.size, t.text))),
-            Ok(Some((28, None))),
+            Ok(Some((half_points(28), None))),
             "{xml}"
         );
     }
@@ -1069,7 +1126,7 @@ fn keeps_no_text_of_a_title_that_it_does_not_draw() {
             .iter()
             .map(|r| (r.text.as_str(), r.size))
             .collect::<Vec<_>>(),
-        [("A", 28), ("B", 32)]
+        [("A", half_points(28)), ("B", half_points(32))]
     );
 }
 
@@ -1097,7 +1154,7 @@ fn scales_unsized_title_to_one_point_two_times_chart_space_size() {
             .columns
             .title
             .unwrap();
-        assert_eq!(got.size_length().units(), expected_units, "sz={sz}");
+        assert_eq!(got.size.units(), expected_units, "sz={sz}");
         let unknown = PlotRules::with_area(ChartPlotArea::FontLines);
         assert_eq!(
             super::read(&mut PartReader::new(&doc), doc.root().unwrap(), unknown).err(),
@@ -1132,14 +1189,8 @@ fn warns_of_the_fills_of_a_chart_that_it_does_not_draw() {
     };
     let solid = r#"<a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill>"#;
     let gradient = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="D9D9D9"/></a:gs></a:gsLst></a:gradFill>"#;
-    let picture = "<a:blipFill><a:blip/></a:blipFill>";
     let ln = |fill: &str| format!(r#"<a:ln w="9525">{fill}</a:ln>"#);
     assert_eq!(kinds(solid, &ln(solid)), []);
-    // The chart area draws no picture fill.
-    assert_eq!(
-        kinds(picture, &ln(solid)),
-        [("drawingml-picture-fill-not-supported", 1)]
-    );
     assert_eq!(
         kinds(gradient, &ln(solid)),
         [("drawingml-gradient-fill-not-supported", 1)]
@@ -1367,7 +1418,10 @@ fn gives_a_chart_in_a_header_its_part() {
         &crate::body::TEST_PARAGRAPH_IDS,
     );
     let refs = crate::body::References {
-        default: Some("p1".to_owned()),
+        default: Some(crate::body::Reference {
+            id: "p1".to_owned(),
+            inherited: false,
+        }),
         ..crate::body::References::default()
     };
     let header = stories
@@ -1523,11 +1577,8 @@ fn reads_each_form_of_a_boolean_element() {
         let doc = parse(&format!(r#"<c:legend xmlns:c="{C}">{child}</c:legend>"#));
         Flag::of(&doc, doc.root().unwrap(), "overlay")
     };
-    for on in [
-        "<c:overlay/>",
-        r#"<c:overlay val="1"/>"#,
-        r#"<c:overlay val="true"/>"#,
-    ] {
+    assert_eq!(read("<c:overlay/>"), Flag::Bare);
+    for on in [r#"<c:overlay val="1"/>"#, r#"<c:overlay val="true"/>"#] {
         assert_eq!(read(on), Flag::On, "{on}");
     }
     for off in [r#"<c:overlay val="0"/>"#, r#"<c:overlay val="false"/>"#] {
@@ -1926,7 +1977,7 @@ fn reads_numeric_and_omitted_categories_under_label_codes() {
 }
 
 /// The size and font of a drawn chart's labels, or why F-Office does not draw it.
-fn label_text(xml: &str) -> Result<(i64, crate::props::FontRef), ChartReason> {
+fn label_text(xml: &str) -> Result<(Length, crate::props::FontRef), ChartReason> {
     let doc = parse(xml);
     read(&mut PartReader::new(&doc), doc.root().unwrap())
         .map(|found| (found.columns.label_size, found.columns.font))
@@ -1945,35 +1996,51 @@ fn takes_the_size_and_font_of_the_chart_text_where_an_element_sets_none() {
     // Without a size on the axes and the legend or in the chart space, the labels are 10 pt in
     // the theme's body font.
     let bare = default_chart("b", TITLE).replaced_all(&text(900), "");
-    assert_eq!(label_text(&bare), Ok((20, FontRef::MinorLatin)));
+    assert_eq!(
+        label_text(&bare),
+        Ok((half_points(20), FontRef::MinorLatin))
+    );
     // The chart space's text gives its size and font to each element that sets none.
     let inherited = bare.replaced("</c:chartSpace>", &space_text(1100, "Georgia"));
     assert_eq!(
         label_text(&inherited),
-        Ok((22, FontRef::of_typeface("Georgia")))
+        Ok((half_points(22), FontRef::of_typeface("Georgia")))
     );
     // An element's own size and font win over the chart space's.
     let own = default_chart("b", TITLE).replaced("</c:chartSpace>", &space_text(1100, "Georgia"));
-    assert_eq!(label_text(&own), Ok((18, FontRef::MinorLatin)));
+    assert_eq!(label_text(&own), Ok((half_points(18), FontRef::MinorLatin)));
     // A legend without a size takes the chart space's, or 10 pt, beside axis labels of 9 pt.
     let legend = default_chart("b", TITLE).replaced(
         &format!(r#"<c:legendPos val="b"/>{}"#, text(900)),
         r#"<c:legendPos val="b"/>"#,
     );
-    assert_eq!(label_text(&legend), Ok((18, FontRef::MinorLatin)));
-    assert_eq!(legend_size(&legend), Ok(20));
+    assert_eq!(
+        label_text(&legend),
+        Ok((half_points(18), FontRef::MinorLatin))
+    );
+    assert_eq!(legend_size(&legend), Ok(half_points(20)));
     let spaced = legend.replaced("</c:chartSpace>", &space_text(1200, "+mn-lt"));
-    assert_eq!(legend_size(&spaced), Ok(24));
+    assert_eq!(legend_size(&spaced), Ok(half_points(24)));
     // A legend's own size wins, whatever the axis labels write.
     let own = default_chart("b", TITLE).replaced(
         &format!(r#"<c:legendPos val="b"/>{}"#, text(900)),
         &format!(r#"<c:legendPos val="b"/>{}"#, text(1400)),
     );
-    assert_eq!(legend_size(&own), Ok(28));
+    assert_eq!(legend_size(&own), Ok(half_points(28)));
 }
 
-/// The size of a drawn chart's legend entries, in half-points, or why F-Office does not draw it.
-fn legend_size(xml: &str) -> Result<i64, ChartReason> {
+#[test]
+fn keeps_a_size_off_the_half_points_as_written() {
+    let xml = default_chart("b", TITLE)
+        .replaced_all(&text(900), "")
+        .replaced("</c:chartSpace>", &space_text(875, "Georgia"));
+    let written = Length::from_units(875 * (Length::UNITS_PER_POINT / 100));
+    assert_eq!(label_text(&xml).map(|(size, _)| size), Ok(written));
+    assert_eq!(legend_size(&xml), Ok(written));
+}
+
+/// The size of a drawn chart's legend entries, or why F-Office does not draw it.
+fn legend_size(xml: &str) -> Result<Length, ChartReason> {
     let doc = parse(xml);
     read(&mut PartReader::new(&doc), doc.root().unwrap()).map(|found| found.columns.legend_size)
 }
@@ -2102,14 +2169,17 @@ fn gives_data_labels_their_size_font_and_insets() {
         r#"<c:dLbls><c:showVal val="1"/></c:dLbls><c:gapWidth"#,
     );
     let found = labels(&plain).unwrap();
-    assert_eq!((found.size, found.font), (20, FontRef::MinorLatin));
+    assert_eq!(
+        (found.size, found.font),
+        (half_points(20), FontRef::MinorLatin)
+    );
     // Word's text box: its own size and font.
     let word = chart.replaced(
         "<c:gapWidth",
         r#"<c:dLbls><c:txPr><a:bodyPr lIns="38100" tIns="19050" rIns="38100" bIns="19050"/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="Georgia"/></a:defRPr></a:pPr></a:p></c:txPr><c:showVal val="1"/></c:dLbls><c:gapWidth"#,
     );
     let found = labels(&word).unwrap();
-    assert_eq!(found.size, 18);
+    assert_eq!(found.size, half_points(18));
     assert_eq!(found.font, FontRef::of_typeface("Georgia"));
     // Each inset that the text box misses is Word's own for data labels, not the text box's.
     let (side, top) = crate::params::CHART_DATA_LABEL_INSETS;
@@ -2250,6 +2320,43 @@ fn read_scatter(xml: &str, scatter: crate::quirks::ChartScatter) -> Result<Part,
     )
 }
 
+/// A scatter chart whose first series has the x value of its second point left out, which shows
+/// its blank points as `display` says.
+fn scatter_with_an_empty_x(display: &str) -> String {
+    scatter_chart()
+        .replacen(r#"<c:pt idx="1"><c:v>3</c:v></c:pt>"#, "", 1)
+        .replacen(
+            "</c:chart>",
+            &format!(r#"<c:dispBlanksAs val="{display}"/></c:chart>"#),
+            1,
+        )
+}
+
+#[test]
+fn keeps_a_scatter_point_without_an_x_value_at_zero_or_without_a_place() {
+    use crate::quirks::ChartBlankPoints;
+    let read = |display: &str, blanks| {
+        let xml = scatter_with_an_empty_x(display);
+        let doc = parse(&xml);
+        let rules = xy_chart_rules().with_blank_points(blanks);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+    };
+    for (display, second) in [("zero", Some(Decimal::ZERO)), ("gap", None), ("span", None)] {
+        let columns = read(display, ChartBlankPoints::AsDisplayed)
+            .unwrap()
+            .columns;
+        let ChartGroup::Scatter { x_values, .. } = columns.group else {
+            panic!("not a scatter group");
+        };
+        assert_eq!(x_values[0], [Decimal::parse("1"), second], "{display}");
+        assert!(columns.series[0].values.iter().all(Option::is_some));
+    }
+    assert_eq!(
+        read("gap", ChartBlankPoints::Unknown).err(),
+        Some(ChartReason::SeriesValues)
+    );
+}
+
 #[test]
 fn reads_a_scatter_chart_with_its_x_values_where_the_target_draws_it() {
     use crate::quirks::ChartScatter;
@@ -2263,16 +2370,7 @@ fn reads_a_scatter_chart_with_its_x_values_where_the_target_draws_it() {
         panic!("not a scatter group");
     };
     assert_eq!(x_scale, super::SetScale::default());
-    let one_three = vec![
-        Decimal {
-            digits: 1,
-            exponent: 0,
-        },
-        Decimal {
-            digits: 3,
-            exponent: 0,
-        },
-    ];
+    let one_three = vec![Decimal::parse("1"), Decimal::parse("3")];
     assert_eq!(x_values, vec![one_three.clone(), one_three]);
     let plain = LineLook {
         width: Some(StyleWidth::Set(
@@ -2948,8 +3046,8 @@ fn takes_each_axis_label_size_and_the_category_one_beside_a_deleted_value_axis()
     let sizes = |xml: &str| {
         columns_under(xml, DRAWN_AXES).map(|columns| (columns.label_size, columns.value_label_size))
     };
-    assert_eq!(sizes(&shown_sizes), Ok((18, 24)));
-    assert_eq!(sizes(&other_size), Ok((18, 18)));
+    assert_eq!(sizes(&shown_sizes), Ok((half_points(18), half_points(24))));
+    assert_eq!(sizes(&other_size), Ok((half_points(18), half_points(18))));
     // Horizontal bars with a deleted value axis.
     let rows = deleted_value_chart().replaced_all(r#"barDir val="col""#, r#"barDir val="bar""#);
     assert_eq!(
@@ -3052,11 +3150,11 @@ fn leaves_out_high_category_labels_and_draws_hidden_axes_under_plot_room() {
     let deleted_large = large_values(&bare_chart().replaced(SHOWN_VALUE_AXIS, DELETED_VALUE_AXIS));
     assert_eq!(
         columns_under(&none_large, DRAWN_AXES).map(|chart| chart.value_label_size),
-        Ok(40)
+        Ok(half_points(40))
     );
     assert_eq!(
         columns_under(&deleted_large, DRAWN_AXES).map(|chart| chart.value_label_size),
-        Ok(18)
+        Ok(half_points(18))
     );
     let cat_none = bare_chart().replaced(
         SHOWN_CATEGORY_AXIS,
@@ -4053,7 +4151,7 @@ const UPWARD_BODY: &str = r#"<a:bodyPr rot="-5400000" vert="horz"/>"#;
 const UPRIGHT_BODY: &str = r#"<a:bodyPr rot="0" vert="horz"/>"#;
 
 /// An axis title's size, line and bold, as [`axis_titles_under`] gives them.
-type TitleSummary = Option<(i64, String, bool)>;
+type TitleSummary = Option<(Length, String, bool)>;
 
 /// The axis titles of the chart `xml` under the plot rules of the font's lines in the style look
 /// with the quirk `ChartAxisTitles` at `titles`: the value axis' title and the category axis' title, or `None`
@@ -4094,18 +4192,18 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
     let drawn = |size, text: &str, bold| Some((size, text.to_owned(), bold));
     assert_eq!(
         axis_titles_under(&value, BesidePlot),
-        Ok(Some([drawn(20, "Amount", false), None]))
+        Ok(Some([drawn(half_points(20), "Amount", false), None]))
     );
     assert_eq!(
         axis_titles_under(&both, BesidePlot),
         Ok(Some([
-            drawn(20, "Amount", false),
-            drawn(24, "Quarter", true)
+            drawn(half_points(20), "Amount", false),
+            drawn(half_points(24), "Quarter", true)
         ]))
     );
     assert_eq!(
         axis_titles_under(&with(&line_chart(), "<c:valAx>", &value_title), BesidePlot),
-        Ok(Some([drawn(20, "Amount", false), None]))
+        Ok(Some([drawn(half_points(20), "Amount", false), None]))
     );
     // The earlier rule: the plot area of Word's default chart, without the title.
     assert_eq!(axis_titles_under(&value, Unknown), Ok(None));
@@ -4118,13 +4216,16 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
     );
     assert_eq!(
         axis_titles_under(&unturned, BesidePlot),
-        Ok(Some([drawn(20, "Amount", true), None]))
+        Ok(Some([drawn(half_points(20), "Amount", true), None]))
     );
     for (name, title) in [
-        ("upright", axis_title(UPRIGHT_BODY, run, "Amount")),
         (
-            "vertical",
-            axis_title(r#"<a:bodyPr vert="vert"/>"#, run, "Amount"),
+            "another angle",
+            axis_title(r#"<a:bodyPr rot="-2700000"/>"#, run, "Amount"),
+        ),
+        (
+            "a flow in a turned box",
+            axis_title(r#"<a:bodyPr rot="5400000" vert="vert"/>"#, run, "Amount"),
         ),
         ("empty", axis_title(UPWARD_BODY, run, "")),
         (
@@ -4172,7 +4273,10 @@ fn reads_manual_layout_axis_titles() {
     );
     assert_eq!(
         axis_titles_under(&xml, BesidePlot),
-        Ok(Some([Some((20, "Amount".to_owned(), false)), None]))
+        Ok(Some([
+            Some((half_points(20), "Amount".to_owned(), false)),
+            None
+        ]))
     );
 }
 
@@ -4180,10 +4284,16 @@ fn reads_manual_layout_axis_titles() {
 fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
     use crate::quirks::ChartAxisTitles::BesidePlot;
     let value_title = axis_title(UPWARD_BODY, r#"sz="1000" b="0""#, "Amount");
-    // A deleted value axis, which the default chart's rule places without the title.
+    // A deleted value axis still draws its title when the target draws axis titles.
     let deleted = with(&deleted_value_chart(), DELETED_VALUE_AXIS, &value_title);
-    assert_eq!(axis_titles_under(&deleted, BesidePlot), Ok(None));
-    // A legend at the left draws its axis titles; horizontal bars reject an upward valAx title.
+    assert_eq!(
+        axis_titles_under(&deleted, BesidePlot),
+        Ok(Some([
+            Some((half_points(20), "Amount".to_owned(), false)),
+            None
+        ]))
+    );
+    // A legend at the left draws its axis titles; horizontal bars draw an upward title below.
     let named =
         default_chart("l", TITLE).replaced_all("<c:ser>", "<c:ser><c:tx><c:v>S</c:v></c:tx>");
     let left = with(&named, "<c:valAx>", &value_title);
@@ -4195,9 +4305,12 @@ fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
         .replaced(r#"barDir val="col""#, r#"barDir val="bar""#);
     assert_eq!(
         axis_titles_under(&rows, BesidePlot),
-        Err(ChartReason::AxisTitle)
+        Ok(Some([
+            Some((half_points(20), "Amount".to_owned(), false)),
+            None
+        ]))
     );
-    // Horizontal bars take an upright title on valAx (bottom) and upward on catAx (left).
+    // Horizontal bars take a level title on valAx (bottom) and upward on catAx (left) too.
     let upright = axis_title(UPRIGHT_BODY, r#"sz="1000" b="0""#, "Amount");
     let hbar_ok = with(&default_chart("b", TITLE), "<c:valAx>", &upright)
         .replaced(r#"barDir val="col""#, r#"barDir val="bar""#);
@@ -4448,6 +4561,7 @@ fn reads_single_series_doughnuts_under_the_doughnuts_quirk() {
         ChartGroup::Doughnut {
             first_angle: 90,
             hole_size: 75,
+            ring_outlines: vec![vec![None, None]],
         }
     );
     assert!(matches!(drawn.series[0].fill, SeriesFill::Points(ref f) if f.len() == 2));
@@ -4458,6 +4572,7 @@ fn reads_single_series_doughnuts_under_the_doughnuts_quirk() {
         ChartGroup::Doughnut {
             first_angle: 0,
             hole_size: 0,
+            ring_outlines: vec![vec![None, None]],
         }
     );
 }
@@ -4478,6 +4593,65 @@ fn reads_multi_series_doughnuts_and_leaves_out_exploded_ones() {
         read_doughnut(r#"<c:holeSize val="50"/>"#, &exploded, Annulus),
         Err(ChartReason::PieExplosion)
     );
+}
+
+fn read_unequal_doughnut_fixture() -> super::Columns {
+    use crate::quirks::ChartDoughnuts::Annulus;
+    let ring0 = r#"<c:ser><c:idx val="0"/><c:order val="0"/>
+        <c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:ln></c:spPr>
+        <c:dLbls><c:showVal val="1"/><c:showLeaderLines val="1"/></c:dLbls>
+        <c:cat><c:strLit><c:ptCount val="2"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt></c:strLit></c:cat>
+        <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>30</c:v></c:pt><c:pt idx="1"><c:v>70</c:v></c:pt></c:numLit></c:val>
+    </c:ser>"#;
+    let ring1 = r#"<c:ser><c:idx val="1"/><c:order val="1"/>
+        <c:dLbls><c:delete val="1"/></c:dLbls>
+        <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>0</c:v></c:pt><c:pt idx="1"><c:v>0</c:v></c:pt></c:numLit></c:val>
+    </c:ser>"#;
+    let ring2 = r#"<c:ser><c:idx val="2"/><c:order val="2"/>
+        <c:dLbls><c:showVal val="1"/></c:dLbls>
+        <c:val><c:numLit><c:ptCount val="4"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt><c:pt idx="3"><c:v>40</c:v></c:pt></c:numLit></c:val>
+    </c:ser>"#;
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="10"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:doughnutChart><c:varyColors val="1"/>{ring0}{ring1}{ring2}<c:holeSize val="50"/></c:doughnutChart></c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
+        .with_blank_points(crate::quirks::ChartBlankPoints::AsDisplayed)
+        .with_doughnuts(Annulus);
+    let doc = parse(&xml);
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+}
+
+#[test]
+fn reads_unequal_doughnut_rings_with_spacer_and_legend_categories() {
+    let drawn = read_unequal_doughnut_fixture();
+    let expected_cats = ["A".to_owned(), "B".to_owned(), String::new(), String::new()];
+    assert_eq!(
+        (drawn.categories, drawn.category_names.as_deref()),
+        (4, Some(expected_cats.as_slice()))
+    );
+    assert!(matches!(drawn.series[0].fill, SeriesFill::Points(ref f) if f.len() == 4));
+    assert_eq!(drawn.series_outlines.iter().flatten().count(), 4);
+}
+
+#[test]
+fn reads_doughnut_per_ring_outlines_and_leader_lines() {
+    let drawn = read_unequal_doughnut_fixture();
+    let ChartGroup::Doughnut { ring_outlines, .. } = &drawn.group else {
+        panic!("expected doughnut group");
+    };
+    let lens: Vec<_> = ring_outlines.iter().map(Vec::len).collect();
+    assert_eq!(
+        (lens, ring_outlines[2].iter().flatten().count()),
+        (vec![2, 2, 4], 4)
+    );
+    let has_leaders = matches!(
+        &drawn.series[0].labels,
+        SeriesLabels::Values(labels) if labels.leader_lines.is_some()
+    );
+    assert!(has_leaders && matches!(drawn.series[1].labels, SeriesLabels::Hidden));
 }
 
 #[test]
@@ -4799,6 +4973,108 @@ fn reads_data_label_parts_percent_cat_ser_and_separator() {
         panic!("expected SeriesLabels::Values");
     };
     assert_eq!(int_labels.parts.percent, PercentMode::Integer);
+}
+
+#[test]
+fn omitted_separator_uses_newline_only_for_category_and_percent_alone() {
+    use crate::chart::{BubbleSizeMode, DataLabelParts, LabelKeyMode, PercentMode};
+
+    let make = |ser, cat, val, pct, bubble, sep: Option<&str>| DataLabelParts {
+        legend_key: LabelKeyMode::Hidden,
+        show_ser_name: ser,
+        show_cat_name: cat,
+        show_val: val,
+        bubble_size: bubble,
+        percent: pct,
+        separator: sep.map(str::to_owned),
+    };
+    let cases = [
+        (
+            false,
+            true,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            "\n",
+        ),
+        (
+            false,
+            false,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            false,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            true,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            false,
+            true,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            false,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            true,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            false,
+            true,
+            false,
+            PercentMode::Hidden,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            false,
+            true,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Shown,
+            ", ",
+        ),
+    ];
+    for (ser, cat, val, pct, bubble, expected) in cases {
+        let parts = make(ser, cat, val, pct, bubble, None);
+        assert_eq!(parts.effective_separator(), expected);
+    }
+    let explicit = make(
+        false,
+        true,
+        false,
+        PercentMode::Integer,
+        BubbleSizeMode::Hidden,
+        Some(" | "),
+    );
+    assert_eq!(explicit.effective_separator(), " | ");
 }
 
 fn pie_with_point_labels(dlbls: &str) -> super::Part {
@@ -5574,7 +5850,7 @@ fn reads_chart_data_table_on_style_look_and_rejects_unsupported_groups() {
                 outline: true,
             },
             true,
-            22,
+            half_points(22),
             &crate::props::FontRef::Name("Georgia".into()),
             true,
             true,
@@ -6294,7 +6570,11 @@ fn reads_mixed_format_chart_and_axis_title_runs() {
             .iter()
             .map(|r| (r.text.as_str(), r.size, r.bold))
             .collect::<Vec<_>>(),
-        [("Head", 28, true), (" ", 36, true), ("tail", 28, false)]
+        [
+            ("Head", half_points(28), true),
+            (" ", half_points(36), true),
+            ("tail", half_points(28), false)
+        ]
     );
     assert_eq!(
         (
@@ -6302,7 +6582,7 @@ fn reads_mixed_format_chart_and_axis_title_runs() {
             paras[1].runs[0].size,
             paras[1].runs[0].italic
         ),
-        ("Sub", 20, true)
+        ("Sub", half_points(20), true)
     );
 
     let super::AxisTitles::Drawn {
@@ -6319,7 +6599,10 @@ fn reads_mixed_format_chart_and_axis_title_runs() {
             .iter()
             .map(|r| (r.text.as_str(), r.size, r.bold))
             .collect::<Vec<_>>(),
-        [("Sales", 20, true), (" (US$)", 20, false)]
+        [
+            ("Sales", half_points(20), true),
+            (" (US$)", half_points(20), false)
+        ]
     );
 }
 
@@ -6343,10 +6626,16 @@ fn reads_secondary_value_axis_title_upward_downward_and_default() {
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
     };
 
-    for (body_pr, expected_upward) in [
-        (r#"<a:bodyPr rot="-5400000"/>"#, true),
-        ("<a:bodyPr/>", true),
-        (r#"<a:bodyPr rot="5400000"/>"#, false),
+    for (body_pr, turn) in [
+        (
+            r#"<a:bodyPr rot="-5400000"/>"#,
+            Some(super::AxisTitleTurn::Upward),
+        ),
+        ("<a:bodyPr/>", None),
+        (
+            r#"<a:bodyPr rot="5400000"/>"#,
+            Some(super::AxisTitleTurn::Downward),
+        ),
     ] {
         let part = read_sec(&combo_xml("0", &rich(body_pr)), beside).unwrap();
         let sec = part
@@ -6355,8 +6644,8 @@ fn reads_secondary_value_axis_title_upward_downward_and_default() {
             .unwrap()
             .title
             .expect("secondary axis title");
-        assert_eq!(sec.upward, expected_upward, "body_pr={body_pr}");
-        assert_eq!(sec.title.text.lines, ["Employees"]);
+        assert_eq!(sec.turn, turn, "body_pr={body_pr}");
+        assert_eq!(sec.text.lines, ["Employees"]);
     }
 
     // Fail closed when target quirk is Unknown, secondary axis is deleted, or rotation is upright.
@@ -7708,6 +7997,40 @@ fn reads_dual_axis_line_charts_primary_before_secondary() {
 }
 
 #[test]
+fn reads_pattern_fills_of_pie_slices_under_word_rules() {
+    use crate::quirks::{ChartPies, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+
+    let point = format!(
+        r#"<c:dPt><c:idx val="1"/>{PATTERN_NO_BACKGROUND}</c:dPt><c:dPt><c:idx val="2"/><c:spPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></c:spPr></c:dPt>"#
+    );
+    let xml = bare_pie(3, "", &format!("{PATTERN_NO_BACKGROUND}{point}"));
+    let doc = parse(&xml);
+    let read = |style| {
+        let rules = PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_pies(ChartPies::Inscribed)
+            .with_style_look(style);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+    };
+    let columns = read(ChartStyleLook::StyleTwo).unwrap().columns;
+    let ChartGroup::Pie { fills, .. } = columns.group else {
+        panic!("expected a pie");
+    };
+    assert!(matches!(
+        fills[..],
+        [
+            super::SliceFill::Pattern(_),
+            super::SliceFill::Pattern(_),
+            super::SliceFill::Color(_)
+        ]
+    ));
+    assert_eq!(
+        read(ChartStyleLook::Unknown).err(),
+        Some(ChartReason::SeriesFill)
+    );
+}
+
+#[test]
 fn reads_pie_slice_and_line_marker_linear_gradients_under_word_rules() {
     use crate::quirks::{ChartMarkerLooks, ChartPies, ChartStyleLook};
     use crate::reader::settings::PlotRules;
@@ -7775,6 +8098,7 @@ fn reads_pie_slice_and_line_marker_linear_gradients_under_word_rules() {
 #[test]
 fn parses_and_formats_excel_date_axis_codes() {
     use super::date_axis::DateFormat;
+    use crate::configuration::Region;
 
     // 45292 = 2024-01-01 (Monday), 45351 = 2024-02-29 (Thursday), 45627 = 2024-12-01.
     let cases = [
@@ -7790,7 +8114,8 @@ fn parses_and_formats_excel_date_axis_codes() {
         ("mmmmm", 45351, "F"),
     ];
     for (code, serial, expected) in cases {
-        let fmt = DateFormat::parse(code).unwrap_or_else(|| panic!("expected {code} to parse"));
+        let fmt = DateFormat::parse(code, Region::EnUs)
+            .unwrap_or_else(|| panic!("expected {code} to parse"));
         assert_eq!(
             fmt.format_serial(serial, false).as_deref(),
             Some(expected),
@@ -7799,9 +8124,38 @@ fn parses_and_formats_excel_date_axis_codes() {
     }
     for unsupported in ["", "General", "0.00", "hh:mm", "[$-407]mmm-yy", "mmm-yy;0"] {
         assert!(
-            DateFormat::parse(unsupported).is_none(),
+            DateFormat::parse(unsupported, Region::EnUs).is_none(),
             "expected {unsupported} to be rejected"
         );
+    }
+}
+
+#[test]
+fn writes_dates_in_the_names_and_the_order_of_the_machines_region() {
+    use super::date_axis::DateFormat;
+    use crate::configuration::Region;
+
+    // 45550 = 2024-09-15 (Sunday).
+    let written = |code: &str, region| {
+        DateFormat::parse(code, region)
+            .and_then(|format| format.format_serial(45_550, false))
+            .unwrap()
+    };
+    let cases = [
+        // (the code, under en-US, under en-SG)
+        (r"mmm\-yy", "Sep-24", "Sept-24"),
+        ("mmmm yyyy", "September 2024", "September 2024"),
+        ("mmmmm", "S", "S"),
+        ("m/d/yyyy", "9/15/2024", "15/9/2024"),
+        ("mm/dd/yyyy", "09/15/2024", "09/15/2024"),
+        ("[$-409]mmm-yy;@", "Sep-24", "Sep-24"),
+        ("[$-409]m/d/yyyy;@", "9/15/2024", "9/15/2024"),
+        ("[$-809]mmm-yy;@", "Sep-24", "Sep-24"),
+        ("[$-1409]mmm-yy;@", "Sept-24", "Sept-24"),
+    ];
+    for (code, american, singapore) in cases {
+        assert_eq!(written(code, Region::EnUs), american, "{code}");
+        assert_eq!(written(code, Region::EnSg), singapore, "{code}");
     }
 }
 
@@ -8633,24 +8987,64 @@ fn reads_c15_point_manual_size_and_text_alignment() {
     ));
 }
 
+fn read_trendline_bar_chart(
+    style: u32,
+    trendlines_xml: &str,
+    cats: &[&str],
+    vals: &[&str],
+) -> super::Columns {
+    use crate::quirks::{ChartBlankPoints, ChartPlotArea, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+
+    let pts = |items: &[&str]| -> String {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        for (i, v) in items.iter().enumerate() {
+            let _ = write!(out, r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#);
+        }
+        out
+    };
+    let n = cats.len();
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:style val="{style}"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+            <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
+              <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>S1</c:v></c:tx>
+                <c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr>
+                {trendlines_xml}
+                <c:cat><c:strLit><c:ptCount val="{n}"/>{}</c:strLit></c:cat>
+                <c:val><c:numLit><c:ptCount val="{n}"/>{}</c:numLit></c:val>
+              </c:ser><c:axId val="10"/><c:axId val="20"/>
+            </c:barChart>
+            <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
+            <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
+          </c:plotArea></c:chart></c:chartSpace>"#,
+        pts(cats),
+        pts(vals),
+    );
+    let doc = parse(&xml);
+    super::read(
+        &mut PartReader::new(&doc),
+        doc.root().unwrap(),
+        PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_style_look(ChartStyleLook::StyleTwo)
+            .with_blank_points(ChartBlankPoints::AsDisplayed),
+    )
+    .unwrap()
+    .columns
+}
+
 #[test]
 fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
     use super::TrendlineType;
-    use crate::quirks::{ChartPlotArea, ChartStyleLook};
-    use crate::reader::settings::PlotRules;
     use f_office_drawingml::color::{DrawColor, SchemeSlot};
 
     // Omitted dispEq and dispRSqr default to true (`1`); forward adds empty category slots;
     // style 47 resolves Row 5 dark-chart defaults (black area, white text).
-    let bar_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
-        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-      <c:style val="47"/>
-      <c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
-        <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
-          <c:ser><c:idx val="0"/><c:order val="0"/>
-            <c:tx><c:v>S1</c:v></c:tx>
-            <c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr>
-            <c:trendline>
+    let cols = read_trendline_bar_chart(
+        47,
+        r#"<c:trendline>
               <c:trendlineType val="poly"/><c:order val="4"/>
               <c:forward val="1.5"/><c:backward val="0.5"/>
               <c:trendlineLbl><c:layout><c:manualLayout>
@@ -8662,32 +9056,10 @@ fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
               <c:trendlineType val="linear"/>
               <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
               <c:dispRSqr val="0"/><c:dispEq val="0"/>
-            </c:trendline>
-            <c:cat><c:strLit><c:ptCount val="3"/>
-              <c:pt idx="0"><c:v>A</c:v></c:pt>
-              <c:pt idx="1"><c:v>B</c:v></c:pt>
-              <c:pt idx="2"><c:v>C</c:v></c:pt>
-            </c:strLit></c:cat>
-            <c:val><c:numLit><c:ptCount val="3"/>
-              <c:pt idx="0"><c:v>10</c:v></c:pt>
-              <c:pt idx="1"><c:v>20</c:v></c:pt>
-              <c:pt idx="2"><c:v>15</c:v></c:pt>
-            </c:numLit></c:val>
-          </c:ser>
-          <c:axId val="10"/><c:axId val="20"/>
-        </c:barChart>
-        <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
-        <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
-      </c:plotArea></c:chart>
-    </c:chartSpace>"#;
-    let bar_doc = parse(bar_xml);
-    let cols = super::read(
-        &mut PartReader::new(&bar_doc),
-        bar_doc.root().unwrap(),
-        PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(ChartStyleLook::StyleTwo),
-    )
-    .unwrap()
-    .columns;
+            </c:trendline>"#,
+        &["A", "B", "C"],
+        &["10", "20", "15"],
+    );
     let poly = &cols.series_trendlines[0][0];
     let lbl = poly.label.as_ref().unwrap();
     let hidden = &cols.series_trendlines[0][1];
@@ -8704,7 +9076,7 @@ fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
             lbl.manual_layout.unwrap().x,
         ),
         (
-            5,
+            4,
             2,
             TrendlineType::Poly { order: 4 },
             "Poly. (S1)",
@@ -8718,11 +9090,95 @@ fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
     assert_eq!(
         (
             hidden.look.is_none(),
+            hidden.dash.is_none(),
             hidden.disp_eq,
             hidden.disp_rsqr,
             hidden.label.is_none(),
         ),
-        (true, false, false, true)
+        (true, true, false, false, true)
+    );
+}
+
+#[test]
+fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
+    use super::LineDash;
+
+    let read_cols = |fwd: &str, bwd: &str, ln_inner: &str| {
+        let tl_xml = format!(
+            r#"<c:trendline>
+              <c:spPr><a:ln w="19050">{ln_inner}</a:ln></c:spPr>
+              <c:trendlineType val="linear"/>
+              <c:forward val="{fwd}"/><c:backward val="{bwd}"/>
+              <c:dispRSqr val="0"/><c:dispEq val="0"/>
+              <c:trendlineLbl><c:txPr><a:bodyPr/><a:lstStyle/><a:p>
+                <a:pPr><a:defRPr sz="1400"><a:latin typeface="Arial"/></a:defRPr></a:pPr>
+              </a:p></c:txPr></c:trendlineLbl>
+            </c:trendline>"#
+        );
+        read_trendline_bar_chart(
+            2,
+            &tl_xml,
+            &["C1", "C2", "C3", "C4"],
+            &["12", "20", "28", "36"],
+        )
+    };
+
+    let solid = r#"<a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:prstDash val="solid"/>"#;
+    let dashed = r#"<a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:prstDash val="dash"/>"#;
+    let hidden = r#"<a:noFill/><a:prstDash val="dash"/>"#;
+
+    // Forward adds ceil(max(0, forward - 0.5)); backward adds floor(backward).
+    let got: Vec<(usize, usize)> = [
+        ("0.5", "0.5"),
+        ("0.6", "0.6"),
+        ("1.5", "0.5"),
+        ("1.6", "0"),
+        ("0", "1.0"),
+        ("1.5", "1.5"),
+    ]
+    .into_iter()
+    .map(|(fwd, bwd)| {
+        let cols = read_cols(fwd, bwd, solid);
+        (cols.categories, cols.backward_categories)
+    })
+    .collect();
+    assert_eq!(got, vec![(4, 0), (5, 0), (5, 0), (6, 0), (5, 1), (6, 1)]);
+
+    let shifted = read_cols("1.5", "1.5", dashed);
+    let lbl = shifted.series_trendlines[0][0].label.as_ref().unwrap();
+    let no_fill = read_cols("0", "0", hidden);
+    assert_eq!(
+        (
+            shifted.category_names.as_deref(),
+            shifted.series[0].values[0],
+            shifted.series[0].values[1],
+            shifted.series[0].values[5],
+            shifted.series_trendlines[0][0].dash,
+            lbl.size,
+            lbl.font.clone(),
+            no_fill.series_trendlines[0][0].look.is_none(),
+            no_fill.series_trendlines[0][0].dash,
+        ),
+        (
+            Some(
+                &[
+                    String::new(),
+                    "C1".into(),
+                    "C2".into(),
+                    "C3".into(),
+                    "C4".into(),
+                    String::new(),
+                ][..]
+            ),
+            None,
+            Decimal::parse("12"),
+            None,
+            Some(LineDash::Dash),
+            half_points(28),
+            crate::props::FontRef::of_typeface("Arial"),
+            true,
+            None,
+        )
     );
 }
 
@@ -9646,19 +10102,14 @@ fn reads_of_pie_and_radar_charts() {
 }
 
 #[test]
-fn of_pie_refuses_series_with_written_no_fill_or_pattern_fill() {
+fn of_pie_refuses_series_with_written_no_fill() {
     let cat = chart_2d_cat_xml(&["A", "B", "C", "D"]);
     let val = chart_2d_val_xml(&[40, 30, 20, 10]);
-    for sp_pr in [
-        "<c:spPr><a:noFill/></c:spPr>",
-        r#"<c:spPr><a:pattFill prst="pct20"><a:fgClr><a:srgbClr val="4472C4"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill></c:spPr>"#,
-    ] {
-        let reason = read_2d_chart_test_xml(&format!(
-            r#"<c:ofPieChart><c:ofPieType val="pie"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/>{sp_pr}{cat}{val}</c:ser></c:ofPieChart>"#,
-        ))
-        .expect_err("ofPieChart with undrawn series fill must return SeriesFill");
-        assert_eq!(reason, super::ChartReason::SeriesFill);
-    }
+    let reason = read_2d_chart_test_xml(&format!(
+        r#"<c:ofPieChart><c:ofPieType val="pie"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:noFill/></c:spPr>{cat}{val}</c:ser></c:ofPieChart>"#,
+    ))
+    .expect_err("ofPieChart with undrawn series fill must return SeriesFill");
+    assert_eq!(reason, super::ChartReason::SeriesFill);
 }
 
 fn read_3d_chart_test_xml(
@@ -9886,23 +10337,34 @@ fn resolves_bevel_and_shadow_overrides_on_pie_points() {
     );
 }
 
+/// A chart of one series of standard 3-D columns with the floor `floor_xml` and the outline `line`.
+fn read_3d_columns_with(floor_xml: &str, line: &str) -> super::Columns {
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="1"/></c:view3D>{floor_xml}<c:plotArea><c:bar3DChart><c:barDir val="col"/><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>{line}</c:spPr><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/><c:axId val="3"/></c:bar3DChart><c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx><c:serAx><c:axId val="3"/><c:scaling/><c:delete val="0"/><c:axPos val="r"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:crossAx val="2"/></c:serAx></c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let doc = parse(&xml);
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
+        .with_columns_3d(crate::quirks::ChartColumns3D::Picture);
+    let mut reader = PartReader::new(&doc);
+    super::read(&mut reader, doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+}
+
+#[test]
+fn reads_the_outline_of_a_series_of_3d_columns() {
+    let line = r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"#;
+    let outlines = |line| read_3d_columns_with("", line).series_outlines;
+    assert!(matches!(&outlines(line)[..], [Some(_)]));
+    assert_eq!(outlines(""), [None]);
+}
+
 #[test]
 fn floor_default_line_and_serax_ticks_resolve_from_style() {
     use crate::chart::TickMark;
 
-    let read_3d = |floor_xml: &str| {
-        let xml = format!(
-            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="1"/></c:view3D>{floor_xml}<c:plotArea><c:bar3DChart><c:barDir val="col"/><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/><c:axId val="3"/></c:bar3DChart><c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx><c:serAx><c:axId val="3"/><c:scaling/><c:delete val="0"/><c:axPos val="r"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:crossAx val="2"/></c:serAx></c:plotArea></c:chart></c:chartSpace>"#
-        );
-        let doc = parse(&xml);
-        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
-            .with_columns_3d(crate::quirks::ChartColumns3D::Picture);
-        let mut reader = PartReader::new(&doc);
-        super::read(&mut reader, doc.root().unwrap(), rules)
-            .unwrap()
-            .columns
-    };
+    let read_3d = |floor_xml: &str| read_3d_columns_with(floor_xml, "");
     let bare = read_3d(r#"<c:floor><c:thickness val="0"/></c:floor>"#);
     let nofill = read_3d(
         r#"<c:floor><c:thickness val="0"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr></c:floor>"#,
@@ -9948,21 +10410,20 @@ fn reads_title_baseline_inheritance_and_fractional_sizes() {
         .columns
         .title
         .unwrap();
-    let exact_1093 =
-        f_office_units::Length::from_units(1093 * (f_office_units::Length::UNITS_PER_POINT / 100));
-    assert_eq!(parsed.exact_size, Some(exact_1093));
+    let exact_1093 = Length::from_units(1093 * (Length::UNITS_PER_POINT / 100));
+    assert_eq!(parsed.size, exact_1093);
     let styled = parsed.text.unwrap().styled_lines.unwrap();
     let summary: Vec<_> = styled
         .iter()
-        .flat_map(|p| p.runs.iter().map(|r| (r.baseline, r.size, r.exact_size)))
+        .flat_map(|p| p.runs.iter().map(|r| (r.baseline, r.size)))
         .collect();
     assert_eq!(
         summary,
         vec![
-            (30_000, 21, Some(exact_1093)),
-            (0, 20, None),
-            (-25_000, 21, Some(exact_1093)),
-            (35_000, 28, None),
+            (30_000, exact_1093),
+            (0, half_points(20)),
+            (-25_000, exact_1093),
+            (35_000, half_points(28)),
         ]
     );
 }
@@ -9990,4 +10451,113 @@ fn uniform_superscript_title_stays_styled() {
         .styled_lines
         .unwrap();
     assert_eq!(styled[0].runs[0].baseline, 30_000);
+}
+
+#[test]
+fn reads_the_turn_the_flow_and_the_offset_of_category_labels() {
+    use super::CategoryRotation;
+    let (win_rules, _) = vary_test_rules();
+    let read = |body: &str, offset: &str| {
+        let axis = format!(
+            r#"<c:scaling><c:orientation val="minMax"/></c:scaling><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/><c:txPr xmlns:a="{A}">{body}</c:txPr>{offset}<c:baseTimeUnit val="days"/>"#
+        );
+        let points =
+            r#"<c:pt idx="0"><c:v>46023</c:v></c:pt><c:pt idx="1"><c:v>46024</c:v></c:pt>"#;
+        let doc = parse(&date_axis_test_xml("", &axis, points));
+        let forms = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), win_rules)
+            .expect("a chart")
+            .columns
+            .axis_forms;
+        (
+            forms.category_rotation,
+            forms.category_turned_by == super::LabelTurnedBy::Flow,
+            forms.category_label_offset,
+        )
+    };
+    for (body, rotation, flow) in [
+        (
+            r#"<a:bodyPr rot="0" vert="eaVert"/>"#,
+            CategoryRotation::Stacked,
+            true,
+        ),
+        (
+            r#"<a:bodyPr rot="0" vert="vert"/>"#,
+            CategoryRotation::Downward,
+            true,
+        ),
+        (
+            r#"<a:bodyPr rot="0" vert="vert270"/>"#,
+            CategoryRotation::Vertical,
+            true,
+        ),
+        (
+            r#"<a:bodyPr rot="5400000" vert="horz"/>"#,
+            CategoryRotation::Downward,
+            false,
+        ),
+        (
+            r#"<a:bodyPr rot="-5400000"/>"#,
+            CategoryRotation::Vertical,
+            false,
+        ),
+        (
+            r#"<a:bodyPr rot="0" vert="wordArtVert"/>"#,
+            CategoryRotation::Upright,
+            false,
+        ),
+        (
+            r#"<a:bodyPr rot="-60000000" vert="eaVert"/>"#,
+            CategoryRotation::Auto,
+            false,
+        ),
+        (
+            r#"<a:bodyPr vert="eaVert"/>"#,
+            CategoryRotation::Auto,
+            false,
+        ),
+    ] {
+        assert_eq!(read(body, ""), (rotation, flow, None), "{body}");
+    }
+    let offset = |written: &str| read("<a:bodyPr/>", written).2;
+    assert_eq!(offset(r#"<c:lblOffset val="800"/>"#), Some(800));
+    assert_eq!(offset(r#"<c:lblOffset val="1001"/>"#), None);
+}
+
+/// A chart flag that is written without a value reads as one that is missing, and is on where
+/// the reading of missing flags is not known.
+#[test]
+fn reads_a_chart_flag_without_a_value_as_a_missing_one() {
+    use super::{Flag, MissingFlags};
+    let doc = parse(concat!(
+        r#"<c:x xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,
+        r#"<c:bare/><c:on val="true"/><c:off val="0"/></c:x>"#,
+    ));
+    let read = |name, missing| Flag::of(&doc, doc.root().unwrap(), name).reads_on(missing, false);
+    for (missing, expected) in [
+        (MissingFlags::On, [true, true, false, true]),
+        (MissingFlags::Off, [false, true, false, false]),
+        (MissingFlags::Unknown, [true, true, false, false]),
+    ] {
+        let read = ["bare", "on", "off", "absent"].map(|name| read(name, missing));
+        assert_eq!(read, expected, "{missing:?}");
+    }
+}
+
+/// The round corners of a chart's frame have a radius of 10 pt in a frame of any size.
+#[test]
+fn gives_round_chart_corners_a_fixed_radius() {
+    use super::{Corners, Geometry};
+    let points = |points| Length::from_points(points).unwrap();
+    let frame = |width, height| (points(width), points(height));
+    // 10 pt of 288 pt and of 100 pt, in 100,000ths of the shorter side.
+    assert_eq!(
+        Corners::Round.geometry(frame(432, 288)),
+        Geometry::RoundRect(3_472)
+    );
+    assert_eq!(
+        Corners::Round.geometry(frame(100, 600)),
+        Geometry::RoundRect(10_000)
+    );
+    assert_eq!(Corners::Round.geometry(frame(0, 600)), Geometry::Rect);
+    assert_eq!(Corners::Square.geometry(frame(432, 288)), Geometry::Rect);
 }

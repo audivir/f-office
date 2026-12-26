@@ -6,7 +6,9 @@ section: "Referência"
 order: 2
 ---
 
-O binário de linha de comando `foffice` oferece conversão, inspeção, edição, comparação visual, validação e servidor MCP local para documentos de forma determinística.
+`foffice` é a ferramenta de linha de comando do F-Office. Ela cria arquivos do Word (`.docx`) novos, lê e edita os existentes, converte-os para PDF ou PNG e compara dois arquivos página por página. Ela também verifica a estrutura de um arquivo e serve uma prévia local no navegador, e `foffice mcp` a executa como servidor MCP para agentes de programação. Para a mesma entrada, ela sempre dá a mesma saída, então você pode usá-la em scripts e em CI.
+
+Esta página lista cada comando com exemplos. Depois explica os endereços de bloco e os formatos de saída, e termina com os códigos de saída. Um endereço de bloco, como `p12` ou `t2/r4/c1`, nomeia um parágrafo, uma tabela, uma linha ou uma célula de um documento.
 
 ## Comandos
 

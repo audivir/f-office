@@ -6,7 +6,9 @@ section: "快速入门"
 order: 1
 ---
 
-F-Office 可以打开、编辑并将 Microsoft Word (`.docx`) 文档渲染为 PDF、页面图像和浏览器画布，并保持与 Microsoft Word 一致的分页和换行效果。它基于 MIT 许可证免费开源，无需 Microsoft 许可证，也无需安装 Windows。
+F-Office 是一款免费开源的 Microsoft Word (`.docx`) 文档排版引擎。它可以编辑 Word 文件，并在与 Windows 版 Word 相同的位置换行和分页来绘制页面，所在的计算机上既不需要 Word，也不需要 Windows。它以命令行工具、面向编程代理的 MCP 服务器、Rust 库和浏览器软件包的形式提供，全部采用 MIT 许可证。
+
+本页先安装命令行工具 `foffice`，然后用它处理第一个文档，大约需要一分钟。这些命令会新建一个空白文件，并列出其中的段落和表格。然后把文件转换为 PDF 和 PNG，并检查文件结构。下方的表格列出了使用 F-Office 的其他方式，并指向各自的指南。
 
 ## 安装 CLI
 

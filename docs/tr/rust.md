@@ -6,7 +6,9 @@ section: "SDK'ler"
 order: 5
 ---
 
-`f-office` paketi, Rust uygulamalarına sıfır C bağımlılığı ve harici bir ofis paketi gerektirmeden Word mizanpajı, PDF dışa aktarma ve belge düzenleme özelliklerine doğrudan erişim sağlar.
+`f-office`, F-Office'in Rust kütüphanesidir. Bir Rust programı onu Word belgelerinin sayfa düzenini hesaplamak ve sayfalarını PDF ya da sayfa görüntüsü olarak yazmak için kullanır, kütüphane belgeleri düzenleyebilir de. Her sonuç bir uyarı listesiyle gelir, örneğin kütüphane belgenin istediğinden başka bir yazı tipi kullandığında. Kütüphanenin C bağımlılığı yoktur ve bilgisayarda başka bir ofis programına ihtiyaç duymaz.
+
+Bu sayfa paketin nasıl ekleneceğini, bir belgenin nasıl açılacağını, uyarılarının nasıl okunacağını ve PDF'nin nasıl yazılacağını gösterir. Ardından güvenmediğiniz kullanıcılardan gelen dosyalar için sınırların nasıl konacağını ve kütüphanenin aynı yazı biçimine ait iki yazı tipi dosyası arasında nasıl seçim yaptığını gösterir.
 
 ## Kurulum
 

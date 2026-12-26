@@ -15,6 +15,7 @@ mod emit_table;
 mod fib;
 mod fkp;
 mod fonts;
+mod legacy_shapes;
 mod lists;
 mod odraw;
 mod piece;
@@ -26,6 +27,7 @@ mod table;
 mod tests_phase2;
 #[cfg(test)]
 mod tests_phase3;
+mod text_objects;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing {
@@ -58,6 +60,7 @@ use stories::{
     parse_comments, parse_notes, parse_plcf_fld, parse_plcf_hdd, parse_sttbf_rmark,
 };
 use styles::StyleSheet;
+use text_objects::TextObjects;
 
 /// Returns `true` when `bytes` begins with the 8-byte OLE2 Compound File Binary signature
 /// (`D0 CF 11 E0 A1 B1 1A E1`).
@@ -78,6 +81,35 @@ pub fn is_ole_compound_file(bytes: &[u8]) -> bool {
 /// - required streams (`0Table`/`1Table`) are missing or malformed ([`Error::MissingStream`],
 ///   [`Error::Corrupt`]).
 pub fn to_docx(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let (model, _) = read_model(bytes)?;
+    emit_docx(&model)
+}
+
+/// Converts a legacy Word 97-2003 `.doc` binary into an in-memory OOXML `.docx` package for the
+/// layout, as [`to_docx`] does, with each run of the package in one text object of Word's
+/// layout of the file. Word starts a text object at the first character of each character run
+/// of the file, of each piece of a story after its first, and of each page part that starts a
+/// text buffer, where a page part is the text of one piece that lies in one 512-byte page of the
+/// `WordDocument` stream. `buffer_starts` takes the lengths in characters of the page parts of
+/// one story, in their order, and says for each whether it starts a text buffer. The package
+/// marks each run that starts a text object with the attribute `start="1"` in the namespace
+/// `urn:f-office:text-object`, which its parts name ignorable; a run without it continues the
+/// text object of the run before it.
+///
+/// # Errors
+///
+/// As [`to_docx`].
+pub fn to_docx_for_layout(
+    bytes: &[u8],
+    buffer_starts: &dyn Fn(&[usize]) -> Vec<bool>,
+) -> Result<Vec<u8>, Error> {
+    let (mut model, stories) = read_model(bytes)?;
+    model.text_objects = Some(TextObjects::find(&model.pieces, stories, buffer_starts));
+    emit_docx(&model)
+}
+
+/// The model of the `.doc` binary `bytes` and the lengths of its stories.
+fn read_model(bytes: &[u8]) -> Result<(DocModel, fib::StoryCounts), Error> {
     let container = CompoundFile::parse(bytes)?;
     if container.has_stream("EncryptionInfo") && container.has_stream("EncryptedPackage") {
         return Err(Error::Encrypted);
@@ -91,7 +123,7 @@ pub fn to_docx(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     };
     let data_stream = container.read_stream("Data")?.unwrap_or_default();
     let model = parse_doc_model(word_doc, &table_stm, data_stream, &fib)?;
-    emit_docx(&model)
+    Ok((model, fib.stories))
 }
 
 fn parse_doc_model(
@@ -134,6 +166,7 @@ fn parse_doc_model(
         hdd_cp_base: fib.stories.hdd_base(),
         textboxes: media.textboxes,
         hdr_textboxes: media.hdr_textboxes,
+        text_objects: None,
     })
 }
 
@@ -152,7 +185,7 @@ fn parse_drawings_and_dop(
     fib: &Fib,
 ) -> Result<ParsedMedia, Error> {
     let a = fib.aux;
-    let dop = DocProps::parse(a.dop.slice(table_stm, "FIB Dop range")?);
+    let dop = DocProps::parse(a.dop.slice(table_stm, "FIB Dop range")?).with_lid_fe(fib.lid_fe);
     let drawings = DrawingStore::parse(a.dgg_info.slice(table_stm, "FIB DggInfo range")?, word_doc);
     let main_anchors = parse_plc_spa(a.plc_spa_mom.slice(table_stm, "FIB PlcSpaMom range")?);
     let hdr_anchors = parse_plc_spa(a.plc_spa_hdr.slice(table_stm, "FIB PlcSpaHdr range")?);

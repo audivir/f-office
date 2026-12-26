@@ -13,8 +13,9 @@ use gpui::{
 
 use super::palette::ThemeColors;
 use super::rulers::RulerGeometry;
-use super::{ChromeState, EditorShell, FontChoices, UpdatePillKind, toolbar};
+use super::{AccountStatus, ChromeState, EditorShell, FontChoices, UpdatePillKind, toolbar};
 use crate::contract::{EditorViewState, SelectionFormat, SyncStatus, ThemeMode};
+use crate::presence::Avatar;
 use crate::theme::size;
 
 /// Which chrome bar a [`CachedBar`] renders.
@@ -77,12 +78,15 @@ struct HeaderKey {
     auto_save: Option<bool>,
     agents: usize,
     update_pill: Option<UpdatePillKind>,
+    account: Option<AccountStatus>,
     in_table: bool,
     has_selection: bool,
     can_undo: bool,
     can_redo: bool,
     has_copied_formatting: bool,
     view: EditorViewState,
+    collaborators: Vec<Avatar>,
+    following: Option<SharedString>,
 }
 
 impl HeaderKey {
@@ -93,12 +97,15 @@ impl HeaderKey {
             auto_save: state.auto_save,
             agents: state.agents,
             update_pill: state.update_pill,
+            account: state.account.as_ref().map(|account| account.status.clone()),
             in_table: state.in_table,
             has_selection: state.has_selection,
             can_undo: state.can_undo,
             can_redo: state.can_redo,
             has_copied_formatting: state.has_copied_formatting,
             view: state.view.clone(),
+            collaborators: state.collaborators.clone(),
+            following: state.following.clone(),
         }
     }
 }

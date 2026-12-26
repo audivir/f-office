@@ -57,6 +57,16 @@ pub(crate) const COMMENTS: Kind = xml(
     "comments",
 );
 
+/// The content type of an extended comments part, which holds the threads and the resolved
+/// state of the comments (`w15:commentsEx`).
+pub(crate) const COMMENTS_EXTENDED_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml";
+
+/// The full relationship type of an extended comments part, which lies outside the base of the
+/// package's types.
+pub(crate) const COMMENTS_EXTENDED_RELATIONSHIP: &str =
+    "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+
 /// A numbering definitions part.
 pub(crate) const NUMBERING: Kind = xml(
     "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",

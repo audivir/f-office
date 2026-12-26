@@ -15,11 +15,11 @@ use crate::props::RunProps;
 use crate::text::Shaper;
 
 /// A lower- or upper-limit structure whose end is still to come: the side of its limit, the
-/// scaled `(baseline_min, gap_min, base_rise)` of its control face, and the indices of the
-/// shifts before its base and before its limit.
+/// scaled `(baseline_min, gap_min, drawn_baseline_min, drawn_gap_min, base_rise)` of its control
+/// face, and the indices of the shifts before its base and before its limit.
 pub(in crate::layout) struct OpenLimit {
     side: LimitSide,
-    lengths: Option<(Length, Length, Length)>,
+    lengths: Option<(Length, Length, Length, Length, Length)>,
     leading: Length,
     before_base: usize,
     before_limit: Option<usize>,
@@ -72,12 +72,18 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, limit: 
     let base_range = (limit.before_base + 1)..before_limit;
     let lim_range = (before_limit + 1)..end;
 
-    if let Some((baseline_min, gap_min, rise)) = limit.lengths {
+    if let Some((baseline_min, gap_min, drawn_baseline_min, drawn_gap_min, rise)) = limit.lengths {
         shift_limit(
             (shaper, device),
             pieces,
             (base_range.clone(), lim_range.clone()),
-            (limit.side, baseline_min, gap_min, rise, limit.leading),
+            (
+                limit.side,
+                (baseline_min, gap_min),
+                (drawn_baseline_min, drawn_gap_min),
+                rise,
+                limit.leading,
+            ),
         );
     }
 
@@ -122,27 +128,48 @@ fn shift_limit(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     (base_range, lim_range): (std::ops::Range<usize>, std::ops::Range<usize>),
-    (side, baseline_min, gap_min, rise, leading): (LimitSide, Length, Length, Length, Length),
+    (side, (baseline_min, gap_min), (drawn_baseline_min, drawn_gap_min), rise, leading): (
+        LimitSide,
+        (Length, Length),
+        (Length, Length),
+        Length,
+        Length,
+    ),
 ) {
-    let base_ink = gap_minimums::ink(shaper, &device, pieces.get(base_range).unwrap_or(&[]));
-    let lim_ink = gap_minimums::ink(
-        shaper,
-        &device,
-        pieces.get(lim_range.clone()).unwrap_or(&[]),
-    );
-    let (Some((base_low, base_high)), Some((lim_low, lim_high))) = (base_ink, lim_ink) else {
+    let base_span = pieces.get(base_range).unwrap_or(&[]);
+    let lim_span = pieces.get(lim_range.clone()).unwrap_or(&[]);
+    let (Some((base_low, base_high)), Some((lim_low, lim_high))) = (
+        gap_minimums::ink(shaper, &device, base_span),
+        gap_minimums::ink(shaper, &device, lim_span),
+    ) else {
         return;
     };
     let base_rise = device.shift_dots(rise);
-    let by = match side {
-        LimitSide::Lower => {
-            let drop = baseline_min.max((lim_high - base_rise) + gap_min);
-            (base_low - drop) - base_rise
-        }
-        LimitSide::Upper => (base_high + baseline_min) - lim_low.min(base_rise),
+    let step = |value| shaper.settings().math_drawn_step(value);
+    let (exact_base_low, exact_base_high) =
+        gap_minimums::exact_ink(shaper, base_span).unwrap_or((base_low, base_high));
+    let (exact_lim_low, exact_lim_high) =
+        gap_minimums::exact_ink(shaper, lim_span).unwrap_or((lim_low, lim_high));
+    let (drawn_by, exact_by) = match side {
+        LimitSide::Lower => (
+            (step(exact_base_low)
+                - step(drawn_baseline_min)
+                    .max((step(exact_lim_high) - base_rise) + step(drawn_gap_min)))
+                - base_rise,
+            (exact_base_low - baseline_min.max((exact_lim_high - rise) + gap_min)) - rise,
+        ),
+        LimitSide::Upper => (
+            (step(exact_base_high) + step(drawn_baseline_min)) - step(exact_lim_low).min(base_rise),
+            (exact_base_high + baseline_min) - exact_lim_low.min(rise),
+        ),
     };
     if let Some(part) = pieces.get_mut(lim_range) {
-        gap_minimums::lift_part_with_leading((shaper, device), part, by, leading);
+        gap_minimums::lift_part_with_leading_exact(
+            (shaper, device),
+            part,
+            (drawn_by, exact_by),
+            leading,
+        );
     }
 }
 
@@ -204,5 +231,58 @@ mod tests {
         let (letter, dot, parenthesis) = (rise("i"), rise("\u{2d9}"), rise("("));
         assert_eq!(dot, letter);
         assert!(parenthesis > letter, "{parenthesis} > {letter}");
+    }
+
+    #[test]
+    fn whole_dot_limit_rounds_per_term_at_ceil_size_and_keeps_exact_rest() {
+        use crate::quirks::{InkRoomShift, MathShiftSize};
+
+        // At 13 pt (54.17 dots on the 300 dpi base device, 55 dots rounded up):
+        // - base '(' top is 750 units (40.63 dots -> 41),
+        // - UpperLimitBaselineRiseMin is 250 units (13.54 dots at exact size vs 13.75 -> 14 at 55),
+        // so WholeDotsUp places the limit at 55 dots (1 dot above Exact's 54) while keeping shift_rest.
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:limUpp><m:limUppPr><m:ctrlPr><w:rPr><w:sz w:val="26"/></w:rPr></m:ctrlPr></m:limUppPr><m:e><m:r><w:rPr><w:sz w:val="26"/></w:rPr><m:t>(</m:t></m:r></m:e><m:lim><m:r><w:rPr><w:sz w:val="26"/></w:rPr><m:t>i</m:t></m:r></m:lim></m:limUpp></m:oMath></w:p></w:hdr>"#
+        );
+        let run = |whole: bool| {
+            super::super::tests::measured(
+                &xml,
+                &FakeMath,
+                move |p| {
+                    if whole {
+                        p.with_variant(MathShiftSize::WholeDotsUp)
+                            .with_variant(InkRoomShift::Exact)
+                    } else {
+                        p.with_variant(MathShiftSize::Exact)
+                            .with_variant(InkRoomShift::Drawn)
+                    }
+                },
+                |layout, pieces| {
+                    pieces
+                        .iter()
+                        .filter_map(|piece| match piece {
+                            Piece::Glyph(glyph) => {
+                                let face = layout.shaper.faces().get(glyph.face)?;
+                                Some((face.rise, face.math.shift_rest))
+                            }
+                            _ => None,
+                        })
+                        .nth(1)
+                },
+            )
+        };
+        let (exact_rise, exact_rest) = run(false).expect("exact limit");
+        let (win_rise, win_rest) = run(true).expect("windows limit");
+        let dot = f_office_units::Length::UNITS_PER_INCH / 300;
+        assert_eq!(exact_rest, f_office_units::Length::ZERO);
+        assert_eq!(
+            win_rise - exact_rise,
+            f_office_units::Length::from_units(dot)
+        );
+        assert_ne!(win_rest, f_office_units::Length::ZERO);
+        assert!(
+            (win_rise + win_rest - exact_rise).units().abs() < dot,
+            "exact position stays within 1 dot of unsnapped baseline"
+        );
     }
 }

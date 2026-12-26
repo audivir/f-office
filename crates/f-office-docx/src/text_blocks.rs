@@ -821,6 +821,7 @@ pub(crate) fn push_content_text(text: &mut String, content: &Content) {
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_)
+        | Content::Bidi(_)
         | Content::FieldCode(_)
         | Content::FieldSeparate
         | Content::FieldEnd

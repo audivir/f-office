@@ -330,6 +330,12 @@ pub(crate) const fn is_halfwidth_east_asian(ch: char) -> bool {
     matches!(ch, '\u{FF61}'..='\u{FFDC}' | '\u{FFE8}'..='\u{FFEE}')
 }
 
+/// Whether `ch` is a half-width form of Japanese: a katakana letter, a sound mark or one of the
+/// five marks `｡｢｣､･`.
+pub(crate) const fn is_halfwidth_japanese(ch: char) -> bool {
+    matches!(ch, '\u{FF61}'..='\u{FF9F}')
+}
+
 /// The characters above U+00FF that Windows code page 1252 has, in its bytes 0x80 to 0x9F, as
 /// the Unicode Consortium's mapping of the code page (`CP1252.TXT`) gives them.
 const CODE_PAGE_1252_ABOVE_LATIN_1: [char; 27] = [

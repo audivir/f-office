@@ -37,8 +37,8 @@ use f_office_kitchen_sink::stress::Stress;
 use f_office_kitchen_sink::{Anchor, kitchen_sink};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-/// Carlito, the font of the synthetic documents, which their theme's minor font names through
-/// its stand-in for Calibri, as the tests of the engine's work load it.
+/// Carlito, the font of the synthetic documents, which stands for the Calibri that their
+/// document defaults name, as the tests of the engine's work load it.
 const CARLITO: &[u8] = include_bytes!(concat!(
     env!("F_OFFICE_UNIT_TEST_FONTS"),
     "/Carlito-Regular.ttf"

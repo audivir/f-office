@@ -30,6 +30,24 @@ pub(crate) fn start_tag_end(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
+/// The element whose span in `bytes` is `span`, as written, with the attribute text
+/// `attributes` added at the end of its start tag: before the `/>` of an empty element, or
+/// before the `>` of a start tag.
+pub(crate) fn with_start_tag_attributes(
+    bytes: &[u8],
+    span: Range<usize>,
+    attributes: &str,
+) -> String {
+    let tag_end = start_tag_end(bytes, span.start);
+    let at = if bytes.get(tag_end.saturating_sub(2)) == Some(&b'/') {
+        tag_end.saturating_sub(2)
+    } else {
+        tag_end.saturating_sub(1)
+    };
+    let text = |range| String::from_utf8_lossy(bytes.get(range).unwrap_or_default()).into_owned();
+    format!("{}{attributes}{}", text(span.start..at), text(at..span.end))
+}
+
 /// The start tag and the end tag of the element whose span in `bytes` is `span`, as written;
 /// for an empty element written as one tag, that tag as a start tag and an end tag of its name,
 /// or of `w:local` when the tag gives none.

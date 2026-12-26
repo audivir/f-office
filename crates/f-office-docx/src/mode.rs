@@ -146,7 +146,8 @@ impl ModeRules {
         self.holds_from(params::JOINED_SPACE_MODE)
     }
 
-    /// Whether `w:wordWrap` turned off breaks inside words (`WORD_WRAP_MODE`).
+    /// Whether `w:wordWrap` turned off breaks inside words whatever the document's default fonts
+    /// are (`WORD_WRAP_MODE`).
     #[must_use]
     pub fn breaks_words_when_word_wrap_off(self) -> bool {
         self.holds_from(params::WORD_WRAP_MODE)
@@ -380,6 +381,14 @@ impl ModeRules {
     #[must_use]
     pub fn takes_first_row_alignment(self) -> bool {
         self.holds_from(params::FIRST_ROW_ALIGNMENT_MODE)
+    }
+
+    /// Whether a first-line indent that starts the first line right of the left indent counts in
+    /// the least width of a paragraph in a cell, rather than the first word counting from the left
+    /// indent (`FIRST_LINE_LEAST_WIDTH_MODE`).
+    #[must_use]
+    pub fn counts_first_line_in_least_width(self) -> bool {
+        self.holds_from(params::FIRST_LINE_LEAST_WIDTH_MODE)
     }
 
     /// Whether every line of a run-on paragraph takes the indents and the alignment of its

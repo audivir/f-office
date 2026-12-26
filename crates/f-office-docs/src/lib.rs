@@ -1189,6 +1189,22 @@ impl Viewer {
         area_rect(places, zoom, found)
     }
 
+    /// The caret box of `place` on the pages near the viewport, in scroll-area CSS pixels: a box
+    /// of no width as tall as its line, as [`Frame::caret`] gives it for the selection. None when
+    /// the place lies on no page near the viewport, or in no text that the viewer has.
+    #[must_use]
+    pub fn caret_box(&self, place: TextPlace) -> Option<Rect> {
+        let zoom = self.zoom_factor();
+        let places = self.places();
+        let near = self.near_pages(&places);
+        let found = self
+            .texts
+            .caret(place.story, place.at, place.line_end, |page| {
+                near.contains(&page)
+            })?;
+        area_rect(&places, zoom, found)
+    }
+
     /// The boxes of `range` on the pages near the viewport, in scroll-area CSS pixels.
     #[must_use]
     pub fn range_boxes(&self, range: TextRange) -> Vec<Rect> {

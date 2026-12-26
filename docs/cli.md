@@ -6,7 +6,9 @@ section: "Reference"
 order: 3
 ---
 
-The `foffice` command-line binary provides deterministic document conversion, inspection, editing, visual diffing, validation, and local MCP serving.
+`foffice` is the command line tool of F-Office. It makes new Word (`.docx`) files, reads and edits existing ones, converts them to PDF or PNG and compares two files page by page. It also checks the structure of a file and serves a local preview in the browser, and `foffice mcp` runs it as an MCP server for coding agents. For the same input it always gives the same output, so you can use it in scripts and in CI.
+
+This page lists every command with examples. It then explains block addresses and the output formats, and it ends with the exit codes. A block address, such as `p12` or `t2/r4/c1`, names one paragraph, table, row or cell of a document.
 
 ## Commands
 

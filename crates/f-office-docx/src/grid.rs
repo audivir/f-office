@@ -103,6 +103,28 @@ impl Dot {
         f_office_units::div_round(Length::UNITS_PER_INCH * self.per, self.units)
     }
 
+    /// The math axis in whole dots above the baseline at `size` rounded up to whole dots (the
+    /// device's size in pixels per em), rounded to the nearest dot plus the delta of its device
+    /// table `axis_device` (its first size in pixels per em and the delta at each size from it
+    /// on).
+    #[must_use]
+    pub(crate) fn math_axis_dots(
+        self,
+        size: Length,
+        (axis, axis_device): ((i64, i64), (i64, &[i64])),
+    ) -> i64 {
+        let pixels = self.count(size, Rounding::Up);
+        let up = self.dots(pixels);
+        let (units, em) = axis;
+        let (first, deltas) = axis_device;
+        let delta = usize::try_from(pixels - first)
+            .ok()
+            .and_then(|index| deltas.get(index))
+            .copied()
+            .unwrap_or(0);
+        self.count((up * units).div_round(em), Rounding::HalfUp) + delta
+    }
+
     /// `count` dots as a length, to the nearest half-EMU, a half up: exact at a resolution
     /// whose dot is a whole number of half-EMUs.
     #[must_use]
@@ -397,13 +419,7 @@ impl Device {
                 let pixels = self.count(size, Rounding::Up);
                 let up = self.dots(pixels);
                 let at = |(units, em): (i64, i64)| (up * units).div_round(em);
-                let (first, deltas) = axis_device;
-                let delta = usize::try_from(pixels - first)
-                    .ok()
-                    .and_then(|index| deltas.get(index))
-                    .copied()
-                    .unwrap_or(0);
-                let axis = self.count(at(axis), Rounding::HalfUp) + delta;
+                let axis = self.dot.math_axis_dots(size, (axis, axis_device));
                 let thickness = self.count(
                     self.line_thickness(at(thickness), LineRounding::SixtyFourths),
                     Rounding::HalfUp,
