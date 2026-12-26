@@ -10,6 +10,45 @@ use crate::{BevelPreset, DrawError, Iso3D, IsoCamera};
 
 /// Exact orthonormal basis `(e_x, e_y, e_z)` in camera coordinates (`+x` right, `+y` up, `+z`
 /// toward the viewer) for an isometric orthographic camera.
+const ISO_SCALE: i128 = 1_000_000_000;
+const ISO_INV_SQRT_2: i128 = 707_106_781;
+const ISO_INV_SQRT_6: i128 = 408_248_290;
+const ISO_SQRT_2_3: i128 = 816_496_581;
+
+fn iso_mul(value: i128, factor: i128) -> i128 {
+    let prod = value * factor;
+    let half = ISO_SCALE / 2;
+    if prod >= 0 {
+        (prod + half) / ISO_SCALE
+    } else {
+        (prod - half) / ISO_SCALE
+    }
+}
+
+pub(crate) fn project_plane(camera: IsoCamera, ux: i128, uy: i128) -> (i128, i128) {
+    match camera {
+        IsoCamera::TopUp => (
+            iso_mul(ux - uy, ISO_INV_SQRT_2),
+            iso_mul(ux + uy, ISO_INV_SQRT_6),
+        ),
+        IsoCamera::TopDown => (
+            iso_mul(ux + uy, ISO_INV_SQRT_2),
+            iso_mul(-ux + uy, ISO_INV_SQRT_6),
+        ),
+    }
+}
+
+pub(crate) fn vertical_drop(dz: i128) -> i128 {
+    iso_mul(dz, ISO_SQRT_2_3)
+}
+
+pub(crate) fn projected_size(fw: i128, fh: i128, ext: i128) -> (i128, i128) {
+    (
+        iso_mul(fw + fh, ISO_INV_SQRT_2),
+        iso_mul(fw + fh, ISO_INV_SQRT_6) + iso_mul(ext, ISO_SQRT_2_3),
+    )
+}
+
 struct Basis {
     ex: [f64; 3],
     ey: [f64; 3],

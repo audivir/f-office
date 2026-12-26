@@ -657,17 +657,12 @@ pub(super) fn bevel_item(
     }))
 }
 
-/// Fixed-point denominator for exact isometric camera basis constants (`10^9`).
-const ISO_SCALE: i128 = 1_000_000_000;
-/// `1 / sqrt(2)` scaled by [`ISO_SCALE`].
-const ISO_INV_SQRT_2: i128 = 707_106_781;
-/// `1 / sqrt(6)` scaled by [`ISO_SCALE`].
-const ISO_INV_SQRT_6: i128 = 408_248_290;
-/// `sqrt(2 / 3)` scaled by [`ISO_SCALE`].
-const ISO_SQRT_2_3: i128 = 816_496_581;
-
-fn iso_mul(value: i128, factor: i128) -> i128 {
-    div_round_i128(value * factor, ISO_SCALE)
+/// Maps a DrawingML camera preset to its effect-picture counterpart.
+fn effect_iso_camera(camera: CameraPreset) -> EffectIsoCamera {
+    match camera {
+        CameraPreset::IsometricTopUp => EffectIsoCamera::TopUp,
+        CameraPreset::IsometricTopDown => EffectIsoCamera::TopDown,
+    }
 }
 
 /// Orthographic affine projection mapping a shape's flat 2-D page coordinates onto the top face
@@ -697,7 +692,7 @@ impl IsoProjection {
         Self {
             camera: three_d.camera,
             center: (cx, cy),
-            top_shift_y: -iso_mul(bh, ISO_SQRT_2_3) / 2,
+            top_shift_y: -EffectIsoCamera::vertical_drop(bh) / 2,
         }
     }
 
@@ -705,16 +700,7 @@ impl IsoProjection {
     pub(super) fn map(&self, p: Point) -> Point {
         let ux = i128::from(p.x.units()) - self.center.0;
         let uy = self.center.1 - i128::from(p.y.units());
-        let (cam_x, cam_y) = match self.camera {
-            CameraPreset::IsometricTopUp => (
-                iso_mul(ux - uy, ISO_INV_SQRT_2),
-                iso_mul(ux + uy, ISO_INV_SQRT_6),
-            ),
-            CameraPreset::IsometricTopDown => (
-                iso_mul(ux + uy, ISO_INV_SQRT_2),
-                iso_mul(-ux + uy, ISO_INV_SQRT_6),
-            ),
-        };
+        let (cam_x, cam_y) = effect_iso_camera(self.camera).project_plane(ux, uy);
         let px = i64::try_from(self.center.0 + cam_x).unwrap_or(i64::MAX);
         let py = i64::try_from(self.center.1 - self.top_shift_y - cam_y).unwrap_or(i64::MAX);
         Point {
@@ -837,8 +823,7 @@ pub(super) fn iso3d_item(
         .bevel
         .map_or(0_i128, |b| i128::from(b.height.units()));
     let total_ext = ext + bh;
-    let proj_w = iso_mul(fw + fh, ISO_INV_SQRT_2);
-    let proj_h = iso_mul(fw + fh, ISO_INV_SQRT_6) + iso_mul(total_ext, ISO_SQRT_2_3);
+    let (proj_w, proj_h) = EffectIsoCamera::projected_size(fw, fh, total_ext);
     let (width_i, height_i, scale_num, scale_den) = iso3d_picture_size(proj_w, proj_h)?;
     let width = u32::try_from(width_i).ok()?;
     let height = u32::try_from(height_i).ok()?;
@@ -850,16 +835,15 @@ pub(super) fn iso3d_item(
         i128::from(frame.top.units()),
         i128::from(frame.bottom.units()),
     );
-    let sub = 1_024_i128;
-    let mid_across = width_i * sub / 2;
-    let mid_down = height_i * sub / 2;
-    let to_sub = |val: i128| div_round_i128(val * scale_num * sub, scale_den);
+    let den = i64::try_from(2 * scale_den).ok()?;
+    let to_center_px = |mid: i128, delta: i128| -> Option<PixelLength> {
+        let num = i64::try_from(mid * scale_den + 2 * delta * scale_num).ok()?;
+        PixelLength::ratio(num, den)
+    };
     let place = |p: Point| {
-        let sx = mid_across + to_sub(i128::from(p.x.units()) - fcx);
-        let sy = mid_down + to_sub(i128::from(p.y.units()) - fcy);
         Some(Place {
-            x: PixelLength::ratio(i64::try_from(sx).ok()?, i64::try_from(sub).ok()?)?,
-            y: PixelLength::ratio(i64::try_from(sy).ok()?, i64::try_from(sub).ok()?)?,
+            x: to_center_px(width_i, i128::from(p.x.units()) - fcx)?,
+            y: to_center_px(height_i, i128::from(p.y.units()) - fcy)?,
         })
     };
     let outline = Outline {
@@ -870,8 +854,9 @@ pub(super) fn iso3d_item(
         },
         stroke: PixelLength::ZERO,
     };
+    let scale_den_i64 = i64::try_from(scale_den).ok()?;
     let to_px_len = |val: i128| -> Option<PixelLength> {
-        PixelLength::ratio(i64::try_from(to_sub(val)).ok()?, i64::try_from(sub).ok()?)
+        PixelLength::ratio(i64::try_from(val * scale_num).ok()?, scale_den_i64)
     };
     let ext_px = to_px_len(total_ext)?;
     let bevel = three_d.bevel.and_then(|b| {
@@ -881,10 +866,7 @@ pub(super) fn iso3d_item(
             map_bevel_preset(b.preset),
         ))
     });
-    let camera = match three_d.camera {
-        CameraPreset::IsometricTopUp => EffectIsoCamera::TopUp,
-        CameraPreset::IsometricTopDown => EffectIsoCamera::TopDown,
-    };
+    let camera = effect_iso_camera(three_d.camera);
     let picture = Picture {
         width,
         height,
@@ -901,7 +883,7 @@ pub(super) fn iso3d_item(
     let placed_w = div_round_i128(width_i * scale_den, scale_num);
     let placed_h = div_round_i128(height_i * scale_den, scale_num);
     // Keep the top face anchored so extrusion extends downward and bevel height centers neatly.
-    let ext_shift_y = iso_mul(ext + bh * 2, ISO_SQRT_2_3) / 2;
+    let ext_shift_y = EffectIsoCamera::vertical_drop(ext + bh * 2) / 2;
     Some(Item::Image(ImageItem {
         x: Length::from_units(i64::try_from(fcx - placed_w / 2).ok()?),
         y: Length::from_units(i64::try_from(fcy + ext_shift_y - placed_h / 2).ok()?),

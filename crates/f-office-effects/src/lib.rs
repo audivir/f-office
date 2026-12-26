@@ -169,6 +169,27 @@ pub enum IsoCamera {
     TopDown,
 }
 
+impl IsoCamera {
+    /// Projects a shape-local centered y-up vector `(ux, uy)` (in arbitrary integer units) onto
+    /// the camera plane `(cam_x, cam_y_up)` using fixed-point orthonormal isometric math.
+    #[must_use]
+    pub fn project_plane(self, ux: i128, uy: i128) -> (i128, i128) {
+        iso3d::project_plane(self, ux, uy)
+    }
+
+    /// Vertical screen drop (`dz * sqrt(2/3)`) produced by a local `-Z` offset `dz`.
+    #[must_use]
+    pub fn vertical_drop(dz: i128) -> i128 {
+        iso3d::vertical_drop(dz)
+    }
+
+    /// Projected width and height of an axis-aligned `(fw, fh)` box with total extrusion `ext`.
+    #[must_use]
+    pub fn projected_size(fw: i128, fh: i128, ext: i128) -> (i128, i128) {
+        iso3d::projected_size(fw, fh, ext)
+    }
+}
+
 /// An orthographic isometric 3-D extruded shape with optional top bevel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
