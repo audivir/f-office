@@ -32,6 +32,10 @@ const FEWEST_STOPS: usize = 2;
 /// its products with lengths and with itself fit in an `i128`.
 const DIRECTION_BITS: u32 = 31;
 
+/// Boxed `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units, keeping `LinearGradient`
+/// compact.
+type TileRect = Box<[i64; 4]>;
+
 /// A gradient fill with a linear shade (`a:gradFill` with `a:lin`, or with no shade element on
 /// a shape) that F-Office paints as Word does, between the colors of its stops along an axis at
 /// its angle through the filled box: in straight lines, or along a smooth curve for a gradient
@@ -51,8 +55,9 @@ pub struct LinearGradient {
     /// Whether the gradient rotates and flips with its shape (`rotWithShape`, true by default).
     rot_with_shape: bool,
     /// Optional non-zero `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units for
-    /// mirrored linear tiling on shapes. Always `None` from [`Self::read`].
-    tile_rect: Option<[i64; 4]>,
+    /// mirrored linear tiling on shapes (boxed to keep `LinearGradient` compact). Always `None`
+    /// from [`Self::read`].
+    tile_rect: Option<TileRect>,
 }
 
 impl LinearGradient {
@@ -130,7 +135,7 @@ impl LinearGradient {
         corners: (Point, Point),
         scheme: &SchemeColors,
     ) -> Option<((Point, Point), Vec<GradientStop>)> {
-        let Some(tile) = self.tile_rect else {
+        let Some(tile) = self.tile_rect.as_deref().copied() else {
             return Some((self.axis(corners)?, self.resolve_stops(scheme)?));
         };
         let colors = self
@@ -793,7 +798,7 @@ fn read_shape_head(
     doc: &Document,
     fill: NodeId,
     warnings: &mut Warnings<Warning>,
-) -> Option<(EffectGradientKind, bool, Option<[i64; 4]>)> {
+) -> Option<(EffectGradientKind, bool, Option<TileRect>)> {
     let tile_rect = read_tile_rect(doc, fill, warnings).ok()?;
     let rot_with_shape = doc
         .attribute(fill, None, "rotWithShape")
@@ -855,7 +860,7 @@ fn read_tile_rect(
     doc: &Document,
     fill: NodeId,
     warnings: &mut Warnings<Warning>,
-) -> Result<Option<[i64; 4]>, ()> {
+) -> Result<Option<TileRect>, ()> {
     let Some(tile) = doc.child(fill, A, "tileRect") else {
         return Ok(None);
     };
@@ -877,7 +882,7 @@ fn read_tile_rect(
     {
         return Err(());
     }
-    Ok(Some(sides))
+    Ok(Some(Box::new(sides)))
 }
 
 /// Reads the focus center `(cx, cy)` in `0..=100_000` from `<a:fillToRect>` inside `<a:path>`,
@@ -908,7 +913,7 @@ pub(crate) struct ThemeGradient {
     stops: Vec<(i64, ThemeStopColor)>,
     kind: EffectGradientKind,
     rot_with_shape: bool,
-    tile_rect: Option<[i64; 4]>,
+    tile_rect: Option<TileRect>,
 }
 
 impl ThemeGradient {
@@ -979,7 +984,7 @@ impl ThemeGradient {
                     angle,
                     scaled,
                     rot_with_shape: self.rot_with_shape,
-                    tile_rect: self.tile_rect,
+                    tile_rect: self.tile_rect.clone(),
                 }))
             }
             kind if self.tile_rect.is_none() => Some(ShapeFillGradient::Effect(EffectGradient {
