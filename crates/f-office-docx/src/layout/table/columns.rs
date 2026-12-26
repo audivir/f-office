@@ -2083,12 +2083,7 @@ fn propagate_one_span_min(
             .collect();
         match rules.percent_least() {
             PercentLeast::RoundedShares => {
-                apply_rounded_percent_shares(mut_slice, eff_min, &weights, FloorGrowth::Grows);
-                return;
-            }
-            PercentLeast::RoundedSharesFloorNotGrown => {
-                let floor = FloorGrowth::NotGrown(raw_slice);
-                apply_rounded_percent_shares(mut_slice, eff_min, &weights, floor);
+                apply_rounded_percent_shares(mut_slice, eff_min, &weights, raw_slice);
                 return;
             }
             PercentLeast::WhatTheyLack if eff_min > cur_asked => {
@@ -2205,13 +2200,14 @@ fn apply_weighted_span_min(
 /// and again from the last while twips are left. A column whose own least width in whole twips
 /// passes its share grows from that share by its least width less its exact share, rounded up,
 /// so that it ends one twip wider than its least width where its share kept all its twips, unless
-/// `floor` says that its least width is only the least content width of a column with no cell
-/// over it alone, which does not grow. A column of no weight takes nothing and gives nothing back.
+/// its least width is only the least content width of a column with no cell over it alone
+/// (`holds_only_floor`, from `raw_mins`, the columns' least widths before that floor), which does
+/// not grow. A column of no weight takes nothing and gives nothing back.
 fn apply_rounded_percent_shares(
     slice: &mut [ColumnSpec],
     total: Length,
     weights: &[i64],
-    floor: FloorGrowth<'_>,
+    raw_mins: &[Length],
 ) {
     let w_sum: i64 = weights.iter().copied().filter(|&w| w > 0).sum();
     if w_sum <= 0 {
@@ -2233,7 +2229,7 @@ fn apply_rounded_percent_shares(
         take_back_from_last(&mut parts, weights, excess);
     }
     for (k, ((spec, part_t), &w)) in slice.iter_mut().zip(parts).zip(weights).enumerate() {
-        let least_t = if floor.holds_only_floor(k, spec) {
+        let least_t = if holds_only_floor(raw_mins.get(k).copied(), spec) {
             0
         } else {
             round_twip(ceil_twip(spec.min))
@@ -2251,28 +2247,12 @@ fn apply_rounded_percent_shares(
     }
 }
 
-/// Whether a column whose least width is only the least content width of a column with no cell
-/// over it alone grows past its share of a spanning cell's least width in percents.
-#[derive(Clone, Copy, Debug)]
-enum FloorGrowth<'a> {
-    /// It grows from its share by that least width less its exact share, as any column does.
-    Grows,
-    /// It keeps its share, or the floor where the share is narrower; the slice holds the least
-    /// widths of the columns' cells of one column, before the floor, which tell such a column.
-    NotGrown(&'a [Length]),
-}
-
-impl FloorGrowth<'_> {
-    /// Whether the column at `k`, with `spec`, holds only the floor and does not grow: no cell of
-    /// one column gives it a least width, and no earlier cell raised it past the floor.
-    fn holds_only_floor(self, k: usize, spec: &ColumnSpec) -> bool {
-        match self {
-            Self::Grows => false,
-            Self::NotGrown(raw_mins) => {
-                raw_mins.get(k) == Some(&Length::ZERO) && spec.min <= MIN_TABLE_CELL_CONTENT
-            }
-        }
-    }
+/// Whether a column, with `spec` and `raw_min`, its least width from its cells of one column
+/// before the floor, holds only the least content width that every column keeps: no cell of one
+/// column gives it a least width, and no earlier cell raised it past that floor. Such a column
+/// does not grow past its share of a spanning cell's least width in percents.
+fn holds_only_floor(raw_min: Option<Length>, spec: &ColumnSpec) -> bool {
+    raw_min == Some(Length::ZERO) && spec.min <= MIN_TABLE_CELL_CONTENT
 }
 
 /// Takes `excess` twips back from `parts`, one from each part of a weight above zero in
@@ -4705,6 +4685,47 @@ mod tests {
             percent_least_widths(shares, 2_411, false, 1_206),
             [1_532, 1_532, 1_205]
         );
+    }
+
+    /// The least widths of two columns that ask for 3 and 1,274 fiftieths of a percent (6 and
+    /// 2,355 twips), 6 and 1,324 twips wide at least and 10 and 5,352 at their widest, after a
+    /// cell over both whose least width is 1,644 twips; the first column's least width from its
+    /// cells of one column is `first_own` twips.
+    fn floor_column_least_widths(first_own: i64) -> Vec<i64> {
+        let column = |fiftieths: i64, width: i64, least: i64, widest: i64| ColumnSpec {
+            min: tw(least),
+            max: tw(widest),
+            asked: AskedWidth::Percent {
+                fiftieths,
+                width: tw(width),
+            },
+            ..ColumnSpec::default()
+        };
+        let mut specs = vec![column(3, 6, 6, 10), column(1_274, 2_355, 1_324, 5_352)];
+        let raw_mins = [tw(first_own), tw(1_324)];
+        let span = SpanConstraint {
+            first: 0,
+            end: 2,
+            dxa: None,
+            pct: Some(1_277),
+            min: tw(1_644),
+            max: tw(1_644),
+        };
+        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
+        let rules = TableRules::of(&Profile::base().with_variant(shares).quirks());
+        propagate_one_span_min(&mut specs, &raw_mins, span, Length::ZERO, &rules);
+        specs.iter().map(|s| round_twip(s.min)).collect()
+    }
+
+    #[test]
+    fn a_column_of_only_the_floor_keeps_it_and_does_not_grow_past_its_share() {
+        // The shares of 1,644 twips round up to 4 and 1,641, and keep their twips, as each column
+        // is that wide at its widest. The first column has no cell of its own, so its least width
+        // is only the 6-twip floor: it keeps that floor over its share of 4 and does not grow.
+        assert_eq!(floor_column_least_widths(0), [6, 1_641]);
+        // With a cell of its own 6 twips wide, it grows from its share by 6 less its exact share
+        // of 3.862, rounded up, to 7 twips.
+        assert_eq!(floor_column_least_widths(6), [7, 1_641]);
     }
 
     #[test]

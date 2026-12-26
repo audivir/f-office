@@ -7682,25 +7682,15 @@ pub enum PercentSpanLeast {
     /// width, rounded up, are taken back, one from each column in turn, from the last. A column
     /// whose own least width passes its share grows from that share by its least width less its
     /// exact share, rounded up: one twip wider than its least width where its share kept all its
-    /// twips.
+    /// twips. A column with no cell over it alone, whose least width is only the least content
+    /// width that every column keeps, does not grow so: it takes its share as a column of no least
+    /// width does, and keeps that floor where its share is narrower.
     ///
     /// - class: undocumented
     /// - status: measured
     PercentSharesKeptWhereEachWidestHolds,
-    /// As [`Self::PercentSharesKeptWhereEachWidestHolds`], except for a column with no cell over
-    /// it alone whose least width is only the least content width that every column keeps: such
-    /// a column takes its share as a column of no least width does, and keeps that floor where
-    /// its share is narrower, without growing past it.
-    ///
-    /// - class: undocumented
-    /// - status: fitted
-    PercentSharesKeptFloorNotGrown,
 }
-quirk!(
-    PercentSpanLeast: WhatTheyLack,
-    PercentSharesKeptWhereEachWidestHolds,
-    PercentSharesKeptFloorNotGrown
-);
+quirk!(PercentSpanLeast: WhatTheyLack, PercentSharesKeptWhereEachWidestHolds);
 
 /// How the text of a cell over several columns of a table of automatic layout counts toward the
 /// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).

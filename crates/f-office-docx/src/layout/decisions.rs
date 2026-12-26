@@ -2046,12 +2046,10 @@ pub(in crate::layout) enum PercentLeast {
     /// column, at its widest as the cells of the rows before leave it, is narrower than its share,
     /// the twips by which the shares pass the cell's least width are taken back from the last
     /// column. A column whose own least width passes its share grows from that share by its least
-    /// width less its exact share, rounded up.
+    /// width less its exact share, rounded up, except a column whose least width is only the
+    /// least content width of a column with no cell over it alone: it takes its share and keeps
+    /// that floor where the share is narrower, without growing past it.
     RoundedShares,
-    /// As `RoundedShares`, except that a column whose least width is only the least content
-    /// width of a column with no cell over it alone takes its share and keeps that floor where
-    /// the share is narrower, without growing past it.
-    RoundedSharesFloorNotGrown,
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -2138,10 +2136,6 @@ impl TableRules {
             PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
             // quirk: PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds (src/quirks.rs)
             PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds => PercentLeast::RoundedShares,
-            // quirk: PercentSpanLeast::PercentSharesKeptFloorNotGrown (src/quirks.rs)
-            PercentSpanLeast::PercentSharesKeptFloorNotGrown => {
-                PercentLeast::RoundedSharesFloorNotGrown
-            }
         }
     }
 
