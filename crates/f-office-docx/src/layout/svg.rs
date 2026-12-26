@@ -71,12 +71,7 @@ impl Layout<'_> {
         let Some(bytes) = svg_image.load_bytes() else {
             return (!has_raster_fallback).then(Vec::new);
         };
-        let frame = if decisions::insets_svg_emf_frame(&self.context.quirks) {
-            svg_emf_inset_frame(&bytes, frame).unwrap_or(frame)
-        } else {
-            frame
-        };
-        let Ok(played) = f_office_svg::play(&bytes, frame, &opts) else {
+        let Ok(played) = decisions::play_svg(&self.context.quirks, &bytes, frame, &opts) else {
             return (!has_raster_fallback).then(Vec::new);
         };
         self.output
@@ -188,7 +183,7 @@ impl Layout<'_> {
 /// Insets an SVG [`Frame`] to match the Word for Windows 600 DPI US Letter EMF Form `XObject`
 /// bounding box (`SVG_EMF_BOX_X`, `SVG_EMF_BOX_Y`), using `ceil` of the SVG viewport CSS pixel
 /// dimensions and pure `i128` integer arithmetic.
-fn svg_emf_inset_frame(bytes: &[u8], frame: Frame) -> Option<Frame> {
+pub(super) fn svg_emf_inset_frame(bytes: &[u8], frame: Frame) -> Option<Frame> {
     let info = f_office_svg::inspect(bytes).ok()?;
     let w_px = svg_ceil_px(info.width_px)?;
     let h_px = svg_ceil_px(info.height_px)?;

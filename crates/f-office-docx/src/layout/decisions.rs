@@ -3465,11 +3465,23 @@ fn emf_span(quirks: &Quirks, from_vml: bool) -> f_office_emf::FrameSpan {
     }
 }
 
-/// Returns `true` when the target exports SVG pictures through a 600 DPI US Letter EMF Form
-/// `XObject` whose bounding box rounds up to whole HIMETRIC units plus one device dot and shifts
-/// the canvas inward by 3 HIMETRIC on the left and top.
-pub(in crate::layout) fn insets_svg_emf_frame(quirks: &Quirks) -> bool {
-    matches!(quirks.emf_frame_span, EmfFrameSpan::InclusivePlainDrawingMl)
+/// Plays an SVG picture into `frame` using the target's `EmfFrameSpan` rule: under
+/// `EmfFrameSpan::InclusivePlainDrawingMl`, SVG pictures export through a 600 DPI US Letter EMF
+/// Form `XObject` whose bounding box rounds up to whole HIMETRIC units plus one device dot and
+/// shifts the canvas inward by 3 HIMETRIC on the left and top.
+pub(in crate::layout) fn play_svg(
+    quirks: &Quirks,
+    bytes: &[u8],
+    frame: f_office_svg::Frame,
+    opts: &f_office_svg::PlayOptions,
+) -> Result<f_office_svg::Warned<Vec<f_office_svg::Drawing>>, f_office_svg::SvgError> {
+    let frame = match emf_span(quirks, false) {
+        f_office_emf::FrameSpan::InclusivePlain => {
+            super::svg::svg_emf_inset_frame(bytes, frame).unwrap_or(frame)
+        }
+        f_office_emf::FrameSpan::Frame | f_office_emf::FrameSpan::WholePixels => frame,
+    };
+    f_office_svg::play(bytes, frame, opts)
 }
 
 /// Plays an EMF picture into `frame` using the target's `EmfFrameSpan` rule: under
