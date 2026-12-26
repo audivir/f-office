@@ -106,7 +106,7 @@ pub(super) fn ending_glyph(span: &[Piece]) -> Option<usize> {
 pub(super) fn last_italic_correction(shaper: &Shaper, span: &[Piece]) -> Length {
     match ending_glyph(span).and_then(|at| span.get(at)) {
         Some(Piece::Glyph(glyph))
-            if glyph.trailing_italic != crate::text::TrailingItalic::Applied =>
+            if glyph.math_marks.trailing_italic() != crate::text::TrailingItalic::Applied =>
         {
             shaper.trailing_italic_correction(glyph).unwrap_or_default()
         }
@@ -134,13 +134,13 @@ pub(super) fn close_equation_end(shaper: &Shaper, pieces: &mut [Piece]) {
 /// when entering or leaving a math structure box.
 pub(super) fn close_italic_box(shaper: &Shaper, pieces: &mut [Piece]) {
     if let Some(Piece::Glyph(glyph)) = ending_glyph(pieces).and_then(|at| pieces.get_mut(at))
-        && glyph.trailing_italic != crate::text::TrailingItalic::Applied
+        && glyph.math_marks.trailing_italic() != crate::text::TrailingItalic::Applied
     {
         let italic = shaper.trailing_italic_correction(glyph).unwrap_or_default();
         if italic != Length::ZERO {
             shaper.widen_glyph(glyph, italic);
             glyph.math_italic += italic;
-            glyph.trailing_italic = crate::text::TrailingItalic::Applied;
+            glyph.math_marks.set_trailing_applied();
         }
     }
 }

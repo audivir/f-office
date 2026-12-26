@@ -1336,30 +1336,57 @@ impl EdgeSteps {
             }
         };
         if let Some(at) = boundary_at {
-            if at != prev_end {
-                let edge = prev_end - (x_box + step.shift);
-                let delta = device.count(at - prev_end, Rounding::HalfUp);
-                self.checked = Some(EdgeCheck {
-                    edge,
-                    edge_thousandths: edge.units().saturating_mul(THOUSANDTHS),
-                    rounding_thousandths: 0,
-                    moves: delta,
-                });
-            }
+            self.record_boundary_check(device, prev_end, at, x_box + step.shift);
             at
         } else {
-            let stepped = if ic != Length::ZERO {
-                let ic_step = device.snap(drawn_distance(prev.out_scale, ic));
-                self.run_checked_place(device, prev_end + ic_step, x_box + step.shift, limit)
-            } else {
-                prev_end
-            };
-            if step.boundary == EquationBoundary::ClampAfterItalic {
-                let snapped = device.snap(x_box + step.shift);
-                stepped.max(snapped)
-            } else {
-                stepped
-            }
+            self.step_after_equation_italic(
+                device,
+                (prev_end, prev.out_scale, ic),
+                (x_box + step.shift, limit),
+                step.boundary == EquationBoundary::ClampAfterItalic,
+            )
+        }
+    }
+
+    /// Records the edge check move when a boundary rule shifts `prev_end` to `at`.
+    fn record_boundary_check(
+        &mut self,
+        device: &Device,
+        prev_end: Length,
+        at: Length,
+        target: Length,
+    ) {
+        if at != prev_end {
+            let edge = prev_end - target;
+            let delta = device.count(at - prev_end, Rounding::HalfUp);
+            self.checked = Some(EdgeCheck {
+                edge,
+                edge_thousandths: edge.units().saturating_mul(THOUSANDTHS),
+                rounding_thousandths: 0,
+                moves: delta,
+            });
+        }
+    }
+
+    /// Steps across the previous glyph's `MATH` italic correction (when nonzero) and optionally
+    /// clamps forward to `device.snap(target)`.
+    fn step_after_equation_italic(
+        &mut self,
+        device: &Device,
+        (prev_end, out_scale, ic): (Length, Option<(i64, i64)>, Length),
+        (target, limit): (Length, Length),
+        clamp_after: bool,
+    ) -> Length {
+        let stepped = if ic == Length::ZERO {
+            prev_end
+        } else {
+            let ic_step = device.snap(drawn_distance(out_scale, ic));
+            self.run_checked_place(device, prev_end + ic_step, target, limit)
+        };
+        if clamp_after {
+            stepped.max(device.snap(target))
+        } else {
+            stepped
         }
     }
 

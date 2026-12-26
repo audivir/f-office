@@ -1103,7 +1103,6 @@ impl Glyph {
             east_asian_language: None,
             unit_mirror: None,
             trailing_italic: TrailingItalic::Pending,
-            phantom_edge: PhantomEdge::None,
             math_italic: Length::ZERO,
             run_border: None,
             fit_text: None,
@@ -1470,11 +1469,9 @@ pub struct Glyph {
     /// quirk: `MixedRunNumbers::UnitOrder` (src/quirks.rs)
     pub unit_mirror: Option<MirroredGlyph>,
     /// Whether this glyph has already received its trailing `MathItalicsCorrectionInfo` advance
-    /// (at the end of a math script), so cross-run and enclosing-structure passes do not add it
-    /// a second time.
-    pub(crate) trailing_italic: TrailingItalic,
-    /// Whether this glyph starts or ends an `m:phant` element's content.
-    pub(crate) phantom_edge: PhantomEdge,
+    /// (at the end of a math script), and whether it belongs to an `m:phant` element's content.
+    /// Packed into one byte so [`Glyph`] and `Piece` do not grow.
+    pub(crate) math_marks: MathGlyphMarks,
     /// The `MATH` table italic correction added to `advance` at the nominal size (for example
     /// after an italic letter before an upright delimiter or structure); zero when none was added.
     pub(crate) math_italic: Length,
@@ -1719,6 +1716,49 @@ impl SeaLineBreak {
             },
             SeaBreakState::On
         )
+    }
+}
+
+/// Packed single-byte flags for a math glyph's trailing italic correction and `m:phant` edge
+/// role, keeping `size_of::<Glyph>()` unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MathGlyphMarks(u8);
+
+impl MathGlyphMarks {
+    const TRAILING_APPLIED: u8 = 1 << 7;
+    const PHANTOM_MASK: u8 = 0x07;
+
+    pub(crate) const fn trailing_italic(self) -> TrailingItalic {
+        if self.0 & Self::TRAILING_APPLIED != 0 {
+            TrailingItalic::Applied
+        } else {
+            TrailingItalic::Pending
+        }
+    }
+
+    pub(crate) const fn set_trailing_applied(&mut self) {
+        self.0 |= Self::TRAILING_APPLIED;
+    }
+
+    pub(crate) const fn phantom_edge(self) -> PhantomEdge {
+        match self.0 & Self::PHANTOM_MASK {
+            1 => PhantomEdge::Inside,
+            2 => PhantomEdge::Enter,
+            3 => PhantomEdge::Exit,
+            4 => PhantomEdge::Both,
+            _ => PhantomEdge::None,
+        }
+    }
+
+    pub(crate) const fn set_phantom_edge(&mut self, edge: PhantomEdge) {
+        let code = match edge {
+            PhantomEdge::None => 0,
+            PhantomEdge::Inside => 1,
+            PhantomEdge::Enter => 2,
+            PhantomEdge::Exit => 3,
+            PhantomEdge::Both => 4,
+        };
+        self.0 = (self.0 & !Self::PHANTOM_MASK) | code;
     }
 }
 

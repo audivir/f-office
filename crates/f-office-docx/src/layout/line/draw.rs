@@ -197,10 +197,15 @@ impl Layout<'_> {
         };
         let prev_delimiter = std::mem::replace(&mut edge_steps.prev_math_delimiter, cur_delimiter);
         let prev_phantom_exit = std::mem::replace(
-            &mut edge_steps.prev_phantom_exit,
-            in_equation && glyph.phantom_edge.is_exit(),
-        );
-        let cur_phantom_enter = in_equation && glyph.phantom_edge.is_enter();
+            &mut edge_steps.prev_phantom_edge,
+            if in_equation {
+                glyph.math_marks.phantom_edge()
+            } else {
+                crate::text::PhantomEdge::None
+            },
+        )
+        .is_exit();
+        let cur_phantom_enter = in_equation && glyph.math_marks.phantom_edge().is_enter();
         let prev_italic = std::mem::replace(
             &mut edge_steps.prev_math_italic,
             if in_equation {
@@ -404,24 +409,16 @@ impl Layout<'_> {
                 (&mut edge_steps, &mut steps, &mut objects),
                 (&mut run, &mut drawn, &mut line_marks),
             ) else {
-                if let Some(phantom) = self.hidden_phantom_glyph(&placed.piece) {
-                    let (size, _, _) = self.face_numbers(&phantom);
-                    self.step_equation_end(&mut edge_steps, &phantom, x);
-                    self.place_line_glyph(
-                        (line, origin, index, placed, &phantom),
-                        (x, size, stretch, false, &marks, false),
-                        (
-                            &mut edge_steps,
-                            &mut steps,
-                            &mut device_stretches,
-                            &from_right,
-                            trailing,
-                            &parts,
-                        ),
-                        None,
-                        x,
-                    );
-                }
+                let ctx = (line, origin, index, placed, x, stretch);
+                let state = (
+                    &mut edge_steps,
+                    &mut steps,
+                    &mut device_stretches,
+                    &from_right,
+                    trailing,
+                    &parts,
+                );
+                self.step_hidden_phantom(ctx, &marks, state);
                 continue;
             };
             edge_steps.at_label(glyph.label, run.as_mut());
@@ -1714,6 +1711,41 @@ impl Layout<'_> {
         started
     }
 
+    /// Steps an unshown `m:phant` glyph through device edge tracking without emitting ink.
+    fn step_hidden_phantom(
+        &self,
+        (line, origin, index, placed, x, stretch): (&Line, &Origin, usize, &Placed, Length, Length),
+        marks: &ObjectMarks,
+        (edge_steps, steps, device_stretches, from_right, trailing, parts): (
+            &mut EdgeGlyphs,
+            &mut Steps,
+            &mut DeviceStretchCursor,
+            &RightToLeftPlaces,
+            Option<(usize, TrailingSpace)>,
+            &LigatureParts,
+        ),
+    ) {
+        let Some(phantom) = self.hidden_phantom_glyph(&placed.piece) else {
+            return;
+        };
+        let (size, _, _) = self.face_numbers(&phantom);
+        self.step_equation_end(edge_steps, &phantom, x);
+        self.place_line_glyph(
+            (line, origin, index, placed, &phantom),
+            (x, size, stretch, false, marks, false),
+            (
+                edge_steps,
+                steps,
+                device_stretches,
+                from_right,
+                trailing,
+                parts,
+            ),
+            None,
+            x,
+        );
+    }
+
     /// The glyph of a piece, when it belongs to an unshown equation phantom (`m:phant` with
     /// `m:show` off): the line draws no ink for it, yet still steps its device edge as Word does.
     /// Empty-slot placeholders (`PhantomEdge::None`) are excluded.
@@ -1721,7 +1753,7 @@ impl Layout<'_> {
         let Piece::Glyph(glyph) = *piece else {
             return None;
         };
-        if !glyph.phantom_edge.in_phantom() {
+        if !glyph.math_marks.phantom_edge().in_phantom() {
             return None;
         }
         let phantom = self
@@ -5089,8 +5121,8 @@ struct EdgeGlyphs {
     run: EquationRun,
     /// Delimiter character role of the previous equation glyph ([`Layout::step_equation_run`]).
     prev_math_delimiter: crate::props::MathDelimiter,
-    /// Whether the previous equation glyph ended an `m:phant` element's content.
-    prev_phantom_exit: bool,
+    /// `m:phant` edge role of the previous equation glyph.
+    prev_phantom_edge: crate::text::PhantomEdge,
     /// `MATH` italic correction carried by the previous equation glyph.
     prev_math_italic: Length,
     /// The line's spaces at its end that the writer writes at its left

@@ -964,9 +964,9 @@ pub(crate) use decisions::StandInLines;
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     AutoSpaceAtEnd, BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland,
-    GapRowRole, GlyphSource, HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide,
-    RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph, SplitPart,
-    TrailingItalic, UnitEastAsia,
+    GapRowRole, GlyphSource, HorizontalGlyph, HorizontalPart, MathGlyphMarks, NoBreakSpaceWidth,
+    PhantomEdge, PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak,
+    SplitGlyph, SplitPart, TrailingItalic, UnitEastAsia,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
@@ -5380,7 +5380,7 @@ impl<'a> Shaper<'a> {
     /// one of another font, such as the text after an equation. Two slanted glyphs keep their
     /// advances, and so does a glyph before one of its own font at another size, a script's.
     pub fn correct_italic(&self, left: &mut Glyph, right: &Glyph) {
-        if left.trailing_italic == face::TrailingItalic::Applied {
+        if left.math_marks.trailing_italic() == face::TrailingItalic::Applied {
             return;
         }
         let (Some(l), Some(r)) = (self.faces().get(left.face), self.faces().get(right.face)) else {
@@ -5424,7 +5424,7 @@ impl<'a> Shaper<'a> {
     /// a glyph to a script, while a delimiter's characters are upright and take the correction
     /// at any size; the characters of other faces it gives the correction itself.
     pub(crate) fn correct_italic_before_character(&self, left: &mut Glyph, face: FaceIndex) {
-        if left.trailing_italic == face::TrailingItalic::Applied || left.part {
+        if left.math_marks.trailing_italic() == face::TrailingItalic::Applied || left.part {
             return;
         }
         let (Some(l), Some(r)) = (self.faces().get(left.face), self.faces().get(face)) else {
@@ -7681,8 +7681,7 @@ fn text_glyph(
         punctuation_half: PunctuationHalf::Open,
         east_asian_language: None,
         unit_mirror: None,
-        trailing_italic: face::TrailingItalic::Pending,
-        phantom_edge: face::PhantomEdge::None,
+        math_marks: face::MathGlyphMarks::default(),
         math_italic: Length::ZERO,
         run_border: None,
         fit_text: None,

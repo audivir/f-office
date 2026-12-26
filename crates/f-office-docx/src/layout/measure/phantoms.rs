@@ -98,18 +98,21 @@ fn limit_room(shaper: &mut Shaper, content: &mut [Piece], zeros: PhantomZeros, b
 fn mark_phantom_edges(content: &mut [Piece]) {
     for piece in content.iter_mut() {
         if let Piece::Glyph(glyph) = piece {
-            glyph.phantom_edge = glyph.phantom_edge.with_inside();
+            let next = glyph.math_marks.phantom_edge().with_inside();
+            glyph.math_marks.set_phantom_edge(next);
         }
     }
     if let Some(first) = content.iter_mut().find_map(|piece| match piece {
         Piece::Glyph(glyph) if !glyph.part => Some(glyph),
         _ => None,
     }) {
-        first.phantom_edge = first.phantom_edge.with_enter();
+        let next = first.math_marks.phantom_edge().with_enter();
+        first.math_marks.set_phantom_edge(next);
     }
     if let Some(last) = ending_glyph(content)
         && let Some(Piece::Glyph(glyph)) = content.get_mut(last)
     {
-        glyph.phantom_edge = glyph.phantom_edge.with_exit();
+        let next = glyph.math_marks.phantom_edge().with_exit();
+        glyph.math_marks.set_phantom_edge(next);
     }
 }
