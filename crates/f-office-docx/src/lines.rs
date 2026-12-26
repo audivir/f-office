@@ -3713,7 +3713,7 @@ impl Breaker<'_> {
             matches!(p, Piece::Glyph(g)
                 if g.fit_text.is_some()
                     || g.phonetic_guide == crate::text::PhoneticGuide::Inside
-                    || g.equation_text == EquationText::Inside
+                    || g.equation_text != EquationText::Outside
                     || g.horizontal.is_some())
         })
     }
@@ -5474,7 +5474,7 @@ fn is_inline_object_piece(piece: &Piece) -> bool {
         Piece::Glyph(g) => {
             g.fit_text.is_some()
                 || g.phonetic_guide == crate::text::PhoneticGuide::Inside
-                || g.equation_text == EquationText::Inside
+                || g.equation_text != EquationText::Outside
                 || g.horizontal.is_some()
         }
         _ => false,

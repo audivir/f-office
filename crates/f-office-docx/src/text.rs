@@ -927,6 +927,12 @@ pub(crate) const fn typed_math_space_of(ch: char) -> Option<char> {
     }
 }
 
+/// Whether an emitted math-run character is a typed breakable math space (`U+0020`, or a sentinel
+/// from [`typed_math_space_char`] other than `U+00A0`).
+pub(crate) const fn is_emitted_typed_math_space(ch: char) -> bool {
+    ch == ' ' || matches!(typed_math_space_of(ch), Some(s) if s != '\u{00A0}')
+}
+
 /// The letters by which a face counts as holding the letters of a script: alef of the Hebrew
 /// and of the Arabic script.
 const HEBREW_ALEF: char = '\u{5D0}';
@@ -4146,7 +4152,11 @@ impl<'a> Shaper<'a> {
             return;
         };
         for glyph in measured.iter_mut() {
-            glyph.equation_text = EquationText::Inside;
+            glyph.equation_text = if is_emitted_typed_math_space(glyph.ch) {
+                EquationText::TypedSpace
+            } else {
+                EquationText::Inside
+            };
         }
         hold_math_spaces(
             measured,

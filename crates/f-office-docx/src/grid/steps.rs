@@ -312,8 +312,13 @@ pub struct EquationRunStep {
     /// from its own advance.
     pub prev_italic: Length,
     /// Whether this transition crosses a delimiter object boundary (entering an opening
-    /// delimiter or leaving a closing delimiter), clamping forward to `snap(x + shift)`.
+    /// delimiter or leaving a closing delimiter) or a typed math space boundary, clamping forward
+    /// to `snap(x + shift)`.
     pub clamp_forward: bool,
+    /// When `clamp_forward` is set and the previous glyph carried a `MATH` italic correction
+    /// (`prev_italic > 0`), snap directly to `snap(x + shift)` instead of keeping an ahead
+    /// step (used when entering a typed breakable math space).
+    pub snap_prev_italic: bool,
 }
 
 /// What the edge check of the right-edge steps found at a glyph that the steps placed from the
@@ -573,6 +578,7 @@ impl EdgeSteps {
             prev_delimiter: false,
             prev_italic: Length::ZERO,
             clamp_forward: false,
+            snap_prev_italic: false,
         });
     }
 
@@ -1292,7 +1298,11 @@ impl EdgeSteps {
         );
         if step.clamp_forward {
             let snapped = device.snap(x_box + step.shift);
-            let at = prev_end.max(snapped);
+            let at = if step.snap_prev_italic && ic != Length::ZERO {
+                snapped
+            } else {
+                prev_end.max(snapped)
+            };
             if at != prev_end {
                 let edge = prev_end - (x_box + step.shift);
                 let delta = device.count(at - prev_end, Rounding::HalfUp);
@@ -2248,6 +2258,7 @@ pub(in crate::grid) mod tests {
             prev_delimiter: true,
             prev_italic: Length::ZERO,
             clamp_forward: false,
+            snap_prev_italic: false,
         });
         let at1 = edge.place(&device, numbers, x0 + brace_adv, brace_adv);
         assert_eq!((at1 - at0).units() / dot, 52);
@@ -2264,6 +2275,7 @@ pub(in crate::grid) mod tests {
             prev_delimiter: false,
             prev_italic: j_ic,
             clamp_forward: false,
+            snap_prev_italic: false,
         });
         let at_close = edge.place(&device, numbers, x0 + j_adv + j_ic, brace_adv);
         assert_eq!((at_close - at_j).units() / dot, 37);
@@ -2282,6 +2294,7 @@ pub(in crate::grid) mod tests {
             prev_delimiter: true,
             prev_italic: Length::ZERO,
             clamp_forward: true,
+            snap_prev_italic: false,
         });
         let at_next = edge.place(&device, numbers, x0 + u(132_893), u(30_480));
         assert_eq!((at_next - at_c).units() / dot, 44);
@@ -2296,9 +2309,29 @@ pub(in crate::grid) mod tests {
             prev_delimiter: true,
             prev_italic: Length::ZERO,
             clamp_forward: true,
+            snap_prev_italic: false,
         });
         let at_next2 = edge.place(&device, numbers, x0 + u(147_523), u(30_480));
         assert_eq!((at_next2 - at_c2).units() / dot, 49);
+
+        // 4. Entering a typed breakable math space after a glyph with MATH italic correction
+        // (clamp_forward + snap_prev_italic): snaps directly to the nearest exact dot instead of
+        // keeping an ahead carry (+0.80 dots snaps back to 0 rather than staying at +1).
+        let mut edge = EdgeSteps::default();
+        let x_ic = x0 + u(2_438); // +0.80 dots ahead of grid
+        let z_adv = u(155_448); // 51.00 dots
+        let z_ic = u(8_534); // 2.80 dots -> total exact 54.60 dots (nearest 55, prev_end 55 -> +0.40)
+        let at_z = edge.place(&device, numbers, x_ic, z_adv + z_ic);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: z_ic,
+            clamp_forward: true,
+            snap_prev_italic: true,
+        });
+        let at_sp = edge.place(&device, numbers, x_ic + z_adv + z_ic, u(61_570));
+        assert_eq!((at_sp - at_z).units() / dot, 54);
+        assert_eq!(at_sp, device.snap(x_ic + z_adv + z_ic));
     }
 
     #[test]

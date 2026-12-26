@@ -1564,6 +1564,9 @@ pub(crate) enum EquationText {
     Outside,
     /// The glyph is text of an equation.
     Inside,
+    /// The glyph is a typed breakable math space (`U+0020`, `U+2009`, `U+200A`, `U+2000`,
+    /// `U+2001`) inside an equation.
+    TypedSpace,
 }
 
 /// Where a line of an equation may break at a slash `/` or a backslash `\` of its top level,

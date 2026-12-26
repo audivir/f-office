@@ -3372,7 +3372,7 @@ const fn is_typed_wrap_space(ch: char) -> bool {
 
 /// Whether an already-emitted character `ch` in `PrevState` represents a typed wrap space.
 const fn is_emitted_typed_wrap_space(ch: char) -> bool {
-    ch == ' ' || matches!(typed_math_space_of(ch), Some(s) if s != '\u{00A0}')
+    crate::text::is_emitted_typed_math_space(ch)
 }
 
 /// Whether `rest` begins with a math structure, optionally preceded only by typed wrap spaces.

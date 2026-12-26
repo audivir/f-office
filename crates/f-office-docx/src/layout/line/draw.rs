@@ -181,7 +181,10 @@ impl Layout<'_> {
             edge_steps.run = EquationRun::After(self.device.dots(shift));
         }
         let kind = self.drawn_kind(glyph);
-        let in_equation = matches!(kind, DrawnBefore::Equation | DrawnBefore::NormalMath);
+        let in_equation = matches!(
+            kind,
+            DrawnBefore::Equation | DrawnBefore::NormalMath | DrawnBefore::EquationTypedSpace
+        );
         let cur_delimiter = if in_equation {
             self.shaper
                 .faces()
@@ -202,9 +205,19 @@ impl Layout<'_> {
             },
         );
         edge_steps.run = match (in_equation, edge_steps.before, edge_steps.run) {
-            (true, DrawnBefore::Equation | DrawnBefore::NormalMath, EquationRun::After(shift)) => {
+            (
+                true,
+                DrawnBefore::Equation | DrawnBefore::NormalMath | DrawnBefore::EquationTypedSpace,
+                EquationRun::After(shift),
+            ) => {
+                let entering_typed_space = kind == DrawnBefore::EquationTypedSpace
+                    && edge_steps.before != DrawnBefore::EquationTypedSpace;
+                let leaving_typed_space = kind != DrawnBefore::EquationTypedSpace
+                    && edge_steps.before == DrawnBefore::EquationTypedSpace;
                 let clamp_forward = cur_delimiter == crate::props::MathDelimiter::Open
-                    || prev_delimiter == crate::props::MathDelimiter::Close;
+                    || prev_delimiter == crate::props::MathDelimiter::Close
+                    || entering_typed_space
+                    || leaving_typed_space;
                 self.device.in_equation_run(
                     &mut edge_steps.edge,
                     crate::grid::EquationRunStep {
@@ -212,6 +225,7 @@ impl Layout<'_> {
                         prev_delimiter: prev_delimiter != crate::props::MathDelimiter::None,
                         prev_italic,
                         clamp_forward,
+                        snap_prev_italic: entering_typed_space,
                     },
                 );
                 EquationRun::After(shift)
@@ -237,12 +251,18 @@ impl Layout<'_> {
         let drawn = self.drawn_kind(glyph);
         let edge = &mut edge_steps.edge;
         match (std::mem::replace(&mut edge_steps.before, drawn), drawn) {
-            (DrawnBefore::EquationSpace, DrawnBefore::Equation | DrawnBefore::NormalMath) => {
+            (
+                DrawnBefore::EquationAutoSpace,
+                DrawnBefore::Equation | DrawnBefore::NormalMath | DrawnBefore::EquationTypedSpace,
+            ) => {
                 self.device.after_equation_spaces(edge);
             }
             (
                 DrawnBefore::Text | DrawnBefore::Nothing,
-                DrawnBefore::Equation | DrawnBefore::EquationSpace | DrawnBefore::NormalMath,
+                DrawnBefore::Equation
+                | DrawnBefore::EquationAutoSpace
+                | DrawnBefore::EquationTypedSpace
+                | DrawnBefore::NormalMath,
             ) => {
                 edge_steps.equation = self.device.after_text(edge).map(|before| EquationSteps {
                     before,
@@ -253,11 +273,16 @@ impl Layout<'_> {
         }
     }
 
-    /// What `glyph` is for the steps around an equation: a glyph of an equation's math text, a
-    /// space of it, normal text (`m:nor`) inside an equation, or other text outside an equation.
+    /// What `glyph` is for the steps around an equation: a glyph of an equation's math text, an
+    /// automatic or typed breakable space of it, normal text (`m:nor`) inside an equation, or
+    /// other text outside an equation.
     fn drawn_kind(&self, glyph: &crate::text::Glyph) -> DrawnBefore {
         let math = self.shaper.faces().get(glyph.face).map(|face| face.math);
-        DrawnBefore::of(math, glyph.ch.is_whitespace())
+        DrawnBefore::of(
+            math,
+            glyph.ch.is_whitespace(),
+            glyph.equation_text == crate::text::EquationText::TypedSpace,
+        )
     }
 
     /// Ends the equation that the steps go across as one piece of whole dots
@@ -272,7 +297,10 @@ impl Layout<'_> {
         edge_steps.note_equation_start();
         if matches!(
             edge_steps.before,
-            DrawnBefore::Equation | DrawnBefore::EquationSpace | DrawnBefore::NormalMath
+            DrawnBefore::Equation
+                | DrawnBefore::EquationAutoSpace
+                | DrawnBefore::EquationTypedSpace
+                | DrawnBefore::NormalMath
         ) && self.drawn_kind(glyph) == DrawnBefore::Text
         {
             edge_steps.end_equation(&self.device, x);
@@ -5253,23 +5281,28 @@ enum DrawnBefore {
     NormalMath,
     /// A glyph of an equation's math text that is not a space.
     Equation,
-    /// A space of an equation's math text.
-    EquationSpace,
+    /// An automatic space (or typed `U+00A0`) of an equation's math text.
+    EquationAutoSpace,
+    /// A typed breakable space (`U+0020`, `U+2009`, `U+200A`, `U+2000`, `U+2001`) of an
+    /// equation's math text.
+    EquationTypedSpace,
 }
 
 impl DrawnBefore {
-    /// Classifies a glyph for the steps around an equation from its face's math metadata and
-    /// whether it is whitespace.
-    fn of(math: Option<crate::text::MathFace>, whitespace: bool) -> Self {
+    /// Classifies a glyph for the steps around an equation from its face's math metadata,
+    /// whether it is whitespace, and whether it is a typed breakable math space.
+    fn of(math: Option<crate::text::MathFace>, whitespace: bool, typed_space: bool) -> Self {
         match (
             math.is_some_and(crate::text::MathFace::is_equation),
             math.is_some_and(|m| m.outer != crate::props::EquationOuter::Outside),
             whitespace,
+            typed_space,
         ) {
-            (true, _, true) => Self::EquationSpace,
-            (true, _, false) => Self::Equation,
-            (false, true, _) => Self::NormalMath,
-            (false, false, _) => Self::Text,
+            (true, _, _, true) => Self::EquationTypedSpace,
+            (true, _, true, false) => Self::EquationAutoSpace,
+            (true, _, false, false) => Self::Equation,
+            (false, true, _, _) => Self::NormalMath,
+            (false, false, _, _) => Self::Text,
         }
     }
 }
@@ -8899,24 +8932,40 @@ mod tests {
             ..MathFace::default()
         };
 
-        assert_eq!(DrawnBefore::of(None, false), DrawnBefore::Text);
-        assert_eq!(DrawnBefore::of(Some(outside), false), DrawnBefore::Text);
-        assert_eq!(DrawnBefore::of(Some(outside), true), DrawnBefore::Text);
+        assert_eq!(DrawnBefore::of(None, false, false), DrawnBefore::Text);
         assert_eq!(
-            DrawnBefore::of(Some(normal_math), false),
+            DrawnBefore::of(Some(outside), false, false),
+            DrawnBefore::Text
+        );
+        assert_eq!(
+            DrawnBefore::of(Some(outside), true, true),
+            DrawnBefore::Text
+        );
+        assert_eq!(
+            DrawnBefore::of(Some(normal_math), false, false),
             DrawnBefore::NormalMath
         );
         assert_eq!(
-            DrawnBefore::of(Some(normal_math), true),
+            DrawnBefore::of(Some(normal_math), true, true),
             DrawnBefore::NormalMath
         );
         assert_eq!(
-            DrawnBefore::of(Some(equation), false),
+            DrawnBefore::of(Some(equation), false, false),
             DrawnBefore::Equation
         );
         assert_eq!(
-            DrawnBefore::of(Some(equation), true),
-            DrawnBefore::EquationSpace
+            DrawnBefore::of(Some(equation), true, false),
+            DrawnBefore::EquationAutoSpace
+        );
+        assert_eq!(
+            DrawnBefore::of(Some(equation), true, true),
+            DrawnBefore::EquationTypedSpace
+        );
+        // Sentinels for typed Unicode math spaces (other than U+00A0) have `whitespace = false`
+        // under `char::is_whitespace` yet still classify as `EquationTypedSpace`.
+        assert_eq!(
+            DrawnBefore::of(Some(equation), false, true),
+            DrawnBefore::EquationTypedSpace
         );
     }
 }
