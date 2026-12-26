@@ -6337,7 +6337,7 @@ fn takes_the_device_width_of_the_targets_own_face_from_its_instructions() {
 }
 
 #[test]
-fn drops_the_device_width_inside_an_equation_including_normal_text() {
+fn drops_the_device_width_only_for_normal_text_inside_an_equation() {
     use crate::quirks::GridAdvances::RightEdgeSteps;
     let theme = crate::styles::Theme::default();
     let table = crate::styles::FontTable::default();
@@ -6355,7 +6355,8 @@ fn drops_the_device_width_inside_an_equation_including_normal_text() {
     };
     assert_eq!(width(None), Some((17, size / 10)));
     assert_eq!(width(Some(false)), None);
-    assert_eq!(width(Some(true)), None);
+    // Equation math faces retain device width so base-height `m:d` delimiters keep theirs.
+    assert_eq!(width(Some(true)), Some((17, size / 10)));
 }
 
 #[test]

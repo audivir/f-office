@@ -2368,8 +2368,8 @@ impl<'a> Shaper<'a> {
     /// dots per em, in dots, with the glyph's advance at the size `size` in half-EMUs: for the
     /// target's own face, the width that the face's instructions give in the interpreter's
     /// device-width mode. Nothing for another face, so
-    /// that it steps by the advance rounded, nothing inside an equation (`m:oMath`, including
-    /// `m:nor`), and nothing in a kerned run that steps without device widths.
+    /// that it steps by the advance rounded, nothing for normal text (`m:nor`) inside an
+    /// equation, and nothing in a kerned run that steps without device widths.
     pub(crate) fn device_width(
         &self,
         face: FaceIndex,
@@ -2378,7 +2378,9 @@ impl<'a> Shaper<'a> {
         (size, per_em): (i64, i64),
     ) -> Option<(i64, i64)> {
         let face = self.faces().get(face)?;
-        if face.math.outer != crate::props::EquationOuter::Outside {
+        // Normal text (`m:nor`) inside `m:oMath` skips hinted `hdmx` device widths, while
+        // equation math faces keep them for base-height delimiter stepping (`m:d`).
+        if face.math.outer != crate::props::EquationOuter::Outside && !face.math.is_equation() {
             return None;
         }
         self.settings
