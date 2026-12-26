@@ -2058,23 +2058,41 @@ pub(in crate::layout) enum PercentLeast {
 pub(in crate::layout) enum PercentTakeBack {
     /// Every cell.
     Always,
-    /// A cell whose least width does not pass the room of the table's columns; a cell whose
-    /// least width passes it keeps the twips.
-    WithinRoom,
+    /// A cell where at least one column, at its widest so far, is narrower than its share; where
+    /// each column holds its share (`WidestHold::Each`), the cell keeps the twips.
+    UnlessEachHolds,
+    /// A cell where the columns, at their widest so far, are narrower together than the shares
+    /// together; where they hold them together (`WidestHold::Together` or `WidestHold::Each`),
+    /// the cell keeps the twips.
+    UnlessTogetherHold,
     /// No cell.
     Never,
 }
 
 impl PercentTakeBack {
-    /// Whether a cell takes the twips back, where `past_room` says whether its least width passes
-    /// the room of the table's columns.
-    pub(in crate::layout) const fn takes_back(self, past_room: bool) -> bool {
+    /// Whether a cell takes the twips back, where `hold` says how far its columns' widest widths,
+    /// as the cells counted before it leave them, hold its shares rounded up.
+    pub(in crate::layout) const fn takes_back(self, hold: WidestHold) -> bool {
         match self {
             Self::Always => true,
-            Self::WithinRoom => !past_room,
+            Self::UnlessEachHolds => !matches!(hold, WidestHold::Each),
+            Self::UnlessTogetherHold => matches!(hold, WidestHold::Short),
             Self::Never => false,
         }
     }
+}
+
+/// How far the widest widths of the columns of a cell over several columns, as the cells counted
+/// before it leave them, hold that cell's shares of its least width rounded up
+/// (`PercentTakeBack::takes_back`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum WidestHold {
+    /// Together they are narrower than the shares together.
+    Short,
+    /// Together they hold the shares together, but at least one is narrower than its own share.
+    Together,
+    /// Each holds its own share.
+    Each,
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -2156,8 +2174,10 @@ impl TableRules {
     /// rounded as `span_share` says, wherever that is more than the column's own
     /// (`PercentShares`); or each column's share rounded up, with the twips that the shares
     /// pass the cell's least width by taken back from the last column in every cell
-    /// (`PercentSharesTakenBack`), in a cell whose least width does not pass the room of the
-    /// table's columns (`PercentSharesTakenBackWithinRoom`), or in none (`PercentSharesKept`).
+    /// (`PercentSharesTakenBack`), in a cell where a column at its widest so far is narrower
+    /// than its share (`PercentSharesKeptWhereEachWidestHolds`), in a cell where the columns at
+    /// their widest so far are narrower together than the shares together
+    /// (`PercentSharesKeptWhereWidestHoldTogether`), or in none (`PercentSharesKept`).
     pub(in crate::layout) const fn percent_least(self) -> PercentLeast {
         match self.0.percent_span_least {
             PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
@@ -2167,9 +2187,13 @@ impl TableRules {
             PercentSpanLeast::PercentSharesTakenBack => {
                 PercentLeast::SharesTakenBack(PercentTakeBack::Always)
             }
-            // quirk: PercentSpanLeast::PercentSharesTakenBackWithinRoom (src/quirks.rs)
-            PercentSpanLeast::PercentSharesTakenBackWithinRoom => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::WithinRoom)
+            // quirk: PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds (src/quirks.rs)
+            PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds => {
+                PercentLeast::SharesTakenBack(PercentTakeBack::UnlessEachHolds)
+            }
+            // quirk: PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether (src/quirks.rs)
+            PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether => {
+                PercentLeast::SharesTakenBack(PercentTakeBack::UnlessTogetherHold)
             }
             // quirk: PercentSpanLeast::PercentSharesKept (src/quirks.rs)
             PercentSpanLeast::PercentSharesKept => {

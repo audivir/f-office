@@ -15,8 +15,8 @@ use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::{
-    AskedCell, ColumnAsk, PercentLeast, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText,
-    TableRules, TwipShares, spread_from_first,
+    AskedCell, ColumnAsk, PercentLeast, PercentTakeBack, SpanAsk, SpanLeast, SpanOrder, SpanShare,
+    SpanText, TableRules, TwipShares, WidestHold, spread_from_first,
 };
 use crate::mode::ModeRules;
 use crate::params::{
@@ -1815,8 +1815,8 @@ fn widen_span_last_column(specs: &mut [ColumnSpec], sc: SpanConstraint, deficit:
 /// counts, from what it asks for (`TableRules::span_text`), how each column rounds its shares of
 /// both (`TableRules::span_share`), how far the widest line may pass the columns and leave them
 /// (`TableRules::span_text_allowance`), and which of the two counts first
-/// (`TableRules::span_order`). A least width is capped as `span_room` says (`SpanRoom::capped`).
-/// Where the target counts each cell in turn in the order of the rows
+/// (`TableRules::span_order`). A least width is capped at `span_min_cap` (`span_min_cap`), where
+/// that is above zero. Where the target counts each cell in turn in the order of the rows
 /// (`SpanOrder::InRowOrder`), `row_order` gives that order as indices into `multi_spans`, and
 /// each cell of `in_turn` (an index with its width in twips) first shares its twips among its
 /// columns as `distribute_span_unknowns_only` does.
@@ -1826,13 +1826,13 @@ fn propagate_span_bounds(
     row_order: &[usize],
     in_turn: &[(usize, Length)],
     mut pre_pct: Option<Vec<Length>>,
-    span_room: SpanRoom,
+    span_min_cap: Length,
     rules: &TableRules,
 ) {
     match rules.span_order() {
         SpanOrder::WidestFirst => {
             propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
-            propagate_span_mins(specs, multi_spans, span_room, rules);
+            propagate_span_mins(specs, multi_spans, span_min_cap, rules);
         }
         SpanOrder::InRowOrder => {
             let raw_mins = floor_span_deduced_mins(specs);
@@ -1843,7 +1843,7 @@ fn propagate_span_bounds(
                 if let Some(&(_, span_w)) = in_turn.iter().find(|&&(i, _)| i == k) {
                     distribute_span_unknowns_only(specs, sc, span_w, rules.span_share());
                 }
-                propagate_span_min(specs, &raw_mins, sc, span_room, rules);
+                propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
                 propagate_span_max(specs, sc, pre_pct.as_deref_mut(), rules);
             }
         }
@@ -1867,17 +1867,18 @@ fn floor_span_deduced_mins(specs: &mut [ColumnSpec]) -> Vec<Length> {
 }
 
 /// Grows the least widths of the columns of the spanning cell `sc` to hold its least width
-/// (capped as `span_room` says) as the target's `rules` say, where they do not settle it first;
-/// `raw_mins` are the columns' least widths from their cells of one column.
+/// (capped at `span_min_cap` where that is above zero) as the target's `rules` say, where they
+/// do not settle it first; `raw_mins` are the columns' least widths from their cells of one
+/// column.
 fn propagate_span_min(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
     sc: SpanConstraint,
-    span_room: SpanRoom,
+    span_min_cap: Length,
     rules: &TableRules,
 ) {
     if !settles_span_least(specs, raw_mins, sc, rules) {
-        propagate_one_span_min(specs, raw_mins, sc, span_room, rules);
+        propagate_one_span_min(specs, raw_mins, sc, span_min_cap, rules);
     }
 }
 
@@ -1892,52 +1893,19 @@ fn span_min_cap(preferred: Option<Length>, room: Length) -> Length {
     }
 }
 
-/// Where the least width of a spanning cell meets the room of a table that fits its columns to
-/// that room: the cap of the least width, zero for none (`span_min_cap`), and the room.
-#[derive(Clone, Copy, Debug)]
-struct SpanRoom {
-    cap: Length,
-    room: Length,
-}
-
-impl SpanRoom {
-    /// The span room of a table of the preferred width `preferred` that fits its columns to
-    /// `room`.
-    fn of(preferred: Option<Length>, room: Length) -> Self {
-        Self {
-            cap: span_min_cap(preferred, room),
-            room,
-        }
-    }
-
-    /// The least width `least` of a spanning cell, capped where the table caps it.
-    fn capped(self, least: Length) -> Length {
-        if self.cap > Length::ZERO {
-            least.min(self.cap)
-        } else {
-            least
-        }
-    }
-
-    /// Whether the least width `least` of a spanning cell, capped, passes the room.
-    fn passed_by(self, least: Length) -> bool {
-        self.capped(least) > self.room
-    }
-}
-
 /// Grows the least widths of the columns of each spanning cell of `multi_spans` to hold its
-/// least width (capped as `span_room` says) as the target's `rules` say,
+/// least width (capped at `span_min_cap` where that is above zero) as the target's `rules` say,
 /// after the span-only columns with a positive deduced explicit width take Word's 6-twip content
 /// floor.
 fn propagate_span_mins(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
-    span_room: SpanRoom,
+    span_min_cap: Length,
     rules: &TableRules,
 ) {
     let raw_mins = floor_span_deduced_mins(specs);
     for &sc in multi_spans {
-        propagate_span_min(specs, &raw_mins, sc, span_room, rules);
+        propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
     }
 }
 
@@ -2062,16 +2030,15 @@ fn settles_span_least(
 }
 
 /// Grows the least widths of the columns of the spanning cell `sc` to hold its least width
-/// (capped as `span_room` says); `raw_mins` are the columns' least widths from their cells of one
-/// column. Where every column asks for a percent, the target's `rules` say how the cell's least
-/// width counts there (`TableRules::percent_least`), and whether the twips of its shares
-/// rounded up are taken back may depend on whether that least width passes the room; elsewhere
-/// each column's share is rounded as they say (`TableRules::span_share`).
+/// (capped at `span_min_cap` where that is above zero); `raw_mins` are the columns' least widths
+/// from their cells of one column. Where every column asks for a percent, the target's `rules`
+/// say how the cell's least width counts there (`TableRules::percent_least`); elsewhere each
+/// column's share is rounded as they say (`TableRules::span_share`).
 fn propagate_one_span_min(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
     sc: SpanConstraint,
-    span_room: SpanRoom,
+    span_min_cap: Length,
     rules: &TableRules,
 ) {
     let rounding = rules.span_share();
@@ -2098,7 +2065,11 @@ fn propagate_one_span_min(
         return;
     }
 
-    let eff_min = span_room.capped(sc.min);
+    let eff_min = if span_min_cap > Length::ZERO {
+        sc.min.min(span_min_cap)
+    } else {
+        sc.min
+    };
     if eff_min <= cur_min {
         return;
     }
@@ -2116,8 +2087,7 @@ fn propagate_one_span_min(
                 return;
             }
             PercentLeast::SharesTakenBack(giving) => {
-                let take_back = giving.takes_back(span_room.passed_by(sc.min));
-                apply_percent_shares_taken_back(mut_slice, eff_min, &weights, take_back);
+                apply_percent_shares_taken_back(mut_slice, eff_min, &weights, giving);
                 return;
             }
             PercentLeast::WhatTheyLack if eff_min > cur_asked => {
@@ -2229,16 +2199,18 @@ fn apply_weighted_span_min(
 /// Raises the least width of each column of `slice`, and its widest width with it, to its share
 /// of a spanning cell's least width `total` in proportion to `weights`, each rounded up to whole
 /// twips, after the twips by which those shares together pass `total` in whole twips are taken
-/// back where `take_back` says, one from each column in turn, from the last and again from the
-/// last while twips are left. A column whose own least width in whole twips passes its share
-/// grows from that share by its least width less its exact share, rounded up, so that it ends one
-/// twip wider than its least width where its share kept all its twips. A column of no weight
-/// takes nothing and gives nothing back.
+/// back where `giving` says, one from each column in turn, from the last and again from the last
+/// while twips are left. Whether they are taken back may depend on how far the columns' widest
+/// widths, as the cells counted before this one leave them, hold the shares rounded up
+/// (`widest_hold`). A column whose own least width in whole twips passes its share grows from
+/// that share by its least width less its exact share, rounded up, so that it ends one twip wider
+/// than its least width where its share kept all its twips. A column of no weight takes nothing
+/// and gives nothing back.
 fn apply_percent_shares_taken_back(
     slice: &mut [ColumnSpec],
     total: Length,
     weights: &[i64],
-    take_back: bool,
+    giving: PercentTakeBack,
 ) {
     let w_sum: i64 = weights.iter().copied().filter(|&w| w > 0).sum();
     if w_sum <= 0 {
@@ -2259,7 +2231,7 @@ fn apply_percent_shares_taken_back(
         .rev()
         .filter(|&k| weights.get(k).is_some_and(|&w| w > 0))
         .collect();
-    let mut excess = if take_back {
+    let mut excess = if giving.takes_back(widest_hold(slice, &parts)) {
         parts.iter().sum::<i64>() - total_t
     } else {
         0
@@ -2293,6 +2265,24 @@ fn apply_percent_shares_taken_back(
             spec.min = spec.min.max(width);
             spec.max = spec.max.max(spec.min);
         }
+    }
+}
+
+/// How far the widest widths of the columns of `slice` hold the shares `parts` of a spanning
+/// cell's least width, in whole twips: each column's its own share, the columns' together the
+/// shares together, or neither.
+fn widest_hold(slice: &[ColumnSpec], parts: &[i64]) -> WidestHold {
+    let holds = |widest: Length, part: i64| Length::from_twips(part).is_some_and(|p| widest >= p);
+    if slice
+        .iter()
+        .zip(parts)
+        .all(|(spec, &part)| holds(spec.max, part))
+    {
+        WidestHold::Each
+    } else if holds(slice.iter().map(|spec| spec.max).sum(), parts.iter().sum()) {
+        WidestHold::Together
+    } else {
+        WidestHold::Short
     }
 }
 
@@ -3240,7 +3230,7 @@ impl TableGrid<'_> {
             &scanned.row_order,
             &in_turn,
             pre_pct,
-            SpanRoom::of(preferred, room),
+            span_min_cap(preferred, room),
             &self.table_rules,
         );
         (scanned.specs, preferred)
@@ -3682,11 +3672,11 @@ mod tests {
         specs: &mut [ColumnSpec],
         spans: &[SpanConstraint],
         pre_pct: Option<Vec<Length>>,
-        span_room: SpanRoom,
+        span_min_cap: Length,
         rules: &TableRules,
     ) {
         let rows: Vec<usize> = (0..spans.len()).collect();
-        propagate_span_bounds(specs, spans, &rows, &[], pre_pct, span_room, rules);
+        propagate_span_bounds(specs, spans, &rows, &[], pre_pct, span_min_cap, rules);
     }
 
     #[test]
@@ -4330,7 +4320,7 @@ mod tests {
             &mut specs,
             &spans,
             None,
-            SpanRoom::of(None, tw(9000)),
+            span_min_cap(None, tw(9000)),
             &TableRules::of(&Profile::base().quirks()),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1396));
@@ -4365,7 +4355,7 @@ mod tests {
             &mut specs,
             &spans,
             None,
-            SpanRoom::of(None, tw(9_000)),
+            span_min_cap(None, tw(9_000)),
             &table_rules,
         );
         [specs[0].min, specs[1].min].map(round_twip)
@@ -4397,7 +4387,7 @@ mod tests {
             &mut specs,
             &spans,
             None,
-            SpanRoom::of(None, tw(9_000)),
+            span_min_cap(None, tw(9_000)),
             &table_rules,
         );
         let asked = specs.iter().map(|s| round_twip(s.effective_asked()));
@@ -4466,7 +4456,7 @@ mod tests {
             &mut specs,
             &spans,
             None,
-            SpanRoom::of(None, tw(9_000)),
+            span_min_cap(None, tw(9_000)),
             &table_rules,
         );
         specs.iter().map(|s| round_twip(s.min)).collect()
@@ -4505,7 +4495,7 @@ mod tests {
             &mut specs,
             &spans,
             None,
-            SpanRoom::of(None, tw(9_000)),
+            span_min_cap(None, tw(9_000)),
             &table_rules,
         );
         [specs[0].max, specs[1].max].map(round_twip)
@@ -4584,14 +4574,13 @@ mod tests {
     /// twips) and whose cells of one column are 650 twips wide, after a cell over the first two
     /// whose least width is 3,064 twips and one over the last two whose least width is `second`
     /// twips, in the order of the rows, the first cell above where `first_above` says, for the
-    /// target whose least widths over columns in percents count as `variant` says. The table fits
-    /// its columns to a room of 9,360 twips, or where `room` is given, to that room in twips with
-    /// a preferred width beyond it, so that no least width is capped.
+    /// target whose least widths over columns in percents count as `variant` says. The widest
+    /// width of the third column is `third_widest` twips, at least its 650.
     fn percent_least_widths(
         variant: PercentSpanLeast,
         second: i64,
         first_above: bool,
-        room: Option<i64>,
+        third_widest: i64,
     ) -> Vec<i64> {
         let column = ColumnSpec {
             min: tw(650),
@@ -4603,6 +4592,9 @@ mod tests {
             ..ColumnSpec::default()
         };
         let mut specs = vec![column; 3];
+        if let Some(third) = specs.get_mut(2) {
+            third.max = tw(third_widest);
+        }
         let span = |first: usize, least: i64| SpanConstraint {
             first,
             end: first + 2,
@@ -4619,10 +4611,8 @@ mod tests {
             .with_variant(SpanBoundsOrder::InRowOrder)
             .with_variant(SpanShareRounding::NearestTwip);
         let table_rules = TableRules::of(&profile.with_variant(variant).quirks());
-        let room = room.map_or(SpanRoom::of(Some(tw(9_360)), tw(9_360)), |room| {
-            SpanRoom::of(Some(tw(room + 1_000)), tw(room))
-        });
-        bounds_in_list_order(&mut specs, &spans, None, room, &table_rules);
+        let cap = span_min_cap(Some(tw(9_360)), tw(9_360));
+        bounds_in_list_order(&mut specs, &spans, None, cap, &table_rules);
         specs.iter().map(|s| round_twip(s.min)).collect()
     }
 
@@ -4632,22 +4622,22 @@ mod tests {
         // either order, whatever the first cell gave the second column.
         let shares = PercentSpanLeast::PercentShares;
         assert_eq!(
-            percent_least_widths(shares, 2_410, true, None),
+            percent_least_widths(shares, 2_410, true, 650),
             [1_532, 1_532, 1_205]
         );
         assert_eq!(
-            percent_least_widths(shares, 2_410, false, None),
+            percent_least_widths(shares, 2_410, false, 650),
             [1_532, 1_532, 1_205]
         );
         // Without them, after the first cell the third column takes only what the two lack of
         // 2,410 twips, as the second column holds 1,532 of them.
         let lack = PercentSpanLeast::WhatTheyLack;
         assert_eq!(
-            percent_least_widths(lack, 2_410, true, None),
+            percent_least_widths(lack, 2_410, true, 650),
             [1_532, 1_532, 878]
         );
         assert_eq!(
-            percent_least_widths(lack, 2_410, false, None),
+            percent_least_widths(lack, 2_410, false, 650),
             [1_532, 1_532, 1_205]
         );
     }
@@ -4660,47 +4650,47 @@ mod tests {
         // 1,205.5, rounded up, to 1,533. Above it, no column keeps more than its share.
         let taken_back = PercentSpanLeast::PercentSharesTakenBack;
         assert_eq!(
-            percent_least_widths(taken_back, 2_411, true, None),
+            percent_least_widths(taken_back, 2_411, true, 650),
             [1_532, 1_533, 1_205]
         );
         assert_eq!(
-            percent_least_widths(taken_back, 2_411, false, None),
+            percent_least_widths(taken_back, 2_411, false, 650),
             [1_532, 1_532, 1_205]
         );
     }
 
     #[test]
-    fn shares_rounded_up_keep_their_twips_where_the_cell_passes_the_room_if_the_target_says() {
-        let within = PercentSpanLeast::PercentSharesTakenBackWithinRoom;
-        let kept = PercentSpanLeast::PercentSharesKept;
-        // In a room of 2,500 twips, the cell of 2,411 twips gives its twip back from the last
-        // column, as every cell does where its shares are taken back.
-        for first_above in [true, false] {
+    fn shares_rounded_up_keep_their_twips_where_the_widest_widths_hold_them_if_the_target_says() {
+        let each = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
+        let together = PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether;
+        let kept = [1_532, 1_533, 1_206];
+        let taken_back = [1_532, 1_533, 1_205];
+        // Below the first cell, the second column is 1,532 twips wide at its widest. Where the
+        // third is 1,206 wide, each column holds its share of 1,206, and both keep the twip.
+        for variant in [each, together] {
+            assert_eq!(percent_least_widths(variant, 2_411, true, 1_206), kept);
+        }
+        // Where the third is 1,205 wide, only the two together hold the shares.
+        assert_eq!(percent_least_widths(each, 2_411, true, 1_205), taken_back);
+        assert_eq!(percent_least_widths(together, 2_411, true, 1_205), kept);
+        // Where it is 650 wide, 2,182 twips together fall short of the shares' 2,412.
+        for variant in [each, together] {
+            assert_eq!(percent_least_widths(variant, 2_411, true, 650), taken_back);
+        }
+        // Above the first cell, the second column is only 650 twips wide, and 1,856 twips
+        // together fall short too.
+        for variant in [each, together] {
             assert_eq!(
-                percent_least_widths(within, 2_411, first_above, Some(2_500)),
-                percent_least_widths(
-                    PercentSpanLeast::PercentSharesTakenBack,
-                    2_411,
-                    first_above,
-                    Some(2_500)
-                )
+                percent_least_widths(variant, 2_411, false, 1_206),
+                [1_532, 1_532, 1_205]
             );
         }
-        // In a room of 2,000 twips, which the cell passes, the last column keeps its 1,206 twips,
-        // as it does in every room where no twip is taken back.
-        for variant in [within, kept] {
-            assert_eq!(
-                percent_least_widths(variant, 2_411, true, Some(2_000)),
-                [1_532, 1_533, 1_206]
-            );
-            assert_eq!(
-                percent_least_widths(variant, 2_411, false, Some(2_000)),
-                [1_532, 1_532, 1_206]
-            );
-        }
+        // Where no twip is taken back, the third column keeps it whatever its widest width.
+        let never = PercentSpanLeast::PercentSharesKept;
+        assert_eq!(percent_least_widths(never, 2_411, true, 650), kept);
         assert_eq!(
-            percent_least_widths(kept, 2_411, true, Some(2_500)),
-            [1_532, 1_533, 1_206]
+            percent_least_widths(never, 2_411, false, 650),
+            [1_532, 1_532, 1_206]
         );
     }
 
@@ -4757,7 +4747,7 @@ mod tests {
             &mut specs,
             &spans,
             None,
-            SpanRoom::of(None, tw(9352)),
+            span_min_cap(None, tw(9352)),
             &TableRules::of(&Profile::base().quirks()),
         );
         assert_eq!(specs[0].min + specs[1].min, tw(1582));
@@ -4802,7 +4792,7 @@ mod tests {
             &mut specs,
             &spans,
             None,
-            SpanRoom::of(None, tw(9_000)),
+            span_min_cap(None, tw(9_000)),
             &TableRules::of(&Profile::base().with_variant(variant).quirks()),
         );
         [0, 1, 2].map(|j| round_twip(specs[j].span_asked()))
@@ -4881,7 +4871,7 @@ mod tests {
             &rows,
             &in_turn,
             pre_pct,
-            SpanRoom::of(None, tw(9_000)),
+            span_min_cap(None, tw(9_000)),
             &rules,
         );
         [0, 1, 2].map(|j| round_twip(scanned.specs[j].span_asked()))

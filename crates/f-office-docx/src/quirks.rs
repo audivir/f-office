@@ -7694,14 +7694,20 @@ pub enum PercentSpanLeast {
     /// - class: undocumented
     /// - status: fitted
     PercentSharesTakenBack,
-    /// As `PercentSharesTakenBack` where the cell's least width does not pass the room of the
-    /// table's columns; where it passes the room, which only a table that prefers a width beyond
-    /// the room lets it do, no column gives a twip back, and the shares keep their rounded-up
-    /// twips.
+    /// As `PercentSharesTakenBack`, but where each column, at its widest as the cells counted
+    /// before this one leave it, is at least as wide as its share rounded up, no column gives a
+    /// twip back, and the shares keep their rounded-up twips.
     ///
     /// - class: undocumented
     /// - status: fitted
-    PercentSharesTakenBackWithinRoom,
+    PercentSharesKeptWhereEachWidestHolds,
+    /// As `PercentSharesTakenBack`, but where the columns, at their widest as the cells counted
+    /// before this one leave them, are together at least as wide as the shares rounded up
+    /// together, no column gives a twip back, and the shares keep their rounded-up twips.
+    ///
+    /// - class: undocumented
+    /// - status: fitted
+    PercentSharesKeptWhereWidestHoldTogether,
     /// As `PercentSharesTakenBack`, but no column gives a twip back, so that the shares keep their
     /// rounded-up twips in every cell.
     ///
@@ -7713,7 +7719,8 @@ quirk!(
     PercentSpanLeast: WhatTheyLack,
     PercentShares,
     PercentSharesTakenBack,
-    PercentSharesTakenBackWithinRoom,
+    PercentSharesKeptWhereEachWidestHolds,
+    PercentSharesKeptWhereWidestHoldTogether,
     PercentSharesKept
 );
 

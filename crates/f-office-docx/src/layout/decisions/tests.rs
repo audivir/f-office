@@ -2,12 +2,12 @@
 
 use super::{
     AskedCell, ChartUnits, ColumnAsk, GridTies, PercentLeast, PercentTakeBack, SingleUnderline,
-    SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end,
-    aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
-    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
-    compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
-    grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
-    kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
+    SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, WidestHold,
+    aligned_check_box_end, aligned_object_end, aligned_picture_shift, area_share, box_top_inset,
+    chart_unit_label, chart_units, check_box_cross, check_box_square_top, check_box_strokes,
+    check_box_top, compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room,
+    grid_single_parts, grows_exact_page_row, inline_picture_cut, justifies_east_asian,
+    kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
     moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
     property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
     shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
@@ -1818,20 +1818,28 @@ fn takes_back_the_twips_of_rounded_up_percent_shares_from_the_columns_of_each_va
             PercentTakeBack::Always,
         ),
         (
-            PercentSpanLeast::PercentSharesTakenBackWithinRoom,
-            PercentTakeBack::WithinRoom,
+            PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds,
+            PercentTakeBack::UnlessEachHolds,
+        ),
+        (
+            PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether,
+            PercentTakeBack::UnlessTogetherHold,
         ),
         (PercentSpanLeast::PercentSharesKept, PercentTakeBack::Never),
     ] {
         assert_eq!(least(variant), PercentLeast::SharesTakenBack(take_back));
     }
-    // Past the room, only the cell of `PercentSharesTakenBackWithinRoom` keeps its twips.
-    for past_room in [false, true] {
-        assert!(PercentTakeBack::Always.takes_back(past_room));
-        assert_eq!(
-            PercentTakeBack::WithinRoom.takes_back(past_room),
-            !past_room
-        );
-        assert!(!PercentTakeBack::Never.takes_back(past_room));
-    }
+    // Where the columns' widest widths hold the shares only together, only the cell of
+    // `PercentSharesKeptWhereWidestHoldTogether` keeps its twips; where each holds its own, the
+    // cell of `PercentSharesKeptWhereEachWidestHolds` keeps them too.
+    let kept = |giving: PercentTakeBack| {
+        [WidestHold::Short, WidestHold::Together, WidestHold::Each].map(|h| !giving.takes_back(h))
+    };
+    assert_eq!(kept(PercentTakeBack::Always), [false, false, false]);
+    assert_eq!(kept(PercentTakeBack::UnlessEachHolds), [false, false, true]);
+    assert_eq!(
+        kept(PercentTakeBack::UnlessTogetherHold),
+        [false, true, true]
+    );
+    assert_eq!(kept(PercentTakeBack::Never), [true, true, true]);
 }
