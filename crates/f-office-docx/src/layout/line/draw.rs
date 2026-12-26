@@ -5619,9 +5619,7 @@ impl EdgeGlyphs {
         run: Option<&mut RunBuilder>,
     ) -> bool {
         if let Piece::ScriptPart(part) = placed.piece {
-            if device.steps_scripts_from_base() {
-                self.at_script_part(part);
-            }
+            device.on_equation_run(|| self.at_script_part(part));
             return true;
         }
         if let (ScriptShiftState::Pending(italic), Piece::Shift(lead)) =

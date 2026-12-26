@@ -535,23 +535,18 @@ impl Device {
     /// Tells `edge` how its next glyph steps when that glyph is a glyph of an equation's math
     /// text after another glyph of the equation's run (`EquationRunStep`): as a glyph of other
     /// text, or by [`EdgeSteps::at_equation_run_step`].
-    pub(crate) const fn in_equation_run(self, edge: &mut EdgeSteps, step: EquationRunStep) {
+    pub(crate) fn in_equation_run(self, edge: &mut EdgeSteps, step: EquationRunStep) {
+        self.on_equation_run(|| edge.at_equation_run_step(step));
+    }
+
+    /// Runs `apply` when the target steps inside equation runs (`EquationRunSteps::RunChecked`),
+    /// including stepping stacked script parts (`m:sSubSup`) from their base glyph's cursor.
+    pub(crate) fn on_equation_run(self, apply: impl FnOnce()) {
         // quirk: EquationRunSteps (src/quirks.rs)
         match self.quirks.equation_run_steps {
             crate::quirks::EquationRunSteps::Checked => {}
-            crate::quirks::EquationRunSteps::RunChecked => edge.at_equation_run_step(step),
+            crate::quirks::EquationRunSteps::RunChecked => apply(),
         }
-    }
-
-    /// Whether each script of a stacked script (`m:sSubSup`) steps from the base's last placed
-    /// glyph across the stack's shifts (`EquationRunSteps::RunChecked`).
-    #[must_use]
-    pub(crate) const fn steps_scripts_from_base(self) -> bool {
-        // quirk: EquationRunSteps (src/quirks.rs)
-        matches!(
-            self.quirks.equation_run_steps,
-            crate::quirks::EquationRunSteps::RunChecked
-        )
     }
 
     /// Tells `edge` where the first glyph of an equation's math text after a glyph of other text,
