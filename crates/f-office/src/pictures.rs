@@ -873,17 +873,27 @@ fn rewrite_inline_image(
         return;
     };
     let (rewritten, out_format) = (Arc::clone(rewritten), *out_format);
+    apply_rewritten_meta(image, geom, &color, alpha_mod);
+    image.image.data = ImageData::Inline(rewritten);
+    image.image.format = out_format;
+}
+
+/// Applies rewritten crop geometry and clears baked color/opacity fields on `image`.
+fn apply_rewritten_meta(
+    image: &mut ImageItem,
+    geom: RewriteGeometry,
+    color: &ImageColor,
+    alpha_mod: Option<u8>,
+) {
     if geom.part.is_some() {
         *image = geom.drawn;
     }
-    if color != ImageColor::Original {
+    if *color != ImageColor::Original {
         image.image.color = ImageColor::Original;
     }
     if alpha_mod.is_some() {
         image.image.opacity = Opacity::FULL;
     }
-    image.image.data = ImageData::Inline(rewritten);
-    image.image.format = out_format;
 }
 
 /// The pictures that the writer writes as the page's own among `items`: each picture item,
