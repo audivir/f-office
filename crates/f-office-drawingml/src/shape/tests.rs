@@ -1726,3 +1726,55 @@ fn read_over_line_style_merges_partial_sppr_and_reports_dash() {
         ]
     );
 }
+
+#[test]
+fn round_capped_compound_dashed_shape_uses_shared_caps() {
+    let draw = |cmpd: &str, cap: &str, dash: &str, parts: &[i64]| {
+        let emu = |v| Length::from_emus(v).unwrap();
+        let xml = format!(
+            r#"<a:spPr xmlns:a="{A}">{RECT}<a:noFill/><a:ln w="57150" cmpd="{cmpd}" cap="{cap}"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill>{dash}</a:ln></a:spPr>"#
+        );
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let mut warnings = Warnings::new();
+        let look = ShapeLook::read(&doc, (doc.root().ok(), None), &mut warnings);
+        let frame =
+            Edges::placed(Length::ZERO, Length::ZERO, emu(3_657_600), emu(914_400)).unwrap();
+        look.drawn_with_theme(
+            &ShapeTheme::default(),
+            frame,
+            None,
+            Some((rgb(0x1F, 0x4E, 0x79), emu(57_150))),
+            parts,
+        )
+        .unwrap()
+        .line
+    };
+    let cust =
+        r#"<a:custDash><a:ds d="400000" sp="200000"/><a:ds d="100000" sp="200000"/></a:custDash>"#;
+    let tri_rnd = draw("tri", "rnd", cust, &[1, 1, 2, 1, 1]);
+    assert_eq!(tri_rnd.len(), 1);
+    let Item::Path(ref p) = tri_rnd[0] else {
+        panic!("expected single combined compound round-dash path");
+    };
+    assert_eq!(p.fill_rule, FillRule::NonZero);
+    // Full-width round caps span [top - half, top + half] (4.5 pt) along the top edge.
+    let ys: Vec<i64> = p
+        .commands
+        .iter()
+        .filter_map(|cmd| match *cmd {
+            PathCommand::MoveTo(pt) | PathCommand::LineTo(pt) | PathCommand::CubicTo(_, _, pt) => {
+                Some(pt.y.units())
+            }
+            _ => None,
+        })
+        .collect();
+    let half = Length::from_emus(57_150)
+        .unwrap()
+        .div_toward_zero(2)
+        .units();
+    assert_eq!(ys.iter().copied().min().unwrap(), -half);
+
+    // Flat-cap compound dashes keep per-band paths unchanged for now.
+    let tri_flat = draw("tri", "flat", cust, &[1, 1, 2, 1, 1]);
+    assert_eq!(tri_flat.len(), 3);
+}

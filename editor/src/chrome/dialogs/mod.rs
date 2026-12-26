@@ -301,7 +301,8 @@ impl EditorShell {
             | UiDialog::Find
             | UiDialog::FindAndReplace
             | UiDialog::LinkPopover
-            | UiDialog::InsertTable => self.dialogs.focus.focus(window, cx),
+            | UiDialog::InsertTable
+            | UiDialog::CommentDraft => self.dialogs.focus.focus(window, cx),
         }
     }
 
@@ -395,7 +396,8 @@ impl EditorShell {
             | UiDialog::Find
             | UiDialog::FindAndReplace
             | UiDialog::LinkPopover
-            | UiDialog::InsertTable => return div().into_any_element(),
+            | UiDialog::InsertTable
+            | UiDialog::CommentDraft => return div().into_any_element(),
         };
         let palette = ChromeTheme::palette(cx);
         let message = self.dialogs.message.clone().map(|message| {

@@ -322,6 +322,20 @@ impl Work<'_> {
     /// element and its file take the name of its relationship type, as in Word's packages.
     pub(super) fn add_word_part(&mut self, kind: kinds::Kind) -> Result<String, Refusal> {
         let local = kind.relationship;
+        let name = self.word_part_name(local);
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:{local} xmlns:w=\"{}\"></w:{local}>",
+            self.parts.namespace(W)
+        );
+        self.parts.add_xml(&name, &xml)?;
+        self.parts.ensure_override(&name, kind.content_type)?;
+        self.parts.add_relationship(local, &name, false)?;
+        Ok(name)
+    }
+
+    /// The name of a new XML part beside the main part whose file takes the name `local`, as
+    /// in Word's packages, or a free name of that stem when the package holds a part of it.
+    pub(super) fn word_part_name(&self, local: &str) -> String {
         let folder = self
             .parts
             .main()
@@ -333,18 +347,10 @@ impl Work<'_> {
         } else {
             format!("{folder}/{local}.xml")
         };
-        let name = if self.parts.holds(&name) {
+        if self.parts.holds(&name) {
             self.parts.free_name(&folder, local, "xml")
         } else {
             name
-        };
-        let xml = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:{local} xmlns:w=\"{}\"></w:{local}>",
-            self.parts.namespace(W)
-        );
-        self.parts.add_xml(&name, &xml)?;
-        self.parts.ensure_override(&name, kind.content_type)?;
-        self.parts.add_relationship(local, &name, false)?;
-        Ok(name)
+        }
     }
 }

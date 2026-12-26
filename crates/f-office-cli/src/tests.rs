@@ -838,6 +838,14 @@ fn takes_two_separators_of_numbers() {
 }
 
 #[test]
+fn takes_a_known_region() {
+    takes_only(
+        &["region=en-US", "region=en-SG"],
+        &["region=", "region=US", "region=xx-XX"],
+    );
+}
+
+#[test]
 fn takes_an_added_family_as_the_targets() {
     // Outside a target's full font listing, Carlito falls back to faces that the test fonts
     // lack; added, it draws the run on every target.

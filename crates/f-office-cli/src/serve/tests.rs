@@ -614,7 +614,7 @@ async fn probe_session_detects_live_server() {
     let dir = tmp.path().join("sessions").join(session);
     let rec = ServerRecord {
         protocol_version: PROTOCOL_VERSION,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::channel::BUILD_VERSION.to_owned(),
         session: session.to_owned(),
         pid: std::process::id(),
         url: srv.base_url.clone(),
@@ -849,7 +849,7 @@ async fn stdio_proxy_forwards_json_rpc_to_live_server() {
     let srv = TestServerHandle::start(Vec::new(), tmp.path().join("undo")).await;
     let rec = ServerRecord {
         protocol_version: PROTOCOL_VERSION,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::channel::BUILD_VERSION.to_owned(),
         session: "proxy-test".to_owned(),
         pid: std::process::id(),
         url: srv.base_url.clone(),
@@ -964,7 +964,7 @@ async fn stdio_proxy_wraps_plain_http_errors_as_jsonrpc_errors() {
     let srv = TestServerHandle::start(Vec::new(), tmp.path().join("undo")).await;
     let rec = ServerRecord {
         protocol_version: PROTOCOL_VERSION,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::channel::BUILD_VERSION.to_owned(),
         session: "nonexistent-proxy-err-test".to_owned(),
         pid: std::process::id(),
         url: srv.base_url.clone(),
@@ -1080,7 +1080,7 @@ async fn stdio_proxy_reinitializes_transparently_after_404_session_loss() {
 
     let rec = ServerRecord {
         protocol_version: PROTOCOL_VERSION,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::channel::BUILD_VERSION.to_owned(),
         session: "nonexistent-reconnect-test".to_owned(),
         pid: std::process::id(),
         url: format!("http://{addr}"),

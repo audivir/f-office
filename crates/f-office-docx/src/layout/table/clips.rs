@@ -464,14 +464,16 @@ fn after_lead(leads: &[Range<usize>], items: &Range<usize>) -> Range<usize> {
 
 /// A cell that the walk of [`CellClips::apply`] is in: the start and the end of its items, its
 /// text/fill clip (`None` for a spaced table), its device-snapped picture clip, its items since
-/// its group last opened, and whether it made a group already.
+/// its group last opened, and how many items the page's items and the items in front of the
+/// text held when it opened.
 struct OpenCell {
     start: usize,
     end: usize,
     rect: Option<Edges<Length>>,
     picture_rect: Edges<Length>,
     run: Vec<Item>,
-    grouped: bool,
+    out_start: usize,
+    front_start: usize,
 }
 
 impl OpenCell {
@@ -480,18 +482,11 @@ impl OpenCell {
     fn group(&mut self) -> Option<Item> {
         let rect = self.rect?;
         (!self.run.is_empty()).then(|| {
-            self.grouped = true;
             Item::Group(Group::of_cell(
                 std::mem::take(&mut self.run),
                 group_clip(rect),
             ))
         })
-    }
-
-    /// Whether the cell's next group holds each of its items alone: it made no group before,
-    /// and each of its items joined its run, none in a group of a cell inside it or alone.
-    fn whole(&self) -> bool {
-        !self.grouped && self.run.len() == self.end - self.start
     }
 }
 
@@ -529,7 +524,8 @@ impl Walk {
                 rect: cell.rect,
                 picture_rect: cell.picture_rect,
                 run: Vec::new(),
-                grouped: false,
+                out_start: self.out.len(),
+                front_start: self.front.len(),
             });
         }
         while self
@@ -614,17 +610,21 @@ impl Walk {
     }
 
     /// Ends the innermost open cell: its group joins the group of the cell around it, or the
-    /// page's items, where the **item places** note it when it holds each of the cell's items.
+    /// page's items. A cell with a text/fill clip outside every other cell's group, none of
+    /// whose items went in front of the text, made of its items the page's items since it
+    /// opened, its groups and the items of it that stood alone between them, such as an inline
+    /// picture under a clip of its own: the **item places** note them.
     fn close(&mut self) {
         let Some(mut cell) = self.open.pop() else {
             return;
         };
-        let whole = cell.whole();
+        let clipped = cell.rect.is_some();
         if let Some(group) = cell.group() {
-            if whole && self.outside_cell_groups() {
-                self.places.note_cell(cell.start..cell.end, self.out.len());
-            }
             self.push(group);
+        }
+        if clipped && self.outside_cell_groups() && self.front.len() == cell.front_start {
+            let finished = cell.out_start..self.out.len();
+            self.places.note_cell(cell.start..cell.end, finished);
         }
     }
 
@@ -733,13 +733,31 @@ mod tests {
     }
 
     /// The last cell's group holds its item alone; the outer cell's items lie in two groups
-    /// around its drawing, and the nested cell's group lies in the outer cell's.
+    /// around its drawing, which the three places hold; and the nested cell's group lies in the
+    /// outer cell's, which holds other items too.
     #[test]
-    fn a_cell_has_the_place_of_its_group_when_the_group_holds_each_of_its_items_alone() {
+    fn a_cell_has_the_places_of_the_items_that_hold_each_of_its_items_and_no_other() {
         let (_, places, _) = nested_cells_with_a_drawing();
-        assert_eq!(places.cell_group(&(9..10)), Some(4));
-        assert_eq!(places.cell_group(&(1..9)), None);
-        assert_eq!(places.cell_group(&(3..5)), None);
+        assert_eq!(places.cell_places(&(9..10)), Some(4..5));
+        assert_eq!(places.cell_places(&(1..9)), Some(1..4));
+        assert_eq!(places.cell_places(&(3..5)), None);
+    }
+
+    /// A cell whose inline picture parts its group: the group of the text before the picture,
+    /// the picture under its own clip and the group of the text after it hold the cell's items;
+    /// a cell whose drawing in front of the text goes after the page's other items has none.
+    #[test]
+    fn a_cell_parted_by_its_picture_has_the_places_of_its_parts() {
+        let items: Vec<Item> = vec![fill(0), fill(1), picture(2), fill(3), fill(4), picture(5)];
+        let mut clips = CellClips::new();
+        clips.push(1..4, Some(rect(1)), rect(1));
+        clips.push(4..6, Some(rect(4)), rect(4));
+        clips.drawing(5..6, true);
+        let starts: Vec<usize> = (0..=items.len()).collect();
+        let (items, places) = clips.apply(items, &starts);
+        assert_eq!(shape(&items), "0 [1] (p2) [3] [4] p5");
+        assert_eq!(places.cell_places(&(1..4)), Some(1..4));
+        assert_eq!(places.cell_places(&(4..6)), None);
     }
 
     #[test]
@@ -802,7 +820,7 @@ mod tests {
         assert_eq!(places.finished(1..3), Some(1..3));
         assert_eq!(places.finished(4..6), Some(4..6));
         assert_eq!(places.finished(3..4), None);
-        assert_eq!(places.cell_group(&(1..3)), None);
+        assert_eq!(places.cell_places(&(1..3)), None);
     }
 
     /// Two cells, the second with a floating drawing at its start.

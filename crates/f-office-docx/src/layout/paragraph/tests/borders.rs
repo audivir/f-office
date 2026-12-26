@@ -726,6 +726,60 @@ fn places_an_at_least_top_line_from_the_rounded_text_edge_in_a_header() {
     assert_eq!(text, exact_text);
 }
 
+/// The tops of the border lines of the element `element` of `w:pBdr` (`top` or `bottom`),
+/// `eighths` of a point wide with `distance` points of space, of a paragraph of single spacing
+/// whose line holds the text "h" at `size` half points and an inline shape `high` twips high,
+/// under `BorderTextEdge::Rounded` and `TallObjectBaseline::SingleBox`.
+fn tall_object_lines(
+    element: &str,
+    (eighths, distance): (u32, u32),
+    (size, high): (u32, i64),
+) -> Vec<i64> {
+    let target = crate::layout::testing::target_at(300, |p| {
+        p.with_variant(crate::quirks::BorderTextEdge::Rounded)
+            .with_variant(crate::quirks::TallObjectBaseline::SingleBox)
+    });
+    let shape = super::lines::black_box_run(high);
+    let body = format!(
+        r#"<w:p><w:pPr><w:pBdr><w:{element} w:val="single" w:sz="{eighths}" w:space="{distance}"/></w:pBdr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="{size}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>h</w:t></w:r>{shape}</w:p>"#
+    );
+    let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+    let mut tops: Vec<i64> = rects(&list, 0)
+        .iter()
+        .filter(|r| r.3 < 10)
+        .map(|r| r.1)
+        .collect();
+    tops.sort_unstable();
+    tops
+}
+
+#[test]
+fn counts_a_taller_inline_object_as_the_ascent_of_its_line_at_the_rounded_text_edge() {
+    // In dots of 0.24 pt: the border's width and space are 15.625, 16 rounded, and its drawn
+    // line and space 3 and 12. The shape of 483 twips is 100.625 dots high, and the text of the
+    // fake font at 11 pt descends 9.167 dots, so the line is 109.792 dots high and stands on the
+    // body's top at 300. Its height with the border, 125.417, rounds to 125; less the shape's
+    // 101 and the descent's 9, 15 is less than 16. Counted with the text's ascent of 37 in place
+    // of the shape's height, it would be 79, and the edges would lie 16 dots inside.
+    // Bottom: the outer edge 300 + 109.792 + 15.625 rounds to 425; the text edge lies 15 dots
+    // above it, and the line 12 dots below that, at 422.
+    assert_eq!(tall_object_lines("bottom", (6, 3), (22, 483)), [422]);
+    // Top: the text edge lies 15 dots below the body's top, and the line 12 + 3 dots above it,
+    // at 300.
+    assert_eq!(tall_object_lines("top", (6, 3), (22, 483)), [300]);
+}
+
+#[test]
+fn keeps_the_drawn_top_line_below_the_rounded_outer_edge_at_the_rounded_text_edge() {
+    // In dots of 0.24 pt: a border of 0.75 pt without space is 3.125 dots, 3 rounded and 3
+    // drawn. The shape of 483 twips is 100.625 dots high, and the text of the fake font at 14
+    // pt descends 11.667 dots, so the line is 112.292 dots high. Its height with the border,
+    // 115.417, rounds to 115; less the shape's 101 and the descent's 12, 2 is less than the 3
+    // dots that the drawn line takes. The text edge lies those 3 dots below the body's top at
+    // 300, and the line at 300, not one dot above the outer edge.
+    assert_eq!(tall_object_lines("top", (6, 0), (28, 483)), [300]);
+}
+
 /// The top of the bottom border line of 0.75 pt with 3 pt of space of a paragraph of the text
 /// "h" at 11 pt and the automatic spacing `line`, under `rule`, and the place of the text.
 fn multiple_bottom_line(
@@ -1543,4 +1597,158 @@ fn inline_run_border_insets_shading_but_keeps_highlight_full_height_under_border
         .rposition(|item| matches!(item, Item::Rect(r) if r.color == Rgb::BLACK))
         .unwrap();
     assert!(last_black_idx > last_yellow_idx);
+}
+
+#[test]
+fn math_run_border_widens_fraction_without_expanding_line_height() {
+    use f_office_paint::Rgb;
+    use f_office_units::Length;
+
+    let m = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let bdr = r#"<w:bdr w:val="single" w:sz="6" w:space="1" w:color="2F5597"/>"#;
+    let body = format!(
+        concat!(
+            r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>"#,
+            r#"<m:r><m:t>a+b+c</m:t></m:r>"#,
+            r#"</m:oMath></m:oMathPara></w:p>"#,
+            r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>"#,
+            r#"<m:r><m:t>a+</m:t></m:r>"#,
+            r#"<m:r><w:rPr>{bdr}</w:rPr><m:t>b</m:t></m:r>"#,
+            r#"<m:r><m:t>+c</m:t></m:r>"#,
+            r#"</m:oMath></m:oMathPara></w:p>"#,
+            r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>"#,
+            r#"<m:f><m:num><m:r><m:t>x+1</m:t></m:r></m:num><m:den><m:r><m:t>y-1</m:t></m:r></m:den></m:f>"#,
+            r#"</m:oMath></m:oMathPara></w:p>"#,
+            r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>"#,
+            r#"<m:f><m:num><m:r><m:t>x+1</m:t></m:r></m:num><m:den><m:r><w:rPr>{bdr}</w:rPr><m:t>y-1</m:t></m:r></m:den></m:f>"#,
+            r#"</m:oMath></m:oMathPara></w:p>"#,
+        ),
+        m = m,
+        bdr = bdr
+    );
+    let target = crate::layout::testing::target_at(600, Clone::clone);
+    let pass = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    );
+    // Plain math line height equals bordered math line height (no `border_room` expansion).
+    assert_eq!(pass.lines[0].height, pass.lines[1].height);
+    // Bordered fraction bar widens by 2 * (0.75 + 1.00) = 3.50 pt (within 1 device dot).
+    let black_bars: Vec<&f_office_paint::Rect> = pass.list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r)
+                if r.color == Rgb::BLACK && r.width > Length::from_points(10).unwrap() =>
+            {
+                Some(r)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(black_bars.len(), 2);
+    let widen = black_bars[1].width - black_bars[0].width;
+    let expected = Length::from_half_points(7).unwrap();
+    let dot = Length::from_units(12 * Length::UNITS_PER_POINT / 100);
+    assert!(
+        (widen - expected).units().abs() <= dot.units(),
+        "expected bar widen ~3.50pt, got {widen:?}"
+    );
+}
+
+#[test]
+fn math_first_item_lifts_outer_background_and_border_while_inner_runs_use_ink_band() {
+    use f_office_paint::Rgb;
+
+    let m = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let bdr = r#"<w:bdr w:val="single" w:sz="6" w:space="1" w:color="2F5597"/>"#;
+    let shd = r#"<w:shd w:val="clear" w:fill="FFF2CC"/>"#;
+    let hi = r#"<w:highlight w:val="yellow"/>"#;
+    let body = format!(
+        concat!(
+            r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>"#,
+            r#"<m:r><w:rPr>{shd}</w:rPr><m:t>A=</m:t></m:r>"#,
+            r#"<m:f><m:num><m:r><w:rPr>{hi}</w:rPr><m:t>x+1</m:t></m:r></m:num>"#,
+            r#"<m:den><m:r><w:rPr>{bdr}</w:rPr><m:t>y-1</m:t></m:r></m:den></m:f>"#,
+            r#"</m:oMath></m:oMathPara></w:p>"#,
+            r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>"#,
+            r#"<m:r><w:rPr>{bdr}</w:rPr><m:t>A=</m:t></m:r>"#,
+            r#"<m:r><m:t>x+1</m:t></m:r>"#,
+            r#"</m:oMath></m:oMathPara></w:p>"#,
+        ),
+        m = m,
+        bdr = bdr,
+        shd = shd,
+        hi = hi
+    );
+    let target = crate::layout::testing::target_at(600, Clone::clone);
+    let pass = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    );
+    let cream = Rgb {
+        r: 255,
+        g: 242,
+        b: 204,
+    };
+    let yellow = Rgb {
+        r: 255,
+        g: 255,
+        b: 0,
+    };
+    let blue = Rgb {
+        r: 47,
+        g: 85,
+        b: 151,
+    };
+    let items = pass.list.pages()[0].items();
+    let outer_cream = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r) if r.color == cream => Some(r),
+            _ => None,
+        })
+        .max_by_key(|r| r.width)
+        .expect("outer equation shading");
+    let inner_yellow = items
+        .iter()
+        .find_map(|item| match item {
+            Item::Rect(r) if r.color == yellow => Some(r),
+            _ => None,
+        })
+        .expect("inner numerator highlight");
+    // Outer shading covers the full equation (wider and taller than the inner tight highlight).
+    assert!(outer_cream.width > inner_yellow.width);
+    assert!(outer_cream.height > inner_yellow.height);
+    // Second equation lifts the first run's border across the whole `A=x+1` equation.
+    let blue_rects: Vec<&f_office_paint::Rect> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r) if r.color == blue => Some(r),
+            _ => None,
+        })
+        .collect();
+    // 12 border pieces for denominator `y-1` + 12 border pieces for whole equation `A=x+1`.
+    assert_eq!(blue_rects.len(), 24);
+    let eq_border_width = blue_rects
+        .iter()
+        .skip(12)
+        .map(|r| r.x + r.width)
+        .max()
+        .unwrap()
+        - blue_rects.iter().skip(12).map(|r| r.x).min().unwrap();
+    let den_border_width = blue_rects
+        .iter()
+        .take(12)
+        .map(|r| r.x + r.width)
+        .max()
+        .unwrap()
+        - blue_rects.iter().take(12).map(|r| r.x).min().unwrap();
+    assert!(eq_border_width > den_border_width);
 }

@@ -84,8 +84,6 @@ jobs:
             editor -> target
 
       - name: Build native f-office-editor and foffice CLI release binaries (x86_64)
-        env:
-          FOFFICE_RELEASE_BUILD: "1"
         run: |
           set -euo pipefail
           (cd editor && cargo build --release --bin f-office-editor)
@@ -109,6 +107,14 @@ jobs:
             echo "Expected foffice --version 'foffice ${EXPECTED}', got '${CLI_VERSION_OUT}'" >&2
             exit 1
           fi
+
+      - name: Run Linux desktop About & updater interaction and E2E tests
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --test desktop_updater_interaction --test desktop_updater_e2e
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::updater
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::update_controller
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib chrome::about_dialog
 
       - name: Generate ephemeral dry-run GPG signing key
         id: gpg
@@ -150,7 +156,15 @@ jobs:
             --public-key "${PUB_ASC}" \
             --out-dir dist/linux \
             --gpg-key "${FPR}" \
-            --gpg-homedir "${GPG_HOME}"
+            --gpg-homedir "${GPG_HOME}" \
+            --tarball
+
+          python3 editor/packaging/smoke_update_check.py \
+            --binary editor/target/release/f-office-editor \
+            --version "${VERSION}" \
+            --target "linux-x86_64" \
+            --artifact "dist/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" \
+            --channel stable
 
           python3 editor/packaging/linux/build_repos.py apt \
             --deb "dist/linux/f-office_${VERSION}_amd64.deb" \
@@ -177,6 +191,7 @@ jobs:
           sha256sum \
             "f-office_${VERSION}_amd64.deb" \
             "f-office-${VERSION}-1.x86_64.rpm" \
+            "F-Office-${VERSION}-linux-x86_64.tar.gz" \
             > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -196,5 +211,6 @@ jobs:
           path: |
             dist/linux/f-office_*.deb
             dist/linux/f-office-*.rpm
+            dist/linux/F-Office-*-linux-x86_64.tar.gz
             dist/linux/repos/
             dist/linux/SHA256SUMS.txt

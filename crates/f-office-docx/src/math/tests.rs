@@ -4813,8 +4813,9 @@ fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
 
 #[test]
 fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
-    // 1. `<m:r>` and `<m:nor/>` inside an equation share the same `math_space_size` so
-    // `RunProps::joins` still merges non-italic math and `<m:nor/>` runs.
+    // 1. `<m:r>` and `<m:nor/>` inside an equation share the same `math_space_size`. Non-italic
+    // `<m:r>` still absorbs a following matching `<m:nor/>` (keeping `ssty`), while `<m:nor/>`
+    // does not absorb a following `<m:r>` into `MathRole::Plain`.
     let pair = runs(
         r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="28"/></w:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="28"/></w:rPr><m:t>b</m:t></m:r>"#,
     );
@@ -4824,7 +4825,13 @@ fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
         Some(&crate::props::MathSpaceSize::HalfPoints(28))
     );
     assert_eq!(pair[0].props.math_space_size, pair[1].props.math_space_size);
-    assert!(pair[0].props.joins(&pair[1].props));
+    assert_eq!(
+        (
+            pair[0].props.joins(&pair[1].props),
+            pair[1].props.joins(&pair[0].props),
+        ),
+        (true, false)
+    );
 
     // 2. Leading `<m:r><w:sym .../></m:r>` sets the equation's outermost size.
     let sym = runs(
@@ -4859,4 +4866,93 @@ fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
     assert!(out.iter().all(|r| {
         r.props.math_space_size.as_deref() == Some(&crate::props::MathSpaceSize::HalfPoints(36))
     }));
+}
+
+fn break_keeps_in(inner: &str, script: MathScript) -> Vec<crate::text::OperatorBreakKeep> {
+    let xml = format!(r#"<m:oMath xmlns:w="{W}" xmlns:m="{M}">{inner}</m:oMath>"#);
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let settings = crate::props::MathDisplaySettings {
+        binary_break: script.binary_break(),
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    read(
+        &mut PartReader::new(&doc).with_math_display(settings),
+        doc.root().unwrap(),
+        (script, false, None),
+        &mut out,
+    );
+    out.iter()
+        .flat_map(|r| r.content.iter())
+        .filter_map(|c| match c {
+            Content::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .flat_map(str::chars)
+        .filter_map(|ch| crate::text::operator_break_of(ch).map(|(_, keep)| keep))
+        .collect()
+}
+
+#[test]
+fn operator_break_keeps_half_width_only_when_typed_space_separates_structure() {
+    use crate::props::BinaryBreak;
+    use crate::text::OperatorBreakKeep;
+
+    let before = MathScript::display();
+    let after = MathScript::display().with_binary_break(BinaryBreak::After);
+    let inline = MathScript::default();
+    let sup =
+        "<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>";
+    let cases = [
+        (
+            format!("{sup}<m:r><m:t> +</m:t></m:r>{sup}"),
+            before,
+            OperatorBreakKeep::HalfBefore,
+        ),
+        (
+            format!("{sup}<m:r><m:t> </m:t></m:r><m:r><m:t>=</m:t></m:r>{sup}"),
+            before,
+            OperatorBreakKeep::HalfBefore,
+        ),
+        (
+            format!("{sup}<m:r><m:t>+</m:t></m:r>{sup}"),
+            before,
+            OperatorBreakKeep::None,
+        ),
+        (
+            "<m:r><m:t>a</m:t></m:r><m:r><m:t> +</m:t></m:r><m:r><m:t>b</m:t></m:r>".to_owned(),
+            before,
+            OperatorBreakKeep::None,
+        ),
+        (
+            format!(
+                "{sup}<m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:t> +</m:t></m:r>{sup}"
+            ),
+            before,
+            OperatorBreakKeep::None,
+        ),
+        (
+            format!("{sup}<m:r><m:t>+ </m:t></m:r>{sup}"),
+            after,
+            OperatorBreakKeep::HalfAfter,
+        ),
+        (
+            format!("{sup}<m:r><m:t>=</m:t></m:r><m:r><m:t> </m:t></m:r>{sup}"),
+            inline,
+            OperatorBreakKeep::HalfAfter,
+        ),
+        (
+            format!("{sup}<m:r><m:t> +</m:t></m:r>{sup}"),
+            after,
+            OperatorBreakKeep::None,
+        ),
+        (
+            format!("{sup}<m:r><m:t>+ </m:t></m:r><m:r><m:t>b</m:t></m:r>"),
+            after,
+            OperatorBreakKeep::None,
+        ),
+    ];
+    for (xml, script, expected) in cases {
+        assert_eq!(break_keeps_in(&xml, script), vec![expected], "{xml}");
+    }
 }

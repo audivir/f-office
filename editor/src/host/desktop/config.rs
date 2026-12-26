@@ -19,6 +19,7 @@ use super::atomic::write_atomic;
 use crate::channel::Channel;
 pub use crate::chrome::UpdateMode;
 use crate::contract::{MeasurementUnit, ThemeMode, ZoomLevel};
+use crate::dates::civil_from_days;
 use crate::host::log_error;
 
 /// Maximum number of recent `.docx` paths retained in `config.json`.
@@ -324,20 +325,40 @@ pub fn abbreviate_parent_dir(path: &Path, home: Option<&Path>) -> String {
     parent.display().to_string()
 }
 
-/// Converts days since Unix epoch (`1970-01-01`) to `(year, month 1..=12, day 1..=31)` using
-/// Howard Hinnant's civil-from-days algorithm (pure integer math, zero external dependencies).
-const fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    (year, m as u32, d as u32)
+/// Converts `(year, month 1..=12, day 1..=31)` to days since the Unix epoch (`1970-01-01`) with
+/// Howard Hinnant's days-from-civil algorithm, the inverse of [`civil_from_days`].
+const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let mp = if month > 2 { month - 3 } else { month + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + day as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+/// The time that a UTC date of the form `2026-12-23T10:11:12.000Z` names, to the second, or
+/// `None` for a text of another form or a time before the Unix epoch.
+#[must_use]
+pub fn parse_utc_time(text: &str) -> Option<SystemTime> {
+    let field = |range: std::ops::Range<usize>| text.get(range)?.parse::<u32>().ok();
+    let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
+    if !separators
+        .iter()
+        .all(|&(at, byte)| text.as_bytes().get(at) == Some(&byte))
+    {
+        return None;
+    }
+    let (year, month, day) = (field(0..4)?, field(5..7)?, field(8..10)?);
+    let (hour, minute, second) = (field(11..13)?, field(14..16)?, field(17..19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+        return None;
+    }
+    let days = days_from_civil(i64::from(year), month, day);
+    let seconds = days * 86_400 + i64::from(hour * 3_600 + minute * 60 + second.min(59));
+    u64::try_from(seconds)
+        .ok()
+        .map(|seconds| UNIX_EPOCH + std::time::Duration::from_secs(seconds))
 }
 
 /// Short English month names for absolute date labels (`1..=12`).
@@ -514,7 +535,7 @@ mod tests {
     use super::{
         ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfig, DesktopConfigStore, MAX_RECENT_FILES,
         SavedWindowBounds, UpdateMode, abbreviate_parent_dir, config_dir_for_channel,
-        config_dir_with, format_modified_time,
+        config_dir_with, format_modified_time, parse_utc_time,
     };
     use crate::channel::Channel;
 
@@ -735,6 +756,27 @@ mod tests {
             abbreviate_parent_dir(Path::new("/home/alice/Documents/q4.docx"), None),
             "/home/alice/Documents"
         );
+    }
+
+    #[test]
+    fn a_utc_date_of_the_site_reads_to_the_second() {
+        // 2026-12-21T12:00:00Z = 20808 days + 43200s since 1970-01-01T00:00:00Z.
+        let noon = UNIX_EPOCH + Duration::from_secs(20_808 * 86_400 + 43_200);
+        assert_eq!(parse_utc_time("2026-12-21T12:00:00.000Z"), Some(noon));
+        assert_eq!(parse_utc_time("2026-12-21T12:00:00Z"), Some(noon));
+        assert_eq!(
+            parse_utc_time("2024-02-29T23:59:30.5Z"),
+            Some(UNIX_EPOCH + Duration::from_secs(19_782 * 86_400 + 86_370))
+        );
+        assert_eq!(parse_utc_time("1970-01-01T00:00:00Z"), Some(UNIX_EPOCH));
+        for wrong in [
+            "",
+            "2026-12-21",
+            "2026/12/21T12:00:00Z",
+            "2026-13-01T00:00:00Z",
+        ] {
+            assert_eq!(parse_utc_time(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

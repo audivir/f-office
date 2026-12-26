@@ -648,8 +648,7 @@ mod tests {
         let size = (300, 300);
         let projection = Projection::of(size, &chart).unwrap();
         let (x, y) = projection.project((100.0, 100.0, 75.0));
-        let triangles = super::super::triangles(size, &chart).unwrap();
-        let pixels = crate::samples::draw(size, &triangles);
+        let pixels = super::super::draw(size, &chart).unwrap();
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,

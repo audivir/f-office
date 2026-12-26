@@ -6,7 +6,9 @@ section: "Leitfäden"
 order: 3
 ---
 
-F-Office ist für Coding-Agenten entwickelt, die Word-Dokumente ohne installiertes Microsoft Word lesen, bearbeiten und visuell überprüfen müssen.
+Coding-Agenten wie Claude Code, Codex, Cursor und Gemini CLI können mit F-Office Word-Dokumente lesen und bearbeiten, auch auf einem Rechner ohne Microsoft Word. Der Agent liest die Absätze und Tabellen eines Dokuments über ihre Adressen und ändert nur die Blöcke, die er nennt. Danach zeichnet er die geänderten Seiten, um sie anzusehen. Alles andere in der Datei, etwa die Formatvorlagen und die Bilder, bleibt, wie es war. Der Agent arbeitet über den MCP-Server `foffice mcp` oder führt `foffice`-Befehle in einer Shell aus.
+
+Diese Seite zeigt, wie Sie einen Agenten über MCP verbinden oder den Agenten-Skill installieren. Danach geht sie die vier Schritte der üblichen Bearbeitungsschleife durch und erklärt, warum Adressen sicherer sind, als das XML der Datei von Hand zu bearbeiten.
 
 ## Verbindung über MCP
 

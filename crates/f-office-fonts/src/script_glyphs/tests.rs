@@ -114,6 +114,25 @@ fn gsub_of(
     features: &[&[u16]],
     lookups: &[Vec<u8>],
 ) -> Vec<u8> {
+    let scripts: Vec<(&[u8; 4], Vec<u8>)> = scripts
+        .iter()
+        .map(|(tag, features)| (*tag, script_table(&[4, 0], features)))
+        .collect();
+    gsub_with(tag, &scripts, features, lookups)
+}
+
+/// A script table: its head `head` and one language that takes the features at `features`.
+fn script_table(head: &[u16], features: &[u16]) -> Vec<u8> {
+    words(&[head, &[0, 0xFFFF, len16(features.len())], features].concat())
+}
+
+/// A `GSUB` table of the script tables `scripts`, with every feature named `tag`.
+fn gsub_with(
+    tag: [u8; 4],
+    scripts: &[(&[u8; 4], Vec<u8>)],
+    features: &[&[u16]],
+    lookups: &[Vec<u8>],
+) -> Vec<u8> {
     let tagged = |tags: Vec<&[u8; 4]>, tables: Vec<Vec<u8>>| {
         let mut at = 2 + 6 * tables.len();
         let mut out = words(&[len16(tables.len())]);
@@ -127,12 +146,7 @@ fn gsub_of(
     };
     let script_list = tagged(
         scripts.iter().map(|(tag, _)| *tag).collect(),
-        scripts
-            .iter()
-            .map(|(_, features)| {
-                words(&[&[4, 0, 0, 0xFFFF, len16(features.len())], *features].concat())
-            })
-            .collect(),
+        scripts.iter().map(|(_, table)| table.clone()).collect(),
     );
     let feature_list = tagged(
         features.iter().map(|_| &tag).collect(),
@@ -368,4 +382,25 @@ fn takes_the_vertical_alternates_of_every_record_of_the_feature() {
             .vertical_alternate(FontId::from_index(4), u32::from(font.id('z'))),
         None
     );
+}
+
+#[test]
+fn takes_the_forms_of_the_persian_language_of_the_arabic_script() {
+    let plain = Glyphs::new(&gsub(&[], &[], &[]));
+    // One language, whose record holds its tag and the place of its table, and no default one.
+    let of_language = |tag: &[u8; 4]| {
+        let [a, b, c, d] = *tag;
+        let tag = [u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d])];
+        script_table(&[&[0, 1], tag.as_slice(), &[10]].concat(), &[0])
+    };
+    let persian = |scripts: &[(&[u8; 4], Vec<u8>)]| {
+        let font = Glyphs::new(&gsub_with(*b"locl", scripts, &[&[3]], &lookups(&plain)));
+        let glyph = font
+            .0
+            .persian_form(FontId::from_index(0), u32::from(font.id('z')))?;
+        (glyph == u32::from(font.id('q'))).then_some('q')
+    };
+    assert_eq!(persian(&[(b"arab", of_language(b"FAR "))]), Some('q'));
+    assert_eq!(persian(&[(b"arab", of_language(b"URD "))]), None);
+    assert_eq!(persian(&[(b"latn", of_language(b"FAR "))]), None);
 }

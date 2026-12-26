@@ -237,6 +237,7 @@ mod tests {
                     explosion: 0,
                     outline: None,
                     gradient: None,
+                    tile: None,
                 }],
             }),
         }

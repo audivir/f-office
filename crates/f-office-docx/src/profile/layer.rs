@@ -149,44 +149,6 @@ pub enum Off {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Decimal(pub Fraction);
 
-/// The text of a value as a profile's JSON writes it, which the checks of the target
-/// rules compare.
-#[cfg(any(test, feature = "development"))]
-pub(super) trait Written {
-    fn written(&self) -> String;
-}
-
-#[cfg(any(test, feature = "development"))]
-impl Written for i64 {
-    fn written(&self) -> String {
-        self.to_string()
-    }
-}
-
-#[cfg(any(test, feature = "development"))]
-impl Written for String {
-    fn written(&self) -> String {
-        format!("{self:?}")
-    }
-}
-
-#[cfg(any(test, feature = "development"))]
-impl Written for OffOr {
-    fn written(&self) -> String {
-        match self {
-            Self::Off(_) => "\"off\"".to_owned(),
-            Self::Number(number) => number.to_string(),
-        }
-    }
-}
-
-#[cfg(any(test, feature = "development"))]
-impl Written for Decimal {
-    fn written(&self) -> String {
-        self.to_string()
-    }
-}
-
 impl fmt::Display for Decimal {
     /// The decimal number with as many digits after the point as its power of ten has zeros.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -295,18 +257,6 @@ macro_rules! keyed_table {
                         set(stringify!($key));
                     }
                 )*
-            }
-
-            /// The keys that the table sets, each with its value as written.
-            #[cfg(any(test, feature = "development"))]
-            pub(super) fn entries(&self) -> Vec<(&'static str, String)> {
-                let mut entries = Vec::new();
-                $(
-                    if let Some(setting) = &self.$key {
-                        entries.push((stringify!($key), setting.value.written()));
-                    }
-                )*
-                entries
             }
         }
     };

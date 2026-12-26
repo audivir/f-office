@@ -4,20 +4,42 @@
 //! value labels of its line chart twin, the line chart of its y values in the same frame.
 
 use f_office_paint::{GroupClip, Item, Rgb};
-use f_office_units::scale::TENTHS;
 use f_office_units::{Edges, Length};
 
+use super::steps::UnitRoom;
 use super::{LabelLines, ValueAxis, category_props};
 use crate::chart::{
     ChartGroup, Columns, Decimal, LabelFormat, LegendPlace, PlotPlace, SetScale, ValueLabels,
-    all_digits,
 };
 use crate::layout::Layout;
-use crate::params::{
-    CHART_AXIS_STEPS, CHART_PLOT_RIGHT, CHART_SCATTER_CLIP_ROOM, CHART_SCATTER_FRAME_ROOM,
-    CHART_SCATTER_ZERO_SPACING,
-};
+use crate::params::{CHART_PLOT_RIGHT, CHART_SCATTER_CLIP_ROOM};
 use crate::props::RunProps;
+
+/// The x values that an x axis runs over for the points' x values `x_values`, and its scale from
+/// what it sets, `scale`: points at 0 alone end the axis at 1, and a chart without an x value has
+/// the axis of the value 1.
+fn filled_across(x_values: &[Vec<Option<Decimal>>], scale: SetScale) -> (Vec<Decimal>, SetScale) {
+    const ONE: Decimal = Decimal {
+        digits: 1,
+        exponent: 0,
+    };
+    let mut shown: Vec<Decimal> = x_values.iter().flatten().copied().flatten().collect();
+    if shown.is_empty() {
+        shown.push(ONE);
+        return (shown, scale);
+    }
+    let max = if shown.iter().all(|x| x.digits == 0) {
+        scale.max.or(Some(ONE))
+    } else {
+        scale.max
+    };
+    (shown, SetScale { max, ..scale })
+}
+
+/// The label format of the x axis of `chart`, General with every digit where it has none.
+fn x_format(chart: &Columns) -> LabelFormat {
+    (chart.x_format.clone()).unwrap_or_else(LabelFormat::all_digits)
+}
 
 impl Layout<'_> {
     /// The x axis of a scatter or bubble chart whose series' x values are `x_values`, in its
@@ -30,39 +52,50 @@ impl Layout<'_> {
     pub(super) fn x_axis(
         &mut self,
         chart: &Columns,
-        (x_values, x_scale, bubble_scale): (&[Vec<Decimal>], SetScale, Option<u32>),
+        (x_values, x_scale, bubble_scale): (&[Vec<Option<Decimal>>], SetScale, Option<u32>),
         (frame, plot): (Edges<Length>, Edges<Length>),
     ) -> Option<(ValueAxis, Length, Length)> {
         let props = category_props(chart, chart.label_size);
         let zero = self.chart_text(&props, "0")?.width();
         let manual_inner = matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner);
-        let most = if manual_inner {
-            x_units_in_span(plot.right - plot.left, zero)
-        } else {
-            x_units(frame.right - frame.left, zero)
-        };
+        let (shown, x_scale) = filled_across(x_values, x_scale);
+        let unit = UnitRoom::of(zero, shown.iter().copied());
+        let span = manual_inner.then(|| plot.right - plot.left);
+        let most = self.most_units(chart, frame, (span, unit))?;
+        let shown = shown.iter().copied();
         let mut axis = match bubble_scale {
-            Some(scale) => {
-                ValueAxis::over_bubble(x_values.iter().flatten().copied(), x_scale, most, scale)?
-            }
-            None => ValueAxis::over(x_values.iter().flatten().copied(), x_scale, most)?,
+            Some(scale) => ValueAxis::over_bubble(shown, x_scale, most, scale)?,
+            None => ValueAxis::over(shown, x_scale, most)?,
         };
         axis.apply_cross_between(chart.scatter_cross_between.y_between);
         let right = self.scatter_plot_right(chart, &props, &axis, (frame, plot), manual_inner)?;
         let left = self.scatter_plot_left(chart, &props, &axis, (frame, plot), manual_inner)?;
+        let set = x_scale.major_unit.is_some();
+        let axis = self.spaced_steps(axis, &props, (right - left, set))?;
         Some((axis, left, right))
     }
 
-    fn scatter_left_chrome(&mut self, chart: &Columns, frame_left: Length) -> Option<Length> {
-        let (value_title, _) = self.axis_title_rooms(chart)?;
-        let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
-        {
+    fn scatter_left_legend(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<Length> {
+        if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
             let legend = self.legend_lines(chart)?;
-            self.side_legend(chart, legend)?
+            self.side_legend(chart, legend, frame)
         } else {
-            Length::ZERO
-        };
-        Some(frame_left + CHART_PLOT_RIGHT + value_title + left_legend)
+            Some(Length::ZERO)
+        }
+    }
+
+    fn scatter_left_chrome(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<Length> {
+        let value_title = self.left_axis_title_room(chart, false, frame)?;
+        Some(frame.left + CHART_PLOT_RIGHT + value_title + self.scatter_left_legend(chart, frame)?)
+    }
+
+    fn x_label_half_width(
+        &mut self,
+        props: &crate::props::RunProps,
+        label: (&LabelFormat, Decimal),
+    ) -> Option<Length> {
+        let (written, _) = self.written_text(props, label)?;
+        Some(written.room().div_toward_zero(2))
     }
 
     fn scatter_plot_right(
@@ -84,13 +117,11 @@ impl Layout<'_> {
             } else {
                 axis.label(axis.steps)?
             };
-            self.chart_text(props, &all_digits(right_val))?
-                .width()
-                .div_toward_zero(2)
+            self.x_label_half_width(props, (&x_format(chart).of_end_room(), right_val))?
         };
         let y_right =
             if axis.crossing_at_end() && chart.axis_forms.value_labels == ValueLabels::Shown {
-                (plot.left - self.scatter_left_chrome(chart, frame.left)?).max(Length::ZERO)
+                (plot.left - self.scatter_left_chrome(chart, frame)?).max(Length::ZERO)
             } else {
                 Length::ZERO
             };
@@ -116,11 +147,11 @@ impl Layout<'_> {
             } else {
                 axis.low
             };
-            self.chart_text(props, &all_digits(left_val))?
-                .width()
-                .div_toward_zero(2)
+            self.x_label_half_width(props, (&x_format(chart), left_val))?
         };
-        let edge_left = self.scatter_left_chrome(chart, frame.left)? + first_half;
+        let label_left =
+            frame.left + CHART_PLOT_RIGHT + self.scatter_left_legend(chart, frame)? + first_half;
+        let edge_left = self.scatter_left_chrome(chart, frame)?.max(label_left);
         if !axis.crossing_at_start() && chart.axis_forms.value_labels == ValueLabels::Shown {
             Some(edge_left)
         } else {
@@ -203,8 +234,8 @@ impl Layout<'_> {
     /// centered by its width on its value's exact place across, with its baseline
     /// [`LabelLines::category_baseline`] below `anchor` (`plot.bottom` when the horizontal axis
     /// sits at the plot's bottom or uses `tickLblPos="low"`, else the crossing height), as a
-    /// category label stands. When a label is wider than the distance between two labels, which
-    /// these rules do not place, none is drawn.
+    /// category label stands. A label wider than the distance between two labels keeps its one
+    /// line and its place, over the labels beside it.
     pub(super) fn x_labels(
         &mut self,
         (axis, format, props, color): (&ValueAxis, &LabelFormat, &RunProps, Rgb),
@@ -216,36 +247,38 @@ impl Layout<'_> {
         } else {
             anchor + lines.category_baseline()?
         };
-        let spacing = (plot.right - plot.left).div_toward_zero(axis.steps.max(1));
         let mut items = Vec::new();
         for value in axis.labels() {
             let at = axis.along((plot.left, plot.right), value)?;
             items.extend(self.value_label(props, (format, value), color, |room| {
-                (room <= spacing).then(|| (at - room.div_toward_zero(2), baseline))
+                Some((at - room.div_toward_zero(2), baseline))
             })?);
         }
         Some(items)
     }
 }
 
-/// The most units of a scatter chart's x axis in a frame `width` wide whose labels' zero
-/// advances `zero` at their size: as many as the width less [`CHART_SCATTER_FRAME_ROOM`] holds
-/// at [`CHART_SCATTER_ZERO_SPACING`] tenths of the zero each, rounded down, at least one and at
-/// most [`CHART_AXIS_STEPS`].
-pub(super) fn x_units(width: Length, zero: Length) -> i64 {
-    x_units_in_span(width - CHART_SCATTER_FRAME_ROOM, zero)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The most units along a horizontal value axis whose plot span is `span` wide and whose labels'
-/// zero advances `zero`: as many as `span` holds at [`CHART_SCATTER_ZERO_SPACING`] tenths of the
-/// zero each, rounded down, at least one and at most [`CHART_AXIS_STEPS`].
-pub(super) fn x_units_in_span(span: Length, zero: Length) -> i64 {
-    let room = i128::from(span.units()) * i128::from(TENTHS);
-    let unit = i128::from(zero.units()) * i128::from(CHART_SCATTER_ZERO_SPACING);
-    if unit <= 0 {
-        return CHART_AXIS_STEPS;
+    #[test]
+    fn runs_the_x_axis_over_the_x_values_that_points_have() {
+        let one = Decimal::parse("1");
+        let zero = Some(Decimal::ZERO);
+        let scale = SetScale::default();
+        let to_one = SetScale { max: one, ..scale };
+        for (xs, shown, set) in [
+            (
+                vec![Decimal::parse("7"), None],
+                vec![Decimal::parse("7")],
+                scale,
+            ),
+            (vec![zero, zero], vec![zero, zero], to_one),
+            (vec![None, None], vec![one], scale),
+        ] {
+            let shown: Vec<Decimal> = shown.into_iter().flatten().collect();
+            assert_eq!(filled_across(&[xs], scale), (shown, set));
+        }
     }
-    i64::try_from(room.div_euclid(unit))
-        .unwrap_or(CHART_AXIS_STEPS)
-        .clamp(1, CHART_AXIS_STEPS)
 }

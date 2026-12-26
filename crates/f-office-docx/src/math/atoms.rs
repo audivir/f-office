@@ -563,6 +563,7 @@ pub(super) fn run_with_style(style: Option<String>, props: RunProps, content: Co
         content: vec![content],
         revisions: Default::default(),
         starts_buffer: false,
+        starts_object: false,
         buffer_only: crate::body::BufferOnly::default(),
         record: RunRecord::default(),
         code_format: None,

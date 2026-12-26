@@ -345,6 +345,7 @@ impl Layout<'_> {
         });
         Origin {
             x,
+            aligned_move: x - origin.x,
             right_to_left,
             segment_rest: shift.map_or(Length::ZERO, |_| segment_rest),
             rtl_far_edge,

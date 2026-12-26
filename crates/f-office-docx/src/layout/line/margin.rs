@@ -84,12 +84,16 @@ impl Layout<'_> {
             baseline,
             unrounded_baseline: baseline,
             grid_shift: Length::ZERO,
+            aligned_move: Length::ZERO,
             space_extra: Length::ZERO,
             space_rest: Length::ZERO,
             right_edge_rounding: (0, 1),
             counted_shares: None,
             mark_shrink: super::shift::MarkShrink::None,
-            mark_sides: super::shift::MarkSides::BlankHalf,
+            mark_shares: super::shift::MarkShares {
+                sides: super::shift::MarkSides::BlankHalf,
+                start: super::shift::StartShare::AllAfter,
+            },
             end_share: super::shift::EndMarkShare::default(),
             auto_space: super::shift::AutoSpaceSpread::default(),
             gap_extra: super::shift::GapExtra::default(),
@@ -113,6 +117,7 @@ impl Layout<'_> {
             rtl_tab_anchor: None,
             // A line number's room ends where the number does.
             room_right: x + width,
+            lead_end: None,
         };
         // The numbers of empty paragraphs on the page that a page break began do not keep a
         // section from starting on it.
@@ -198,9 +203,12 @@ fn number_line(placed: Vec<Placed>) -> Line {
         hyphen: None,
         written_end_spaces: 0,
         wraps_into_rtl_letter: false,
+        wraps_into_rtl_en: false,
         wrap_indent: crate::lines::WrapIndent::Kept,
         display_align: None,
         lead: Length::ZERO,
+        operator_break_extra: Length::ZERO,
+        letter_gaps: crate::lines::LetterGaps::Closed,
     }
 }
 

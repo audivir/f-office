@@ -1253,9 +1253,9 @@ pub struct FontTable {
     latin_scripts: HashMap<FamilyName, EntryScript>,
     /// The code pages of each entry's font signature (`w:csb0`), for the entries that have one.
     signatures: HashMap<FamilyName, i64>,
-    /// The Unicode ranges 32 to 63 of each entry's font signature (`w:usb1`), for the entries
-    /// that have them.
-    ranges: HashMap<FamilyName, i64>,
+    /// The Unicode ranges 0 to 127 of each entry's font signature (`w:usb0` to `w:usb3`), for
+    /// the entries that have one.
+    ranges: HashMap<FamilyName, u128>,
     /// Embedded font parts declared in `word/fontTable.xml`, in document order.
     embedded: Vec<EmbeddedFontRef>,
 }
@@ -1319,7 +1319,7 @@ pub(crate) struct EntrySet {
 pub(crate) enum SetSource {
     /// The entry's character set (`w:charset`), or a code page of its font signature (`w:csb0`).
     CodePage,
-    /// The Unicode range of Bopomofo of its font signature (`w:usb1`), which names Big5.
+    /// The entry's **script range** Bopomofo, which names Big5.
     BopomofoRange,
     /// The name of a font without an entry, which Word knows as a name of a font of the set
     /// with this font class, or which holds a character of the East Asian font.
@@ -1479,6 +1479,239 @@ impl EntryScript {
     }
 }
 
+/// A Unicode range of a font signature (`w:usb0` to `w:usb3`) that names a script with a face of
+/// its own, which a missing font whose lowest such range it is takes on Word for Windows: the
+/// **script range**. The ranges of Latin, Greek, Cyrillic, Hebrew, Arabic, Thai and the symbols
+/// name none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScriptRange {
+    /// Coptic.
+    Coptic,
+    /// Armenian.
+    Armenian,
+    /// Vai.
+    Vai,
+    /// N'Ko.
+    Nko,
+    /// Devanagari.
+    Devanagari,
+    /// Bengali.
+    Bengali,
+    /// Gurmukhi.
+    Gurmukhi,
+    /// Gujarati.
+    Gujarati,
+    /// Oriya.
+    Oriya,
+    /// Tamil.
+    Tamil,
+    /// Telugu.
+    Telugu,
+    /// Kannada.
+    Kannada,
+    /// Malayalam.
+    Malayalam,
+    /// Lao.
+    Lao,
+    /// Georgian.
+    Georgian,
+    /// Bopomofo.
+    Bopomofo,
+    /// Phags-pa.
+    PhagsPa,
+    /// Tibetan.
+    Tibetan,
+    /// Syriac.
+    Syriac,
+    /// Thaana.
+    Thaana,
+    /// Sinhala.
+    Sinhala,
+    /// Myanmar.
+    Myanmar,
+    /// Ethiopic.
+    Ethiopic,
+    /// Cherokee.
+    Cherokee,
+    /// Unified Canadian Aboriginal Syllabics.
+    CanadianSyllabics,
+    /// Ogham.
+    Ogham,
+    /// Runic.
+    Runic,
+    /// Khmer.
+    Khmer,
+    /// Mongolian.
+    Mongolian,
+    /// Braille Patterns.
+    Braille,
+    /// Yi Syllables.
+    Yi,
+    /// Old Italic.
+    OldItalic,
+    /// Gothic.
+    Gothic,
+    /// Deseret.
+    Deseret,
+    /// Tai Le.
+    TaiLe,
+    /// New Tai Lue.
+    NewTaiLue,
+    /// Buginese.
+    Buginese,
+    /// Glagolitic.
+    Glagolitic,
+    /// Tifinagh.
+    Tifinagh,
+    /// Osmanya.
+    Osmanya,
+    /// Ol Chiki.
+    OlChiki,
+}
+
+impl ScriptRange {
+    /// Every script range, lowest bit first.
+    const ALL: [Self; 41] = [
+        Self::Coptic,
+        Self::Armenian,
+        Self::Vai,
+        Self::Nko,
+        Self::Devanagari,
+        Self::Bengali,
+        Self::Gurmukhi,
+        Self::Gujarati,
+        Self::Oriya,
+        Self::Tamil,
+        Self::Telugu,
+        Self::Kannada,
+        Self::Malayalam,
+        Self::Lao,
+        Self::Georgian,
+        Self::Bopomofo,
+        Self::PhagsPa,
+        Self::Tibetan,
+        Self::Syriac,
+        Self::Thaana,
+        Self::Sinhala,
+        Self::Myanmar,
+        Self::Ethiopic,
+        Self::Cherokee,
+        Self::CanadianSyllabics,
+        Self::Ogham,
+        Self::Runic,
+        Self::Khmer,
+        Self::Mongolian,
+        Self::Braille,
+        Self::Yi,
+        Self::OldItalic,
+        Self::Gothic,
+        Self::Deseret,
+        Self::TaiLe,
+        Self::NewTaiLue,
+        Self::Buginese,
+        Self::Glagolitic,
+        Self::Tifinagh,
+        Self::Osmanya,
+        Self::OlChiki,
+    ];
+
+    /// The script range whose OpenType `OS/2` `ulUnicodeRange` block contains `ch`, if any.
+    pub(crate) const fn of_char(ch: char) -> Option<Self> {
+        match ch {
+            '\u{0530}'..='\u{058F}' => Some(Self::Armenian),
+            '\u{0700}'..='\u{074F}' => Some(Self::Syriac),
+            '\u{0780}'..='\u{07BF}' => Some(Self::Thaana),
+            '\u{07C0}'..='\u{07FF}' => Some(Self::Nko),
+            '\u{0900}'..='\u{097F}' => Some(Self::Devanagari),
+            '\u{0980}'..='\u{09FF}' => Some(Self::Bengali),
+            '\u{0A00}'..='\u{0A7F}' => Some(Self::Gurmukhi),
+            '\u{0A80}'..='\u{0AFF}' => Some(Self::Gujarati),
+            '\u{0B00}'..='\u{0B7F}' => Some(Self::Oriya),
+            '\u{0B80}'..='\u{0BFF}' => Some(Self::Tamil),
+            '\u{0C00}'..='\u{0C7F}' => Some(Self::Telugu),
+            '\u{0C80}'..='\u{0CFF}' => Some(Self::Kannada),
+            '\u{0D00}'..='\u{0D7F}' => Some(Self::Malayalam),
+            '\u{0D80}'..='\u{0DFF}' => Some(Self::Sinhala),
+            '\u{0E80}'..='\u{0EFF}' => Some(Self::Lao),
+            '\u{0F00}'..='\u{0FFF}' => Some(Self::Tibetan),
+            '\u{1000}'..='\u{109F}' => Some(Self::Myanmar),
+            '\u{10A0}'..='\u{10FF}' | '\u{2D00}'..='\u{2D2F}' => Some(Self::Georgian),
+            '\u{1200}'..='\u{139F}' | '\u{2D80}'..='\u{2DDF}' => Some(Self::Ethiopic),
+            '\u{13A0}'..='\u{13FF}' => Some(Self::Cherokee),
+            '\u{1400}'..='\u{167F}' => Some(Self::CanadianSyllabics),
+            '\u{1680}'..='\u{169F}' => Some(Self::Ogham),
+            '\u{16A0}'..='\u{16FF}' => Some(Self::Runic),
+            '\u{1780}'..='\u{17FF}' | '\u{19E0}'..='\u{19FF}' => Some(Self::Khmer),
+            '\u{1800}'..='\u{18AF}' => Some(Self::Mongolian),
+            '\u{1950}'..='\u{197F}' => Some(Self::TaiLe),
+            '\u{1980}'..='\u{19DF}' => Some(Self::NewTaiLue),
+            '\u{1A00}'..='\u{1A1F}' => Some(Self::Buginese),
+            '\u{1C50}'..='\u{1C7F}' => Some(Self::OlChiki),
+            '\u{2800}'..='\u{28FF}' => Some(Self::Braille),
+            '\u{2C00}'..='\u{2C5F}' => Some(Self::Glagolitic),
+            '\u{2C80}'..='\u{2CFF}' => Some(Self::Coptic),
+            '\u{2D30}'..='\u{2D7F}' => Some(Self::Tifinagh),
+            '\u{3100}'..='\u{312F}' | '\u{31A0}'..='\u{31BF}' => Some(Self::Bopomofo),
+            '\u{A000}'..='\u{A4CF}' => Some(Self::Yi),
+            '\u{A500}'..='\u{A63F}' => Some(Self::Vai),
+            '\u{A840}'..='\u{A87F}' => Some(Self::PhagsPa),
+            '\u{10300}'..='\u{1032F}' => Some(Self::OldItalic),
+            '\u{10330}'..='\u{1034F}' => Some(Self::Gothic),
+            '\u{10400}'..='\u{1044F}' => Some(Self::Deseret),
+            '\u{10480}'..='\u{104AF}' => Some(Self::Osmanya),
+            _ => None,
+        }
+    }
+
+    /// The range's bit in the Unicode ranges of a font signature (`OS/2` `ulUnicodeRange1..4`).
+    pub(crate) const fn bit(self) -> u32 {
+        use crate::params as p;
+        match self {
+            Self::Coptic => p::COPTIC_RANGE_BIT,
+            Self::Armenian => p::ARMENIAN_RANGE_BIT,
+            Self::Vai => p::VAI_RANGE_BIT,
+            Self::Nko => p::NKO_RANGE_BIT,
+            Self::Devanagari => p::DEVANAGARI_RANGE_BIT,
+            Self::Bengali => p::BENGALI_RANGE_BIT,
+            Self::Gurmukhi => p::GURMUKHI_RANGE_BIT,
+            Self::Gujarati => p::GUJARATI_RANGE_BIT,
+            Self::Oriya => p::ORIYA_RANGE_BIT,
+            Self::Tamil => p::TAMIL_RANGE_BIT,
+            Self::Telugu => p::TELUGU_RANGE_BIT,
+            Self::Kannada => p::KANNADA_RANGE_BIT,
+            Self::Malayalam => p::MALAYALAM_RANGE_BIT,
+            Self::Lao => p::LAO_RANGE_BIT,
+            Self::Georgian => p::GEORGIAN_RANGE_BIT,
+            Self::Bopomofo => p::BOPOMOFO_RANGE_BIT,
+            Self::PhagsPa => p::PHAGS_PA_RANGE_BIT,
+            Self::Tibetan => p::TIBETAN_RANGE_BIT,
+            Self::Syriac => p::SYRIAC_RANGE_BIT,
+            Self::Thaana => p::THAANA_RANGE_BIT,
+            Self::Sinhala => p::SINHALA_RANGE_BIT,
+            Self::Myanmar => p::MYANMAR_RANGE_BIT,
+            Self::Ethiopic => p::ETHIOPIC_RANGE_BIT,
+            Self::Cherokee => p::CHEROKEE_RANGE_BIT,
+            Self::CanadianSyllabics => p::CANADIAN_SYLLABICS_RANGE_BIT,
+            Self::Ogham => p::OGHAM_RANGE_BIT,
+            Self::Runic => p::RUNIC_RANGE_BIT,
+            Self::Khmer => p::KHMER_RANGE_BIT,
+            Self::Mongolian => p::MONGOLIAN_RANGE_BIT,
+            Self::Braille => p::BRAILLE_RANGE_BIT,
+            Self::Yi => p::YI_RANGE_BIT,
+            Self::OldItalic => p::OLD_ITALIC_RANGE_BIT,
+            Self::Gothic => p::GOTHIC_RANGE_BIT,
+            Self::Deseret => p::DESERET_RANGE_BIT,
+            Self::TaiLe => p::TAI_LE_RANGE_BIT,
+            Self::NewTaiLue => p::NEW_TAI_LUE_RANGE_BIT,
+            Self::Buginese => p::BUGINESE_RANGE_BIT,
+            Self::Glagolitic => p::GLAGOLITIC_RANGE_BIT,
+            Self::Tifinagh => p::TIFINAGH_RANGE_BIT,
+            Self::Osmanya => p::OSMANYA_RANGE_BIT,
+            Self::OlChiki => p::OL_CHIKI_RANGE_BIT,
+        }
+    }
+}
+
 /// Whether the code pages of a font signature (`w:csb0`) name the four pan-European Windows code
 /// pages: 1250, 1251, 1253 and 1254, the bits from 1 up to the Hebrew one.
 fn names_pan_european(pages: i64) -> bool {
@@ -1561,7 +1794,7 @@ impl FontTable {
     }
 
     /// Records what an entry's character set and font signature (`w:sig`) say of its scripts,
-    /// its code pages (`w:csb0`) and its Unicode ranges 32 to 63 (`w:usb1`).
+    /// its code pages (`w:csb0`) and its Unicode ranges (`w:usb0` to `w:usb3`).
     fn record_signature(
         &mut self,
         doc: &Document,
@@ -1580,10 +1813,15 @@ impl FontTable {
         if let Some(pages) = code_pages.and_then(numbers::hex) {
             self.signatures.insert(name.clone(), pages);
         }
-        if let Some(ranges) = signature
-            .and_then(|sig| doc.attribute(sig, Some(W), "usb1"))
-            .and_then(numbers::hex)
-        {
+        if let Some(sig) = signature {
+            let ranges = ["usb0", "usb1", "usb2", "usb3"]
+                .into_iter()
+                .zip((0..).map(|field| field * crate::params::UNICODE_RANGES_PER_FIELD))
+                .filter_map(|(field, shift)| {
+                    let bits = doc.attribute(sig, Some(W), field).and_then(numbers::hex)?;
+                    Some(u128::from(u32::try_from(bits).ok()?) << shift)
+                })
+                .fold(0, |ranges, bits| ranges | bits);
             self.ranges.insert(name.clone(), ranges);
         }
     }
@@ -1735,12 +1973,12 @@ impl FontTable {
 
     /// The East Asian set that the font signature of the font table's entry for a font names:
     /// the first of the code pages of Shift JIS, Wansung, Big5 and GB 2312 that its `w:csb0`
-    /// names, in that order, or else Big5 where its `w:usb1` names the Unicode range of
-    /// Bopomofo. Johab and the other ranges name none.
+    /// names, in that order, or else Big5 where its **script range** is Bopomofo. Johab and the
+    /// other ranges name none.
     #[must_use]
     pub(crate) fn signature_set(&self, name: &FamilyName) -> Option<EntrySet> {
         use crate::params::{
-            BIG5_CODE_PAGE_BIT, BOPOMOFO_RANGE_BIT, GB2312_CODE_PAGE_BIT, SHIFT_JIS_CODE_PAGE_BIT,
+            BIG5_CODE_PAGE_BIT, GB2312_CODE_PAGE_BIT, SHIFT_JIS_CODE_PAGE_BIT,
             WANSUNG_CODE_PAGE_BIT,
         };
         [
@@ -1756,14 +1994,23 @@ impl FontTable {
             source: SetSource::CodePage,
         })
         .or_else(|| {
-            self.ranges
-                .get(name)
-                .is_some_and(|ranges| ranges >> BOPOMOFO_RANGE_BIT & 1 == 1)
-                .then_some(EntrySet {
-                    set: EastAsianCharset::Big5,
-                    source: SetSource::BopomofoRange,
-                })
+            (self.script_range(name) == Some(ScriptRange::Bopomofo)).then_some(EntrySet {
+                set: EastAsianCharset::Big5,
+                source: SetSource::BopomofoRange,
+            })
         })
+    }
+
+    /// The **script range** of the font table's entry for a font: the lowest Unicode range of
+    /// its font signature (`w:usb0` to `w:usb3`) that names a script with a face of its own
+    /// ([`ScriptRange`]), or `None` when the entry has no signature or its signature names
+    /// none.
+    #[must_use]
+    pub(crate) fn script_range(&self, name: &FamilyName) -> Option<ScriptRange> {
+        let ranges = *self.ranges.get(name)?;
+        ScriptRange::ALL
+            .into_iter()
+            .find(|range| ranges >> range.bit() & 1 == 1)
     }
 
     /// What the font table's entry for a font says of its font class.
@@ -1835,6 +2082,9 @@ pub struct Settings {
     pub character_spacing: Punctuation,
     /// Whether justified lines without spaces spread their room over the gaps between glyphs.
     pub gap_spread: GapSpread,
+    /// Whether the compatibility option `w:useFELayout` asks the least width of a paragraph in a
+    /// cell to break between East Asian characters where nothing else does.
+    pub(crate) unnamed_least_width: UnnamedLeastWidth,
     /// How much of its run's character spacing a full-width character takes.
     pub full_width_spacing: FullWidthSpacing,
     /// How wide a space next to East Asian text is.
@@ -1868,7 +2118,8 @@ pub struct Settings {
     /// mark on its own line at the top of the next page below `SPLIT_MARK_IGNORED_MODE`.
     pub(crate) split_page_break_mark: CompatFlag,
     /// Whether `w:compat/w:useAltKinsokuLineBreakRules` is set (ECMA-376 Part 1, 17.15.3.57),
-    /// which disables hanging punctuation (`w:overflowPunct`).
+    /// which narrows hanging punctuation (`w:overflowPunct`) to each script's alternate set below
+    /// compatibility mode 15.
     pub(crate) alt_kinsoku: AltKinsoku,
     /// Whether `w:compat/w:shapeLayoutLikeWW8` is set (ECMA-376 Part 4, 2.15.3.41), which
     /// emulates Word 97 floating shape wrapping in compatibility modes below 15.
@@ -1899,6 +2150,17 @@ pub struct Settings {
     /// external leading from line height and line-top pixel heights in compatibility modes
     /// below 15.
     pub(crate) no_leading: CompatFlag,
+    /// Whether `w:compat/w:suppressTopSpacingWP` is set (ECMA-376 Part 4, 14.8.3.43,
+    /// "Emulate `WordPerfect` 5.x Line Spacing"), which replaces non-East-Asian single-line
+    /// height with `em_size` (+ 2 pt when variable-pitch and `w:noLeading` is off) and adds
+    /// that same 2 pt above East Asian lines in compatibility modes below 15.
+    pub(crate) suppress_top_spacing_wp: CompatFlag,
+    /// Whether `w:compat/w:useWord97LineBreakRules` is set (ECMA-376 Part 4, 14.8.3.50),
+    /// which rounds each glyph's own advance to whole thousandths of an em (half up) before
+    /// line-fit counting under `LineFitUnit::Whole4096ths` in compatibility modes below 15
+    /// for runs whose resolved East Asian font is not `Times New Roman`, and there keeps the
+    /// East Asian room of a face's line exact in its height.
+    pub(crate) use_word97_line_break_rules: CompatFlag,
 }
 
 /// Whether a binary compatibility flag under `w:compat` is set in `word/settings.xml`.
@@ -1947,7 +2209,7 @@ pub(crate) enum AltKinsoku {
     /// Standard kinsoku rules (option absent or off).
     #[default]
     Standard,
-    /// Alternate kinsoku rules (option set; disables hanging punctuation).
+    /// Alternate kinsoku rules (option set; narrows hanging punctuation below mode 15).
     Alternate,
 }
 
@@ -2225,6 +2487,30 @@ impl GapSpread {
     }
 }
 
+/// What the settings ask of the least width of a paragraph in a cell that names no East Asian
+/// language, in a document whose settings, mode and document defaults do not make it break
+/// between East Asian characters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UnnamedLeastWidth {
+    /// A run of East Asian characters stays one word, as in the paragraph's lines.
+    #[default]
+    Whole,
+    /// It breaks between East Asian characters as where only the settings name an East Asian
+    /// language: the compatibility option `w:useFELayout` is set.
+    Breaks,
+}
+
+impl UnnamedLeastWidth {
+    /// The least width of a document that sets `w:useFELayout` (`east_asian_layout`) or not.
+    const fn of(east_asian_layout: bool) -> Self {
+        if east_asian_layout {
+            Self::Breaks
+        } else {
+            Self::Whole
+        }
+    }
+}
+
 /// Whose justification the settings ask for: Word's own, or that of `WordPerfect`, which the
 /// compatibility option `w:wpJustification` asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2311,6 +2597,7 @@ impl Default for Settings {
             punctuation: Punctuation::Kept,
             character_spacing: Punctuation::Kept,
             gap_spread: GapSpread::Kept,
+            unnamed_least_width: UnnamedLeastWidth::Whole,
             full_width_spacing: FullWidthSpacing::Once,
             space_balance: SpaceBalance::Own,
             cell_grid: CellGrid::Own,
@@ -2333,6 +2620,8 @@ impl Default for Settings {
             no_tab_hang_ind: CompatFlag::Off,
             allow_space_of_same_style_in_table: CompatFlag::Off,
             no_leading: CompatFlag::Off,
+            suppress_top_spacing_wp: CompatFlag::Off,
+            use_word97_line_break_rules: CompatFlag::Off,
         }
     }
 }
@@ -2486,6 +2775,7 @@ impl Settings {
             punctuation: Punctuation::of(use_fe_layout && compressed),
             character_spacing: Punctuation::of(compressed),
             gap_spread: GapSpread::of(use_fe_layout),
+            unnamed_least_width: UnnamedLeastWidth::of(use_fe_layout),
             full_width_spacing: if compat_on("balanceSingleByteDoubleByteWidth") {
                 FullWidthSpacing::Twice
             } else {
@@ -2521,6 +2811,8 @@ impl Settings {
                 "allowSpaceOfSameStyleInTable",
             )),
             no_leading: CompatFlag::of(compat_on("noLeading")),
+            suppress_top_spacing_wp: CompatFlag::of(compat_on("suppressTopSpacingWP")),
+            use_word97_line_break_rules: CompatFlag::of(compat_on("useWord97LineBreakRules")),
         }
     }
 }
@@ -3631,6 +3923,25 @@ mod tests {
     }
 
     #[test]
+    fn breaks_unnamed_least_widths_only_with_east_asian_layout() {
+        let read = |inner: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}">{inner}</w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).unnamed_least_width
+        };
+        assert_eq!(
+            read("<w:compat><w:useFELayout/></w:compat>"),
+            super::UnnamedLeastWidth::Breaks
+        );
+        assert_eq!(
+            read(r#"<w:compat><w:useFELayout w:val="0"/></w:compat>"#),
+            super::UnnamedLeastWidth::Whole
+        );
+        assert_eq!(read(""), super::UnnamedLeastWidth::Whole);
+    }
+
+    #[test]
     fn balances_byte_widths_only_with_its_own_option() {
         let read = |compat: &str| {
             let doc = parse(&format!(
@@ -4203,6 +4514,47 @@ mod tests {
         assert_eq!(read("<w:noLeading/>"), super::CompatFlag::On);
         assert_eq!(
             read(r#"<w:noLeading w:val="true"/>"#),
+            super::CompatFlag::On
+        );
+    }
+
+    #[test]
+    fn reads_suppress_top_spacing_wp_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).suppress_top_spacing_wp
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacingWP w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:suppressTopSpacingWP/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacingWP w:val="true"/>"#),
+            super::CompatFlag::On
+        );
+    }
+
+    #[test]
+    fn reads_use_word97_line_break_rules_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap())
+                .use_word97_line_break_rules
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:useWord97LineBreakRules w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:useWord97LineBreakRules/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:useWord97LineBreakRules w:val="true"/>"#),
             super::CompatFlag::On
         );
     }

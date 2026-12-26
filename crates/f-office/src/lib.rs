@@ -63,8 +63,8 @@ pub use f_office_docx::{
     CellPlace, CheckpointDisabled, Configuration, ContentKind, DateTime, DirtyPage, EditFailure,
     EditableLayoutEngine, EndHyphen, FastPathBailout, HyphenationLanguage, HyphenationLoadError,
     HyphenationPatterns, IncrementalEditUpdate, LineTextEnd, LineTurn, LinkTarget,
-    NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason, StoryBookmark, StoryLink,
-    StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster, TextLine, TextStory,
+    NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason, Region, StoryBookmark,
+    StoryLink, StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster, TextLine, TextStory,
 };
 pub use f_office_docx::{
     Alignment, BlockFormat, BlockFormats, BorderLine, BorderSide, BorderStyle, CellFormat,
@@ -401,9 +401,12 @@ impl Document {
         art: &ArtPictures,
         options: &Options,
     ) -> Result<Warned<Self>, Error> {
-        let package =
+        let opened =
             f_office_docx::timing::span("open", || open_package_file(path, &options.limits))?;
-        Self::open_package((&package, fonts, art), &options.layout())
+        Self::open_package(
+            (&opened.package, fonts, art),
+            &opened.layout(options.layout()),
+        )
     }
 
     /// Opens a DOCX package from a caller-provided random-access byte source (such as a browser
@@ -432,9 +435,12 @@ impl Document {
         art: &ArtPictures,
         options: &Options,
     ) -> Result<Warned<Self>, Error> {
-        let package =
+        let opened =
             f_office_docx::timing::span("open", || open_package_source(source, &options.limits))?;
-        Self::open_package((&package, fonts, art), &options.layout())
+        Self::open_package(
+            (&opened.package, fonts, art),
+            &opened.layout(options.layout()),
+        )
     }
 
     /// Opens a DOCX or legacy Word 97-2003 `.doc` file within `limits` with its fonts and art
@@ -445,8 +451,11 @@ impl Document {
         limits: &Limits,
         layout: &f_office_docx::Options,
     ) -> Result<Warned<Self>, Error> {
-        let package = f_office_docx::timing::span("open", || open_package_bytes(docx, limits))?;
-        Self::open_package((&package, fonts, art), layout)
+        let opened = f_office_docx::timing::span("open", || open_package_bytes(docx, limits))?;
+        Self::open_package(
+            (&opened.package, fonts, art),
+            &opened.layout(layout.clone()),
+        )
     }
 
     /// Lays out an already-indexed OPC `package` with `fonts`, `art`, and `layout`.
@@ -633,14 +642,48 @@ impl Document {
 /// Cap legacy `.doc` byte reads from random-access sources to 128 MiB.
 const MAX_LEGACY_DOC_BYTES: u64 = 128 * 1024 * 1024;
 
+/// A package that F-Office opened, with the store of its text, which says where the layout
+/// finds the text objects of its runs.
+pub(crate) struct OpenedPackage {
+    pub(crate) package: Package,
+    text_store: f_office_docx::TextStore,
+}
+
+impl OpenedPackage {
+    /// A DOCX package, whose text objects follow from its markup.
+    const fn docx(package: Package) -> Self {
+        Self {
+            package,
+            text_store: f_office_docx::TextStore::PackageMarkup,
+        }
+    }
+
+    /// The package of the legacy Word 97-2003 `.doc` binary `bytes`, converted in memory with
+    /// the marks of the text objects of Word's layout of the binary on its runs.
+    fn converted(bytes: &[u8], limits: &Limits) -> Result<Self, Error> {
+        let docx = f_office_doc::to_docx_for_layout(bytes, &f_office_docx::page_part_buffers)
+            .map_err(Error::Doc)?;
+        let package = Package::open(&docx, limits).map_err(Error::Package)?;
+        Ok(Self {
+            package,
+            text_store: f_office_docx::TextStore::BinaryPages,
+        })
+    }
+
+    /// The options `layout` with the store of this package's text.
+    pub(crate) fn layout(&self, mut layout: f_office_docx::Options) -> f_office_docx::Options {
+        layout.text_store = self.text_store;
+        layout
+    }
+}
+
 /// Opens a DOCX package from `bytes`, transparently converting legacy Word 97-2003 `.doc`
 /// binaries (`CompoundFile::WordBinary`) to in-memory `.docx` first.
-pub(crate) fn open_package_bytes(bytes: &[u8], limits: &Limits) -> Result<Package, Error> {
+pub(crate) fn open_package_bytes(bytes: &[u8], limits: &Limits) -> Result<OpenedPackage, Error> {
     match Package::open(bytes, limits) {
-        Ok(pkg) => Ok(pkg),
+        Ok(pkg) => Ok(OpenedPackage::docx(pkg)),
         Err(PackageError::CompoundFile(CompoundFile::WordBinary)) => {
-            let docx = f_office_doc::to_docx(bytes).map_err(Error::Doc)?;
-            Package::open(&docx, limits).map_err(Error::Package)
+            OpenedPackage::converted(bytes, limits)
         }
         Err(err) => Err(Error::Package(err)),
     }
@@ -648,17 +691,19 @@ pub(crate) fn open_package_bytes(bytes: &[u8], limits: &Limits) -> Result<Packag
 
 /// Opens a DOCX or legacy `.doc` file from disk within `limits`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn open_package_file(path: &std::path::Path, limits: &Limits) -> Result<Package, Error> {
+pub(crate) fn open_package_file(
+    path: &std::path::Path,
+    limits: &Limits,
+) -> Result<OpenedPackage, Error> {
     match Package::open_file(path, limits) {
-        Ok(pkg) => Ok(pkg),
+        Ok(pkg) => Ok(OpenedPackage::docx(pkg)),
         Err(PackageError::CompoundFile(CompoundFile::WordBinary)) => {
             let bytes = std::fs::read(path).map_err(|_| {
                 Error::Doc(DocError::Corrupt(
                     "failed to read legacy Word file from disk",
                 ))
             })?;
-            let docx = f_office_doc::to_docx(&bytes).map_err(Error::Doc)?;
-            Package::open(&docx, limits).map_err(Error::Package)
+            OpenedPackage::converted(&bytes, limits)
         }
         Err(err) => Err(Error::Package(err)),
     }
@@ -668,14 +713,13 @@ pub(crate) fn open_package_file(path: &std::path::Path, limits: &Limits) -> Resu
 pub(crate) fn open_package_source(
     source: std::sync::Arc<dyn RandomAccessRead>,
     limits: &Limits,
-) -> Result<Package, Error> {
+) -> Result<OpenedPackage, Error> {
     let fallback = std::sync::Arc::clone(&source);
     match Package::open_source(source, limits) {
-        Ok(pkg) => Ok(pkg),
+        Ok(pkg) => Ok(OpenedPackage::docx(pkg)),
         Err(PackageError::CompoundFile(CompoundFile::WordBinary)) => {
             let bytes = read_source_bytes(fallback.as_ref())?;
-            let docx = f_office_doc::to_docx(&bytes).map_err(Error::Doc)?;
-            Package::open(&docx, limits).map_err(Error::Package)
+            OpenedPackage::converted(&bytes, limits)
         }
         Err(err) => Err(Error::Package(err)),
     }
@@ -898,6 +942,44 @@ mod tests {
         assert_eq!(doc.page_count(), 1);
         let pdf = doc.write_pdf().map_err(|e| e.to_string())?.value;
         assert!(pdf.starts_with(b"%PDF-1.7"));
+        Ok(())
+    }
+
+    #[test]
+    fn opens_a_legacy_doc_for_the_layout_with_the_marks_of_its_text_objects() -> Result<(), String>
+    {
+        let doc_bytes = sample_legacy_doc_bytes();
+        let limits = super::Limits::default();
+        let main_part = |opened: &super::OpenedPackage| -> Result<String, String> {
+            let bytes = opened
+                .package
+                .read_part("word/document.xml")
+                .map_err(|e| e.to_string())?
+                .ok_or("no main part")?;
+            String::from_utf8(bytes).map_err(|e| e.to_string())
+        };
+        let store = |opened: &super::OpenedPackage| {
+            opened.layout(f_office_docx::Options::default()).text_store
+        };
+
+        let opened = super::open_package_bytes(&doc_bytes, &limits).map_err(|e| e.to_string())?;
+        assert_eq!(store(&opened), f_office_docx::TextStore::BinaryPages);
+        let main = main_part(&opened)?;
+        assert!(main.contains(r#"<w:r to:start="1""#), "{main}");
+
+        // The marked package stays a package that Word opens.
+        let marked =
+            f_office_doc::to_docx_for_layout(&doc_bytes, &f_office_docx::page_part_buffers)
+                .map_err(|e| e.to_string())?;
+        let findings = super::package_check::check(&marked, super::Target::default(), &limits)
+            .map_err(|e| e.to_string())?;
+        assert!(findings.is_empty(), "{findings:?}");
+
+        // The file that a plain conversion writes holds no mark, and opens as a DOCX file.
+        let converted = super::doc_to_docx(&doc_bytes).map_err(|e| e.to_string())?;
+        let opened = super::open_package_bytes(&converted, &limits).map_err(|e| e.to_string())?;
+        assert_eq!(store(&opened), f_office_docx::TextStore::PackageMarkup);
+        assert!(!main_part(&opened)?.contains("to:start"));
         Ok(())
     }
 

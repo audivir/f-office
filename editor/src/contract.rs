@@ -5,18 +5,20 @@
 //! `f-office`, with zero UI mocks or duplicate definitions.
 
 pub use f_office::transaction::{
-    Affinity, BreakKind, BuiltInStyle, CellBorderSides, EditPosition, EditRange, FindQuery,
-    FirstLine, Fragment, ListKind, NodeKey, PageOrientation, PageSetup, Refusal, SelectionFormat,
-    SourceDocument, TabStop, TabStopKind, TriState, WordCount,
+    Affinity, BreakKind, BuiltInStyle, CellBorderSides, CommentThread, EditPosition, EditRange,
+    FindQuery, FirstLine, Fragment, ListKind, NodeKey, PageOrientation, PageSetup, Refusal,
+    SelectionFormat, SourceDocument, TabStop, TabStopKind, ThreadComment, TrackedChange,
+    TrackedChangeKind, TriState, WordCount,
 };
 pub use f_office::{
     Alignment, BorderStyle, DashStyle, HighlightColor, LineSpacing, LineStyle, VerticalAlign,
 };
 pub use f_office_docs::editor::{
     BORDER_PEN_WIDTHS, BorderPen, BulletChoice, CommandOutcome, DocHost, EditRefusal,
-    EditorCommand, EditorSession, EditorViewState, HostAction, HostActionKind, HostCapabilities,
-    ImeComposition, LayoutHost, LineSpacingPreset, MeasurementUnit, NullHost, NumberingChoice,
-    PaginationFlag, Selection, SourceHost, SyncStatus, TableEdit, ThemeMode, UiDialog, ZoomLevel,
+    EditingAccess, EditingMode, EditorCommand, EditorSession, EditorViewState, HostAction,
+    HostActionKind, HostCapabilities, ImeComposition, LayoutHost, LineSpacingPreset,
+    MeasurementUnit, NullHost, NumberingChoice, PaginationFlag, Selection, SourceHost, SyncStatus,
+    TableEdit, ThemeMode, UiDialog, ZoomLevel,
 };
 pub use f_office_docs::{
     CaretMove, Down, DrawRequest, Frame, Handled, Highlight, HitKind, PageBox, PageLink, PagePoint,
