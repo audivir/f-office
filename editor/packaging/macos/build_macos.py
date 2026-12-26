@@ -90,6 +90,9 @@ def build_info_plist_dict(
     for uti in plist.get("UTImportedTypeDeclarations", []):
         if isinstance(uti, dict):
             uti["UTTypeIconFile"] = spec.macos_icon_stem
+    for url_type in plist.get("CFBundleURLTypes", []):
+        if isinstance(url_type, dict):
+            url_type["CFBundleURLName"] = spec.bundle_id
     return plist
 
 

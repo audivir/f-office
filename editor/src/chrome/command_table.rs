@@ -27,7 +27,8 @@ use super::palette::STANDARD_COLORS;
 use super::{dialogs, find_bar, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    Alignment, BuiltInStyle, EditorCommand, HostAction, TableEdit, ThemeMode, ZoomLevel,
+    Alignment, BuiltInStyle, EditingMode, EditorCommand, HostAction, TableEdit, ThemeMode,
+    ZoomLevel,
 };
 use crate::host::message::kind_name;
 use crate::i18n::{MessageKey, t};
@@ -237,6 +238,7 @@ pub fn submenu_label(segment: &str, cx: &App) -> SharedString {
         "Line style" => Some(MessageKey::EditorMenuLineStyle),
         "Line weight" => Some(MessageKey::EditorMenuLineWeight),
         "Border color" => Some(MessageKey::EditorMenuBorderColor),
+        "Mode" => Some(MessageKey::EditorMenuMode),
         _ => None,
     };
     match key {
@@ -354,8 +356,10 @@ pub fn localized_command_label(
             E::OpenWordCount => t(cx, MessageKey::EditorCmdWordCount),
             E::OpenMenuSearch => t(cx, MessageKey::EditorCmdSearchMenus),
             E::OpenShortcuts => t(cx, MessageKey::CommonKeyboardShortcuts),
-            E::SaveNow => t(cx, MessageKey::EditorCmdSaveNow),
+            E::SaveNow => t(cx, MessageKey::CommonSave),
             E::InsertLineBreak => t(cx, MessageKey::EditorCmdLineBreak),
+            E::SetEditingMode(mode) => mode_label_for(*mode, cx),
+            E::OpenCommentDraft => t(cx, MessageKey::EditorCmdComment),
             _ => canonical.clone(),
         },
     }
@@ -392,6 +396,54 @@ pub fn zoom_label_for(level: ZoomLevel, cx: &App) -> SharedString {
 /// Whether two zoom levels show the same zoom: 100% is the actual size.
 pub fn same_zoom(one: ZoomLevel, other: ZoomLevel) -> bool {
     one.percent() == other.percent()
+}
+
+/// The editing modes of View > Mode and the mode menu, in their order.
+pub const EDITING_MODES: [EditingMode; 3] = [
+    EditingMode::Editing,
+    EditingMode::Suggesting,
+    EditingMode::Viewing,
+];
+
+/// The name of an editing mode for a page that embeds the editor, such as `suggesting`.
+pub fn mode_name(mode: EditingMode) -> &'static str {
+    match mode {
+        EditingMode::Suggesting => "suggesting",
+        EditingMode::Viewing => "viewing",
+        _ => "editing",
+    }
+}
+
+/// The name of an editing mode.
+pub fn mode_label(mode: EditingMode) -> &'static str {
+    match mode {
+        EditingMode::Suggesting => "Suggesting",
+        EditingMode::Viewing => "Viewing",
+        _ => "Editing",
+    }
+}
+
+/// The localized name of an editing mode.
+#[must_use]
+pub fn mode_label_for(mode: EditingMode, cx: &App) -> SharedString {
+    t(
+        cx,
+        match mode {
+            EditingMode::Suggesting => MessageKey::EditorModeSuggesting,
+            EditingMode::Viewing => MessageKey::EditorModeViewing,
+            _ => MessageKey::EditorModeEditing,
+        },
+    )
+}
+
+/// The key of an editing mode, as Google Docs binds it: Ctrl+Alt+Shift and Z, X or C (Cmd+Option+
+/// Shift on a Mac).
+fn mode_key(mode: EditingMode) -> &'static [&'static str] {
+    match mode {
+        EditingMode::Suggesting => &["secondary-alt-shift-x"],
+        EditingMode::Viewing => &["secondary-alt-shift-c"],
+        _ => &["secondary-alt-shift-z"],
+    }
 }
 
 /// The name of a theme choice.
@@ -595,21 +647,25 @@ fn build_rows() -> Vec<CommandRow> {
         place: None,
     };
 
-    // The File menu of f-office.org's viewer, with Page setup before Print and Move to trash
-    // before Close, as in Google Docs.
+    // The File menu of f-office.org's viewer, with Save (and desktop Save to Drive) right after
+    // Open, Page setup before Print, and Move to trash before Close.
     r.at(File, &[], 0, 0);
     r.host(HostAction::NewDocument, "New", &[]);
     r.host(HostAction::OpenFile, "Open…", &["secondary-o"]);
+    r.at(File, &[], 1, 0);
+    r.editor("save", E::SaveNow, "Save", &["secondary-s"]);
+    r.at(File, &[], 2, 0);
     r.editor("rename", E::FocusTitle, "Rename", &[]);
     r.host(HostAction::DownloadDocx, "Download (.docx)", &[]);
-    r.at(File, &["Export"], 0, 0);
+    r.at(File, &["Export"], 2, 0);
     r.host(HostAction::ExportPdf, "PDF Document (.pdf)", &[]);
     r.host(HostAction::ExportDocx, "Microsoft Word (.docx)", &[]);
     r.host(HostAction::ExportText, "Plain Text (.txt)", &[]);
     r.host(HostAction::ExportMarkdown, "Markdown (.md)", &[]);
-    r.at(File, &[], 0, 0);
+    r.at(File, &[], 3, 0);
     r.editor("pageSetup", E::OpenPageSetup, "Page setup", &[]);
     r.host(HostAction::Print, "Print…", &["secondary-p"]);
+    r.at(File, &[], 4, 0);
     r.host(HostAction::MoveToTrash, "Move to trash", &[]);
     r.host(HostAction::CloseDocument, "Close", &[]);
 
@@ -653,6 +709,16 @@ fn build_rows() -> Vec<CommandRow> {
         &["secondary-h"],
     );
 
+    // View > Mode, with Google Docs' keys: Editing, Suggesting and Viewing.
+    r.at(View, &["Mode"], 0, 0);
+    for mode in EDITING_MODES {
+        r.editor(
+            format!("mode:{}", mode_name(mode)),
+            E::SetEditingMode(mode),
+            mode_label(mode),
+            mode_key(mode),
+        );
+    }
     r.at(View, &[], 0, 0);
     r.editor("showRuler", E::ToggleRuler, "Show ruler", &[]);
     r.at(View, &["Zoom"], 1, 0);
@@ -726,6 +792,13 @@ fn build_rows() -> Vec<CommandRow> {
         E::InsertColumnBreak,
         "Column break",
         &["secondary-shift-enter"],
+    );
+    r.at(Insert, &[], 1, 0);
+    r.editor(
+        "comment",
+        E::OpenCommentDraft,
+        "Comment",
+        &["secondary-alt-m"],
     );
 
     r.at(Format, &["Text"], 0, 0);
@@ -979,7 +1052,6 @@ fn build_rows() -> Vec<CommandRow> {
     // The header's buttons and keys without a menu item.
     r.nowhere();
     r.host(HostAction::Share, "Share", &[]);
-    r.editor("save", E::SaveNow, "Save now", &["secondary-s"]);
     r.editor(
         "lineBreak",
         E::InsertLineBreak,
@@ -1352,6 +1424,7 @@ mod tests {
             [
                 "New",
                 "Open…",
+                "Save",
                 "Rename",
                 "Download (.docx)",
                 "Page setup",

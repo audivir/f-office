@@ -99,6 +99,7 @@ mod tests {
     };
     use crate::numbering::Numbering;
     use crate::params;
+    use crate::profile::Profile;
     use crate::quirks::{CellClip, HorizontalRuleRoom, ObjectLineMultiple};
 
     /// Lays out `body` without a compatibility mode, on a target that lays out a horizontal rule
@@ -209,6 +210,50 @@ mod tests {
         let short = own_line(&[rule("", "width:0;height:1.5pt", ""), p("x")].concat());
         let text = own_line(&[p("y"), p("x")].concat());
         assert_eq!(find(&short, 'x'), find(&text, 'x'));
+    }
+
+    #[test]
+    fn a_rule_on_a_line_of_at_least_spacing_stands_at_the_bottom_of_its_line() {
+        let own_line = crate::Target::all()
+            .map(|target| Profile::of(target).unwrap())
+            .filter(|profile| profile.quirks().horizontal_rule_room == HorizontalRuleRoom::OwnLine)
+            .collect::<Vec<_>>();
+        assert_ne!(
+            own_line.len(),
+            0,
+            "no target puts a rule on a line of its own"
+        );
+        for profile in &own_line {
+            // The rule's fill, below a paragraph of text or at the top of the page, without a
+            // compatibility mode or in `mode`: the one path of the page more than a point high.
+            let fill = |paragraph: &str, text: &str, mode: Option<u32>| {
+                let body = [text.to_owned(), rule(paragraph, "width:0;height:1.5pt", "")].concat();
+                let target = (profile.device(), profile.quirks());
+                let list = pass_with(&body, (NORMAL, mode), None, Numbering::default(), target);
+                paths(&list.list)
+                    .into_iter()
+                    .find(|b| b[3] - b[1] > pt(1).units())
+            };
+            let at_least = r#"<w:spacing w:line="360" w:lineRule="atLeast"/>"#;
+            // On a line of at least 18 pt, the rule stands 2.5 pt above the line's bottom, each
+            // in whole dots.
+            let device = profile.device();
+            let margin = device.snap(params::HORIZONTAL_RULE_MARGIN);
+            let bottom = device.snap(pt(72) + pt(18)) - margin;
+            assert_eq!(fill(at_least, "", None).map(|b| b[3]), Some(twip(bottom)));
+            // A bottom border's room or a space after, which the line's box holds below its
+            // text, leaves the rule where it is.
+            let border = format!(
+                r#"<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr>{at_least}"#
+            );
+            let after = r#"<w:spacing w:after="240" w:line="360" w:lineRule="atLeast"/>"#;
+            for (text, mode) in [(String::new(), None), (p("x"), None), (p("x"), Some(11))] {
+                let alone = fill(at_least, &text, mode);
+                assert!(alone.is_some());
+                assert_eq!(fill(&border, &text, mode), alone, "border, mode {mode:?}");
+                assert_eq!(fill(after, &text, mode), alone, "after, mode {mode:?}");
+            }
+        }
     }
 
     #[test]

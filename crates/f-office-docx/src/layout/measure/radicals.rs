@@ -87,6 +87,7 @@ pub(in crate::layout) fn mark(
                     drawn: (Length::ZERO, Length::ZERO),
                     beyond: (Length::ZERO, Length::ZERO),
                     clear: Length::ZERO,
+                    exact_box: None,
                     of: VinculumOf::Radical,
                 });
             }
@@ -117,6 +118,7 @@ fn end(
     let measured = RadicalElement {
         extent: with_radical_boxes(shaper, Place::Drawn(&device), element, bars),
         box_dots: with_radical_boxes(shaper, Place::DrawnDots(&device), element, bars),
+        exact: with_radical_boxes(shaper, Place::ExactBox, element, bars),
     };
     let correction = last_italic_correction(shaper, element);
     let width = element.iter().map(advance).sum::<Length>() + correction;
@@ -137,6 +139,7 @@ fn end(
             drawn: (drawn.drawn_bar_top, lengths.rule),
             beyond: (Length::ZERO, Length::ZERO),
             clear: lengths.extra_ascender,
+            exact_box: drawn.exact_box,
             of: VinculumOf::Radical,
         };
     }

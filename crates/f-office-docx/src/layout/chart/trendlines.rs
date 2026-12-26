@@ -4,20 +4,20 @@
 use std::fmt::Write as _;
 
 use f_office_drawingml::shape::ShapeLook;
-use f_office_paint::{Group, GroupClip, Item, Point, Rgb, stroke};
+use f_office_paint::{Group, GroupClip, Item, PathCommand, Point, Rgb, stroke};
 use f_office_units::{Edges, Length};
 
 use super::labels::ChartText;
 use super::title::script_run_size_and_lift;
 use super::trendline_math::{Fixed, compute_r_squared, fit_polynomial};
-use super::{Across, BarDirection, Layout, ValueAxis, path};
+use super::{Across, BarDirection, Layout, ValueAxis, dash_lengths, path};
 use crate::chart::{
-    ChartGroup, Columns, Decimal, Series, Trendline, TrendlineLabel, TrendlineRichRun,
-    TrendlineType, title_size_length,
+    ChartGroup, Columns, Decimal, LineDash, Series, Trendline, TrendlineLabel, TrendlineRichRun,
+    TrendlineType,
 };
 use crate::params::{
     CHART_DATA_LABEL_GAP, CHART_DATA_LABEL_INSETS, CHART_TRENDLINE_CURVE_SAMPLES,
-    CHART_TRENDLINE_SCRIPT_SCALE, CHART_TRENDLINE_SUPERSCRIPT_BASELINE,
+    CHART_TRENDLINE_SUPERSCRIPT_BASELINE, MAX_CHART_LINE_DASHES,
 };
 use crate::props::RunProps;
 
@@ -48,8 +48,12 @@ impl FittedTrendline {
         if disp_eq && let Some(eq_runs) = self.equation_runs() {
             lines.push(eq_runs);
         }
-        if disp_rsqr && let Some(r2) = self.r_squared {
-            lines.push(vec![plain_run(format!("R\u{00B2} = {}", r2.format_sig()))]);
+        if disp_rsqr && !matches!(self.kind, TrendlineType::MovingAvg { .. }) {
+            let text = match self.r_squared {
+                Some(r2) => format!("R\u{00B2} = {}", r2.format_sig()),
+                None => "R\u{00B2} = #N/A".to_owned(),
+            };
+            lines.push(vec![plain_run(text)]);
         }
         lines
     }
@@ -59,8 +63,13 @@ impl FittedTrendline {
             TrendlineType::Linear => {
                 let b = *self.coeffs.first()?;
                 let a = *self.coeffs.get(1)?;
-                let mut text = format!("y = {}x", a.format_sig());
-                append_signed_term(&mut text, b, "");
+                let text = if a.is_tiny() {
+                    format!("y = {}", b.format_sig())
+                } else {
+                    let mut text = format!("y = {}x", a.format_sig());
+                    append_signed_term(&mut text, b, "");
+                    text
+                };
                 Some(vec![plain_run(text)])
             }
             TrendlineType::Poly { .. } => Some(poly_equation_runs(&self.coeffs)),
@@ -172,16 +181,21 @@ fn poly_equation_runs(coeffs: &[Fixed]) -> Vec<TrendlineRichRun> {
     runs
 }
 
-fn series_points(series: &Series, x_values: Option<&[Decimal]>) -> Vec<(Fixed, Fixed)> {
+fn series_points(
+    series: &Series,
+    x_values: Option<&[Option<Decimal>]>,
+    backward_categories: usize,
+) -> Vec<(Fixed, Fixed)> {
     match x_values {
         Some(xs) => xs
             .iter()
             .zip(&series.values)
-            .filter_map(|(&x, &y)| Some((Fixed::from_decimal(x)?, Fixed::from_decimal(y?)?)))
+            .filter_map(|(&x, &y)| Some((Fixed::from_decimal(x?)?, Fixed::from_decimal(y?)?)))
             .collect(),
         None => series
             .values
             .iter()
+            .skip(backward_categories)
             .enumerate()
             .filter_map(|(i, &y)| Some((Fixed::from_usize(i + 1)?, Fixed::from_decimal(y?)?)))
             .collect(),
@@ -211,21 +225,12 @@ fn fit_moving_average(pts: &[(Fixed, Fixed)], period: u32) -> Option<FittedTrend
     })
 }
 
-fn plotted_domain(
-    pts: &[(Fixed, Fixed)],
-    is_category: bool,
-    tl: &Trendline,
-) -> Option<(Fixed, Fixed)> {
+fn plotted_domain(pts: &[(Fixed, Fixed)], tl: &Trendline) -> Option<(Fixed, Fixed)> {
     let x_min = pts.iter().map(|&(x, _)| x).min()?;
     let x_max = pts.iter().map(|&(x, _)| x).max()?;
     let fwd = Fixed::from_decimal(tl.forward)?.max(Fixed::ZERO);
     let bwd = Fixed::from_decimal(tl.backward)?.max(Fixed::ZERO);
-    let raw_start = x_min.sub(bwd)?;
-    let x_start = if is_category {
-        raw_start.max(Fixed::HALF)
-    } else {
-        raw_start
-    };
+    let x_start = x_min.sub(bwd)?;
     let x_end = x_max.add(fwd)?;
     (x_end > x_start).then_some((x_start, x_end))
 }
@@ -233,17 +238,18 @@ fn plotted_domain(
 /// Fits `tl` against `series` (and optional scatter `x_values`) and samples its plotted curve.
 pub(super) fn fit_trendline(
     series: &Series,
-    x_values: Option<&[Decimal]>,
+    x_values: Option<&[Option<Decimal>]>,
+    backward_categories: usize,
     tl: &Trendline,
 ) -> Option<FittedTrendline> {
-    let pts = series_points(series, x_values);
+    let pts = series_points(series, x_values, backward_categories);
     if pts.len() < 2 {
         return None;
     }
     if let TrendlineType::MovingAvg { period } = tl.kind {
         return fit_moving_average(&pts, period);
     }
-    let (x_start, x_end) = plotted_domain(&pts, x_values.is_none(), tl)?;
+    let (x_start, x_end) = plotted_domain(&pts, tl)?;
     let intercept = match tl.intercept {
         Some(d) => Some(Fixed::from_decimal(d)?),
         None => None,
@@ -324,14 +330,15 @@ fn fit_model_coeffs(
 /// value axis.
 pub(super) fn trendline_axis_values(
     series: &[Series],
-    x_values: Option<&[Vec<Decimal>]>,
+    x_values: Option<&[Vec<Option<Decimal>>]>,
+    backward_categories: usize,
     trendlines: &[Vec<Trendline>],
 ) -> Vec<Decimal> {
     let mut out = Vec::new();
     for (idx, (ser, tls)) in series.iter().zip(trendlines).enumerate() {
         let xs = x_values.and_then(|all| all.get(idx)).map(Vec::as_slice);
         for tl in tls {
-            let Some(fitted) = fit_trendline(ser, xs, tl) else {
+            let Some(fitted) = fit_trendline(ser, xs, backward_categories, tl) else {
                 continue;
             };
             if let Some(lo) = fitted.samples.iter().map(|&(_, y)| y).min()
@@ -352,7 +359,7 @@ pub(super) fn trendline_axis_values(
 /// Maps data `(x, y)` into page coordinates inside `plot`.
 fn map_point(
     (x, y): (Fixed, Fixed),
-    (axis, across, mid_cat, total_cats): (&ValueAxis, Across<'_>, bool, usize),
+    (axis, across, mid_cat, cat_slots): (&ValueAxis, Across<'_>, bool, (usize, usize)),
     (plot, direction): (Edges<Length>, BarDirection),
 ) -> Option<Point> {
     let val_pos = axis.along_unclamped(direction.values(plot), y.to_decimal()?)?;
@@ -360,7 +367,7 @@ fn map_point(
         Across::Values(x_axis, _) => {
             x_axis.along_unclamped((plot.left, plot.right), x.to_decimal()?)?
         }
-        Across::Bands => map_category_x(x, mid_cat, total_cats, plot, direction)?,
+        Across::Bands => map_category_x(x, mid_cat, cat_slots, plot, direction)?,
     };
     Some(match direction {
         BarDirection::Up => Point {
@@ -377,7 +384,7 @@ fn map_point(
 fn map_category_x(
     x: Fixed,
     mid_cat: bool,
-    total_cats: usize,
+    (backward_cats, total_cats): (usize, usize),
     plot: Edges<Length>,
     direction: BarDirection,
 ) -> Option<Length> {
@@ -385,10 +392,14 @@ fn map_category_x(
         BarDirection::Up => (plot.left, plot.right),
         BarDirection::Right => (plot.bottom, plot.top),
     };
+    let shifted = x.add(Fixed::from_usize(backward_cats)?)?;
     let frac = if mid_cat && total_cats > 1 {
-        x.sub(Fixed::ONE)?.div(Fixed::from_usize(total_cats - 1)?)?
+        shifted
+            .sub(Fixed::ONE)?
+            .div(Fixed::from_usize(total_cats - 1)?)?
     } else {
-        x.sub(Fixed::HALF)?
+        shifted
+            .sub(Fixed::HALF)?
             .div(Fixed::from_usize(total_cats.max(1))?)?
     };
     let offset = scale_fixed_length(to - from, frac)?;
@@ -408,9 +419,28 @@ fn scale_fixed_length(span: Length, frac: Fixed) -> Option<Length> {
     Some(Length::from_units(i64::try_from(units).ok()?))
 }
 
+/// Strokes a trendline polyline (on the plot or in the legend) solid or with round-capped dashes.
+pub(super) fn trendline_stroke_commands(
+    points: &[Point],
+    width: Length,
+    dash: Option<LineDash>,
+) -> Option<Vec<PathCommand>> {
+    let half = width.div_toward_zero(2);
+    match dash {
+        None => Some(stroke::round_line(points, half)),
+        Some(dash) => stroke::compound_round_dashes(
+            points,
+            half,
+            &[],
+            &dash_lengths(dash, width)?,
+            MAX_CHART_LINE_DASHES,
+        ),
+    }
+}
+
 fn trendline_stroke_item(
     points: &[Point],
-    look: &ShapeLook,
+    (look, dash): (&ShapeLook, Option<LineDash>),
     plot: Edges<Length>,
     theme: &f_office_drawingml::theme::ShapeTheme,
     quirks: &crate::quirks::Quirks,
@@ -420,8 +450,7 @@ fn trendline_stroke_item(
     }
     let (rgb, alpha, width) = look.line(theme)?;
     let paint = crate::layout::decisions::translucent_paint(quirks, (rgb, alpha));
-    let half = width.div_toward_zero(2);
-    let commands = stroke::round_line(points, half);
+    let commands = trendline_stroke_commands(points, width, dash)?;
     let line = paint.layered_item(path(commands, paint.color));
     let clip = GroupClip::rect(plot.left, plot.top, plot.width(), plot.height());
     Some(Item::Group(Group::of_page(vec![line], clip)))
@@ -431,6 +460,7 @@ struct PlotMapping<'a> {
     axis: &'a ValueAxis,
     across: Across<'a>,
     mid_cat: bool,
+    backward_cats: usize,
     total_cats: usize,
     plot: Edges<Length>,
     frame: Edges<Length>,
@@ -475,6 +505,7 @@ impl Layout<'_> {
                 },
                 across,
                 mid_cat,
+                backward_cats: chart.backward_categories,
                 total_cats: chart.categories,
                 plot,
                 frame,
@@ -489,13 +520,13 @@ impl Layout<'_> {
     fn emit_series_trendlines(
         &mut self,
         ser: &Series,
-        xs: Option<&[Decimal]>,
+        xs: Option<&[Option<Decimal>]>,
         tls: &[Trendline],
         mapping: &PlotMapping<'_>,
         (strokes, labels): (&mut Vec<Item>, &mut Vec<Item>),
     ) {
         for tl in tls {
-            let Some(fitted) = fit_trendline(ser, xs, tl) else {
+            let Some(fitted) = fit_trendline(ser, xs, mapping.backward_cats, tl) else {
                 continue;
             };
             let pts: Vec<Point> = fitted
@@ -508,7 +539,7 @@ impl Layout<'_> {
                             mapping.axis,
                             mapping.across,
                             mapping.mid_cat,
-                            mapping.total_cats,
+                            (mapping.backward_cats, mapping.total_cats),
                         ),
                         (mapping.plot, mapping.direction),
                     )
@@ -517,7 +548,7 @@ impl Layout<'_> {
             if let Some(look) = &tl.look
                 && let Some(item) = trendline_stroke_item(
                     &pts,
-                    look,
+                    (look, tl.dash),
                     mapping.plot,
                     &self.shaper.theme().shapes,
                     &self.context.quirks,
@@ -526,7 +557,13 @@ impl Layout<'_> {
                 strokes.push(item);
             }
             if let (Some(lbl), Some(&end_pt)) = (&tl.label, pts.last()) {
-                self.push_trendline_label(&fitted, tl, lbl, (end_pt, mapping.frame), labels);
+                self.push_trendline_label(
+                    &fitted,
+                    tl,
+                    lbl,
+                    (end_pt, mapping.plot, mapping.frame),
+                    labels,
+                );
             }
         }
     }
@@ -536,7 +573,7 @@ impl Layout<'_> {
         fitted: &FittedTrendline,
         tl: &Trendline,
         lbl: &TrendlineLabel,
-        (end_pt, frame): (Point, Edges<Length>),
+        (end_pt, plot, frame): (Point, Edges<Length>, Edges<Length>),
         items: &mut Vec<Item>,
     ) {
         let rich_lines = match &lbl.rich_lines {
@@ -563,7 +600,7 @@ impl Layout<'_> {
         let (inset_x, inset_y) = CHART_DATA_LABEL_INSETS;
         let box_w = max_w + inset_x + inset_x;
         let box_h = Length::from_units(base_metrics.line.units() * line_count) + inset_y + inset_y;
-        let rect = place_trendline_label_box(lbl, (box_w, box_h), end_pt, frame);
+        let rect = place_trendline_label_box(lbl, (box_w, box_h), end_pt, (plot, frame));
         if let Some(box_look) = &lbl.box_look {
             self.push_label_box(box_look, rect, frame, items);
         }
@@ -588,10 +625,9 @@ impl Layout<'_> {
         let base_props = RunProps {
             font_ascii: Some(base_font.clone()),
             font_hansi: Some(base_font),
-            size: Some(base_size),
             bold: lbl.bold.then_some(true),
             italic: lbl.italic.then_some(true),
-            ..RunProps::default()
+            ..RunProps::of_size(base_size)
         };
         self.lines_of(&base_props)
     }
@@ -617,27 +653,15 @@ impl Layout<'_> {
         let mut shaped_runs = Vec::new();
         let mut width = Length::ZERO;
         for run in runs {
-            let base_sz = run.size.unwrap_or(lbl.size);
-            let base_len = title_size_length(base_sz, None);
-            let (drawn_len, y_lift) = script_run_size_and_lift(base_len, run.baseline);
-            let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
-            let (eff_sz, exact_size) = if run.baseline != 0 {
-                (
-                    (base_sz * scale_num + scale_den / 2) / scale_den,
-                    Some(drawn_len),
-                )
-            } else {
-                (base_sz, None)
-            };
+            let base = run.size.unwrap_or(lbl.size);
+            let (drawn, y_lift) = script_run_size_and_lift(base, run.baseline);
             let run_font = run.font.clone().unwrap_or_else(|| lbl.font.clone());
             let props = RunProps {
                 font_ascii: Some(run_font.clone()),
                 font_hansi: Some(run_font),
-                size: Some(eff_sz),
-                exact_size,
                 bold: run.bold.unwrap_or(lbl.bold).then_some(true),
                 italic: run.italic.unwrap_or(lbl.italic).then_some(true),
-                ..RunProps::default()
+                ..RunProps::of_size(drawn)
             };
             let color = run
                 .fill
@@ -663,11 +687,13 @@ fn place_trendline_label_box(
     lbl: &TrendlineLabel,
     (box_w, box_h): (Length, Length),
     end_pt: Point,
-    frame: Edges<Length>,
+    (plot, frame): (Edges<Length>, Edges<Length>),
 ) -> Edges<Length> {
     let gap = CHART_DATA_LABEL_GAP + CHART_DATA_LABEL_GAP;
     let auto_left = end_pt.x - gap - box_w;
-    let auto_top = end_pt.y - box_h.div_toward_zero(2);
+    let auto_top = (end_pt.y - box_h.div_toward_zero(2))
+        .min(plot.bottom - box_h)
+        .max(plot.top + gap);
     let (left, top) = match lbl.manual_layout {
         Some(ml) => {
             let dx = Fixed::from_decimal(ml.x)

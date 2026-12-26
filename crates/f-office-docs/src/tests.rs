@@ -2,7 +2,10 @@
 
 use f_office::{LineTextEnd, TextStory};
 
-use super::{DrawRequest, Frame, GAP, OutlineEntry, PIXELS_PER_POINT, Unit, Viewer, Zoom};
+use super::{
+    DrawRequest, Frame, GAP, OutlineEntry, PIXELS_PER_POINT, StoryOffset, TextPlace, Unit, Viewer,
+    Zoom,
+};
 use crate::text::tests::{chars, line, paragraph};
 
 /// A US Letter page, 816 by 1,056 CSS pixels at 100%.
@@ -379,6 +382,29 @@ fn gives_the_carets_of_the_selections_ends() {
             (page.left + 122.0 * scale, top, 0.0)
         ]
     );
+}
+
+#[test]
+fn gives_the_caret_box_of_any_place_on_a_near_page() {
+    let mut viewer = with_text(1, "Hello big World");
+    let word = over(&mut viewer, 0, (110.0, 105.0));
+    viewer.pointer_down(word, Unit::Word, false);
+    viewer.pointer_up();
+    let frame = viewer.frame();
+    let [start, end] = frame.selection_ends;
+    let (anchor, focus) = viewer.selection().unwrap();
+    // The box of a place is the caret that the selection's end at that place has.
+    assert_eq!(viewer.caret_box(anchor), start);
+    assert_eq!(viewer.caret_box(focus), end);
+    // A place past the text has no box.
+    let past = TextPlace {
+        at: StoryOffset {
+            paragraph: 7,
+            offset: 0,
+        },
+        ..anchor
+    };
+    assert_eq!(viewer.caret_box(past), None);
 }
 
 #[test]

@@ -7,10 +7,11 @@ use super::line::height::{
     text_baseline, text_below_object, text_end, twips_rest,
 };
 use super::line::shift::{
-    AutoSpaceSpread, CenteredEnd, GapSpreadMode, MarkShrink, MarkSides, Shift, SpaceShares,
-    aligned_as_last, centered_end_mode15, compressed_marks, compressed_marks_and_auto_space,
-    distribute_gap_spread, east_asian_gap_spread, end_mark_blank, end_mark_share,
-    inner_mark_shrink_before, inner_shrink_capacity, shift, spread_gap_in, spread_over_gaps,
+    AutoSpaceSpread, CenteredEnd, GapSpreadMode, MarkShares, MarkShrink, MarkSides, Shift,
+    SpaceShares, StartShare, aligned_as_last, centered_end_mode15, compressed_marks,
+    compressed_marks_and_auto_space, distribute_gap_spread, east_asian_gap_spread, end_mark_blank,
+    end_mark_share, inner_mark_shrink_before, inner_mark_shrink_leading,
+    inner_mark_shrink_trailing, inner_shrink_capacity, shift, spread_gap_in, spread_over_gaps,
     widen_end_mark_room,
 };
 use super::measure::{
@@ -3022,8 +3023,88 @@ fn a_centered_mark_gives_up_half_its_share_on_each_side_and_the_line_total_stays
 }
 
 #[test]
+fn a_split_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_under_half_before() {
+    let u = Length::from_units;
+    let shrink = MarkShrink::Uniform(u(-10));
+    // The share before each piece and the share after it, for each piece of the line.
+    let shares = |line: &crate::lines::Line, sides, start| {
+        let marks = MarkShares { sides, start };
+        (0..line.placed.len())
+            .map(|index| {
+                (
+                    inner_mark_shrink_leading(line, index, shrink, marks),
+                    inner_mark_shrink_trailing(line, index, shrink, marks),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let comma = line_of("，永永，永");
+    // A Traditional Chinese comma that starts the line gives up half its share before it, past
+    // the line's start, and the rest after it; the comma inside the line splits either way.
+    assert_eq!(
+        shares(&comma, MarkSides::Centered, StartShare::HalfBefore),
+        [
+            (u(-5), u(-5)),
+            (u(0), u(0)),
+            (u(0), u(0)),
+            (u(-5), u(-5)),
+            (u(0), u(0))
+        ]
+    );
+    assert_eq!(
+        shares(&comma, MarkSides::Centered, StartShare::AllAfter),
+        [
+            (u(0), u(-10)),
+            (u(0), u(0)),
+            (u(0), u(0)),
+            (u(-5), u(-5)),
+            (u(0), u(0))
+        ]
+    );
+    // The pieces after the mark keep their places: the shares up to each of them are the same.
+    let places = |start| {
+        shares(&comma, MarkSides::Centered, start)
+            .iter()
+            .scan(Length::ZERO, |sum, &(before, after)| {
+                *sum += before;
+                let place = *sum;
+                *sum += after;
+                Some(place)
+            })
+            .skip(1)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(places(StartShare::HalfBefore), places(StartShare::AllAfter));
+    // A mark that its script does not split keeps its whole share after it at the start: a
+    // Simplified Chinese comma, and a Japanese ideographic comma; a Japanese colon splits.
+    for (text, sides) in [
+        ("，永永", MarkSides::BlankHalf),
+        ("、永永", MarkSides::Japanese),
+    ] {
+        assert_eq!(
+            shares(&line_of(text), sides, StartShare::HalfBefore)[0],
+            (u(0), u(-10)),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        shares(
+            &line_of("：永永"),
+            MarkSides::Japanese,
+            StartShare::HalfBefore
+        )[0],
+        (u(-5), u(-5))
+    );
+    // A mark that ends the line gives nothing before it even where it starts it.
+    assert_eq!(
+        shares(&line_of("，"), MarkSides::Centered, StartShare::HalfBefore),
+        [(u(0), u(0))]
+    );
+}
+
+#[test]
 fn tells_the_marks_that_stand_in_the_middle_of_their_em() {
-    for ch in ['，', '、', '。', '；', '：'] {
+    for ch in ['，', '、', '。', '．', '；', '：'] {
         assert!(crate::lines::centered_mark(ch), "{ch}");
     }
     for ch in ['）', '「', '」', '永', ','] {
@@ -4388,6 +4469,62 @@ fn places_inline_vml_picture_at_object_alone_baseline_without_shape_drop() {
     assert_eq!(vml_top(360), single);
     assert_eq!(vml_top(480), single);
     assert!(vml_top(180) < single);
+}
+
+#[test]
+fn keeps_object_alone_baseline_when_picture_bullet_pairs_with_inline_picture() {
+    use f_office_paint::Item;
+    let gif_14x14: Vec<u8> = b"GIF89a\x0e\x00\x0e\x00\x00\x00\x00;".to_vec();
+    let numbering = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape style="width:6pt;height:6pt"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:numPicBullet><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="o"/><w:lvlPicBulletId w:val="0"/><w:pPr><w:ind w:left="360" w:hanging="240"/></w:pPr><w:rPr><w:sz w:val="16"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#;
+    let body = r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape style="width:11pt;height:11pt"><v:imagedata xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="p1" o:title=""/></v:shape></w:pict></w:r></w:p><w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr><w:r><w:t>After</w:t></w:r></w:p>"#;
+    let bytes = crate::testing::docx(body)
+        .relationship(crate::testing::DOCUMENT, "p1", "image", "media/p.gif")
+        .relationship(
+            crate::testing::DOCUMENT,
+            "rIdNum",
+            "numbering",
+            "numbering.xml",
+        )
+        .relationship("word/numbering.xml", "rId1", "image", "media/p.gif")
+        .part("word/numbering.xml", numbering.as_bytes().to_vec())
+        .part("word/media/p.gif", gif_14x14)
+        .zip()
+        .unwrap();
+    let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &pkg,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let images: Vec<(i64, i64)> = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Image(img) => Some((img.y.units(), (img.y + img.height).units())),
+            _ => None,
+        })
+        .collect();
+    let texts: Vec<i64> = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Glyphs(g) => g.glyphs.first().map(|glyph| glyph.y.units()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 2);
+    assert_eq!(texts.len(), 2);
+    // Both images share the object-alone baseline at the bottom of the single line (so P2 keeps
+    // normal single-line height rather than growing via object_rise for the 11 pt inline picture).
+    assert_eq!(images[0].1, images[1].1);
+    let single_step = texts[1] - texts[0];
+    // Two single lines between Before and After; Fake 10 pt single line is 12 pt -> ~24 pt total.
+    assert!(
+        single_step < Length::from_points(25).unwrap().units(),
+        "body inline picture paired with picture bullet must not trigger object_rise"
+    );
 }
 
 #[test]

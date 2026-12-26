@@ -2873,14 +2873,11 @@ fn warns_once_for_each_turned_text_box_with_its_part() {
             "{value}"
         );
     }
-    for flow in ["layout-flow:vertical", "LAYOUT-FLOW: vertical-ideographic"] {
-        assert_eq!(warnings(&vml(flow)), vec![warned.clone()], "{flow}");
-    }
     // Once for each box.
     let turned = shape(&text_box, &vertical("wordArtVert"));
     assert_eq!(
-        warnings(&[turned.as_str(), &turned, &vml("layout-flow:vertical")].concat()),
-        vec![(warned.0, 3)]
+        warnings(&[turned.as_str(), &turned].concat()),
+        vec![(warned.0, 2)]
     );
     // No warning for text across the box, text that runs down or up it, which F-Office turns,
     // East Asian text that runs down it, a shape without a text box, and a value outside the
@@ -2895,6 +2892,8 @@ fn warns_once_for_each_turned_text_box_with_its_part() {
         shape("", &vertical("vert")),
         shape(&text_box, &vertical("sideways")),
         vml("layout-flow:horizontal"),
+        vml("layout-flow:vertical"),
+        vml("LAYOUT-FLOW: vertical-ideographic"),
         vml("v-text-anchor:middle"),
         vml(""),
     ] {

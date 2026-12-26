@@ -20,11 +20,18 @@
 //!   the open document against a revised `.docx` off the UI thread via `f_office::redline` and
 //!   opens the resulting tracked-changes `.docx` in a new window.
 
+pub mod account;
 pub mod agent_ipc;
 pub mod atomic;
+pub mod auth;
 pub mod config;
 pub mod dialog;
+pub mod drive;
+pub mod drive_window;
+pub mod http;
 pub mod ipc;
+pub mod keychain;
+pub mod live_room;
 pub mod local_socket;
 pub mod platform;
 pub mod print;
@@ -33,11 +40,12 @@ pub mod update_controller;
 pub mod update_notes;
 pub mod updater;
 pub mod watcher;
+pub mod websocket;
 
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use f_office_docx::transaction::VersionId;
@@ -84,6 +92,8 @@ use self::config::{
     ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfigStore, SavedWindowBounds,
     abbreviate_parent_dir, format_modified_time,
 };
+use self::drive::CloudFile;
+use self::drive_window::{DriveBinding, DriveFile, SAVE_TO_DRIVE_ITEM_ID, save_to_drive_item};
 use self::platform::{DesktopPlatform, SystemDesktopPlatform};
 use self::redline::{
     COMPARE_DOCUMENTS_ITEM_ID, compare_documents_item, compare_docx_bytes, default_compare_author,
@@ -104,13 +114,13 @@ use super::{AppHost, HostedView, font_families, log_error, open_document, open_e
 use crate::channel::Channel;
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::{
-    AboutUpdatesSnapshot, AgentPopoverInfo, ChromeConfig, ConnectedAgentInfo, EditorShell,
-    FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, RecentDocument, UpdateMode,
-    UpdatePillKind,
+    AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig,
+    ConnectedAgentInfo, EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing,
+    RecentDocument, UpdateMode, UpdatePillKind,
 };
 use crate::contract::{
-    DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
-    ZoomLevel,
+    DocHost, EditingAccess, EditorCommand, HostAction, HostCapabilities, MeasurementUnit,
+    SyncStatus, ThemeMode, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{
@@ -118,6 +128,7 @@ use crate::export::{
     outcome_of,
 };
 use crate::latency::now_ms;
+use crate::presence::{LocalPresence, Role};
 use crate::view::EditorView;
 
 /// Polling cadence for detecting external edits made to the open `.docx` on disk (for example
@@ -339,6 +350,27 @@ fn system_unit() -> MeasurementUnit {
     unit_of_locale_variables(|name| std::env::var(name).ok())
 }
 
+/// The variables that name the system's user, in the order in which the app reads them: Windows
+/// sets the first, and the other systems the second.
+const USER_VARIABLES: [&str; 2] = ["USERNAME", "USER"];
+
+/// The name of the user that the variables `variable` gives ([`USER_VARIABLES`]): the first that
+/// is set and not blank.
+fn user_of_variables(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
+    USER_VARIABLES.iter().find_map(|name| {
+        variable(name)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// The name of the system's user, which a person who is not signed in gives their suggestions and
+/// comments, as Word gives them the system's user name until its own user name is set.
+fn system_user_name() -> &'static Option<String> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    NAME.get_or_init(|| user_of_variables(|name| std::env::var(name).ok()))
+}
+
 /// Decision made when a window close is requested.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseDecision {
@@ -447,6 +479,14 @@ pub struct DesktopHost {
     chrome_config: ChromeConfig,
     /// Optional one-shot notification invoked when the first page is drawn (used by `--smoke`).
     on_first_frame: Option<Box<dyn FnOnce()>>,
+    /// The Drive file of a Drive window and where its saves stand, none for a window of another
+    /// document.
+    drive: Option<DriveBinding>,
+    /// Whether the document uploads to Drive now, as a new Word file.
+    uploading_to_drive: bool,
+    /// What the reader's session shares that the view last gave: its selection and the first
+    /// line of its view, which a Drive window sends to its file's live room.
+    local_presence: Option<LocalPresence>,
 }
 
 /// Builds the desktop app's [`ChromeConfig`] with the unified title bar, in-app Documents panel,
@@ -458,8 +498,14 @@ pub fn desktop_chrome_config_for(is_mac: bool) -> ChromeConfig {
     config.in_app_documents_panel = true;
     config.in_app_connect_agent_popover = true;
     config.in_app_about_and_updates = true;
+    config.in_app_account = true;
     if is_mac {
         config.menu_bar = false;
+    }
+    if let Err(error) = config.add_item(save_to_drive_item()) {
+        log_error(&format!(
+            "could not register desktop Save to Drive menu item: {error}"
+        ));
     }
     if let Err(error) = config.add_item(compare_documents_item()) {
         log_error(&format!(
@@ -539,6 +585,9 @@ impl DesktopHost {
             poll_task: None,
             chrome_config: desktop_chrome_config(),
             on_first_frame: None,
+            drive: None,
+            uploading_to_drive: false,
+            local_presence: None,
         }
     }
 
@@ -788,20 +837,7 @@ impl DesktopHost {
                     })
                     .collect();
 
-                entries.sort_by(|a, b| {
-                    let kind_rank = |k: FolderEntryKind| match k {
-                        FolderEntryKind::Folder => 0u8,
-                        FolderEntryKind::Document => 1u8,
-                    };
-                    kind_rank(a.kind)
-                        .cmp(&kind_rank(b.kind))
-                        .then_with(|| {
-                            a.name
-                                .to_ascii_lowercase()
-                                .cmp(&b.name.to_ascii_lowercase())
-                        })
-                        .then_with(|| a.name.cmp(&b.name))
-                });
+                sort_folder_entries(&mut entries);
 
                 FolderListing {
                     current,
@@ -1107,22 +1143,42 @@ fn replace_window_with_path(
             return false;
         }
     };
-    let PreparedDocumentBytes {
-        path: effective_path,
-        title_override,
-        bytes,
-    } = match prepare_opened_bytes(Some(path), bytes) {
+    let prepared = match prepare_opened_bytes(Some(path), bytes) {
         Ok(prepared) => prepared,
         Err(error) => {
             log_error(&error);
             return false;
         }
     };
+    replace_window_with_document(
+        window, hosted, &prepared, None, fonts, face_count, config, cx,
+    )
+}
+
+/// Replaces a pristine blank desktop window in place with the document `prepared`, which makes
+/// the window a Drive window when `drive` names the Drive file whose version it is.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the window, its host, the document and its Drive file, and the opening context"
+)]
+fn replace_window_with_document(
+    window: AnyWindowHandle,
+    hosted: Entity<HostedView<DesktopHost>>,
+    prepared: &PreparedDocumentBytes,
+    drive: Option<DriveFile>,
+    fonts: &FontDb,
+    face_count: usize,
+    config: &DesktopConfigStore,
+    cx: &mut App,
+) -> bool {
+    let effective_path = prepared.path.clone();
+    let title_override = prepared.title_override.clone();
+    let bytes = &prepared.bytes;
     let fingerprint = effective_path
         .as_deref()
-        .map(|file_path| FileFingerprint::from_bytes(file_path, &bytes));
+        .map(|file_path| FileFingerprint::from_bytes(file_path, bytes));
     let opened_at = now_ms();
-    let doc = match DocSession::open_docx_bytes(fonts.clone(), face_count, &bytes, Some(0)) {
+    let doc = match DocSession::open_docx_bytes(fonts.clone(), face_count, bytes, Some(0)) {
         Ok(doc) => doc,
         Err(error) => {
             log_error(&format!("cannot open the document: {error:#}"));
@@ -1150,6 +1206,10 @@ fn replace_window_with_path(
             host.user_renamed = false;
             host.saves = ExportTracker::opened_version(revision, version);
             host.disk_watch = DiskWatchState::new(fingerprint);
+            host.drive = None;
+            if let Some(file) = drive {
+                host.bind_drive(file, window, cx);
+            }
             window.set_window_title(&host.title);
             DesktopHost::schedule_refresh_native_menus(cx);
             cx.notify();
@@ -1157,6 +1217,86 @@ fn replace_window_with_path(
         window.activate_window();
     });
     updated.is_ok()
+}
+
+/// Opens `file`, a Word file of the user's Drive, in a Drive window titled with the file's name
+/// without its extension: in place of an untouched blank window when one is open, else in a new
+/// window. The window saves its edits to Drive.
+pub fn open_cloud_document(
+    fonts: &FontDb,
+    face_count: usize,
+    file: &CloudFile,
+    config: DesktopConfigStore,
+    platform: Arc<dyn DesktopPlatform>,
+    cx: &mut App,
+) {
+    let title = sanitize_title(&file.item.name).unwrap_or_else(|| next_unused_document_title(cx));
+    let prepared = PreparedDocumentBytes {
+        path: None,
+        title_override: Some(title),
+        bytes: file.bytes.clone(),
+    };
+    let drive = DriveFile::of(file);
+    if let Some((window, hosted)) = find_pristine_blank_window(None, cx)
+        && replace_window_with_document(
+            window,
+            hosted,
+            &prepared,
+            Some(drive.clone()),
+            fonts,
+            face_count,
+            &config,
+            cx,
+        )
+    {
+        return;
+    }
+    let PreparedDocumentBytes {
+        title_override,
+        bytes,
+        ..
+    } = prepared;
+    open_window_with_bytes(
+        fonts,
+        face_count,
+        OpenedWindowDocument {
+            path: None,
+            title_override,
+            is_blank_untitled: false,
+            bytes,
+            drive: Some(drive),
+        },
+        config,
+        platform,
+        cx,
+    );
+}
+
+/// Carries out a launch of the app, from its command line, the system's open events or a second
+/// launch: opens its files, hands its `f-office://` links to the account, and opens a new
+/// document when the launch names nothing, as Word does. A link that comes while no window is
+/// open opens a new document first, which holds the sign-in and which the link's file can take
+/// over.
+pub fn carry_out_launch(
+    fonts: &FontDb,
+    face_count: usize,
+    request: ipc::LaunchRequest,
+    config: DesktopConfigStore,
+    cx: &mut App,
+) {
+    let ipc::LaunchRequest { paths, links } = request;
+    let no_window = cx
+        .try_global::<DesktopWindows>()
+        .is_none_or(|windows| windows.entries.is_empty());
+    if paths.is_empty() && (links.is_empty() || no_window) {
+        open_window_with_config(fonts, face_count, None, config.clone(), cx);
+    }
+    if !paths.is_empty() {
+        open_paths_with_config(fonts, face_count, paths, config, cx);
+    }
+    if !links.is_empty() {
+        account::handle_deep_links(links, cx);
+    }
 }
 
 /// Opens the DOCX or legacy `.doc` file `path`, or a new document when it is none, in a new window
@@ -1194,6 +1334,7 @@ pub fn open_window_with_platform(
             title_override,
             is_blank_untitled,
             bytes,
+            drive: None,
         },
         config,
         platform,
@@ -1219,6 +1360,7 @@ pub fn open_window_from_bytes(
             title_override: Some(title),
             is_blank_untitled: false,
             bytes,
+            drive: None,
         },
         config,
         Arc::new(SystemDesktopPlatform),
@@ -1231,6 +1373,8 @@ struct OpenedWindowDocument {
     title_override: Option<String>,
     is_blank_untitled: bool,
     bytes: Vec<u8>,
+    /// The Drive file whose version `bytes` are, for a Drive window.
+    drive: Option<DriveFile>,
 }
 
 fn open_window_with_bytes(
@@ -1246,6 +1390,7 @@ fn open_window_with_bytes(
         title_override,
         is_blank_untitled,
         bytes,
+        drive,
     } = opened;
     let fingerprint = path
         .as_deref()
@@ -1289,6 +1434,7 @@ fn open_window_with_bytes(
     .with_chrome_config(chrome_config);
     host.saves = ExportTracker::opened_version(revision, version);
     host.is_blank_untitled = is_blank_untitled;
+    host.drive = drive.map(DriveBinding::new);
     if let Some(title) = title_override.or(blank_title) {
         host.title = title;
     }
@@ -1336,6 +1482,25 @@ fn title_of(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// Sorts the entries of a folder as the Files panel shows them: folders first, then by name,
+/// ignoring the case of ASCII letters.
+pub(crate) fn sort_folder_entries(entries: &mut [FolderEntry]) {
+    entries.sort_by(|a, b| {
+        let kind_rank = |k: FolderEntryKind| match k {
+            FolderEntryKind::Folder => 0u8,
+            FolderEntryKind::Document => 1u8,
+        };
+        kind_rank(a.kind)
+            .cmp(&kind_rank(b.kind))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
 }
 
 /// Returns `true` when `path` has a `.docx` or `.doc` extension (ASCII case-insensitive).
@@ -1407,6 +1572,9 @@ impl DocHost for DesktopHost {
     }
 
     fn sync_status(&self) -> SyncStatus {
+        if let Some(status) = self.drive_sync_status() {
+            return status;
+        }
         SyncStatus::Local {
             path: self.path.as_deref().map(|path| path.display().to_string()),
             modified: self.saves.is_dirty(),
@@ -1657,6 +1825,9 @@ impl DesktopHost {
         window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
+        if let Some(answer) = self.request_drive_close(view, cx) {
+            return answer;
+        }
         match self.close_guard.on_close_request(self.saves.is_dirty()) {
             CloseDecision::AllowImmediate => true,
             CloseDecision::WaitForPrompt => false,
@@ -1811,6 +1982,7 @@ impl DesktopHost {
                                 title_override: Some(title),
                                 is_blank_untitled: false,
                                 bytes: output.docx,
+                                drive: None,
                             },
                             host.config.clone(),
                             Arc::clone(&host.platform),
@@ -2201,9 +2373,18 @@ fn continue_quit_sequence(mut remaining: Vec<DesktopWindowEntry>, cx: &mut App) 
         let Some(view) = entry.view.upgrade() else {
             continue;
         };
-        let is_dirty = hosted.read(cx).host().saves.is_dirty();
-        if !is_dirty {
+        if !hosted.read(cx).host().has_unsaved_edits() {
             continue;
+        }
+        // A Drive window whose saves go on saves its edits, then goes on with the quit.
+        let taken = hosted.update(cx, |hosted, cx| {
+            hosted
+                .host_mut()
+                .save_drive_before_quit(&view, std::mem::take(&mut remaining), cx)
+        });
+        match taken {
+            Ok(()) => return,
+            Err(rest) => remaining = rest,
         }
         let title = hosted.read(cx).host().title.clone();
         let weak_hosted = entry.hosted.clone();
@@ -2340,6 +2521,20 @@ fn reload_from_bytes(
     fingerprint: FileFingerprint,
     cx: &mut Context<HostedView<DesktopHost>>,
 ) {
+    if replace_from_bytes(hosted, bytes, cx) {
+        hosted.host_mut().disk_watch.note_synced(fingerprint);
+    } else {
+        hosted.host_mut().disk_watch.keep_local(fingerprint);
+    }
+}
+
+/// Replaces the open document in place with the DOCX file `bytes`, which then holds no unsaved
+/// edit; `false`, with the document left as it was, when `bytes` do not open.
+fn replace_from_bytes(
+    hosted: &mut HostedView<DesktopHost>,
+    bytes: &[u8],
+    cx: &mut Context<HostedView<DesktopHost>>,
+) -> bool {
     let (fonts, face_count) = {
         let host = hosted.host();
         (host.fonts.clone(), host.face_count)
@@ -2350,21 +2545,26 @@ fn reload_from_bytes(
             let revision = DocumentRevision::of(doc.session());
             let version = doc.source().version();
             hosted.replace_document(doc, opened_at, cx);
-            let host = hosted.host_mut();
-            host.saves = ExportTracker::opened_version(revision, version);
-            host.disk_watch.note_synced(fingerprint);
+            hosted.host_mut().saves = ExportTracker::opened_version(revision, version);
             cx.notify();
+            true
         }
         Err(error) => {
-            log_error(&format!(
-                "could not reload externally modified document: {error:#}"
-            ));
-            hosted.host_mut().disk_watch.keep_local(fingerprint);
+            log_error(&format!("could not reload the changed document: {error:#}"));
+            false
         }
     }
 }
 
 impl AppHost for DesktopHost {
+    fn editing_access(&self) -> EditingAccess {
+        self.room_role().map_or(EditingAccess::Edit, Role::access)
+    }
+
+    fn revision_author(&self, cx: &App) -> Option<String> {
+        account::person_name(cx).or_else(|| system_user_name().clone())
+    }
+
     fn on_attached(
         &mut self,
         view: &Entity<EditorView>,
@@ -2400,8 +2600,12 @@ impl AppHost for DesktopHost {
         let activation_sub = cx.observe_window_activation(window, |hosted, window, cx| {
             if window.is_window_active() {
                 hosted.host_mut().trigger_disk_check(window, cx);
+                hosted.host_mut().check_drive(window, cx);
             }
         });
+        if self.drive.is_some() {
+            self.start_drive_checks(window, cx);
+        }
 
         // Flush any in-flight atomic save on the file lane before the app exits so a quit never
         // interrupts a pending write.
@@ -2435,6 +2639,15 @@ impl AppHost for DesktopHost {
         false
     }
 
+    /// A Drive window shares the reader's selection and view in its file's live room.
+    fn hears_presence(&self) -> bool {
+        self.drive.is_some()
+    }
+
+    fn presence_changed(&mut self, presence: &LocalPresence) {
+        self.local_presence_changed(presence.clone());
+    }
+
     fn first_frame(&mut self) {
         if let Some(callback) = self.on_first_frame.take() {
             callback();
@@ -2463,12 +2676,21 @@ impl AppHost for DesktopHost {
         view: &Entity<EditorView>,
         cx: &mut Context<HostedView<Self>>,
     ) {
+        if self.drive.is_some() {
+            self.drive_edited(view, cx);
+            self.room_moved(view, cx);
+            return;
+        }
         if self.autosave.on_edit(self.path.is_some()) == AutoSaveEditAction::ScheduleDebounce {
             self.schedule_autosave(view, cx);
         }
     }
 
+    /// A Drive window always saves on its own and shows no AutoSave switch.
     fn auto_save_enabled(&self) -> Option<bool> {
+        if self.drive.is_some() {
+            return None;
+        }
         Some(self.autosave.is_enabled())
     }
 
@@ -2479,6 +2701,9 @@ impl AppHost for DesktopHost {
         window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) {
+        if self.drive.is_some() {
+            return;
+        }
         match self.autosave.request_toggle(
             enabled,
             self.path.is_some(),
@@ -2593,6 +2818,28 @@ impl AppHost for DesktopHost {
             .unwrap_or_default()
     }
 
+    /// The account, with the Drive file of a Drive window marked in the Drive's listing.
+    fn account_state(&self, cx: &App) -> Option<AccountState> {
+        let mut state = account::account_state(cx)?;
+        if let Some(handle) = self.drive_handle() {
+            for entry in &mut state.drive.listing.entries {
+                entry.is_current = entry.path.as_ref() == handle.as_str();
+            }
+        }
+        Some(state)
+    }
+
+    /// Carries out the action after the effects of the moment, since it may reach every window's
+    /// host, this one too.
+    fn account_action(
+        &mut self,
+        action: AccountAction,
+        _window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        cx.defer(move |cx| account::run_account_action(action, cx));
+    }
+
     fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<HostedView<Self>>) {
         ensure_update_global(self.config.clone(), Arc::clone(&self.platform), false, cx);
         cx.global_mut::<DesktopUpdateGlobal>().set_mode(mode);
@@ -2661,6 +2908,10 @@ impl AppHost for DesktopHost {
         window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
+        if self.drive.is_some() {
+            self.save_drive_now(view, window, cx);
+            return true;
+        }
         self.cancel_autosave_timer();
         self.autosave.on_manual_save();
         match self.path.clone() {
@@ -2702,6 +2953,10 @@ impl AppHost for DesktopHost {
         window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
+        if id == SAVE_TO_DRIVE_ITEM_ID {
+            self.save_window_to_drive(view, window, cx);
+            return true;
+        }
         if id == COMPARE_DOCUMENTS_ITEM_ID {
             self.compare_documents(view, window, cx);
             return true;
@@ -2780,8 +3035,12 @@ impl AppHost for DesktopHost {
                 // `ChromeConfig::in_app_connect_agent_popover` is enabled.
             }
             HostAction::RenameDocument { title } => {
-                self.rename(title);
-                window.set_window_title(&self.title);
+                if self.drive.is_some() {
+                    self.rename_on_drive(title, window, cx);
+                } else {
+                    self.rename(title);
+                    window.set_window_title(&self.title);
+                }
                 Self::schedule_refresh_native_menus(cx);
             }
             HostAction::DownloadDocx | HostAction::ExportDocx => {
@@ -2832,12 +3091,34 @@ mod tests {
     use super::{
         CloseDecision, CloseGuard, ClosePromptChoice, DesktopHost, DiskWatchState, ExternalChange,
         ExternalChangeAction, FileFingerprint, check_disk_change, sanitize_title, title_of,
-        unit_of_locale_variables, write_atomic,
+        unit_of_locale_variables, user_of_variables, write_atomic,
     };
     use crate::contract::{DocHost, HostActionKind, MeasurementUnit, SyncStatus};
     use crate::doc::DocSession;
     use crate::export::{DocumentRevision, DocxExportJob};
     use crate::host::AppHost as _;
+
+    #[test]
+    fn a_person_who_is_not_signed_in_takes_the_name_of_the_systems_user() {
+        let user = |variables: &[(&str, &str)]| {
+            user_of_variables(|name| {
+                variables
+                    .iter()
+                    .find(|(each, _)| *each == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert_eq!(user(&[]), None);
+        assert_eq!(user(&[("USER", "ada")]), Some("ada".to_owned()));
+        assert_eq!(
+            user(&[("USER", "ada"), ("USERNAME", "Grace")]),
+            Some("Grace".to_owned())
+        );
+        assert_eq!(
+            user(&[("USERNAME", "  "), ("USER", "ada")]),
+            Some("ada".to_owned())
+        );
+    }
 
     #[test]
     fn a_window_starts_in_the_unit_of_the_first_locale_variable_that_is_set() {

@@ -46,6 +46,17 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// How a language shortens the name of a month to letters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ShortMonths {
+    /// Each to its first three letters, as Windows does for `en-US` and `en-GB`.
+    #[default]
+    ThreeLetters,
+    /// Each to its first three letters, but September to `Sept`, as Windows does for `en-SG` and
+    /// `en-NZ`.
+    Sept,
+}
+
 const DAYS: [&str; 7] = [
     "Sunday",
     "Monday",
@@ -452,13 +463,15 @@ impl DateTime {
     }
 
     /// The English name of this date's month (`count`: 1 = single letter, 3 = 3-letter
-    /// abbreviation, >= 4 = full name).
+    /// abbreviation as `short` shortens it, >= 4 = full name).
     #[must_use]
-    pub(crate) fn month_name(self, count: usize) -> String {
+    pub(crate) fn month_name(self, count: usize, short: ShortMonths) -> String {
         let index = usize::from(self.month.clamp(1, MONTHS_PER_YEAR)) - 1;
         let full = MONTHS.get(index).copied().unwrap_or("");
         if count >= FULL_NAME_LETTERS {
             full.to_owned()
+        } else if count == SHORT_NAME_LETTERS && full == "September" && short == ShortMonths::Sept {
+            "Sept".to_owned()
         } else {
             full.chars().take(count).collect()
         }

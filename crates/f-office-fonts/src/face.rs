@@ -182,6 +182,7 @@ pub(crate) struct FaceDescription {
     style_group: FamilyName,
     style_group_names: Vec<String>,
     has_color: bool,
+    is_fixed_pitch: bool,
 }
 
 impl FaceDescription {
@@ -192,6 +193,7 @@ impl FaceDescription {
         let metrics = FontMetrics::read(tables)?;
         tables.hmtx().map_err(|_| FontError::BadTable("hmtx"))?;
         let has_color = tables.colr().is_ok() || tables.cbdt().is_ok() || tables.sbix().is_ok();
+        let is_fixed_pitch = tables.post().is_ok_and(|post| post.is_fixed_pitch() != 0);
         let info = FaceInfo::read(font);
         let names = font.names();
         let style_group = preferred_name(&names, &[NameId::FAMILY_NAME]);
@@ -201,6 +203,7 @@ impl FaceDescription {
             style_group: FamilyName::new(style_group.unwrap_or_default()),
             style_group_names: all_names(&names, &[NameId::FAMILY_NAME]),
             has_color,
+            is_fixed_pitch,
         })
     }
 
@@ -233,6 +236,8 @@ pub(crate) struct Face {
     pub(crate) origin: FaceOrigin,
     /// Whether the face contains OpenType color tables (`COLR`, `CBDT`, or `sbix`).
     pub(crate) has_color: bool,
+    /// Whether the face's `post` table marks it fixed-pitch (`isFixedPitch != 0`).
+    pub(crate) is_fixed_pitch: bool,
     /// The scaler of the face, made from its file's font at the first read, or `None` when the
     /// file did not load. A read of a glyph then reaches the font in one step, not through the
     /// file.
@@ -250,6 +255,8 @@ pub(crate) struct Face {
     pub(crate) dotless_forms: OnceLock<ScriptGlyphs>,
     /// The lookups of the `vert` feature, read when they are first needed.
     pub(crate) vertical_alternates: OnceLock<ScriptGlyphs>,
+    /// The Persian forms of its glyphs.
+    pub(crate) persian_forms: OnceLock<ScriptGlyphs>,
     /// The figure-form lookups (`pnum`, `tnum`, `lnum`, `onum`), read when they are first needed.
     pub(crate) figure_glyphs: OnceLock<FigureGlyphs>,
     /// The bi-level advances computed so far, by pixels per em and glyph, with `None` where
@@ -281,6 +288,7 @@ impl Face {
             style_group,
             style_group_names,
             has_color,
+            is_fixed_pitch,
         } = description;
         Self {
             info,
@@ -291,6 +299,7 @@ impl Face {
             index,
             origin,
             has_color,
+            is_fixed_pitch,
             scaler: OnceLock::new(),
             ligatures: OnceLock::new(),
             kern_lookups: OnceLock::new(),
@@ -298,6 +307,7 @@ impl Face {
             flattened_accents: OnceLock::new(),
             dotless_forms: OnceLock::new(),
             vertical_alternates: OnceLock::new(),
+            persian_forms: OnceLock::new(),
             figure_glyphs: OnceLock::new(),
             bi_level: Mutex::default(),
             device: Mutex::default(),

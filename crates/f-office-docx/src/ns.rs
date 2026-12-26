@@ -217,3 +217,8 @@ pub const REL_FONT_TABLE: &str = "/fontTable";
 /// such as the tracked change that held a run before the change was accepted. No part uses
 /// it.
 pub const NOTE: &str = "urn:f-office:note";
+
+/// The namespace of the mark `start="1"` that the conversion of a binary Word file for the
+/// layout leaves on each run that starts a text object of Word's layout of the file
+/// ([`crate::TextStore::BinaryPages`]). No part that Word writes uses it.
+pub const TEXT_OBJECT: &str = "urn:f-office:text-object";

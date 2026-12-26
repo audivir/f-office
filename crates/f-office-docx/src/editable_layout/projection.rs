@@ -335,6 +335,13 @@ impl EditableLayoutEngine {
         self.projection.source.set_revision_author(author);
     }
 
+    /// Tracks the edits of the engine's writer as changes of the revision author while `on`,
+    /// whatever the document's switch of Track Changes says
+    /// ([`SourceDocument::set_own_tracking`]). It changes no page.
+    pub fn set_own_tracking(&mut self, on: bool) {
+        self.projection.source.set_own_tracking(on);
+    }
+
     /// Runs `edits` as one transaction on the document's source, with `selection` the selection
     /// before it, and lays out again what the transaction changed: the blocks that its change set
     /// names are read again in their places, and the pages from the first that holds one of

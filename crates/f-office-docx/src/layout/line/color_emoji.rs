@@ -390,7 +390,8 @@ fn resolve_color_source(source: ColorSource, foreground: Rgb) -> (Rgb, u8) {
     }
 }
 
-fn blend_over_white(color: Rgb, alpha: u8) -> Rgb {
+/// `color` with the opacity `alpha` over white.
+pub(in crate::layout) fn blend_over_white(color: Rgb, alpha: u8) -> Rgb {
     if alpha == u8::MAX {
         return color;
     }

@@ -28,7 +28,10 @@ use super::command::Command;
 use super::command_table::{CONTEXT, RunCommand, label_for, theme_label_for};
 use super::connect_agent_popover::agent_live_dot_color;
 use super::icons::Icon;
-use super::{AboutDialogView, ChromeState, EditorShell, UpdatePillKind, tagged};
+use super::{
+    AboutDialogView, ChromeState, EditorShell, SAVE_TO_DRIVE_ITEM_ID, UpdatePillKind,
+    show_save_to_drive, tagged,
+};
 use crate::contract::{EditorCommand, HostAction, SyncStatus, ThemeMode};
 use crate::i18n::{Arg, Catalog, MessageKey, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
@@ -407,6 +410,25 @@ impl EditorShell {
             ));
         }
 
+        if show_save_to_drive(self.config(), &state.sync) {
+            let cmd = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
+            let tooltip = t(cx, MessageKey::EditorMenuSaveToDrive);
+            let palette = ChromeTheme::palette(cx);
+            let btn = Button::new("titlebar-save-to-drive")
+                .ghost()
+                .p_0()
+                .size(px(size::BUTTON))
+                .rounded(ButtonRounded::Size(px(6.0)))
+                .tooltip(tooltip)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.run(cmd.clone(), window, cx);
+                }))
+                .child(
+                    Icon::CloudUpload.element(size::UNIFIED_ICON, palette.muted_foreground.hsla()),
+                );
+            left = left.child(tagged("titlebar-save-to-drive", btn));
+        }
+
         let print = Command::Host(HostAction::Print);
         if self.available(&print, cx) {
             left = left.child(tagged(
@@ -455,6 +477,10 @@ impl EditorShell {
             ));
         }
 
+        if let Some(stack) = self.render_avatar_stack(state, true, window, cx) {
+            right = right.child(stack);
+        }
+
         right = right.child(tagged(
             "header-theme",
             self.render_theme_button_with_size(state.view.theme, true, cx),
@@ -462,6 +488,12 @@ impl EditorShell {
 
         if let Some(agents_box) = self.render_agents_button(state, true, cx) {
             right = right.child(agents_box);
+        }
+
+        if self.config().in_app_account
+            && let Some(account) = &state.account
+        {
+            right = right.child(self.render_account_control(account, cx));
         }
 
         let content = div()
@@ -706,7 +738,7 @@ impl EditorShell {
         })
         .child(column);
         if header {
-            row = row.child(self.render_cloud_bar(state, cx));
+            row = row.child(self.render_cloud_bar(state, window, cx));
         }
         row
     }
@@ -797,8 +829,14 @@ impl EditorShell {
     }
 
     /// The right side of the header, in the order of f-office.org's cloud bar: the sync
-    /// indicator, Files, Share, the theme button, and Connect agent or the agents, always last.
-    fn render_cloud_bar(&self, state: &ChromeState, cx: &mut Context<Self>) -> impl IntoElement {
+    /// indicator, Files, the other people's avatars, Share, the theme button, and Connect agent
+    /// or the agents, always last.
+    fn render_cloud_bar(
+        &self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let rtl = Catalog::global(cx).is_rtl();
         let bar = div().debug_selector(|| "cloud-bar".to_owned()).flex();
         let mut bar = if rtl {
@@ -821,6 +859,10 @@ impl EditorShell {
                         shell.run(files.clone(), window, cx);
                     })),
             ));
+        }
+
+        if let Some(stack) = self.render_avatar_stack(state, false, window, cx) {
+            bar = bar.child(stack);
         }
 
         let share = Command::Host(HostAction::Share);
@@ -998,13 +1040,23 @@ impl EditorShell {
                 .tooltip(tooltip)
                 .into_any_element();
         }
+        let clickable_local = show_save_to_drive(self.config(), sync);
         let (icon, text, tooltip, unsaved): (Icon, SharedString, SharedString, bool) = match sync {
-            SyncStatus::Local { path, modified } => (
-                Icon::File,
-                t(cx, MessageKey::EditorHeaderLocal),
-                local_tooltip(path.as_deref(), *modified, Catalog::global(cx)),
-                *modified,
-            ),
+            SyncStatus::Local { path, modified } => {
+                let local_tip = local_tooltip(path.as_deref(), *modified, Catalog::global(cx));
+                let tooltip = if clickable_local {
+                    let save_label = t(cx, MessageKey::EditorMenuSaveToDrive);
+                    format!("{local_tip} · {save_label}").into()
+                } else {
+                    local_tip
+                };
+                (
+                    Icon::File,
+                    t(cx, MessageKey::EditorHeaderLocal),
+                    tooltip,
+                    *modified,
+                )
+            }
             SyncStatus::Saved => (
                 Icon::CloudSaved,
                 t(cx, MessageKey::EditorHeaderDrive),
@@ -1050,6 +1102,18 @@ impl EditorShell {
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(icon.element(icon_size, muted))
             .child(text);
+        if clickable_local {
+            let hover_bg = palette.muted.hsla();
+            let cmd = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
+            badge = badge
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .active(move |style| style.bg(hover_bg))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.run(cmd.clone(), window, cx);
+                }));
+        }
         if compact {
             badge = badge.text_size(px(13.0));
         }

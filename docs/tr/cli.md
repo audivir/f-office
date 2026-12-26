@@ -6,7 +6,9 @@ section: "Referans"
 order: 2
 ---
 
-`foffice` komut satırı ikili dosyası; deterministik belge dönüştürme, inceleme, düzenleme, görsel fark karşılaştırma, doğrulama ve yerel MCP sunumu sağlar.
+`foffice`, F-Office'in komut satırı aracıdır. Yeni Word (`.docx`) dosyaları oluşturur, var olan dosyaları okur ve düzenler, onları PDF'ye ya da PNG'ye dönüştürür ve iki dosyayı sayfa sayfa karşılaştırır. Ayrıca bir dosyanın yapısını denetler ve tarayıcıda yerel bir önizleme sunar, `foffice mcp` ise onu kodlama ajanları için bir MCP sunucusu olarak çalıştırır. Aynı girdi için her zaman aynı çıktıyı verdiğinden betiklerde ve CI'da kullanılabilir.
+
+Bu sayfa her komutu örnekleriyle listeler. Ardından blok adreslerini ve çıktı biçimlerini açıklar ve çıkış kodlarıyla biter. `p12` ya da `t2/r4/c1` gibi bir blok adresi, bir belgedeki tek bir paragrafı, tabloyu, satırı ya da hücreyi adlandırır.
 
 ## Komutlar
 

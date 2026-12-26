@@ -2,7 +2,9 @@
 //! the editor chrome and the page's host, [`set_host_state`] changes the host,
 //! [`document_docx`] gives the edited file, [`load_document`] opens a new version of the file in
 //! place of the document, [`new_document_docx`] gives the file of a new document, and
-//! [`run_command`] runs a command as its menu item does.
+//! [`run_command`] runs a command as its menu item does. For the live room,
+//! [`set_remote_presences`] shows the other sessions of the document, [`local_presence`] gives the
+//! reader's own, and [`jump_to_collaborator`] and [`set_following_collaborator`] go to a person.
 //!
 //! The editor holds no font: the page names the font files, which the editor fetches when it
 //! starts. It runs on GPUI's single-threaded web platform, with or without `SharedArrayBuffer`.
@@ -33,16 +35,22 @@ use crate::contract::EditorCommand;
 use crate::doc::DocSession;
 use crate::host::AppHost as _;
 use crate::host::web::{
-    WebHost, add_hosted_fonts, clear_hosted, hosted_docx, keep_hosted, page_messages, page_theme,
-    page_ui_font_bytes, page_ui_font_fallbacks, parse_byte_buffers, parse_messages,
-    parse_string_list, replace_hosted_document, start_unit, ui_font, update_host,
+    WebHost, add_hosted_fonts, clear_hosted, hosted_apply_room_update, hosted_docx, hosted_follow,
+    hosted_in_room, hosted_jump, hosted_local_presence, hosted_room_state_vector,
+    hosted_take_room_update, keep_hosted, page_messages, page_theme, page_ui_font_bytes,
+    page_ui_font_fallbacks, parse_byte_buffers, parse_messages, parse_string_list,
+    replace_hosted_document, set_hosted_presences, start_unit, ui_font, update_host,
 };
+use crate::host::web_presence::{local_presence_object, presences_of, reduced_motion};
 use crate::host::{font_families, hosted_view, open_document};
 use crate::i18n::Catalog;
 use crate::latency::web::EventStamps;
 use crate::latency::{Disposition, LedgerSummary};
 use crate::perf::{DrawMode, DrawTiming, PerfStats};
 use crate::view::EditorSnapshot;
+
+#[cfg(feature = "bench")]
+mod room_bench;
 
 /// Active capture-phase `keydown` guard registered on `document.body`; removed on [`Drop`].
 struct KeyGuard {
@@ -957,6 +965,151 @@ pub async fn focus_editor() -> Result<(), JsValue> {
             })
             .map_err(|error| format!("the editor's window is closed: {error:#}"))
     })
+}
+
+/// Shows the other sessions of the document, in place of the list before: the page's list of
+/// presences ([`crate::host::web_presence`]) as the live room gives them, the reader's own
+/// session left out. Each editor or commenter shows a caret, a selection and a name flag, and
+/// each person an avatar in the header; the flags show and go at once when the system asks for
+/// less motion.
+///
+/// It waits until the editor's current event is done, so that the page may call it from its
+/// callbacks.
+///
+/// # Errors
+///
+/// The editor has not started, or the list does not read; the view then keeps the list before.
+#[wasm_bindgen]
+pub async fn set_remote_presences(presences: JsValue) -> Result<(), JsValue> {
+    after_current_event().await?;
+    let list = presences_of(&presences).map_err(|error| JsValue::from_str(&error))?;
+    let fades = !reduced_motion();
+    with_application(|cx| set_hosted_presences(list, fades, cx))
+}
+
+/// What the reader's session shares with the live room now, as `onPresenceChange` gives it:
+/// `{ selection, viewTop, viewTopCursor }`.
+///
+/// # Errors
+///
+/// The editor has not started.
+#[wasm_bindgen]
+pub async fn local_presence() -> Result<JsValue, JsValue> {
+    after_current_event().await?;
+    let presence = with_application(hosted_local_presence)?;
+    Ok(local_presence_object(&presence).into())
+}
+
+/// Jumps to the person `actor_id`, as a click on their avatar does: their caret one third down
+/// the view, unless it is in view, or for a viewer the top of their view. Resolves to whether
+/// the view had a place to go to.
+///
+/// # Errors
+///
+/// The editor has not started.
+#[wasm_bindgen]
+pub async fn jump_to_collaborator(actor_id: String) -> Result<bool, JsValue> {
+    after_current_event().await?;
+    with_application(|cx| hosted_jump(&actor_id, cx))
+}
+
+/// Follows the person `actor_id`, as their card's Follow button does, or ends follow mode with
+/// `null`. Resolves to whether follow mode changed; `onFollowChange` hears each change.
+///
+/// # Errors
+///
+/// The editor has not started.
+#[wasm_bindgen]
+pub async fn set_following_collaborator(actor_id: Option<String>) -> Result<bool, JsValue> {
+    after_current_event().await?;
+    with_application(|cx| hosted_follow(actor_id.as_deref(), cx))
+}
+
+/// What the editor's document holds of the live room's shared document, as a state vector: that
+/// of an empty document before [`collab_join`] and after [`collab_leave`].
+///
+/// # Errors
+///
+/// The editor has not started.
+#[wasm_bindgen]
+pub async fn collab_state_vector() -> Result<Uint8Array, JsValue> {
+    after_current_event().await?;
+    let vector = with_application(hosted_room_state_vector)?;
+    Ok(Uint8Array::from(vector.as_slice()))
+}
+
+/// Makes the live room's document of the update `state`, which holds all of the room's shared
+/// document, the editor's document, and drops what the editor did not hand over before: the
+/// view keeps its zoom, scroll position, settings and focus, and the selection keeps its place
+/// in the text, as [`load_document`] does. From then on each edit of the person goes into the
+/// shared document, `onCollabChange` says when [`collab_take_update`] has operations to give,
+/// and [`collab_apply_update`] takes the other copies' updates.
+///
+/// # Errors
+///
+/// The editor has not started, or `state` is no shared document whose file the editor can lay
+/// out.
+#[wasm_bindgen]
+pub async fn collab_join(state: Vec<u8>) -> Result<(), JsValue> {
+    let opened_at = crate::latency::now_ms();
+    after_current_event().await?;
+    let (fonts, face_count) = PAGE_FONTS
+        .with(|slot| slot.borrow().clone())
+        .ok_or_else(|| JsValue::from_str("the editor has not started"))?;
+    let doc = DocSession::open_room(fonts, face_count, &state, Some(0))
+        .map_err(|err| JsValue::from_str(&format!("{err:#}")))?;
+    with_application(|cx| replace_hosted_document(doc, opened_at, cx))
+}
+
+/// Takes the update `update` of another copy of the live room into the editor's document: only
+/// the paragraphs that it changes are laid out again, the person's selection and the line at the
+/// top of the view stay at their text, and an undo still takes back only the person's own edits.
+///
+/// # Errors
+///
+/// The editor has not started, its document is in no live room, `update` is no update of the
+/// room's shared document, or the document must join the room again.
+#[wasm_bindgen]
+pub async fn collab_apply_update(update: Vec<u8>) -> Result<(), JsValue> {
+    after_current_event().await?;
+    with_application(|cx| hosted_apply_room_update(&update, cx)).map(drop)
+}
+
+/// Forgets the live room's shared document after its epoch ended: the editor shows the last
+/// version of the document, which the person edits alone from then on, with an empty undo
+/// history. Nothing happens for a document in no room.
+///
+/// # Errors
+///
+/// The editor has not started, or the last version cannot be written or laid out.
+#[wasm_bindgen]
+pub async fn collab_leave() -> Result<(), JsValue> {
+    let opened_at = crate::latency::now_ms();
+    after_current_event().await?;
+    if !with_application(hosted_in_room)? {
+        return Ok(());
+    }
+    let docx = with_application(hosted_docx)?;
+    let (fonts, face_count) = PAGE_FONTS
+        .with(|slot| slot.borrow().clone())
+        .ok_or_else(|| JsValue::from_str("the editor has not started"))?;
+    let doc = DocSession::open_docx_bytes(fonts, face_count, &docx, Some(0))
+        .map_err(|err| JsValue::from_str(&format!("{err:#}")))?;
+    with_application(|cx| replace_hosted_document(doc, opened_at, cx))
+}
+
+/// The person's operations in the live room since the last take, as one update, or `null` for
+/// none; a document in no room gives `null`.
+///
+/// # Errors
+///
+/// The editor has not started, the document must join the room again, or the update cannot be
+/// written.
+#[wasm_bindgen]
+pub async fn collab_take_update() -> Result<Option<Uint8Array>, JsValue> {
+    after_current_event().await?;
+    let update = with_application(hosted_take_room_update)?;
+    Ok(update.map(|bytes| Uint8Array::from(bytes.as_slice())))
 }
 
 /// Switches the running editor chrome's UI language and message catalog live without reloading
