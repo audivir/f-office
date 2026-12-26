@@ -218,7 +218,7 @@ impl Layout<'_> {
                     || prev_delimiter == crate::props::MathDelimiter::Close
                     || entering_typed_space
                     || leaving_typed_space;
-                let script_lead = edge_steps.script_lead.take();
+                let script_lead = edge_steps.take_script_lead();
                 self.device.in_equation_run(
                     &mut edge_steps.edge,
                     crate::grid::EquationRunStep {
@@ -499,6 +499,15 @@ impl Layout<'_> {
         }
     }
 
+    /// Whether `placed` ends an active equation span before the piece is handled.
+    fn ends_equation_at(&self, placed: &Placed, edge_steps: &EdgeGlyphs) -> bool {
+        let keeps_script_cursor = matches!(edge_steps.script_shift, ScriptShiftState::Pending(_))
+            && matches!(placed.piece, Piece::Shift(_));
+        placed.advance != Length::ZERO
+            && !matches!(placed.piece, Piece::Glyph(_))
+            && !keeps_script_cursor
+    }
+
     /// Handles tabs, inline objects, rules, and non-glyph gaps for `placed` at `(index, x)`,
     /// returning `Some(glyph)` when the piece is a drawn glyph that the caller should emit.
     fn emit_piece_prefix(
@@ -512,12 +521,7 @@ impl Layout<'_> {
             &mut rules::LineMarks,
         ),
     ) -> Option<crate::text::Glyph> {
-        let keeps_script_cursor =
-            edge_steps.script_shift && matches!(placed.piece, Piece::Shift(_));
-        if placed.advance != Length::ZERO
-            && !matches!(placed.piece, Piece::Glyph(_))
-            && !keeps_script_cursor
-        {
+        if self.ends_equation_at(placed, edge_steps) {
             edge_steps.note_equation_start();
             edge_steps.end_equation(&self.device, x);
         }
@@ -5032,15 +5036,22 @@ struct EdgeGlyphs {
     object_start: Option<(usize, Length)>,
     /// Saved base cursors for active stacked scripts (`m:sSubSup`).
     script_bases: Vec<ScriptBaseCursor>,
-    /// Whether the next `Piece::Shift` is the lead shift of a stacked script's part and must keep
-    /// the base cursor instead of resetting steps.
-    script_shift: bool,
-    /// `MATH` italic correction of the base glyph for the pending stacked script part (`0` for
-    /// `m:sub`).
-    script_italic: Length,
-    /// `(lead, base_italic)` carried from the stacked script's lead `Piece::Shift` to its first
-    /// glyph.
-    script_lead: Option<(Length, Length)>,
+    /// Transition state carrying the base glyph's `MATH` italic correction across the lead
+    /// `Piece::Shift` of a stacked script part to its first glyph.
+    script_shift: ScriptShiftState,
+}
+
+/// Transition state between a `Piece::ScriptPart` marker, its lead `Piece::Shift`, and the first
+/// glyph of the stacked script part.
+#[derive(Clone, Copy, Default)]
+enum ScriptShiftState {
+    #[default]
+    None,
+    /// Waiting for the lead `Piece::Shift`; holds the base glyph's `MATH` italic correction (`0`
+    /// for `m:sub`).
+    Pending(Length),
+    /// Lead `Piece::Shift` consumed; holds `(lead, base_italic)` for the next glyph.
+    Lead(Length, Length),
 }
 
 /// Cursor state saved right before a stacked script's subscript and restored before its
@@ -5541,27 +5552,9 @@ impl EdgeGlyphs {
         object_step: Option<Length>,
         run: Option<&mut RunBuilder>,
     ) {
-        if let Piece::ScriptPart(part) = placed.piece {
-            if device.steps_scripts_from_base() {
-                self.at_script_part(part);
-            }
+        if self.handle_script_gap(device, placed, run) {
             return;
         }
-        let keeps_script_cursor =
-            std::mem::take(&mut self.script_shift) && matches!(placed.piece, Piece::Shift(_));
-        if keeps_script_cursor {
-            if let Piece::Shift(lead) = placed.piece {
-                let italic = std::mem::take(&mut self.script_italic);
-                self.script_lead = Some((lead, italic));
-            }
-            if placed.advance != Length::ZERO {
-                self.objects.restart();
-                self.finish(run);
-            }
-            return;
-        }
-        self.script_italic = Length::ZERO;
-        self.script_lead = None;
         self.tabs.at_piece(&placed.piece, device, &self.edge);
         if placed.advance != Length::ZERO {
             let label = std::mem::take(&mut self.after_label);
@@ -5594,6 +5587,45 @@ impl EdgeGlyphs {
         }
     }
 
+    /// Takes the pending `(lead, base_italic)` carried into the first glyph of a stacked script.
+    fn take_script_lead(&mut self) -> Option<(Length, Length)> {
+        match std::mem::take(&mut self.script_shift) {
+            ScriptShiftState::Lead(lead, italic) => Some((lead, italic)),
+            other => {
+                self.script_shift = other;
+                None
+            }
+        }
+    }
+
+    /// Consumes a `Piece::ScriptPart` marker or its immediately following lead `Piece::Shift`,
+    /// returning `true` when the caller should skip normal gap resetting.
+    fn handle_script_gap(
+        &mut self,
+        device: &Device,
+        placed: &Placed,
+        run: Option<&mut RunBuilder>,
+    ) -> bool {
+        if let Piece::ScriptPart(part) = placed.piece {
+            if device.steps_scripts_from_base() {
+                self.at_script_part(part);
+            }
+            return true;
+        }
+        if let (ScriptShiftState::Pending(italic), Piece::Shift(lead)) =
+            (self.script_shift, placed.piece)
+        {
+            self.script_shift = ScriptShiftState::Lead(lead, italic);
+            if placed.advance != Length::ZERO {
+                self.objects.restart();
+                self.finish(run);
+            }
+            return true;
+        }
+        self.script_shift = ScriptShiftState::None;
+        false
+    }
+
     /// Saves, restores, or pops the base cursor across the shifts of a stacked script
     /// (`m:sSubSup`).
     fn at_script_part(&mut self, part: crate::lines::ScriptPart) {
@@ -5605,9 +5637,7 @@ impl EdgeGlyphs {
                     run: self.run,
                     prev_math_delimiter: self.prev_math_delimiter,
                 });
-                self.script_shift = true;
-                self.script_italic = Length::ZERO;
-                self.script_lead = None;
+                self.script_shift = ScriptShiftState::Pending(Length::ZERO);
             }
             crate::lines::ScriptPart::Restore(italic) => {
                 if let Some(saved) = self.script_bases.last().copied() {
@@ -5617,15 +5647,11 @@ impl EdgeGlyphs {
                     self.prev_math_delimiter = saved.prev_math_delimiter;
                     self.prev_math_italic = italic;
                 }
-                self.script_shift = true;
-                self.script_italic = italic;
-                self.script_lead = None;
+                self.script_shift = ScriptShiftState::Pending(italic);
             }
             crate::lines::ScriptPart::End => {
                 let _ = self.script_bases.pop();
-                self.script_shift = false;
-                self.script_italic = Length::ZERO;
-                self.script_lead = None;
+                self.script_shift = ScriptShiftState::None;
             }
         }
     }
