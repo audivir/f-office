@@ -964,9 +964,9 @@ pub(crate) use decisions::StandInLines;
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     AutoSpaceAtEnd, BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland,
-    GapRowRole, GlyphSource, HorizontalGlyph, HorizontalPart, MathGlyphMarks, NoBreakSpaceWidth,
-    PhantomEdge, PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak,
-    SplitGlyph, SplitPart, TrailingItalic, UnitEastAsia,
+    GapRowRole, GlyphSource, HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhantomEdge,
+    PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph,
+    SplitPart, TrailingItalic, UnitEastAsia,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;

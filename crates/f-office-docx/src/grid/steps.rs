@@ -1373,7 +1373,7 @@ impl EdgeSteps {
     fn step_after_equation_italic(
         &mut self,
         device: &Device,
-        (prev_end, out_scale, ic): (Length, Option<(i64, i64)>, Length),
+        (prev_end, out_scale, ic): (Length, Option<(Length, Length)>, Length),
         (target, limit): (Length, Length),
         clamp_after: bool,
     ) -> Length {
@@ -2488,7 +2488,7 @@ pub(in crate::grid) mod tests {
         let n_ic_11 = u(4_775); // 1.567 dots -> rounds to 2
         let mut edge2 = EdgeSteps::default();
         let x1 = u(dot * 2_630);
-        let at_n2 = edge2.place(&device, numbers, x1, n_adv_11 + n_ic_11);
+        let at_lead = edge2.place(&device, numbers, x1, n_adv_11 + n_ic_11);
         edge2.at_equation_run_step(EquationRunStep {
             shift: Length::ZERO,
             prev_delimiter: false,
@@ -2496,9 +2496,9 @@ pub(in crate::grid) mod tests {
             boundary: EquationBoundary::ClampAfterItalic,
             script_lead: None,
         });
-        let at_r2 = edge2.place(&device, numbers, x1 + n_adv_11 + n_ic_11, u(100_000));
-        assert_eq!(at_r2, at_n2 + u(dot * 55));
-        assert!(at_r2 > device.snap(x1 + n_adv_11 + n_ic_11));
+        let at_next = edge2.place(&device, numbers, x1 + n_adv_11 + n_ic_11, u(100_000));
+        assert_eq!(at_next, at_lead + u(dot * 55));
+        assert!(at_next > device.snap(x1 + n_adv_11 + n_ic_11));
     }
 
     #[test]
