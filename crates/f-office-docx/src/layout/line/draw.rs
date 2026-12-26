@@ -500,7 +500,7 @@ impl Layout<'_> {
     }
 
     /// Whether `placed` ends an active equation span before the piece is handled.
-    fn ends_equation_at(&self, placed: &Placed, edge_steps: &EdgeGlyphs) -> bool {
+    fn ends_equation_at(placed: &Placed, edge_steps: &EdgeGlyphs) -> bool {
         let keeps_script_cursor = matches!(edge_steps.script_shift, ScriptShiftState::Pending(_))
             && matches!(placed.piece, Piece::Shift(_));
         placed.advance != Length::ZERO
@@ -521,7 +521,7 @@ impl Layout<'_> {
             &mut rules::LineMarks,
         ),
     ) -> Option<crate::text::Glyph> {
-        if self.ends_equation_at(placed, edge_steps) {
+        if Self::ends_equation_at(placed, edge_steps) {
             edge_steps.note_equation_start();
             edge_steps.end_equation(&self.device, x);
         }
@@ -5558,24 +5558,7 @@ impl EdgeGlyphs {
         }
         self.tabs.at_piece(&placed.piece, device, &self.edge);
         if placed.advance != Length::ZERO {
-            let label = std::mem::take(&mut self.after_label);
-            self.after_tab = label
-                || matches!(
-                    placed.piece,
-                    Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
-                );
-            if self.after_tab {
-                self.edge.tab();
-                self.edge.with_stop_nudge(
-                    stop_nudge(device, (origin.start, origin.own), placed) + origin.segment_rest,
-                );
-            } else {
-                self.step_non_tab_gap(device, &placed.piece, object_step);
-            }
-            self.word_steps.clear_space();
-            self.objects.restart();
-            self.finish(run);
-            self.tabs.after_gap(index, placed);
+            self.step_gap(device, (index, placed, origin), object_step, run);
         } else if matches!(
             placed.piece,
             Piece::NoteMarkEnd(_) | Piece::EndnoteMarkEnd(_)
@@ -5586,6 +5569,34 @@ impl EdgeGlyphs {
             self.objects.restart();
             self.finish(run);
         }
+    }
+
+    /// Updates stepping and tab state across a non-glyph piece with a nonzero advance.
+    fn step_gap(
+        &mut self,
+        device: &Device,
+        (index, placed, origin): (usize, &Placed, &Origin),
+        object_step: Option<Length>,
+        run: Option<&mut RunBuilder>,
+    ) {
+        let label = std::mem::take(&mut self.after_label);
+        self.after_tab = label
+            || matches!(
+                placed.piece,
+                Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
+            );
+        if self.after_tab {
+            self.edge.tab();
+            self.edge.with_stop_nudge(
+                stop_nudge(device, (origin.start, origin.own), placed) + origin.segment_rest,
+            );
+        } else {
+            self.step_non_tab_gap(device, &placed.piece, object_step);
+        }
+        self.word_steps.clear_space();
+        self.objects.restart();
+        self.finish(run);
+        self.tabs.after_gap(index, placed);
     }
 
     /// Takes the pending `(lead, base_italic)` carried into the first glyph of a stacked script.

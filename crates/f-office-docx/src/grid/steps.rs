@@ -2429,8 +2429,8 @@ pub(in crate::grid) mod tests {
             snap_prev_italic: false,
             script_lead: Some((x_ic + x_kern, x_ic)),
         });
-        let at_sup = edge.place(&device, numbers, x_base + x_adv + x_ic + x_kern, u(98_000));
-        assert_eq!((at_sup - at_b).units() / dot, 56);
+        let placed_sup = edge.place(&device, numbers, x_base + x_adv + x_ic + x_kern, u(98_000));
+        assert_eq!((placed_sup - at_b).units() / dot, 56);
     }
 
     #[test]
