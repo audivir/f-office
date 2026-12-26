@@ -1,5 +1,7 @@
 //! Paragraph borders: the sides of `w:pBdr` and the lines and gaps of each side.
 
+use std::num::NonZeroU8;
+
 use f_office_paint::Rgb;
 use f_office_units::Length;
 use f_office_xml::enumeration::{Case, Values, own};
@@ -39,6 +41,9 @@ pub struct Border {
     /// Piece border style and original `w:sz` (in eighths of a point) for `wave`, `doubleWave`,
     /// or `dashDotStroked` on a target that draws piece borders (`PicturePageBorders::Pieces`).
     pub(crate) piece: Option<(PieceStyle, u32)>,
+    /// The line style that the file names for a side of a table's or a cell's borders: `None`
+    /// for an art style, and for a side that is read without it, such as a paragraph's.
+    pub(crate) style_name: Option<LineStyleName>,
 }
 
 /// The style of a side of a border (`ST_Border`) as F-Office reads it: the style of its dashes
@@ -148,6 +153,7 @@ impl Border {
             shadow: false,
             depth: None,
             piece: None,
+            style_name: None,
         }
     }
 
@@ -193,6 +199,7 @@ impl Border {
             shadow: self.shadow,
             depth: self.depth,
             piece: self.piece,
+            style_name: self.style_name,
             ..Self::new(self.parts.in_whole_twips(), self.space, self.color)
         }
     }
@@ -212,6 +219,13 @@ impl Border {
     #[must_use]
     pub(crate) const fn line_width(&self) -> Length {
         self.parts.line
+    }
+
+    /// The line style that the file names for the side, `single` for a side without one, which
+    /// F-Office draws as one line.
+    #[must_use]
+    pub(crate) fn line_style_name(&self) -> LineStyleName {
+        self.style_name.unwrap_or(LineStyleName::SINGLE)
     }
 
     /// Whether the border draws no line: a [`Border::none`].
@@ -262,13 +276,6 @@ impl Border {
         self.parts.line == other.parts.line
             && self.parts.style.unturned() == other.parts.style.unturned()
             && self.piece == other.piece
-    }
-
-    /// Whether the side has the same line style as `other`, its lines and gaps across its width
-    /// formed alike, whatever their dashes, width and color.
-    #[must_use]
-    pub(crate) fn same_line_style(&self, other: &Border) -> bool {
-        self.parts.style == other.parts.style
     }
 
     /// The lines of a border whose lines touch, from its top or left edge, each `thick(t)` thick
@@ -721,6 +728,38 @@ impl ArtStyle {
             .get(params::LINE_STYLE_NAMES + usize::from(self.0))
             .copied()
             .unwrap_or_default()
+    }
+}
+
+/// A line style of `ST_Border`, from `nil` to `inset`, by its place in the schema's list, which
+/// orders the styles: `single` comes before `thick`, and `inset` last. It holds the place plus
+/// one, so that a side without a name (`Option<LineStyleName>`) takes no more room than one with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct LineStyleName(NonZeroU8);
+
+impl LineStyleName {
+    /// `single`, the third name of the list (place 2).
+    pub(crate) const SINGLE: Self = Self(NonZeroU8::MIN.saturating_add(2));
+
+    /// The line style of the name `name`, as the schema spells it, or `None` for an art style
+    /// and for any other text.
+    pub(crate) fn of_name(name: &str) -> Option<Self> {
+        let index = BORDER_NAMES
+            .get(..params::LINE_STYLE_NAMES)?
+            .iter()
+            .position(|line| *line == name)?;
+        NonZeroU8::MIN
+            .checked_add(u8::try_from(index).ok()?)
+            .map(Self)
+    }
+
+    /// The style's number by which its width weighs where two cells of a table meet
+    /// (`CELL_LINE_NUMBERS`): 0 for a style that weighs the same at every width.
+    pub(crate) fn cell_line_number(self) -> i64 {
+        params::CELL_LINE_NUMBERS
+            .get(usize::from(self.0.get() - 1))
+            .copied()
+            .unwrap_or(0)
     }
 }
 
@@ -1213,8 +1252,22 @@ pub(crate) fn read_line_style(
 }
 
 /// Reads one side of a table's or a cell's borders, as [`read_border`] does, with the dashes,
-/// shadow flag, piece style (`wave`, `doubleWave`, `dashDotStroked`), and depth of its style.
+/// shadow flag, piece style (`wave`, `doubleWave`, `dashDotStroked`), depth and name of its
+/// style.
 pub(crate) fn read_table_border(reader: &mut PartReader, side: NodeId) -> Option<Border> {
+    let style_name = reader
+        .doc
+        .attribute(side, Some(W), "val")
+        .and_then(LineStyleName::of_name);
+    read_table_line(reader, side).map(|border| Border {
+        style_name,
+        ..border
+    })
+}
+
+/// Reads one side of a table's or a cell's borders, as [`read_border`] does, with the dashes,
+/// shadow flag, piece style and depth of its style.
+fn read_table_line(reader: &mut PartReader, side: NodeId) -> Option<Border> {
     if reader.border_styles().draws_pieces()
         && let Some(style) = reader
             .doc
@@ -1283,11 +1336,24 @@ pub(crate) fn read_border_as(
 #[cfg(test)]
 mod tests {
     use super::{
-        Border, BorderParts, Borders, Color, Depth, Gap, LineStyle, NamedBar, NamedSide,
-        NamedSides, Relief, Shade, border_parts,
+        Border, BorderParts, Borders, Color, Depth, Gap, LineStyle, LineStyleName, NamedBar,
+        NamedSide, NamedSides, Relief, Shade, border_parts,
     };
     use f_office_paint::Rgb;
     use f_office_units::Length;
+
+    #[test]
+    fn names_each_line_style_in_its_order_with_its_number() {
+        let name = |text| LineStyleName::of_name(text);
+        assert_eq!(name("single"), Some(LineStyleName::SINGLE));
+        assert!(name("single") < name("thick") && name("dashed") < name("inset"));
+        assert_eq!(name("apples"), None);
+        let number = |text| name(text).map(LineStyleName::cell_line_number);
+        assert_eq!(number("single"), Some(1));
+        assert_eq!(number("dotted"), Some(0));
+        assert_eq!(number("dotDash"), Some(8));
+        assert_eq!(number("inset"), Some(27));
+    }
 
     /// A side of the 3-D style `relief` of the line `eighths` eighths of a point wide in
     /// `color`.

@@ -11,7 +11,6 @@
 //! [`CHART_LEGEND_BOX_WRAP_ENTRY`], and else one column.
 
 use f_office_paint::Item;
-use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
 use super::labels::ChartText;
@@ -23,10 +22,43 @@ use crate::layout::Layout;
 use crate::params::{
     CHART_LEGEND_BOX_ENTRY, CHART_LEGEND_BOX_WRAP_COUNT, CHART_LEGEND_BOX_WRAP_ENTRY,
     CHART_LEGEND_BOX_WRAP_KEY, CHART_LEGEND_BOX_WRAP_LINE, CHART_LEGEND_BOX_WRAP_ROOM,
+    CHART_LEGEND_KEY, CHART_SIDE_LEGEND_WIDEST,
 };
 
 /// The character that ends the last kept line of a name whose other lines the box leaves out.
 const ELLIPSIS: char = '\u{2026}';
+
+/// The names of a legend at the left or the right at its automatic place
+/// ([`Layout::side_names`]).
+pub(super) struct SideNames {
+    /// The lines of each shown entry's name.
+    names: Vec<Vec<String>>,
+    /// The width of the widest line.
+    pub(super) widest: Length,
+}
+
+impl SideNames {
+    /// How many lines the name of the most lines takes, at least one.
+    pub(super) fn most_lines(&self) -> usize {
+        self.names.iter().map(Vec::len).max().unwrap_or(1).max(1)
+    }
+
+    /// What the lines after the first of the name of the most lines add to each row
+    /// ([`further_lines`]).
+    pub(super) fn further_lines(&self, lines: LabelLines) -> Option<Length> {
+        further_lines(i64::try_from(self.most_lines()).ok()?, lines)
+    }
+}
+
+/// The height of the lines after the first of a name of `count` lines, at
+/// [`CHART_LEGEND_BOX_WRAP_LINE`] of the win line of `lines` each.
+fn further_lines(count: i64, lines: LabelLines) -> Option<Length> {
+    lines.of_line(
+        count
+            .saturating_sub(1)
+            .checked_mul(CHART_LEGEND_BOX_WRAP_LINE)?,
+    )
+}
 
 /// Whether a legend whose names are `names` and whose keys are `kind` with the side `side`
 /// breaks its names into lines in the box `edges`: when its entries do not fit in one row of
@@ -77,10 +109,28 @@ impl Layout<'_> {
             self.wrapped_names(chart, &entries, (room, kept_lines(lines, edges)?, lead))?;
         let counts: Vec<usize> = names.iter().map(Vec::len).collect();
         let keys = entry_keys((&counts, &widest), (side, lines), place, edges)?;
+        let mut items = self.legend_box_items(chart, edges);
+        items.extend(self.broken_items(
+            chart,
+            entries.into_iter().zip(names).zip(keys),
+            (kind, side, lines),
+        )?);
+        Some(items)
+    }
+
+    /// The key and the lines of the name of each of `entries` with its lines and its key's place:
+    /// the first line stands by the key, and the others follow one single line apart.
+    fn broken_items<'a>(
+        &mut self,
+        chart: &Columns,
+        entries: impl Iterator<Item = ((ShownLegendEntry<'a>, Vec<ChartText>), (Length, Length))>,
+        (kind, side, lines): (Keys, Length, LabelLines),
+    ) -> Option<Vec<Item>> {
+        let lead = kind.lead(side);
         let default_down = lines.value_baseline()?;
         let has_entry_styles = !chart.legend_text.entries.is_empty();
-        let mut items = self.legend_box_items(chart, edges);
-        for ((entry, name), (left, middle)) in entries.into_iter().zip(names).zip(keys) {
+        let mut items = Vec::new();
+        for ((entry, name), (left, middle)) in entries {
             self.push_legend_key(
                 chart,
                 (entry.raw_index, entry.fill),
@@ -102,11 +152,70 @@ impl Layout<'_> {
             );
             let mut baseline = middle + down;
             for line in name {
-                line.push_items(left + lead, baseline, color, &mut items)?;
+                if !line.is_empty() {
+                    line.push_items(left + lead, baseline, color, &mut items)?;
+                }
                 baseline += lines.single_line;
             }
         }
         Some(items)
+    }
+
+    /// The names of the entries of a legend at the left or the right of a chart in `frame`, at its
+    /// automatic place. Word gives such a legend at most a part of the frame's width
+    /// ([`CHART_SIDE_LEGEND_WIDEST`]), and breaks the names that do not fit in it as in a box so
+    /// wide ([`wraps`]). `None` when the legend shows no entry or an entry has no name.
+    pub(super) fn side_names(
+        &mut self,
+        chart: &Columns,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<SideNames> {
+        let kind = Keys::of(chart);
+        let side = lines.of_line(CHART_LEGEND_KEY)?;
+        let room = (frame.right - frame.left).div_toward_zero(CHART_SIDE_LEGEND_WIDEST)
+            - side.div_toward_zero(2)
+            - CHART_LEGEND_BOX_WRAP_ROOM
+            - kind.lead(side);
+        let (mut names, mut widest) = (Vec::new(), None);
+        for entry in legend_entries(chart) {
+            let props = legend_entry_props(chart, entry.style);
+            let mut measure = |text: &str| Some(self.text_width(&props, text));
+            let texts = name_lines(entry.name.as_deref()?, room, &mut measure)?;
+            let width = widest_line(&texts, false, &mut measure)?;
+            widest = widest.max(Some(width));
+            names.push(texts);
+        }
+        Some(SideNames {
+            names,
+            widest: widest?,
+        })
+    }
+
+    /// The keys at `keys` and the broken names `broken` of a legend at the left or the right at
+    /// its automatic place. A name without text shows its key alone. `None` when a name is
+    /// shaped in more than one face.
+    pub(super) fn side_legend_items(
+        &mut self,
+        chart: &Columns,
+        broken: SideNames,
+        keys: &[(Length, Length)],
+        numbers: (Keys, Length, LabelLines),
+    ) -> Option<Vec<Item>> {
+        let entries = legend_entries(chart);
+        let mut names = Vec::with_capacity(entries.len());
+        for (entry, texts) in entries.iter().zip(broken.names) {
+            let props = legend_entry_props(chart, entry.style);
+            names.push(
+                texts
+                    .iter()
+                    .filter(|text| !text.is_empty())
+                    .map(|text| self.chart_text(&props, text))
+                    .collect::<Option<_>>()?,
+            );
+        }
+        let entries = entries.into_iter().zip(names).zip(keys.iter().copied());
+        self.broken_items(chart, entries, numbers)
     }
 
     /// The lines of each entry of `entries` in its legend face (applying any per-entry `<c:txPr>`
@@ -250,15 +359,7 @@ fn shown_entries(
 ) -> Option<(usize, Length)> {
     let room = edges.bottom - edges.top;
     let tallest = i64::try_from(*counts.iter().max()?).ok()?;
-    let raise = lines
-        .line
-        .checked_mul(
-            tallest
-                .saturating_sub(1)
-                .checked_mul(CHART_LEGEND_BOX_WRAP_LINE)?,
-        )?
-        .div_toward_zero(THOUSANDTHS)
-        .div_toward_zero(2);
+    let raise = further_lines(tallest, lines)?.div_toward_zero(2);
     Some((shown_rows(counts.len(), tallest, lines, room)?, raise))
 }
 
@@ -400,6 +501,7 @@ mod tests {
             size: pt(10),
             line: pt(line),
             top: pt(8),
+            dot_top: pt(8),
             single_top: pt(8),
             single_line: pt(single),
             taller_line: pt(single),

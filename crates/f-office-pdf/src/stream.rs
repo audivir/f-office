@@ -5,12 +5,22 @@ use std::io::{self, Write};
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use pdf_writer::{Chunk, Ref};
+use pdf_writer::{Chunk, Name, Ref, TextStr};
 
 use crate::Error;
 
 /// Header bytes for PDF 1.7 with binary comment marker.
 const PDF_HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
+
+/// What the `/Catalog` names: the page tree, and the outline, the language of the text and the
+/// structure tree root when the PDF has them.
+pub(crate) struct CatalogEntries<'a> {
+    pub(crate) pages: Ref,
+    pub(crate) outlines: Option<Ref>,
+    pub(crate) lang: Option<&'a str>,
+    /// The structure tree root; a PDF that has one is marked as a tagged PDF (`/MarkInfo`).
+    pub(crate) struct_tree_root: Option<Ref>,
+}
 
 /// Streams PDF indirect objects directly to `W`, keeping only a compact offset table in RAM.
 pub(crate) struct StreamPdf<'w, W: Write> {
@@ -55,16 +65,26 @@ impl<'w, W: Write> StreamPdf<'w, W> {
     }
 
     /// Finishes the PDF by writing the `/Catalog`, cross-reference table, and trailer.
-    pub(crate) fn finish(mut self, pages_ref: Ref, outlines_ref: Option<Ref>) -> Result<(), Error> {
+    pub(crate) fn finish(mut self, entries: &CatalogEntries<'_>) -> Result<(), Error> {
         let catalog_ref = self.alloc();
         let mut chunk = Chunk::new();
         {
             let mut catalog = chunk.indirect(catalog_ref).dict();
             catalog
-                .pair(pdf_writer::Name(b"Type"), pdf_writer::Name(b"Catalog"))
-                .pair(pdf_writer::Name(b"Pages"), pages_ref);
-            if let Some(outlines) = outlines_ref {
-                catalog.pair(pdf_writer::Name(b"Outlines"), outlines);
+                .pair(Name(b"Type"), Name(b"Catalog"))
+                .pair(Name(b"Pages"), entries.pages);
+            if let Some(outlines) = entries.outlines {
+                catalog.pair(Name(b"Outlines"), outlines);
+            }
+            if let Some(lang) = entries.lang {
+                catalog.pair(Name(b"Lang"), TextStr(lang));
+            }
+            if let Some(root) = entries.struct_tree_root {
+                catalog.pair(Name(b"StructTreeRoot"), root);
+                catalog
+                    .insert(Name(b"MarkInfo"))
+                    .dict()
+                    .pair(Name(b"Marked"), true);
             }
         }
         self.emit(catalog_ref, &chunk)?;

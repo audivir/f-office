@@ -31,7 +31,7 @@ pub struct BubbleGroup {
     /// Optional explicit outline stroke (`c:spPr/a:ln`) for each series, in series order.
     pub outlines: Vec<Option<ShapeLook>>,
     /// The x values of each series (`c:xVal`), one for each of its values, in series order.
-    pub x_values: Vec<Vec<Decimal>>,
+    pub x_values: Vec<Vec<Option<Decimal>>>,
     /// The bubble sizes of each series (`c:bubbleSize`), one for each of its values.
     pub sizes: Vec<Vec<Option<Decimal>>>,
     /// Explicit scale settings of the x value axis (`c:min`, `c:max`, `c:majorUnit`, `c:minorUnit`).
@@ -147,9 +147,10 @@ impl Bubble {
             ),
             (!self.series.is_empty(), ChartReason::NoSeries),
         ])?;
-        let x_values: Vec<Vec<Decimal>> = self
+        let x_values: Vec<Vec<Option<Decimal>>> = self
             .x_values
             .into_iter()
+            .map(|xs| Some(xs?.into_iter().map(Some).collect()))
             .collect::<Option<_>>()
             .ok_or(ChartReason::SeriesValues)?;
         let sizes: Vec<Vec<Option<Decimal>>> = self

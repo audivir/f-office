@@ -5,7 +5,9 @@
 //! places of the text; a refused edit leaves the transaction to be dropped whole.
 
 pub(super) mod clipboard;
+mod comments;
 pub(super) mod definitions;
+mod elements;
 pub(crate) mod fields;
 pub(super) mod format;
 pub(super) mod lists;
@@ -56,6 +58,9 @@ pub(super) struct Work<'d> {
     author: Option<&'d str>,
     /// Whether the transaction's version tracks its changes.
     tracking: bool,
+    /// Whether the transaction tracks its edits whatever its version's switch says (**Own
+    /// tracking**).
+    own_tracking: bool,
 }
 
 /// What a finished transaction did.
@@ -69,8 +74,8 @@ pub(super) struct Done {
 }
 
 /// Whether the edit `edit` is one that a document that tracks its changes records as a tracked
-/// change: every edit but the definition of a style, the switch of tracked changes and the
-/// review of tracked changes.
+/// change: every edit but the definition of a style, the switch of tracked changes, the review
+/// of tracked changes and the edits of comments.
 const fn is_tracked(edit: &Edit) -> bool {
     !matches!(
         edit,
@@ -78,13 +83,20 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::SetTrackRevisions { .. }
             | Edit::AcceptRevisions { .. }
             | Edit::RejectRevisions { .. }
+            | Edit::AddComment { .. }
+            | Edit::ReplyToComment { .. }
+            | Edit::ResolveComment { .. }
+            | Edit::DeleteComment { .. }
     )
 }
 
 /// Whether the edit `edit` has a tracked form, which it takes while the document tracks its
 /// changes.
 const fn has_tracked_form(edit: &Edit) -> bool {
-    matches!(edit, Edit::ReplaceText { .. })
+    matches!(
+        edit,
+        Edit::ReplaceText { .. } | Edit::SplitParagraph { .. } | Edit::MergeParagraphs { .. }
+    )
 }
 
 /// The text of the paragraph `paragraph` of `part` in the markup mode `markup`.
@@ -120,7 +132,7 @@ pub(super) fn joins_next_in(part: &XmlPart, paragraph: NodeKey, markup: MarkupMo
 
 /// The paragraphs whose content the paragraph `paragraph` reads, in order, itself the last:
 /// the paragraphs right before it whose deleted marks join them to it, in `markup`.
-fn segments(part: &XmlPart, paragraph: NodeKey, markup: MarkupMode) -> Vec<NodeKey> {
+pub(super) fn segments(part: &XmlPart, paragraph: NodeKey, markup: MarkupMode) -> Vec<NodeKey> {
     let mut found = vec![paragraph];
     if joins(markup) {
         let mut at = previous_block(part, paragraph);
@@ -380,6 +392,7 @@ impl<'d> Work<'d> {
             selection: None,
             author: None,
             tracking,
+            own_tracking: false,
         }
     }
 
@@ -388,11 +401,26 @@ impl<'d> Work<'d> {
         Self { author, ..self }
     }
 
+    /// The transaction, which tracks its edits whatever its version's switch says while
+    /// `own_tracking` (**Own tracking**).
+    pub(super) fn with_own_tracking(self, own_tracking: bool) -> Self {
+        Self {
+            own_tracking,
+            ..self
+        }
+    }
+
+    /// Whether the edits of the transaction become tracked changes: its version tracks its
+    /// changes, or the writer tracks their own edits.
+    const fn tracks(&self) -> bool {
+        self.tracking || self.own_tracking
+    }
+
     /// Checks that the edit `edit` may change the source as the source tracks its changes or
     /// not: an edit of the content of a version that tracks its changes needs a revision
     /// author, and a tracked form.
     fn check_tracking(&self, edit: &Edit) -> Result<(), Refusal> {
-        if !self.tracking || !is_tracked(edit) {
+        if !self.tracks() || !is_tracked(edit) {
             return Ok(());
         }
         self.revision_author()?;
@@ -435,7 +463,7 @@ impl<'d> Work<'d> {
         match edit {
             Edit::ReplaceText { range, text } => {
                 let range = self.positions.map_range(*range);
-                if self.tracking {
+                if self.tracks() {
                     caret(self.replace_tracked(range, text))
                 } else {
                     caret(self.replace(range, text))
@@ -480,6 +508,10 @@ impl<'d> Work<'d> {
                 let range = self.positions.map_range(*range);
                 self.paste(range, fragment, *text_only).map(Some)
             }
+            Edit::SetPropertyElement { .. }
+            | Edit::SetGridColumns { .. }
+            | Edit::SetRowGrid { .. }
+            | Edit::InsertObject { .. } => self.elements(edit),
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
             Edit::AcceptRevisions { range } => {
                 let range = self.positions.map_range(*range);
@@ -489,6 +521,22 @@ impl<'d> Work<'d> {
                 let range = self.positions.map_range(*range);
                 self.review_range(range, false).map(Some)
             }
+            Edit::AddComment { range, text, date } => {
+                let range = self.positions.map_range(*range);
+                self.add_comment(range, text, date.as_deref())
+                    .map(|()| None)
+            }
+            Edit::ReplyToComment {
+                comment,
+                text,
+                date,
+            } => self
+                .reply_to_comment(comment, text, date.as_deref())
+                .map(|()| None),
+            Edit::ResolveComment { comment, resolved } => {
+                self.resolve_comment(comment, *resolved).map(|()| None)
+            }
+            Edit::DeleteComment { comment } => self.delete_comment(comment).map(|()| None),
         }
     }
 
@@ -973,6 +1021,9 @@ impl<'d> Work<'d> {
         }
         check_unlocked(&self.part, first)?;
         check_unlocked(&self.part, second)?;
+        if self.tracks() {
+            return self.merge_tracked(first, second).map(|(caret, _)| caret);
+        }
         let length = self.text_map(first)?.text().len();
         self.join(first, second)?;
         Ok(EditPosition::new(first, length, Affinity::Before))
@@ -1072,6 +1123,12 @@ impl<'d> Work<'d> {
         check_range(&map, &(at.offset..at.offset))?;
         self.check_unjoined(at.paragraph)?;
         check_unlocked(&self.part, at.paragraph)?;
+        if self.tracks() {
+            if is_empty(&map) && self.list_level(at.paragraph).is_some() {
+                return Err(Refusal::UntrackedEdit);
+            }
+            return self.split_tracked(at);
+        }
         if is_empty(&map) && self.outdent_or_leave_list(at.paragraph)? {
             return Ok(at);
         }

@@ -6,7 +6,9 @@ section: "Guides"
 order: 5
 ---
 
-Two renderers can only break lines and pages in the exact same places when they measure the exact same glyph widths. Because Microsoft Word's core fonts (Calibri, Cambria, Aptos, Arial, Times New Roman, and others) only ship with Windows and Office, F-Office pairs with [Compatifont](https://compatifont.com)—a free, SIL Open Font License family of metric-compatible open fonts.
+F-Office breaks lines and pages in the same places as Word only when it measures each character at the same width as Word does. Word's own fonts, such as Calibri, Cambria, Aptos, Arial and Times New Roman, come only with Windows and Office. When a document asks for one of them and the machine does not have it, F-Office uses a font from [Compatifont](https://compatifont.com) in its place. Compatifont is a free set of open fonts under the SIL Open Font License, and each character in them has the same width as in the Word font that it replaces.
+
+This page explains the order in which the command line tool looks for fonts and lists the Compatifont fonts with the Word fonts that they replace. It also describes the warning that F-Office gives when it uses another font than the one that the document asks for, and how to give fonts to the Rust library and to the browser packages.
 
 ## Font loading order in the CLI
 

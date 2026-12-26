@@ -6,7 +6,9 @@ section: "Kılavuzlar"
 order: 3
 ---
 
-F-Office, Microsoft Word kurulu olmadan Word belgelerini okuması, düzenlemesi ve görsel olarak doğrulaması gereken kodlama ajanları için tasarlanmıştır.
+Claude Code, Codex, Cursor ve Gemini CLI gibi kodlama ajanları, F-Office ile Microsoft Word kurulu olmayan bir bilgisayarda Word belgelerini okuyup düzenleyebilir. Ajan bir belgenin paragraflarını ve tablolarını adresleriyle okur ve yalnızca adını verdiği blokları değiştirir. Sonra değişen sayfaları çizip onlara bakar. Dosyadaki diğer her şey, örneğin stiller ve görseller, olduğu gibi kalır. Ajan MCP sunucusu `foffice mcp` üzerinden çalışır ya da bir kabukta `foffice` komutlarını çalıştırır.
+
+Bu sayfa bir ajanı MCP ile bağlamayı ya da ajan becerisini kurmayı gösterir. Ardından olağan düzenleme döngüsünün dört adımını izler ve adres kullanmanın, dosyanın XML'ini elle düzenlemekten neden daha güvenli olduğunu açıklar.
 
 ## MCP üzerinden bağlanın
 

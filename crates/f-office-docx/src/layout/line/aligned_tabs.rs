@@ -257,6 +257,7 @@ impl TabTexts {
             | Piece::PageBreak
             | Piece::ColumnBreak
             | Piece::Strut(_)
+            | Piece::Bidi(_)
             | Piece::Clear => {
                 self.close(device, edge);
                 if let Self::Place { offset, .. } = self {

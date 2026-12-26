@@ -14,6 +14,8 @@
 //! and its key is not bound.
 
 mod about_dialog;
+mod account_popover;
+mod avatar_stack;
 pub mod browser_keys;
 mod cached_bars;
 pub mod command;
@@ -31,6 +33,7 @@ pub mod menus;
 pub mod native_menus;
 mod page_zoom_pill;
 pub mod palette;
+pub mod review_panel;
 pub mod rulers;
 pub mod table_picker;
 mod toast;
@@ -38,8 +41,13 @@ pub mod toolbar;
 mod word_count_pill;
 
 pub use about_dialog::{
-    AboutDialogView, AboutUpdatesSnapshot, CHECK_FOR_UPDATES_ITEM_ID, ReleaseHighlight,
-    ReleaseSection, UpdateMode, UpdatePillKind, UpdateStatus, WHATS_NEW_ITEM_ID,
+    ABOUT_TAGLINE, AboutDialogView, AboutUpdatesSnapshot, CHECK_FOR_UPDATES_ITEM_ID,
+    ReleaseHighlight, ReleaseSection, ShadowedInstallNotice, UpdateMode, UpdatePillKind,
+    UpdateStatus, WHATS_NEW_ITEM_ID,
+};
+pub use account_popover::{
+    AccountAction, AccountNotice, AccountProfile, AccountState, AccountStatus, DriveFolder,
+    MAX_SIGN_IN_CODE_LEN, pasted_code,
 };
 
 use std::collections::BTreeMap;
@@ -57,14 +65,17 @@ use gpui_component::{
 
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    CommandOutcome, EditRefusal, EditorCommand, EditorViewState, HostAction, HostCapabilities,
-    PageSetup, Selection, SelectionFormat, SyncStatus, ThemeMode, UiDialog, WordCount,
+    CommandOutcome, CommentThread, EditRefusal, EditingAccess, EditorCommand, EditorSession,
+    EditorViewState, HostAction, HostCapabilities, PageSetup, Selection, SelectionFormat,
+    SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog, WordCount,
 };
+use crate::presence::Avatar;
 use crate::theme::{self, ChromeTheme};
 use command::Command;
 use command_table::{
     CONTEXT, ClearRecentFiles, OpenMenu, OpenRecentFile, Quit, RunCommand, TopMenu,
 };
+use review_panel::{ReviewEntry, review_entries};
 
 /// What the chrome draws and offers around the document view. The desktop app draws all of it; a
 /// page that embeds the editor turns off the rows that it draws itself, hides the commands that
@@ -102,6 +113,10 @@ pub struct ChromeConfig {
     /// `About`, `Check for updates…`, and `What's New` and shows the quiet update pill when an
     /// update is available or ready to restart. Always `false` for web / embedded builds.
     pub in_app_about_and_updates: bool,
+    /// Desktop account control: the quiet Sign in button or the avatar at the end of the header,
+    /// and the account popover with the sign-in code field and Sign out. Always `false` for web /
+    /// embedded builds, whose page draws its own account control.
+    pub in_app_account: bool,
     /// The commands that the chrome does not offer: no menu item, no toolbar control, no key.
     hidden_commands: Vec<Command>,
     /// The families whose commands the chrome does not offer ([`command::FAMILIES`]).
@@ -109,6 +124,12 @@ pub struct ChromeConfig {
     /// The page's own menu items.
     custom_items: Vec<CustomItem>,
 }
+
+/// Custom desktop menu item id registered under `File -> Save to Drive`.
+pub const SAVE_TO_DRIVE_ITEM_ID: &str = "saveToDrive";
+
+/// Custom desktop menu item id registered under `Tools -> Compare documents…`.
+pub const COMPARE_DOCUMENTS_ITEM_ID: &str = "compareDocuments";
 
 /// A menu item that the page which embeds the editor adds at the end of a menu; the host carries
 /// it out ([`ChromeTarget::run_custom`]).
@@ -118,10 +139,30 @@ pub struct CustomItem {
     pub id: SharedString,
     /// The menu that holds it.
     pub menu: TopMenu,
+    /// Optional top-level group within `menu` so the item can sit beside built-in commands.
+    /// `None` appends the item in the trailing custom group.
+    pub top_group: Option<u8>,
     /// Its name in the menu.
     pub label: SharedString,
     /// Its key in GPUI's notation, such as `secondary-shift-m`, if it has one.
     pub key: Option<SharedString>,
+}
+
+impl CustomItem {
+    /// The item's label in the active locale when it names a built-in desktop menu item,
+    /// falling back to [`Self::label`] for host-defined items.
+    #[must_use]
+    pub fn localized_label(&self, cx: &App) -> SharedString {
+        let key = match self.id.as_ref() {
+            about_dialog::CHECK_FOR_UPDATES_ITEM_ID => {
+                crate::i18n::MessageKey::EditorMenuCheckForUpdates
+            }
+            SAVE_TO_DRIVE_ITEM_ID => crate::i18n::MessageKey::EditorMenuSaveToDrive,
+            COMPARE_DOCUMENTS_ITEM_ID => crate::i18n::MessageKey::EditorMenuCompareDocuments,
+            _ => return self.label.clone(),
+        };
+        crate::i18n::t(cx, key)
+    }
 }
 
 /// The chrome of the desktop app: every row, every command, no item of a page.
@@ -147,6 +188,7 @@ impl ChromeConfig {
             in_app_documents_panel: false,
             in_app_connect_agent_popover: false,
             in_app_about_and_updates: false,
+            in_app_account: false,
             hidden_commands: Vec::new(),
             hidden_families: Vec::new(),
             custom_items: Vec::new(),
@@ -372,6 +414,9 @@ pub struct ChromeState {
     /// Quiet desktop header update pill state (`Available` or `ReadyToRestart`), always `None` on
     /// web / embedded builds.
     pub update_pill: Option<UpdatePillKind>,
+    /// The desktop account: who is signed in, an open sign-in and the last notice; `None` on web /
+    /// embedded builds.
+    pub account: Option<AccountState>,
     /// The family whose face draws the selection's font family: the family itself, or the
     /// stand-in that draws it, such as Arimo CF for Arial; none when the selection has no one
     /// family or no face draws it.
@@ -428,6 +473,55 @@ pub struct ChromeState {
     pub link_bounds: Option<Bounds<Pixels>>,
     /// The last change that the document refused, which the toast shows.
     pub refusal: Option<EditRefusal>,
+    /// The other people in the document, in the order in which they came, for the avatar
+    /// stack.
+    pub collaborators: Vec<Avatar>,
+    /// The person whom the view follows.
+    pub following: Option<SharedString>,
+    /// What the person may do in the document, which limits the editing modes.
+    pub access: EditingAccess,
+    /// The comment threads and the tracked changes that the review panel shows.
+    pub review: Rc<ReviewItems>,
+}
+
+/// What the review panel shows of the current version: its comment threads and its tracked
+/// changes, and the name of the person, whose own items they may change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReviewItems {
+    /// The comment threads, in the order of the comments part.
+    pub threads: Vec<CommentThread>,
+    /// The tracked changes of the body, in reading order.
+    pub changes: Vec<TrackedChange>,
+    /// The name that the person's comments and changes carry.
+    pub author: Option<String>,
+    /// The cards of the threads and the changes, in reading order.
+    pub entries: Vec<ReviewEntry>,
+}
+
+impl ReviewItems {
+    /// The comment threads and the tracked changes of the session's current version, with the
+    /// name of its writer and the cards in reading order.
+    pub fn of<H: SourceHost>(session: &EditorSession<H>) -> ReviewItems {
+        let source = session.source();
+        let threads = session.comment_threads();
+        let changes = session.tracked_changes();
+        let entries = review_entries(&threads, &changes, |one, other| source.order(one, other));
+        ReviewItems {
+            threads,
+            changes,
+            author: source.revision_author().map(str::to_owned),
+            entries,
+        }
+    }
+}
+
+/// An action of the avatar stack on the document view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresenceAction {
+    /// Jumps to the person with this actor ID.
+    Jump(SharedString),
+    /// Follows the person with this actor ID, or stops following with none.
+    Follow(Option<SharedString>),
 }
 
 /// The search's matches.
@@ -578,6 +672,25 @@ pub trait ChromeTarget: Render + Focusable {
     /// Marks the current version's What's New release notes as presented.
     fn mark_whats_new_presented(&mut self, _cx: &mut Context<Self>) {}
 
+    /// Carries out an action of the desktop account control: sign in, end an open sign-in, sign
+    /// in with a pasted code, or sign out.
+    fn account_action(
+        &mut self,
+        _action: AccountAction,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    /// Carries out an action of the avatar stack: a jump to a person, or follow mode.
+    fn presence_action(
+        &mut self,
+        _action: PresenceAction,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
     /// Returns `true` once on the first window after a desktop upgrade so What's New opens
     /// automatically once per upgrade (never on a fresh install).
     fn take_pending_whats_new(&mut self, _cx: &mut Context<Self>) -> bool {
@@ -625,6 +738,9 @@ type UpdateRestartTrigger = Rc<dyn Fn(&mut Window, &mut App)>;
 type WhatsNewPresenter = Rc<dyn Fn(&mut App)>;
 /// Consumes any one-shot post-upgrade What's New trigger.
 type PendingWhatsNewTaker = Rc<dyn Fn(&mut App) -> bool>;
+/// Carries out an action of the desktop account control.
+type AccountActionRunner = Rc<dyn Fn(AccountAction, &mut Window, &mut App)>;
+type PresenceActionRunner = Rc<dyn Fn(PresenceAction, &mut Window, &mut App)>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -651,6 +767,8 @@ struct Target {
     restart_to_update: UpdateRestartTrigger,
     mark_whats_new_presented: WhatsNewPresenter,
     take_pending_whats_new: PendingWhatsNewTaker,
+    account_action: AccountActionRunner,
+    presence_action: PresenceActionRunner,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -800,6 +918,22 @@ impl Target {
                 entity.update(cx, |target, cx| target.take_pending_whats_new(cx))
             })
         };
+        let account_action = {
+            let entity = entity.clone();
+            Rc::new(
+                move |action: AccountAction, window: &mut Window, cx: &mut App| {
+                    entity.update(cx, |target, cx| target.account_action(action, window, cx));
+                },
+            )
+        };
+        let presence_action = {
+            let entity = entity.clone();
+            Rc::new(
+                move |action: PresenceAction, window: &mut Window, cx: &mut App| {
+                    entity.update(cx, |target, cx| target.presence_action(action, window, cx));
+                },
+            )
+        };
         Target {
             view: entity.into(),
             focus,
@@ -823,6 +957,8 @@ impl Target {
             restart_to_update,
             mark_whats_new_presented,
             take_pending_whats_new,
+            account_action,
+            presence_action,
             config,
         }
     }
@@ -895,11 +1031,13 @@ pub struct EditorShell {
     rulers: rulers::RulerState,
     find_bar: find_bar::FindBarState,
     link_popover: link_popover::LinkPopoverState,
+    review_panel: review_panel::ReviewPanelState,
     table_picker: Entity<table_picker::TablePicker>,
     dialogs: dialogs::DialogsState,
     documents_panel: documents_panel::DocumentsPanelState,
     connect_agent_popover: connect_agent_popover::ConnectAgentPopoverState,
     about_dialog: about_dialog::AboutDialogState,
+    account_popover: account_popover::AccountPopoverState,
     toast: toast::ToastState,
     bars: cached_bars::CachedBars,
     /// State computed in `target_changed` and consumed once by the immediately following `render`
@@ -937,12 +1075,14 @@ impl EditorShell {
         let toolbar = toolbar::ToolbarState::new(&state, window, cx);
         let find_bar = find_bar::FindBarState::new(window, cx);
         let link_popover = link_popover::LinkPopoverState::new(window, cx);
+        let review_panel = review_panel::ReviewPanelState::new(window, cx);
         let shell_weak = cx.entity().downgrade();
         let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak.clone(), cx));
         let dialogs = dialogs::DialogsState::new(window, cx);
         let documents_panel = documents_panel::DocumentsPanelState::new(cx);
         let connect_agent_popover = connect_agent_popover::ConnectAgentPopoverState::new(cx);
         let about_dialog = about_dialog::AboutDialogState::new(cx);
+        let account_popover = account_popover::AccountPopoverState::new(window, cx);
         let toolbar_top_margin = toolbar_top_margin_for(&target_handle.config, &state);
         let bars = cached_bars::CachedBars::new(shell_weak, &state, toolbar_top_margin, cx);
         let mut shell = EditorShell {
@@ -955,18 +1095,22 @@ impl EditorShell {
             rulers: rulers::RulerState::default(),
             find_bar,
             link_popover,
+            review_panel,
             table_picker,
             dialogs,
             documents_panel,
             connect_agent_popover,
             about_dialog,
+            account_popover,
             toast: toast::ToastState::default(),
             bars,
             cached_state: None,
             last_state: Some(state.clone()),
         };
         shell.dialog_changed(&state, window, cx);
+        shell.toast.skip_account_notices(state.account.as_ref());
         shell.toast_changed(&state, window, cx);
+        shell.account_changed(state.account.as_ref(), window, cx);
         if shell.target.config.in_app_about_and_updates && (shell.target.take_pending_whats_new)(cx)
         {
             shell.open_about_dialog(AboutDialogView::WhatsNew, window, cx);
@@ -979,7 +1123,9 @@ impl EditorShell {
         self.menu_bar.close();
         self.find_bar.refresh_locale(window, cx);
         self.link_popover.refresh_locale(window, cx);
+        self.review_panel.refresh_locale(window, cx);
         self.dialogs.refresh_locale(window, cx);
+        self.account_popover.refresh_locale(window, cx);
         self.bars.notify_all(cx);
         cx.notify();
     }
@@ -1206,6 +1352,7 @@ impl EditorShell {
         let dialog_changed = state.view.active_dialog != self.dialog;
         self.dialog_changed(&state, window, cx);
         self.toast_changed(&state, window, cx);
+        self.account_changed(state.account.as_ref(), window, cx);
         self.cached_state = (!dialog_changed).then_some(state);
         cx.notify();
     }
@@ -1236,6 +1383,7 @@ impl EditorShell {
                 );
             }
             Some(UiDialog::LinkPopover) => self.open_link_popover(state, window, cx),
+            Some(UiDialog::CommentDraft) => self.open_comment_draft(window, cx),
             Some(UiDialog::InsertTable) => self.open_table_picker(window, cx),
             Some(dialog) => self.open_dialog(dialog, state, window, cx),
             // Rename has put the focus in a title field, the header's or the host's, and the
@@ -1255,6 +1403,7 @@ impl EditorShell {
             || self.documents_panel.popover().is_open()
             || self.connect_agent_popover.popover().is_open()
             || self.about_dialog.popover().is_open()
+            || self.account_popover.popover().is_open()
         {
             cx.propagate();
             return;
@@ -1299,6 +1448,7 @@ impl EditorShell {
             || self.documents_panel.popover().is_open()
             || self.connect_agent_popover.popover().is_open()
             || self.about_dialog.popover().is_open()
+            || self.account_popover.popover().is_open()
         {
             return;
         }
@@ -1311,10 +1461,12 @@ impl EditorShell {
             || self.toolbar.field_has_focus(window, cx)
             || self.find_bar.has_focus(window, cx)
             || self.link_popover.has_focus(window, cx)
+            || self.review_panel.has_focus(window, cx)
             || self.dialogs.has_focus(window, cx)
             || self.documents_panel.popover().has_focus(window, cx)
             || self.connect_agent_popover.popover().has_focus(window, cx)
             || self.about_dialog.popover().has_focus(window, cx)
+            || self.account_popover.popover().has_focus(window, cx)
     }
 }
 
@@ -1394,7 +1546,12 @@ impl Render for EditorShell {
             Some(_) => {}
         }
         canvas = canvas.children(self.render_toast(cx));
-        root = root.child(body.child(canvas));
+        let panel = if config.paper_only {
+            None
+        } else {
+            self.render_review_panel(&state, window, cx)
+        };
+        root = root.child(body.child(canvas).children(panel));
         if let Some(dialog) = dialog.filter(|dialog| dialogs::is_modal(Some(*dialog))) {
             root = root.child(self.render_dialog(dialog, &state, window, cx));
         }
@@ -1405,7 +1562,10 @@ impl Render for EditorShell {
             root = root.child(self.render_connect_agent_popover(window, cx));
         }
         if self.about_dialog.popover().is_open() {
-            root = root.child(self.render_about_dialog(cx));
+            root = root.child(self.render_about_dialog(window, cx));
+        }
+        if self.account_popover.popover().is_open() {
+            root = root.child(self.render_account_popover(state.account.as_ref(), cx));
         }
         root
     }
@@ -1493,6 +1653,11 @@ fn icon_button(
         .child(icon.element(16.0, color))
 }
 
+/// Whether `Save to Drive` should be shown for `sync` (registered in `config` and still local).
+pub(super) fn show_save_to_drive(config: &ChromeConfig, sync: &SyncStatus) -> bool {
+    config.custom_item(SAVE_TO_DRIVE_ITEM_ID).is_some() && matches!(sync, SyncStatus::Local { .. })
+}
+
 /// Whether the chrome offers a command for a document view: the view or its host carries it out,
 /// the part of the chrome that it shows or changes is drawn, and the page does not hide it.
 fn available(target: &Target, command: &Command, cx: &App) -> bool {
@@ -1523,7 +1688,11 @@ fn available(target: &Target, command: &Command, cx: &App) -> bool {
             };
             collapsible && (target.supports)(command, cx)
         }
-        Command::Custom(id) => config.custom_item(id).is_some(),
+        Command::Custom(id) => {
+            config.custom_item(id).is_some()
+                && (id.as_ref() != SAVE_TO_DRIVE_ITEM_ID
+                    || matches!((target.state)(cx).sync, SyncStatus::Local { .. }))
+        }
         Command::Quit => {
             !browser_keys::KeyHost::current(cx).browser && (target.supports)(command, cx)
         }
@@ -1629,6 +1798,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         auto_save: Some(false),
         agents: 0,
         update_pill: None,
+        account: None,
         drawing_font: None,
         format: SelectionFormat::default(),
         has_selection: false,
@@ -1667,5 +1837,9 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         selection_bounds: None,
         link_bounds: None,
         refusal: None,
+        collaborators: Vec::new(),
+        following: None,
+        access: EditingAccess::Edit,
+        review: Rc::default(),
     }
 }

@@ -10,6 +10,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Emoji on `word-mac`**: an emoji without a color glyph in its own font is drawn with Apple Color Emoji, as Word for Mac does, and no longer looked up in Segoe UI Emoji. A font with an empty win line, such as this one, takes its `hhea` line.
 
+## [0.15.0] - 2026-12-26
+
+### Added
+
+- **Real-time collaborative editing and CRDT presence (`f-office-docs-collab`, `@f-office/core`, `@f-office/docs-editor`)**: added a shared Loro CRDT document bridge (`SharedDocument`), tracked-change and comment listing APIs, and CRDT shared-position remote carets (`anchorCursor`, `focusCursor`, `viewTopCursor`) so remote collaborators' cursors stay anchored to their characters during concurrent edits.
+- **Opt-in PDF structure sidecar (`f-office-pdf`, `f-office-paint`)**: added `PdfStructure` and painted-item tagging support so callers can emit structured PDFs while keeping default untagged output byte-identical.
+- **Chart region formatting and 3-D styling**: added `Configuration.region` (`en-US`, `en-SG`) for chart short dates and month names, translucent 3-D column fills (`Column.opacity`, `Column::with_opacity`), rounded chart frames (`c:roundedCorners`), and side-legend ordering for stacked column and area charts.
+- **Explicit bidi controls and East Asian typography**: added `<w:dir>` and `<w:bdo>` bidirectional controls, stacked warichu (`combine`) two-in-one runs, and VML vertical text box flows (`layout-flow:vertical`, `bottom-to-top`, and `vertical-ideographic`).
+- **Graphics and legacy `.doc` coverage**: added unstretched inline VML WordArt (`v:textpath`), round-capped compound dashed DrawingML outlines, `FontDb::unicode_ranges` OS/2 script matching, and legacy `.doc` preset shape adjust-value conversion.
+
+### Fixed
+
+- **macOS Devanagari and script font fallback**: excluded `.LastResort` and dot-prefixed private system faces during fallback and preferred installed fonts matching the character's OS/2 Unicode script range (closes #8, thanks @RazorII).
+- **Separate list numbering across text boxes, headers, footers, and notes**: counted body text-box lists separately from body paragraphs and gave headers/footers, footnotes, and endnotes their own numbering sequences (closes #7, thanks @RazorII).
+- **Upward wrap of page/margin-anchored drawings in table cells**: wrapped earlier lines in a table cell around drawings anchored in later paragraphs of the same cell (closes #9, thanks @RazorII).
+- **Japanese and East Asian layout fidelity**: improved proportional-kana grid pitch and balanced spacing, justified line spacing and East Asian gap sharing, pre-mode-15 Japanese middle-dot and half-width line breaks, `fitText` trailing spacing, High-ANSI curly-quote kerning, bordered-run tab padding, and floating table first-part alignment (thanks @Ryujiyasu).
+- **Equations, charts, and DrawingML shapes**: improved display `m:nary` limit rounding and math-axis ink room, `m:groupChr` and `m:lim` per-term rounding, nested `m:rad` radical box propagation, `m:borderBox` padding and inner rooms, equation shading/highlight descent on `atLeast` lines, `a:spAutoFit` preset shape insets at fitted height, 3-D chart proportions and axis units, and wrapped CJK/Arabic chart category labels.
+- **Bidi punctuation and digits**: fixed wrapped RTL digit font slots, mixed RTL punctuation-space spans, sticky block-substitute font reuse, and OPC package saving with trailing bytes.
+
+## [0.14.0] - 2026-12-24
+
+### Added
+
+- Sign in to your `f-office.org` account from the desktop app via browser login or a pasted code, with credentials stored in the OS keychain (or a user-only `0600` file fallback), and open cloud documents directly from the browser via `f-office://` links.
+- Browse `f-office.org` Drive folders from the desktop **Files** popover, open cloud documents, save local documents to Drive, rename Drive files from the title bar, and auto-save edits back to Drive with conflict handling and lost-response recovery.
+- Render multi-ring doughnut charts with all-zero spacer rings, unequal ring lengths, per-ring outlines, proper label paint order, and non-overlapping leader lines.
+- Render formatted scatter and bubble X-axes, hidden-value axis titles, explicit series outer shadows on line and scatter charts, and 3-D pie `bestFit` data labels.
+- Lay out and draw equation run borders, highlights, and shading, including outer equation borders and shading across top-level runs.
+
+### Changed
+
+- Replaced the external `curl` dependency in the desktop app with a native Rust TLS HTTP client using system certificates for sign-in, Drive sync, and update checks, and added `ca-certificates` to Linux `.deb` and `.rpm` packages.
+
+### Fixed
+
+- Prevented desktop-bundled `foffice` binaries from self-updating across release channels, hardened Linux About dialog layout and shadowed-install detection, and preserved unsaved-changes prompts when closing documents before a Drive save starts.
+- Improved chart trendline forecast slots, dashed strokes, legend keys, auto label clamping, and multi-paragraph rich title kerning defaults.
+- Improved Word-for-Windows layout for spanning-cell auto-fit widths, split-row remainders, last-row closing borders, multi-column floating tables, pinned upward wraps and non-last-column wrapped floats, pre-mode-15 overflowing footnotes, vertical fraction slash (`U+2044`) sizing, and typed-space equation break spacing.
+- Improved East Asian layout and typography for CJK text without explicit language tags, pre-mode-15 punctuation hanging and split-mark sharing, run fills and underlines following glyph steps, object-alone lines on a document grid, inline picture step alignment, borders beside tall inline objects, `w:wpJustification` past-end tabs, and incremental edits in vertically aligned (`center`/`bottom`) sections.
+- Expanded legacy binary `.doc` conversion to support picture bullets, picture luminance/grayscale/bi-level effects, footnote and endnote numbering properties, East Asian theme font language, `snapToGrid` and `mirrorIndents`, and independent `w:hAnsi` font mapping.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed
@@ -532,7 +573,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/f-hq/f-office/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/f-hq/f-office/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/f-hq/f-office/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/f-hq/f-office/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/f-hq/f-office/compare/v0.12.3...v0.13.0

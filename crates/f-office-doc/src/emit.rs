@@ -10,12 +10,15 @@ use zip::write::SimpleFileOptions;
 
 use crate::Error;
 use crate::dop::DocProps;
+use crate::emit_drawing::emit_inline_drawing;
 use crate::emit_inline::{emit_inline_body, emit_rpr};
 use crate::emit_table::{emit_border, emit_style_tbl_pr, emit_table_at_depth};
 use crate::fkp::{ChpxTable, PapxTable, SectionRange};
 use crate::fonts::{FontTable, ooxml_family, ooxml_pitch};
 use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
-use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
+use crate::odraw::{
+    BlipData, DrawingStore, FloatAnchor, InlinePicture, TextboxStory, parse_inline_picture,
+};
 use crate::piece::{PieceChar, PieceTable};
 use crate::sprm::{
     CharProps, FrameProps, LineSpacing, ParaBorders, ParaProps, PosCoord, SectProps, TabStop,
@@ -25,10 +28,19 @@ use crate::sprm::{
 use crate::stories::{BookmarkEntry, CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{InheritedToggles, StyleDef, StyleKind, StyleSheet, make_style_id};
 use crate::table::CellBorders;
+use crate::text_objects::TextObjects;
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const REL_BASE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+/// The declaration of the namespace of the mark `to:start="1"` that a conversion whose runs keep
+/// Word's text objects leaves on each run that starts one. It is F-Office's own, so the root
+/// also names it ignorable: a consumer that saves the part and gives it to Word, which does not
+/// know it, keeps a part that Word opens.
+const TEXT_OBJECT_NAMESPACE: &str = concat!(
+    " xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"",
+    " xmlns:to=\"urn:f-office:text-object\" mc:Ignorable=\"to\""
+);
 
 const ROOT_RELS_XML: &str = concat!(
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
@@ -65,9 +77,29 @@ pub(crate) struct DocModel {
     pub(crate) hdd_cp_base: u32,
     pub(crate) textboxes: Vec<TextboxStory>,
     pub(crate) hdr_textboxes: Vec<TextboxStory>,
+    /// Where Word starts text objects in the text when it lays the file out, for a conversion
+    /// whose runs keep them (`crate::to_docx_for_layout`); none for a plain conversion.
+    pub(crate) text_objects: Option<TextObjects>,
 }
 
 impl DocModel {
+    /// Whether Word starts a text object at the character `at` when it lays the file out, on a
+    /// conversion whose runs keep the text objects.
+    pub(crate) fn starts_text_object(&self, at: PieceChar) -> bool {
+        self.text_objects
+            .as_ref()
+            .is_some_and(|objects| objects.starts_at(&self.chpx, at))
+    }
+
+    /// The namespace declaration that a part's root element carries on a conversion whose runs
+    /// keep the text objects, for the mark of each run that starts one.
+    pub(crate) const fn text_object_namespace(&self) -> &'static str {
+        if self.text_objects.is_some() {
+            TEXT_OBJECT_NAMESPACE
+        } else {
+            ""
+        }
+    }
     /// Looks up the `[MS-DOC]` numeric field type (`flt`) for a `0x13` field-begin `CP`.
     pub(crate) fn field_type_at(&self, cp: u32) -> Option<u8> {
         self.field_types
@@ -106,6 +138,8 @@ pub(crate) struct EmitState {
     pub(crate) note_ref_tag: Option<&'static str>,
     /// Suppresses duplicated paragraph `<w:framePr>` inside a floating table (`<w:tblpPr>`).
     pub(crate) suppress_frame_pr: bool,
+    /// The VML shape types written in the part being built, by their numbers.
+    shape_types: Vec<u16>,
 }
 
 struct DocRel {
@@ -154,6 +188,7 @@ impl EmitState {
             field_stack: Vec::new(),
             note_ref_tag: None,
             suppress_frame_pr: false,
+            shape_types: Vec::new(),
         };
         s.add_internal_rel("styles", "styles.xml");
         s.add_internal_rel("fontTable", "fontTable.xml");
@@ -227,6 +262,21 @@ impl EmitState {
         id
     }
 
+    /// Starts a new part, in which no VML shape type is written yet.
+    fn begin_part(&mut self) {
+        self.shape_types.clear();
+    }
+
+    /// Whether the VML shape type `spt` is not yet written in the part being built; it counts as
+    /// written from then on.
+    pub(crate) fn first_shape_type_in_part(&mut self, spt: u16) -> bool {
+        if self.shape_types.contains(&spt) {
+            return false;
+        }
+        self.shape_types.push(spt);
+        true
+    }
+
     /// Allocates the next monotonically increasing `w:id` for `w:ins` / `w:del`.
     pub(crate) fn next_revision_id(&mut self) -> usize {
         let id = self.next_rev_id;
@@ -246,16 +296,25 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
             "/word/numbering.xml".to_owned(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
         ));
-        extra_parts.push((
-            "word/numbering.xml".to_owned(),
-            build_numbering_xml(&doc.numbering, &doc.fonts, &doc.styles),
-        ));
+        state.part_rels = Some(Vec::new());
+        state.begin_part();
+        let num_xml = build_numbering_xml(doc, &mut state);
+        if let Some(rels) = state.part_rels.take()
+            && !rels.is_empty()
+        {
+            extra_parts.push((
+                "word/_rels/numbering.xml.rels".to_owned(),
+                build_rels_xml(&rels),
+            ));
+        }
+        extra_parts.push(("word/numbering.xml".to_owned(), num_xml));
     }
 
     emit_header_footer_parts(doc, &mut state, &mut extra_parts)?;
     emit_note_parts(doc, &mut state, &mut extra_parts)?;
     emit_comment_part(doc, &mut state, &mut extra_parts)?;
 
+    state.begin_part();
     let document_xml = build_document_xml(doc, &mut state);
     let styles_xml = build_styles_xml(&doc.styles, &doc.fonts, &doc.numbering);
     let font_table_xml = build_font_table_xml(&doc.fonts);
@@ -335,6 +394,7 @@ fn emit_header_footer_parts(
             rid,
         });
         state.part_rels = Some(Vec::new());
+        state.begin_part();
         let xml = build_story_part_xml(doc, &chars, root_tag, state);
         if let Some(rels) = state.part_rels.take()
             && !rels.is_empty()
@@ -357,6 +417,7 @@ fn emit_note_parts(
             "/word/footnotes.xml".to_owned(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
         ));
+        state.begin_part();
         let xml = build_notes_xml(doc, &doc.footnotes, ("w:footnotes", "w:footnote"), state)?;
         extra_parts.push(("word/footnotes.xml".to_owned(), xml));
     }
@@ -366,6 +427,7 @@ fn emit_note_parts(
             "/word/endnotes.xml".to_owned(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
         ));
+        state.begin_part();
         let xml = build_notes_xml(doc, &doc.endnotes, ("w:endnotes", "w:endnote"), state)?;
         extra_parts.push(("word/endnotes.xml".to_owned(), xml));
     }
@@ -385,6 +447,7 @@ fn emit_comment_part(
         "/word/comments.xml".to_owned(),
         "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
     ));
+    state.begin_part();
     let xml = build_comments_xml(doc, &doc.comments, state)?;
     extra_parts.push(("word/comments.xml".to_owned(), xml));
     Ok(())
@@ -457,7 +520,8 @@ fn build_document_xml(doc: &DocModel, state: &mut EmitState) -> String {
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
     let _ = write!(
         xml,
-        "<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:body>"
+        "<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}><w:body>",
+        doc.text_object_namespace()
     );
 
     let paras = split_story_paragraphs(doc, &doc.chars, true);
@@ -488,7 +552,11 @@ fn build_story_part_xml(
 ) -> String {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let _ = write!(
+        xml,
+        "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>",
+        doc.text_object_namespace()
+    );
     let paras = split_story_paragraphs(doc, chars, false);
     state.field_stack.clear();
     emit_block_sequence(&mut xml, doc, &paras, state, false);
@@ -508,7 +576,11 @@ fn build_notes_xml(
 ) -> Result<String, Error> {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let _ = write!(
+        xml,
+        "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>",
+        doc.text_object_namespace()
+    );
     let _ = write!(
         xml,
         "<{item_tag} w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></{item_tag}>\
@@ -546,7 +618,11 @@ fn build_comments_xml(
 ) -> Result<String, Error> {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<w:comments xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let _ = write!(
+        xml,
+        "<w:comments xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>",
+        doc.text_object_namespace()
+    );
     for c in comments {
         let chars = doc
             .pieces
@@ -1017,6 +1093,8 @@ fn emit_sect_pr(
 ) {
     xml.push_str("<w:sectPr>");
     emit_sect_hf_refs(xml, section_idx, state);
+    crate::dop::emit_note_pr(xml, "footnotePr", sect.footnote_pr, false);
+    crate::dop::emit_note_pr(xml, "endnotePr", sect.endnote_pr, true);
     if include_break_type {
         let _ = write!(
             xml,
@@ -1031,6 +1109,9 @@ fn emit_sect_pr(
     emit_sect_cols(xml, sect);
     if let Some(va) = sect.vjc.and_then(ooxml_sect_vjc) {
         let _ = write!(xml, "<w:vAlign w:val=\"{va}\"/>");
+    }
+    if sect.no_endnote() {
+        xml.push_str("<w:noEndnote/>");
     }
     if sect.title_page() {
         xml.push_str("<w:titlePg/>");
@@ -1230,16 +1311,87 @@ fn emit_doc_grid(xml: &mut String, sect: &SectProps) {
     xml.push_str("/>");
 }
 
-fn build_numbering_xml(
-    numbering: &NumberingTable,
-    fonts: &FontTable,
-    styles: &StyleSheet,
-) -> String {
+fn collect_referenced_pic_bullets(numbering: &NumberingTable) -> Vec<usize> {
+    let mut ids = Vec::new();
+    for abs in &numbering.abstracts {
+        for lvl in &abs.levels {
+            if let Some(id) = lvl.char_props.pic_bullet_id() {
+                ids.push(id);
+            }
+        }
+    }
+    for ov in &numbering.overrides {
+        for lvl_ov in &ov.level_overrides {
+            if let Some(id) = lvl_ov
+                .level
+                .as_ref()
+                .and_then(|l| l.char_props.pic_bullet_id())
+            {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Extracts referenced picture bullet images from the hidden `_PictureBullets` bookmark
+/// (`[MS-DOC]` `sprmCPbiIBullet` / `sprmCPbiGrf`).
+fn extract_picture_bullets(doc: &DocModel) -> Vec<(usize, InlinePicture)> {
+    let wanted = collect_referenced_pic_bullets(&doc.numbering);
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let Some(bkmk) = doc
+        .bookmarks
+        .iter()
+        .find(|b| b.name.eq_ignore_ascii_case("_PictureBullets"))
+    else {
+        return Vec::new();
+    };
+    let Ok(chars) = doc
+        .pieces
+        .extract_range(&doc.word_doc, bkmk.start_cp, bkmk.end_cp)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &idx in &wanted {
+        let Some(&pc) = chars.get(idx) else {
+            continue;
+        };
+        if pc.ch != '\x01' {
+            continue;
+        }
+        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+        let props = doc.chpx.props_at(pc.fc, p_grp);
+        if props.spec
+            && let Some(loc) = props.pic_location
+            && let Some(pic) = parse_inline_picture(&doc.data_stream, &doc.word_doc, loc)
+        {
+            out.push((idx, pic));
+        }
+    }
+    out
+}
+
+fn build_numbering_xml(doc: &DocModel, state: &mut EmitState) -> String {
+    let numbering = &doc.numbering;
+    let fonts = &doc.fonts;
+    let styles = &doc.styles;
+    let pic_bullets = extract_picture_bullets(doc);
+    let pic_ids: Vec<usize> = pic_bullets.iter().map(|&(id, _)| id).collect();
     let mut xml = String::with_capacity(1024);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<w:numbering xmlns:w=\"{W_NS}\">");
+    let _ = write!(xml, "<w:numbering xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    for (id, pic) in &pic_bullets {
+        let _ = write!(xml, "<w:numPicBullet w:numPicBulletId=\"{id}\">");
+        emit_inline_drawing(&mut xml, pic, state);
+        xml.push_str("</w:numPicBullet>");
+    }
     for abs in &numbering.abstracts {
-        emit_abstract_num(&mut xml, abs, fonts, styles);
+        emit_abstract_num(&mut xml, abs, fonts, styles, &pic_ids);
     }
     for ov in &numbering.overrides {
         let _ = write!(
@@ -1253,7 +1405,7 @@ fn build_numbering_xml(
                 let _ = write!(xml, "<w:startOverride w:val=\"{}\"/>", start.max(0));
             }
             if let Some(ref lvl) = lvl_ov.level {
-                emit_list_level(&mut xml, lvl, fonts, styles);
+                emit_list_level(&mut xml, lvl, fonts, styles, &pic_ids);
             }
             xml.push_str("</w:lvlOverride>");
         }
@@ -1263,19 +1415,31 @@ fn build_numbering_xml(
     xml
 }
 
-fn emit_abstract_num(xml: &mut String, abs: &AbstractList, fonts: &FontTable, styles: &StyleSheet) {
+fn emit_abstract_num(
+    xml: &mut String,
+    abs: &AbstractList,
+    fonts: &FontTable,
+    styles: &StyleSheet,
+    pic_ids: &[usize],
+) {
     let _ = write!(
         xml,
         "<w:abstractNum w:abstractNumId=\"{}\">",
         abs.abstract_num_id
     );
     for lvl in &abs.levels {
-        emit_list_level(xml, lvl, fonts, styles);
+        emit_list_level(xml, lvl, fonts, styles, pic_ids);
     }
     xml.push_str("</w:abstractNum>");
 }
 
-fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles: &StyleSheet) {
+fn emit_list_level(
+    xml: &mut String,
+    lvl: &ListLevel,
+    fonts: &FontTable,
+    styles: &StyleSheet,
+    pic_ids: &[usize],
+) {
     let _ = write!(xml, "<w:lvl w:ilvl=\"{}\">", lvl.ilvl);
     let _ = write!(xml, "<w:start w:val=\"{}\"/>", lvl.start_at.max(0));
     let _ = write!(xml, "<w:numFmt w:val=\"{}\"/>", ooxml_num_fmt(lvl.nfc));
@@ -1292,14 +1456,19 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     }
     let _ = write!(xml, "<w:suff w:val=\"{}\"/>", ooxml_list_suff(lvl.follow));
     let _ = write!(xml, "<w:lvlText w:val=\"{}\"/>", escaped(&lvl.lvl_text));
-    let jc = ooxml_jc(lvl.jc).unwrap_or("left");
-    let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
+    if let Some(pic_id) = lvl.char_props.pic_bullet_id()
+        && pic_ids.contains(&pic_id)
+    {
+        let _ = write!(xml, "<w:lvlPicBulletId w:val=\"{pic_id}\"/>");
+    }
     if let Some((space, indent)) = lvl.legacy {
         let _ = write!(
             xml,
             "<w:legacy w:legacy=\"1\" w:legacySpace=\"{space}\" w:legacyIndent=\"{indent}\"/>"
         );
     }
+    let jc = ooxml_jc(lvl.jc).unwrap_or("left");
+    let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
     let mut ppr = String::new();
     emit_tabs(&mut ppr, &lvl.para.tabs);
     emit_indent(&mut ppr, &lvl.para, lvl.para.bidi.unwrap_or(false));

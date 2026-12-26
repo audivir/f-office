@@ -4,6 +4,8 @@
 //! writer of tracked text writes the runs that the range touches, as it does for the edits of
 //! `foffice`, so that both write the same markup for one change.
 
+mod marks;
+
 use std::ops::Range;
 
 use f_office_xml::{Error as XmlError, NodeKey};
@@ -73,8 +75,9 @@ impl<'d> Work<'d> {
     /// Puts `text` in place of the text of `range` as tracked changes, as Word types over a
     /// selection while it tracks changes: the text of the range marked deleted, or gone where
     /// an insertion of the revision author holds it, and the new text marked inserted after
-    /// it, with the properties of the run where the range starts. The range lies in one
-    /// paragraph and holds text only; the caret goes after the new text.
+    /// it, with the properties of the run where the range starts. The range holds text only,
+    /// and a range across paragraphs marks the marks between them too
+    /// ([`Self::replace_across_tracked`]); the caret goes after the new text.
     pub(super) fn replace_tracked(
         &mut self,
         range: EditRange,
@@ -83,7 +86,7 @@ impl<'d> Work<'d> {
         check_no_paragraph_break(text)?;
         let EditRange { start, end } = range;
         if start.paragraph != end.paragraph {
-            return Err(Refusal::UntrackedEdit);
+            return self.replace_across_tracked(range, text);
         }
         let paragraph = start.paragraph;
         let map = self.text_map(paragraph)?;
@@ -277,7 +280,7 @@ impl<'d> Work<'d> {
 
     /// The first element from `node` up that is no run and no tracked change, which a tracked
     /// insertion at a place in `node` goes into.
-    fn lifted_host(&self, node: NodeKey) -> Result<NodeKey, Refusal> {
+    pub(super) fn lifted_host(&self, node: NodeKey) -> Result<NodeKey, Refusal> {
         let mut at = node;
         while LIFTED.iter().any(|local| self.part.is(at, W, local)) {
             at = self.part.parent(at).ok_or(Refusal::NotEditable)?;

@@ -6,7 +6,9 @@ section: "SDKs"
 order: 7
 ---
 
-F-Office compiles to WebAssembly so web apps can open, search, render, and export `.docx` files completely client-side with zero server uploads. Try it live in the [Word to PDF converter](https://f-office.org/word-to-pdf), or follow the [Integration Guide](integrate.md) for copy-paste React, Next.js, Vite, vanilla JS, batch converter, and Node.js recipes.
+F-Office's browser packages run its engine as WebAssembly in the user's browser. A web app can use them to open Word (`.docx`) files, draw their pages, search them and export them to PDF, and the file is never uploaded to a server. The [Word to PDF converter](https://f-office.org/word-to-pdf) on this site works this way.
+
+This page lists the packages and shows the full React viewer and the headless React component. Then it shows the low-level engine, `@f-office/core`, and it ends with the settings for Vite and for the Content Security Policy and with the browsers that F-Office needs. The [Integration Guide](integrate.md) has complete recipes for React, Next.js, Vite, plain JavaScript and Node.js.
 
 ## Packages
 

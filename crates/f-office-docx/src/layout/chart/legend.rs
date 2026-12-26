@@ -22,7 +22,7 @@ use f_office_paint::{Item, Point, Rect, Rgb};
 use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
-use super::bars::{legend_order, reverses_line_legend};
+use super::bars::{legend_order, reverses_stacked_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
@@ -39,12 +39,13 @@ use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_LEGEND_AREA_TITLE, CHART_LEGEND_BOX_COLUMN_KEY,
     CHART_LEGEND_BOX_ENTRY, CHART_LEGEND_BOX_GRID_MARGIN, CHART_LEGEND_BOX_GRID_ROOM,
     CHART_LEGEND_BOX_ROW_KEY, CHART_LEGEND_BOX_ROW_LOW, CHART_LEGEND_BOX_WRAP_COUNT,
-    CHART_LEGEND_ENTRY_FACTOR, CHART_LEGEND_ENTRY_SIDES, CHART_LEGEND_KEY, CHART_LEGEND_LEFT_START,
-    CHART_LEGEND_MULTI_ROW_TRIM, CHART_LEGEND_NAME_INSET, CHART_LEGEND_ROW_CAP,
-    CHART_LEGEND_ROW_INSET, CHART_LEGEND_ROW_LEAD, CHART_LEGEND_ROW_LINES, CHART_LEGEND_ROW_PAD,
-    CHART_LEGEND_SIDE_START, CHART_LINE_KEY_AREA, CHART_LINE_KEY_DASHED_AREA,
-    CHART_LINE_KEY_MARKER_SHARE, CHART_LINE_KEY_STROKE, CHART_LINES_LEGEND_ROOM,
-    CHART_LINES_OUTER_GAP, CHART_LINES_SIDE_LEGEND, CHART_STYLE_LINE_STYLES,
+    CHART_LEGEND_BOX_WRAP_ROOM, CHART_LEGEND_ENTRY_FACTOR, CHART_LEGEND_ENTRY_SIDES,
+    CHART_LEGEND_KEY, CHART_LEGEND_LEFT_START, CHART_LEGEND_MULTI_ROW_TRIM,
+    CHART_LEGEND_NAME_INSET, CHART_LEGEND_ROW_CAP, CHART_LEGEND_ROW_INSET, CHART_LEGEND_ROW_LEAD,
+    CHART_LEGEND_ROW_LINES, CHART_LEGEND_ROW_PAD, CHART_LEGEND_SIDE_START, CHART_LINE_KEY_AREA,
+    CHART_LINE_KEY_DASHED_AREA, CHART_LINE_KEY_MARKER_SHARE, CHART_LINE_KEY_STROKE,
+    CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP, CHART_LINES_SIDE_LEGEND,
+    CHART_STYLE_LINE_STYLES, CHART_TOP_RIGHT_LEGEND_TALLEST,
 };
 use crate::quirks::Quirks;
 
@@ -99,7 +100,16 @@ impl Keys {
     /// a dash; for a markers-alone scatter chart (all series without lines), square-sized areas
     /// holding each series' marker.
     pub(super) fn of(chart: &Columns) -> Self {
-        let has_trendlines = chart.series_trendlines.iter().any(|v| !v.is_empty());
+        let has_trendlines = chart
+            .series_trendlines
+            .iter()
+            .flatten()
+            .any(|tl| tl.look.is_some());
+        let has_dashed_trendline = chart
+            .series_trendlines
+            .iter()
+            .flatten()
+            .any(|tl| tl.look.is_some() && tl.dash.is_some());
         match &chart.group {
             ChartGroup::Lines { looks, .. }
             | ChartGroup::Combo {
@@ -110,14 +120,14 @@ impl Keys {
                 if looks.iter().all(|look| look.width.is_none()) && !has_trendlines {
                     Self::Squares
                 } else {
-                    Self::line_keys(looks)
+                    Self::line_keys(looks, has_dashed_trendline)
                 }
             }
             ChartGroup::Radar(radar) => {
                 if radar.style == crate::chart::RadarStyle::Filled {
                     Self::Squares
                 } else {
-                    Self::line_keys(&radar.looks)
+                    Self::line_keys(&radar.looks, has_dashed_trendline)
                 }
             }
             ChartGroup::Columns { .. }
@@ -134,7 +144,11 @@ impl Keys {
             | ChartGroup::Doughnut { .. }
             | ChartGroup::OfPie(_) => {
                 if has_trendlines {
-                    Self::Lines(CHART_LINE_KEY_AREA)
+                    Self::Lines(if has_dashed_trendline {
+                        CHART_LINE_KEY_DASHED_AREA
+                    } else {
+                        CHART_LINE_KEY_AREA
+                    })
                 } else {
                     Self::Squares
                 }
@@ -142,14 +156,16 @@ impl Keys {
         }
     }
 
-    /// Line-key area width for `looks`: [`CHART_LINE_KEY_DASHED_AREA`] when any series is dashed,
-    /// else [`CHART_LINE_KEY_AREA`].
-    fn line_keys(looks: &[LineLook]) -> Self {
-        Self::Lines(if looks.iter().any(|look| look.dash.is_some()) {
-            CHART_LINE_KEY_DASHED_AREA
-        } else {
-            CHART_LINE_KEY_AREA
-        })
+    /// Line-key area width for `looks`: [`CHART_LINE_KEY_DASHED_AREA`] when any series or
+    /// drawn trendline is dashed, else [`CHART_LINE_KEY_AREA`].
+    fn line_keys(looks: &[LineLook], has_dashed_trendline: bool) -> Self {
+        Self::Lines(
+            if has_dashed_trendline || looks.iter().any(|look| look.dash.is_some()) {
+                CHART_LINE_KEY_DASHED_AREA
+            } else {
+                CHART_LINE_KEY_AREA
+            },
+        )
     }
 
     /// How far an entry's name starts after the left edge that a square key of side `side`
@@ -321,8 +337,35 @@ impl Layout<'_> {
             LegendBox::Other => return None,
         };
         let mut items = box_rect.map_or_default(|rect| self.legend_box_items(chart, rect));
-        items.extend(self.legend_items(chart, names, &keys, (kind, side, lines))?);
+        items.extend(self.placed_items(
+            chart,
+            (place, names),
+            &keys,
+            (kind, side, lines),
+            frame,
+        )?);
         Some(items)
+    }
+
+    /// The keys at `keys` and the names of a legend at `place`: at its automatic place at the
+    /// left or the right, a name wider than the legend may be stands on several lines
+    /// ([`Self::side_names`]), and every other name on one ([`Self::legend_items`]).
+    fn placed_items(
+        &mut self,
+        chart: &Columns,
+        (place, names): (LegendPlace, Vec<ChartText>),
+        keys: &[(Length, Length)],
+        numbers: (Keys, Length, LabelLines),
+        frame: Edges<Length>,
+    ) -> Option<Vec<Item>> {
+        let below = matches!(place, LegendPlace::Bottom | LegendPlace::Top);
+        if !below && chart.legend_box == LegendBox::Automatic {
+            let broken = self.side_names(chart, numbers.2, frame)?;
+            if broken.most_lines() > 1 {
+                return self.side_legend_items(chart, broken, keys, numbers);
+            }
+        }
+        self.legend_items(chart, names, keys, numbers)
     }
 
     /// Resolves elevation bands and paints a surface chart's legend.
@@ -517,39 +560,46 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Edges<Length>> {
         let area_top = self.legend_area_top(chart, frame)?;
-        let step = row_step(lines)?;
         match place {
-            LegendPlace::Bottom | LegendPlace::Top => {
-                horizontal_legend_box(names, (kind, side, step), (frame, area_top), place)
-            }
+            LegendPlace::Bottom | LegendPlace::Top => horizontal_legend_box(
+                names,
+                (kind, side, row_step(lines)?),
+                (frame, area_top),
+                place,
+            ),
             LegendPlace::Right | LegendPlace::Left | LegendPlace::TopRight => {
-                let rows = i64::try_from(names.len()).ok()?;
-                let height = step.checked_mul(rows)?;
-                let width = self.side_legend(chart, lines)? - CHART_LEGEND_ROW_PAD;
-                let (left, right) = if place == LegendPlace::Left {
-                    (
-                        frame.left + CHART_LEGEND_ROW_PAD,
-                        frame.left + CHART_LEGEND_ROW_PAD + width,
-                    )
-                } else {
-                    (
-                        frame.right - CHART_LEGEND_ROW_PAD - width,
-                        frame.right - CHART_LEGEND_ROW_PAD,
-                    )
-                };
-                let top = if place == LegendPlace::TopRight {
-                    area_top + CHART_LEGEND_ROW_PAD
-                } else {
-                    area_top + (frame.bottom - area_top - height).div_toward_zero(2)
-                };
-                Some(Edges {
-                    left,
-                    top,
-                    right,
-                    bottom: top + height,
-                })
+                self.automatic_side_box(chart, place, lines, frame)
             }
         }
+    }
+
+    /// Bounding box of an automatic legend at the left, the right or the top right.
+    fn automatic_side_box(
+        &mut self,
+        chart: &Columns,
+        place: LegendPlace,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
+        let height = self.side_legend_height(chart, lines, frame)?;
+        let width = self.side_legend(chart, lines, frame)? - CHART_LEGEND_ROW_PAD;
+        let left = if place == LegendPlace::Left {
+            frame.left + CHART_LEGEND_ROW_PAD
+        } else {
+            frame.right - CHART_LEGEND_ROW_PAD - width
+        };
+        let top = if place == LegendPlace::TopRight {
+            self.top_right_start(chart, lines, frame)?
+        } else {
+            let area_top = self.legend_area_top(chart, frame)?;
+            area_top + (frame.bottom - area_top - height).div_toward_zero(2)
+        };
+        Some(Edges {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        })
     }
 
     /// Number of rows that an automatic bottom or top legend occupies in `frame` (`1` when all
@@ -573,15 +623,51 @@ impl Layout<'_> {
     }
 
     /// Returns `(top_inset, bottom_inset)` reserved by a non-overlaid top-right (`tr`) legend:
-    /// `rows * row_step` from the plot top and `CHART_LEGEND_ROW_PAD` from the plot bottom.
+    /// its rows' height ([`Self::side_legend_height`]) from the plot top and
+    /// `CHART_LEGEND_ROW_PAD` from the plot bottom, or only that pad from the plot top for a tall legend
+    /// ([`is_tall`]).
     pub(super) fn top_right_legend_room(
         &mut self,
         chart: &Columns,
         lines: LabelLines,
+        frame: Edges<Length>,
     ) -> Option<(Length, Length)> {
+        let height = self.side_legend_height(chart, lines, frame)?;
+        let area = frame.bottom - self.legend_area_top(chart, frame)?;
+        if is_tall(height, area) {
+            return Some((CHART_LEGEND_ROW_PAD, Length::ZERO));
+        }
+        Some((height, CHART_LEGEND_ROW_PAD))
+    }
+
+    /// The top of the rows of a legend at the top right of `frame`: [`CHART_LEGEND_ROW_PAD`] below
+    /// the legend's area ([`Self::legend_area_top`]), and one more below it for a tall legend
+    /// ([`is_tall`]).
+    fn top_right_start(
+        &mut self,
+        chart: &Columns,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let area_top = self.legend_area_top(chart, frame)?;
+        let start = area_top + CHART_LEGEND_ROW_PAD;
+        let height = self.side_legend_height(chart, lines, frame)?;
+        if is_tall(height, frame.bottom - area_top) {
+            return Some(start + CHART_LEGEND_ROW_PAD);
+        }
+        Some(start)
+    }
+
+    /// The height of the rows of a legend at the left, the right or the top right.
+    fn side_legend_height(
+        &mut self,
+        chart: &Columns,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
         let rows = i64::try_from(self.legend_names(chart)?.len()).ok()?;
-        let top_room = row_step(lines)?.checked_mul(rows)?;
-        Some((top_room, CHART_LEGEND_ROW_PAD))
+        let further = self.side_names(chart, lines, frame)?.further_lines(lines)?;
+        (row_step(lines)? + further).checked_mul(rows)
     }
 
     /// The left edge and the middle of each key of a legend at `place` without a manual layout,
@@ -597,10 +683,14 @@ impl Layout<'_> {
         (plot, frame): (Edges<Length>, Edges<Length>),
     ) -> Option<Vec<(Length, Length)>> {
         let area_top = self.legend_area_top(chart, frame)?;
+        let further = match place {
+            LegendPlace::Bottom | LegendPlace::Top => Length::ZERO,
+            _ => self.side_names(chart, lines, frame)?.further_lines(lines)?,
+        };
         let keys = (kind, side, lines);
         let right_anchor = |this: &mut Self| -> Option<Length> {
             let edge = if chart.legend_overlay {
-                plot.right - this.side_legend(chart, lines)?
+                plot.right - this.side_legend(chart, lines, frame)?
             } else {
                 plot.right
             };
@@ -609,16 +699,17 @@ impl Layout<'_> {
         match place {
             LegendPlace::Right => side_keys(
                 names.len(),
-                (side, lines),
+                (side, lines, further),
                 (area_top, frame.bottom),
                 right_anchor(self)?,
             ),
             LegendPlace::TopRight => {
-                top_right_keys(names.len(), lines, area_top, right_anchor(self)?)
+                let start = self.top_right_start(chart, lines, frame)?;
+                top_right_keys(names.len(), (lines, further), start, right_anchor(self)?)
             }
             LegendPlace::Left => side_keys(
                 names.len(),
-                (side, lines),
+                (side, lines, further),
                 (area_top, frame.bottom),
                 frame.left + CHART_LEGEND_LEFT_START + side.div_toward_zero(2),
             ),
@@ -690,9 +781,7 @@ impl Layout<'_> {
                 // A name of Arabic or Hebrew letters stands its own top below the top of its
                 // row: lower than a name in the legend's face by the amount by which the top of
                 // the faces that draw it passes the face's top.
-                let lower = name
-                    .heights
-                    .map_or(Length::ZERO, |heights| heights.top - entry_lines.top);
+                let lower = name.legend_lower(entry_lines, &self.device);
                 let down = entry_lines.value_baseline()? + lower;
                 let color = self.label_color(
                     entry
@@ -816,9 +905,9 @@ impl Layout<'_> {
                 },
                 items,
             ),
-            KeyEntry::Trendline(look) => {
-                if let Some(look) = look {
-                    self.push_trendline_key(look, (center, middle), area, items);
+            KeyEntry::Trendline(trendline) => {
+                if let Some(trendline) = trendline {
+                    self.push_trendline_key(trendline, (center, middle), area, items);
                 }
                 Some(())
             }
@@ -856,7 +945,7 @@ impl Layout<'_> {
     /// Appends a horizontal trendline stroke key centered at `(center, middle)`.
     fn push_trendline_key(
         &self,
-        look: &ShapeLook,
+        (look, dash): (&ShapeLook, Option<crate::chart::LineDash>),
         (center, middle): (Length, Length),
         area: Length,
         items: &mut Vec<Item>,
@@ -885,7 +974,9 @@ impl Layout<'_> {
                 y: middle,
             },
         ];
-        let commands = f_office_paint::stroke::round_line(&pts, width.div_toward_zero(2));
+        let Some(commands) = super::trendlines::trendline_stroke_commands(&pts, width, dash) else {
+            return;
+        };
         items.push(paint.layered_item(path(commands, paint.color)));
     }
 
@@ -1058,7 +1149,7 @@ fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
         }
         _ => {}
     }
-    let reversed = reverses_line_legend(chart)
+    let reversed = reverses_stacked_legend(chart)
         || matches!(
             chart.group,
             ChartGroup::Bars {
@@ -1138,7 +1229,7 @@ enum KeyEntry<'a> {
     /// A bar series key in a combination or trendlined bar chart.
     WideBar,
     /// A trendline key (`None` when `<a:ln><a:noFill/></a:ln>` hides the stroke).
-    Trendline(Option<&'a ShapeLook>),
+    Trendline(Option<(&'a ShapeLook, Option<crate::chart::LineDash>)>),
 }
 
 fn varied_legend_point(
@@ -1180,11 +1271,13 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
             .iter()
             .flatten()
             .nth(index - series_count)?;
-        return Some(KeyEntry::Trendline(tl.look.as_ref()));
+        return Some(KeyEntry::Trendline(
+            tl.look.as_ref().map(|look| (look, tl.dash)),
+        ));
     }
     match &chart.group {
         ChartGroup::Lines { looks, .. } => {
-            let slot = if reverses_line_legend(chart) {
+            let slot = if reverses_stacked_legend(chart) {
                 looks.len().checked_sub(1 + index)?
             } else {
                 index
@@ -1254,7 +1347,7 @@ fn legend_entry_slot(chart: &Columns, index: usize) -> Option<(usize, Option<usi
     if category_legend_fills(chart).is_some() {
         return Some((0, Some(index)));
     }
-    let reversed = reverses_line_legend(chart)
+    let reversed = reverses_stacked_legend(chart)
         || matches!(
             chart.group,
             ChartGroup::Bars {
@@ -1424,6 +1517,7 @@ impl<'a> KeyFill<'a> {
         match fill {
             SliceFill::Color(color) => Self::Color(color),
             SliceFill::Gradient(gradient) => Self::Gradient(gradient),
+            SliceFill::Pattern(pattern) => Self::Pattern(pattern),
         }
     }
 
@@ -1596,12 +1690,12 @@ pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
                         ChartGroup::Scatter { x_values, .. } => x_values
                             .first()
                             .and_then(|xs| xs.get(index))
-                            .map(|&v| Cow::Owned(all_digits(v))),
+                            .and_then(|&v| Some(Cow::Owned(all_digits(v?)))),
                         ChartGroup::Bubble(b) => b
                             .x_values
                             .first()
                             .and_then(|xs| xs.get(index))
-                            .map(|&v| Cow::Owned(all_digits(v))),
+                            .and_then(|&v| Some(Cow::Owned(all_digits(v?)))),
                         _ => {
                             if let Some(vary_name) = chart
                                 .vary_points
@@ -1655,38 +1749,49 @@ pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
 
 /// The left edge and the middle of each key of a vertical side legend (left or right) with `rows`
 /// entries anchored horizontally at `left` in the area from `top` to `bottom`: rows step by
-/// [`CHART_LEGEND_ROW_PAD`] and [`CHART_LINES_LEGEND_ROOM`] of the line, and their middle is the
-/// area's middle. `None` when the rows are taller than the area.
+/// [`CHART_LEGEND_ROW_PAD`], [`CHART_LINES_LEGEND_ROOM`] of the line and the `further` lines of
+/// the name of the most lines ([`super::legend_wraps::SideNames::further_lines`]), and their
+/// middle is the area's middle. Each key stands above its row's middle by half the further lines.
+/// `None` when the rows are taller than the area.
 fn side_keys(
     rows: usize,
-    (side, lines): (Length, LabelLines),
+    (side, lines, further): (Length, LabelLines, Length),
     (top, bottom): (Length, Length),
     left: Length,
 ) -> Option<Vec<(Length, Length)>> {
-    let step = row_step(lines)?;
+    let step = row_step(lines)? + further;
     let rows = i64::try_from(rows).ok()?;
     let span = step.checked_mul(rows - 1)?;
     let height = bottom - top;
     if span + side > height {
         return None;
     }
-    let first = top + (height - span).div_toward_zero(2);
+    let first = top + (height - span).div_toward_zero(2) - further.div_toward_zero(2);
     (0..rows)
         .map(|row| Some((left, first + step.checked_mul(row)?)))
         .collect()
 }
 
+/// Whether the rows of a legend at the top right, `height` high, and
+/// [`CHART_LEGEND_BOX_WRAP_ROOM`] pass a part of the height `area` of the legend's area
+/// ([`CHART_TOP_RIGHT_LEGEND_TALLEST`]). Such a legend stands beside the plot area, as one at the
+/// right, and not above it.
+fn is_tall(height: Length, area: Length) -> bool {
+    height + CHART_LEGEND_BOX_WRAP_ROOM > area.div_toward_zero(CHART_TOP_RIGHT_LEGEND_TALLEST)
+}
+
 /// The left edge and middle of each key of an automatic top-right (`tr`) legend: `rows` entries
-/// stacked downward from `area_top + CHART_LEGEND_ROW_PAD + step / 2` at `left`.
+/// stacked downward from `start + step / 2` at `left`, each raised by half the `further` lines as
+/// in [`side_keys`].
 fn top_right_keys(
     rows: usize,
-    lines: LabelLines,
-    area_top: Length,
+    (lines, further): (LabelLines, Length),
+    start: Length,
     left: Length,
 ) -> Option<Vec<(Length, Length)>> {
-    let step = row_step(lines)?;
+    let step = row_step(lines)? + further;
     let rows = i64::try_from(rows).ok()?;
-    let first = area_top + CHART_LEGEND_ROW_PAD + step.div_toward_zero(2);
+    let first = start + (step - further).div_toward_zero(2);
     (0..rows)
         .map(|row| Some((left, first + step.checked_mul(row)?)))
         .collect()

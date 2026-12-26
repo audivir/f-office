@@ -745,20 +745,21 @@ impl EdgeSteps {
         }
     }
 
-    /// Continues across an inline character border pad of whole-dot width `width`, shifting the
-    /// active segment, edge-check anchor, and previous glyph endpoint by `width` so stepping after
-    /// the border edge preserves the exact glyph phase of the preceding text.
+    /// Continues across an inline character border pad of width `width`, shifting exact anchors by
+    /// `width` and drawn dot positions by `device.snap(width)` so stepping after the border edge
+    /// preserves glyph phase and whole-dot alignment.
     pub fn after_border_pad(&mut self, device: &Device, width: Length) {
         if rule(device).continues_after_inline_object() {
+            let snapped = device.snap(width);
             if let Some(segment) = &mut self.segment {
                 segment.first += width;
                 segment.counted += width;
                 self.anchor.0 += width;
-                self.anchor.1 += width;
+                self.anchor.1 += snapped;
             }
             if let Some((prev_x, prev_at)) = &mut self.previous {
                 *prev_x += width;
-                *prev_at += width;
+                *prev_at += snapped;
             }
         } else {
             self.gap(device);

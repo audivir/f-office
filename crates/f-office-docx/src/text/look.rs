@@ -4,10 +4,7 @@ use f_office_paint::Rgb;
 use f_office_units::scale::PERCENT;
 use f_office_units::{Length, div_round_i128, saturated};
 
-use super::{
-    Glyph, OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, OperatorRank, ShaperSettings, SpaceKind,
-    slash_of_break,
-};
+use super::{Glyph, ShaperSettings, SpaceKind, operator_break_of, slash_of_break};
 use crate::FaceMetrics;
 use crate::grid::{Dot, Rounding};
 use crate::props::{
@@ -327,16 +324,16 @@ pub(super) struct DrawnSteps<'a> {
 /// (`w:position`) moves by its own distance as well. The limits over and under an operator take
 /// their line raised and lowered, as the parts of a fraction do, so the flag that the function
 /// returns holds for them too. The last values are the shift rest, the sum less its nearest dot,
-/// and the drawn lift: the sum of the drawn steps, each step's shift taken at the size that
-/// `drawn` gives for its base and rounded as `drawn` rounds it, to the nearest dot, less the
-/// sum's nearest dot.
+/// and the drawn lift: the sum of the drawn steps (each step's shift taken at the size that
+/// `drawn` gives for its base and rounded as `drawn` rounds it, to the nearest dot, plus the
+/// drawn math-axis shift) less the sum's nearest dot.
 pub(super) fn math_size_and_rise(
     props: &RunProps,
     script: MathScript,
     dot: Dot,
     drawn: DrawnSteps<'_>,
-    limit: &dyn Fn(MathStep, Length) -> Option<Length>,
-    axis: &dyn Fn(char, Length) -> Option<Length>,
+    limit: &dyn Fn(MathStep, Length) -> Option<(Length, Length)>,
+    axis: &dyn Fn(char, Length) -> Option<(Length, Length)>,
 ) -> (Length, Length, bool, (Length, Length)) {
     let full = full_size(props);
     let mut style = script.outermost_style();
@@ -365,12 +362,14 @@ pub(super) fn math_size_and_rise(
             .unwrap_or(full);
         let base = style.size(structure);
         let ((units, em), sign) = step_shift(step, style == MathStyle::Display, cramped);
-        let limit_shift = limit(step, base);
-        rise += limit_shift.unwrap_or_else(|| (base * units).div_round(em) * sign);
-        drawn_rise += limit_shift.map_or_else(
-            || (drawn.round)(((drawn.size)(base) * units).div_round(em)) * sign,
-            drawn.round,
-        );
+        let (drawn_limit, exact_limit) = limit(step, base).unwrap_or_else(|| {
+            (
+                (drawn.round)(((drawn.size)(base) * units).div_round(em)) * sign,
+                (base * units).div_round(em) * sign,
+            )
+        });
+        rise += exact_limit;
+        drawn_rise += drawn_limit;
         cramped |= matches!(
             step,
             MathStep::Denominator | MathStep::StackBottom | MathStep::Limit { lower: true }
@@ -380,12 +379,12 @@ pub(super) fn math_size_and_rise(
     let size = script.text_step(script.depth(), style).size(full);
     // A delimiter of `m:d` and an n-ary operator inside a line stand with the middle of their
     // glyph's ink on the math axis.
-    let axis_shift = script
+    let (drawn_axis, exact_axis) = script
         .axis_character()
         .and_then(|ch| axis(ch, size))
-        .unwrap_or(Length::ZERO);
-    rise += axis_shift;
-    drawn_rise += axis_shift;
+        .unwrap_or((Length::ZERO, Length::ZERO));
+    rise += exact_axis;
+    drawn_rise += drawn_axis;
     let position = props.position.unwrap_or(Length::ZERO);
     let drawn = dot.snap(rise);
     let lift = dot.snap(drawn_rise) - drawn;
@@ -465,7 +464,8 @@ pub(super) fn scale(glyphs: &mut [Glyph], percent: Option<i64>) {
 /// for the device's steps. Condensed spacing never reduces a glyph's advance below zero. A later
 /// part of a ligature takes none: the ligature's glyph takes the spacing once for all its
 /// characters. With [`FullWidthSpacing::Twice`], the document's setting, the spacing goes to each
-/// half cell, so a full-width cell (as determined by `is_full_width`) takes it twice. The line
+/// half cell, so a full-width cell (as determined by `is_full_width`, which leaves out the kana
+/// of a face that draws them at their own widths) takes it twice. The line
 /// fit counts the spacing of each cell as the target's fit does
 /// ([`ShaperSettings::spacing_fit_rounding`]), which adds to what the glyph's own advance counts
 /// ([`Glyph::fit_rounding`]); a glyph that condensed spacing would take below zero counts the
@@ -503,14 +503,13 @@ pub(super) fn spread(
 pub(super) fn hold_math_spaces(glyphs: &mut [Glyph], half_points: u16) {
     let mut before: Option<&mut Glyph> = None;
     for glyph in glyphs.iter_mut() {
-        let rank = match glyph.ch {
-            OPERATOR_BREAK_SPACE => Some(OperatorRank::Main),
-            OPERATOR_LOW_BREAK_SPACE => Some(OperatorRank::Low),
-            _ => None,
-        };
-        if let Some(rank) = rank {
+        if let Some((rank, keep)) = operator_break_of(glyph.ch) {
             glyph.ch = '\u{00A0}';
-            let space = SpaceKind::Operator { rank, half_points };
+            let space = SpaceKind::Operator {
+                rank,
+                half_points,
+                keep,
+            };
             glyph.space = space;
             if let Some(before) = before
                 && before.ch == crate::math::HAIR_SPACE

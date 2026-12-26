@@ -6,7 +6,9 @@ section: "SDK"
 order: 6
 ---
 
-F-Office 可編譯為 WebAssembly，讓 Web 應用程式能完全在用戶端開啟、搜尋、渲染及匯出 `.docx` 檔案，完全無須上傳至伺服器。歡迎透過 [Word 轉 PDF 工具](https://f-office.org/zh-tw/word-to-pdf) 線上體驗。
+F-Office 的瀏覽器套件以 WebAssembly 的形式在使用者的瀏覽器中執行它的引擎。Web 應用程式可以用這些套件開啟 Word (`.docx`) 檔案、繪製頁面、搜尋內容並匯出為 PDF，檔案始終不會上傳到伺服器。本站的 [Word 轉 PDF 工具](https://f-office.org/zh-tw/word-to-pdf) 就是這樣運作的。
+
+本頁列出各個套件，並展示完整的 React 檢視器與無頭 React 元件。接著介紹底層引擎 `@f-office/core`，最後說明 Vite 與 Content Security Policy 的設定，以及 F-Office 需要的瀏覽器。
 
 ## 套件
 

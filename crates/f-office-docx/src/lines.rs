@@ -10,8 +10,8 @@ use crate::props::{DisplayLineAlign, EastAsianLanguage, EastAsianScript};
 use crate::props::{TabKind, TabStop};
 use crate::tabs::Tabs;
 use crate::text::{
-    AUTOMATIC_HYPHEN, EquationText, FaceIndex, Glyph, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
-    OperatorRank, SOFT_HYPHEN, SlashBreak, SpaceKind,
+    AUTOMATIC_HYPHEN, AutoSpaceAtEnd, EquationText, FaceIndex, Glyph, LINE_END_HYPHEN,
+    NON_BREAKING_HYPHEN, OperatorRank, SOFT_HYPHEN, SlashBreak, SpaceKind,
 };
 
 pub(crate) mod joints;
@@ -23,10 +23,6 @@ const NO_BREAK_SPACE: char = '\u{a0}';
 
 /// One unit of paragraph content after measuring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "nearly every piece is a glyph, and boxing it would end the `Copy` of a piece"
-)]
 pub enum Piece {
     /// A glyph.
     Glyph(Glyph),
@@ -72,6 +68,8 @@ pub enum Piece {
     /// A mark without width that draws nothing and sizes its line with this face, such as the
     /// reference mark in a comment's text.
     Strut(FaceIndex),
+    /// A zero-width UAX #9 explicit bidirectional formatting control from `<w:dir>` or `<w:bdo>`.
+    Bidi(crate::body::BidiControl),
     /// A mark without width at the start of a line after a clearing line break: the line
     /// goes below the floating objects.
     Clear,
@@ -132,6 +130,10 @@ pub enum Piece {
         /// The white space above its top that the box of its structure holds: a radical's
         /// `RadicalExtraAscender`, an overbar's `OverbarExtraAscender`; none for an underbar.
         clear: Length,
+        /// For a radical under `RootSignPlace::WholeDots`, the unrounded bottom and top of the
+        /// sign's ink relative to the drawn sign's baseline, passed to an enclosing radical
+        /// without premature rounding.
+        exact_box: Option<(Length, Length)>,
         /// The structure whose line it draws, which decides how its thickness takes whole dots.
         of: VinculumOf,
     },
@@ -317,6 +319,10 @@ pub struct Line {
     /// letter on the next line in a mode before `RTL_WRAP_SPACE_DROP_MODE`, so UAX #9 resolves
     /// trailing neutrals and kept wrap spaces with a following right-to-left letter.
     pub wraps_into_rtl_letter: bool,
+    /// Whether this wrapped line ends with an `ES` separator inside a `w:rtl` run immediately
+    /// followed on the next wrapped line by a European digit (`EN`) in a `w:rtl` run, so UAX #9
+    /// rule W4 keeps the separator attached to the preceding number.
+    pub wraps_into_rtl_en: bool,
     /// Whether the line, a later line of a display equation, stands at the wrap indent.
     pub wrap_indent: WrapIndent,
     /// Per-line display alignment override for an equation standing alone on a `w:br`-delimited
@@ -326,6 +332,54 @@ pub struct Line {
     /// advance of the opening mark that starts it where the frame's [`LineStartMark`] gives up
     /// the mark's blank half; zero for every other line.
     pub lead: Length,
+    /// Extra width added to a wrapped equation line when a typed math space separates a math
+    /// structure from a breaking operator: half of the breaking operator's space on the line
+    /// ending at the break (`HalfBefore`) or on the line starting after it (`HalfAfter`).
+    pub(crate) operator_break_extra: Length,
+    /// Whether the gaps between the line's letters take shares of its room.
+    pub(crate) letter_gaps: LetterGaps,
+}
+
+/// Whether the gaps between the letters of a justified line of East Asian text take shares of its
+/// room, as the gaps beside full-width characters do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LetterGaps {
+    /// They stay closed.
+    #[default]
+    Closed,
+    /// They take shares: the paragraph breaks inside words (`w:wordWrap` off,
+    /// [`Kinsoku::breaks_any_word`]).
+    Spread,
+}
+
+impl LetterGaps {
+    /// The gaps of the lines of a paragraph with the line-break sets `kinsoku`.
+    fn of(kinsoku: Option<Kinsoku>) -> Self {
+        if kinsoku.is_some_and(Kinsoku::breaks_any_word) {
+            Self::Spread
+        } else {
+            Self::Closed
+        }
+    }
+
+    /// Whether the gap between the adjacent pieces `left` and `right` takes a share as the gap
+    /// after a letter: after a glyph other than a stretched space, unless the next glyph is a
+    /// part of its ligature or a mark over it, or both join as Arabic letters.
+    pub(crate) fn after_letter(self, left: &Piece, right: &Piece) -> bool {
+        let (Piece::Glyph(a), Piece::Glyph(b)) = (left, right) else {
+            return false;
+        };
+        let arabic = |g: &Glyph| {
+            f_office_fonts::ShapedScript::of(g.ch) == Some(f_office_fonts::ShapedScript::Arabic)
+        };
+        self == Self::Spread
+            && !a.label
+            && !b.label
+            && !stretches(left)
+            && !b.part
+            && b.advance != Length::ZERO
+            && !(arabic(a) && arabic(b))
+    }
 }
 
 /// A hyphen that a line shows at its end where a word breaks, which the text does not hold.
@@ -494,7 +548,7 @@ impl Line {
     /// The width up to the end of the last glyph that is not a trailing space.
     #[must_use]
     pub fn width(&self) -> Length {
-        self.end_of(self.written())
+        self.end_of(self.written()) + self.operator_break_extra
     }
 
     /// The width that the line's alignment counts: its width ([`Self::width`]) with what the fit
@@ -502,7 +556,7 @@ impl Line {
     /// glyphs ([`aligned_counted`]).
     #[must_use]
     pub fn fit_width(&self) -> Length {
-        self.fit_end_of(self.written())
+        self.fit_end_of(self.written()) + self.operator_break_extra
     }
 
     /// The width that the fit test needs for the line: its width ([`Self::width`]) with all that
@@ -511,7 +565,7 @@ impl Line {
     /// wider than this.
     #[must_use]
     pub fn tested_width(&self) -> Length {
-        self.end_counting(self.written(), counted)
+        self.end_counting(self.written(), counted) + self.operator_break_extra
     }
 
     /// Where the first `pieces` pieces of the line end with what the line's alignment counts
@@ -761,6 +815,8 @@ pub struct Frame {
     pub tabs: Tabs,
     /// How much each space on a justified line may shrink so that one more word fits.
     pub shrink: Shrink,
+    /// Whether the gaps beside full-width characters limit how much the spaces of a line shrink.
+    pub space_shrink: SpaceShrink,
     /// Whether a line that holds a Thai character, with the word that it tests, keeps its
     /// spaces from shrinking ([`Frame::shrink`]).
     pub thai_keeps_spaces: bool,
@@ -880,8 +936,40 @@ pub enum OverflowPunct {
     #[default]
     Off,
     /// Keep the word on the line with its trailing mark hanging past the right margin
-    /// ([`Line::hung`]).
+    /// ([`Line::hung`]), using each script's standard hanging punctuation set.
     Hang,
+    /// Alternate hanging punctuation set (`w:useAltKinsokuLineBreakRules` below mode 15):
+    /// narrows hanging to each script's alternate set ([`Kinsoku::alt_hanging`]).
+    HangAlt,
+}
+
+impl OverflowPunct {
+    /// Whether hanging punctuation is active (standard or alternate set).
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Whether `ch` hangs under this overflow-punctuation mode for `script`.
+    #[must_use]
+    pub fn hangs_script(self, script: crate::props::EastAsianScript, ch: char) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Hang => Kinsoku::of(script).hangs(ch),
+            Self::HangAlt => Kinsoku::alt_hanging(script).contains(ch),
+        }
+    }
+}
+
+/// What limits how much the spaces of a justified line shrink for one more word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpaceShrink {
+    /// The stretch of its spaces without the word ([`Shrink::over`]).
+    #[default]
+    BySpaces,
+    /// Also the stretch of its gaps beside full-width characters
+    /// ([`Breaker::space_over_beside_gaps`]).
+    BySpacesAndGaps,
 }
 
 /// Which spaces at the end of a word count in the word's fit on a line.
@@ -1273,6 +1361,17 @@ impl BlankMarks {
 }
 
 impl TrailingTrim {
+    /// Which trailing closing marks trim their blank right half in `script`.
+    #[must_use]
+    pub const fn of(script: crate::props::EastAsianScript) -> Self {
+        match script {
+            crate::props::EastAsianScript::Japanese => Self::NonJapaneseCentered,
+            crate::props::EastAsianScript::Traditional => Self::NonTraditionalCentered,
+            crate::props::EastAsianScript::Korean => Self::None,
+            crate::props::EastAsianScript::Simplified => Self::Closing,
+        }
+    }
+
     /// Whether `ch` carries an unsplit trailing blank right half that trims at line end.
     #[must_use]
     pub fn trims(self, ch: char) -> bool {
@@ -1479,7 +1578,7 @@ impl ShrinkCap {
     }
 
     /// The pieces of `word` whose blank halves count: all of them, or under [`ShrinkCap::Line`]
-    /// those before a closing or opening mark that ends the word, since the line would end with
+    /// those before a mark with a blank half that ends the word, since the line would end with
     /// that mark; but a Traditional Chinese mark that stands in the middle of its em counts, with
     /// both its blank quarters, where it ends the paragraph or would hang
     /// ([`gives_quarters`]).
@@ -1491,7 +1590,7 @@ impl ShrinkCap {
         ) {
             (Self::Line, Some((end, Piece::Glyph(mark))))
                 if mark.punctuation_half.unshorten_at_line_end(false).is_open()
-                    && (closing_mark(mark.ch) || opening_mark(mark.ch))
+                    && marks.has_half(mark.ch)
                     && !gives_quarters(mark.ch, marks, place) =>
             {
                 word.get(..end).unwrap_or(&[])
@@ -1609,7 +1708,8 @@ impl Halves {
 
 /// Stretch geometry of the current line when breaking before the next word: remaining room,
 /// stretched gap count, whether plain ASCII spaces stretch, their Phase-1 half-width capacity,
-/// and the count of East Asian full-width-adjacent gaps.
+/// and the count of East Asian full-width-adjacent gaps, but for a gap right after a plain space
+/// that stretches, whose share the space carries.
 #[derive(Clone, Copy, Debug)]
 struct LineStretch {
     room: Length,
@@ -1617,6 +1717,23 @@ struct LineStretch {
     has_spaces: bool,
     space_cap: Length,
     cjk_gaps: i64,
+}
+
+impl LineStretch {
+    /// How far the line stretches before its gaps outweigh the shrink of one more word, times
+    /// twice `ratio`: half of each plain space, the whole of each automatic space `auto` (their
+    /// sum and count), and for each other gap beside a full-width character the em `em` over
+    /// twice `ratio`.
+    fn elasticity(self, (auto, auto_count): (Length, usize), em: Length, ratio: i64) -> i128 {
+        let (gaps, spaces) = if self.has_spaces {
+            (self.cjk_gaps, self.space_cap)
+        } else {
+            (self.gaps, Length::ZERO)
+        };
+        let other_gaps = (gaps - count_factor(auto_count)).max(0);
+        i128::from((spaces + auto).units()) * i128::from(2 * ratio)
+            + i128::from(other_gaps) * i128::from(em.units())
+    }
 }
 
 impl Compression {
@@ -1652,21 +1769,9 @@ impl Compression {
         if self.ratio <= 0 || stretch.room <= Length::ZERO || shrink_cap <= Length::ZERO {
             return Length::ZERO;
         }
-        let cjk_gaps = if stretch.has_spaces {
-            stretch.cjk_gaps
-        } else {
-            stretch.gaps
-        };
-        let other_gaps = (cjk_gaps - count_factor(auto_short_count)).max(0);
         let scale = i128::from(2 * self.ratio);
-        let phase12 = if stretch.has_spaces {
-            stretch.space_cap + auto_short
-        } else {
-            auto_short
-        };
         let num = i128::from(stretch.room.units()) * i128::from(shrink_cap.units()) * scale;
-        let den =
-            i128::from(phase12.units()) * scale + i128::from(other_gaps) * i128::from(em.units());
+        let den = stretch.elasticity((auto_short, auto_short_count), em, self.ratio);
         if den <= 0 {
             return Length::ZERO;
         }
@@ -1805,14 +1910,18 @@ fn compressible_auto_space(g: &Glyph) -> bool {
 /// Summed width of East Asian automatic spaces inside `word`: under [`ShrinkCap::Line`], only
 /// inner automatic spaces before the last non-space piece; under [`ShrinkCap::EachHalf`], all
 /// compressible automatic spaces carried by pieces of `word`, including the trailing gap of its
-/// last non-space piece.
+/// last non-space piece unless that gap gives nothing ([`AutoSpaceAtEnd::GivesNothing`]).
 fn word_auto_space(word: &[Piece], cap: ShrinkCap) -> (Length, usize) {
     let Some(end) = word.iter().rposition(|piece| !is_trailing_space(piece)) else {
         return (Length::ZERO, 0);
     };
+    let end_gives = matches!(
+        word.get(end),
+        Some(Piece::Glyph(g)) if g.auto_space_at_end == AutoSpaceAtEnd::Shrinks
+    );
     let slice = match cap {
-        ShrinkCap::Line => word.get(..end).unwrap_or(&[]),
-        ShrinkCap::EachHalf => word.get(..=end).unwrap_or(&[]),
+        ShrinkCap::EachHalf if end_gives => word.get(..=end).unwrap_or(&[]),
+        ShrinkCap::EachHalf | ShrinkCap::Line => word.get(..end).unwrap_or(&[]),
     };
     slice
         .iter()
@@ -1915,11 +2024,16 @@ impl Shrink {
 /// piece after it, or to the last line.
 #[must_use]
 pub fn break_lines(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
+    let has_bidi = pieces.iter().any(|piece| matches!(piece, Piece::Bidi(_)));
     if !pieces
         .iter()
         .any(|piece| matches!(piece, Piece::Anchor(_) | Piece::DisplayLine(_)))
     {
-        return break_pieces(pieces, frame);
+        let mut lines = break_pieces(pieces, frame);
+        if has_bidi {
+            carry_bidi_controls(&mut lines);
+        }
+        return lines;
     }
     let mut marks = Vec::new();
     let mut display_marks = Vec::new();
@@ -1933,7 +2047,41 @@ pub fn break_lines(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
     }
     let mut lines = break_pieces(&rest, frame);
     give_marks(&mut lines, &rest, &marks, &display_marks);
+    if has_bidi {
+        carry_bidi_controls(&mut lines);
+    }
     lines
+}
+
+/// Prepends any still-open explicit UAX #9 bidirectional formatting controls from earlier lines
+/// onto each wrapped line so `<w:dir>` and `<w:bdo>` spans continue across line breaks.
+fn carry_bidi_controls(lines: &mut [Line]) {
+    let mut open: Vec<crate::body::BidiControl> = Vec::new();
+    for line in lines {
+        let carried = open.clone();
+        for placed in &line.placed {
+            if let Piece::Bidi(ctrl) = placed.piece {
+                if ctrl == crate::body::BidiControl::Pdf {
+                    open.pop();
+                } else {
+                    open.push(ctrl);
+                }
+            }
+        }
+        if !carried.is_empty() {
+            let x = line.placed.first().map_or(Length::ZERO, |p| p.x);
+            let mut placed = Vec::with_capacity(carried.len() + line.placed.len());
+            placed.extend(carried.into_iter().map(|c| Placed {
+                piece: Piece::Bidi(c),
+                x,
+                advance: Length::ZERO,
+                leader: None,
+                tab: None,
+            }));
+            placed.append(&mut line.placed);
+            line.placed = placed;
+        }
+    }
 }
 
 /// Gives each anchor mark of `marks` and each per-line display-equation mark of `display_marks`
@@ -2087,6 +2235,7 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         rank_mark: None,
         indent_fit: IndentFit::Fits,
         split_word: None,
+        leading_operator_extra: Length::ZERO,
     };
     let mut i = 0;
     while i < pieces.len() {
@@ -2106,7 +2255,14 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         settle_soft_hyphens(&mut breaker.line, false);
         strip_trailing_auto_space(&mut breaker.line);
         close_line_borders(&mut breaker.line);
-        breaker.lines.push(breaker.line);
+        breaker.line.operator_break_extra = breaker.leading_operator_extra;
+        let mut last = std::mem::take(&mut breaker.line);
+        breaker.shrink_wp_tab(&mut last, false);
+        breaker.lines.push(last);
+    }
+    let letter_gaps = LetterGaps::of(frame.kinsoku);
+    for line in &mut breaker.lines {
+        line.letter_gaps = letter_gaps;
     }
     (breaker.lines, breaker.indent_fit)
 }
@@ -2217,6 +2373,9 @@ struct Breaker<'a> {
     /// The breaker as it stood after the line's last relation of a display equation where the
     /// line may break before the relation ([`Self::mark_relation_break`]).
     relation_mark: Option<BreakerMark<'a>>,
+    /// Extra width carried onto the current line from a `HalfAfter` operator break that ended the
+    /// previous wrapped line.
+    leading_operator_extra: Length,
     /// The breaker as it stood after the line's last place of the main rank where an equation
     /// may break, when only places of the low rank follow it ([`Self::mark_operator_rank`]).
     rank_mark: Option<RankMark<'a>>,
@@ -2318,7 +2477,9 @@ fn glyph_can_hang(piece: &Piece, frame: &Frame) -> bool {
     };
     match mark.east_asian_language {
         Some(EastAsianLanguage::NonEastAsian) => false,
-        Some(EastAsianLanguage::Script(script)) => Kinsoku::of(script).hangs(mark.ch),
+        Some(EastAsianLanguage::Script(script)) => {
+            frame.overflow_punct.hangs_script(script, mark.ch)
+        }
         None => frame.kinsoku.is_some_and(|k| k.hangs(mark.ch)),
     }
 }
@@ -2593,6 +2754,7 @@ impl Breaker<'_> {
                 | Piece::DropDownEnd(_)
                 | Piece::Comment(_)
                 | Piece::Strut(_)
+                | Piece::Bidi(_)
                 | Piece::Clear),
             ) => {
                 self.push(piece, Length::ZERO);
@@ -2625,8 +2787,16 @@ impl Breaker<'_> {
         restore_trailing_punct_kerning(&mut line, self.restores_closed_punct_kern());
         close_line_borders(&mut line);
         line.end = end;
+        self.shrink_wp_tab(&mut line, end == LineEnd::Wrap);
+        let (end_extra, next_extra) = if end == LineEnd::Wrap {
+            trailing_operator_break_extra(&line)
+        } else {
+            (Length::ZERO, Length::ZERO)
+        };
+        line.operator_break_extra = self.leading_operator_extra + end_extra;
         self.all_leading_page_breaks &= line.holds_only_page_break();
         self.lines.push(line);
+        self.leading_operator_extra = next_extra;
         self.x = Length::ZERO;
         self.thai = ThaiText::None;
         self.shrink = Length::ZERO;
@@ -2780,7 +2950,7 @@ impl Breaker<'_> {
         } else {
             self.frame.width - self.continuation_indent()
         };
-        width + self.line.lead
+        width + self.line.lead - self.leading_operator_extra
     }
 
     /// Where the line starts: at its frame's start, less the lead of a mark that starts it.
@@ -2993,6 +3163,73 @@ impl Breaker<'_> {
     /// where the frame's [`LineBreaking::left_stops_to_line_end`] says so. Such a tab starts the next line, and so does a tab after
     /// spaces that have run past the end. A line that already runs past its end, after a custom
     /// stop there, keeps its tabs.
+    /// How far past the line's end a tab stop at `position` may reach under `WordPerfect`
+    /// justification (`w:wpJustification`, [`Shrink::of_natural`]), or zero when inactive.
+    fn tab_shrink_room(&self, position: Length) -> Length {
+        self.frame
+            .shrink
+            .of_natural(self.first_line_indent() + position - self.start())
+            .unwrap_or(Length::ZERO)
+    }
+
+    /// Shrinks a `WordPerfect`-justified left tab whose stop lies inside the `Shrink::of_natural`
+    /// window `(width, width + wp_room]`: on a non-wrapped line clamps the tab to `width`; on a
+    /// wrapped line takes the line's overrun beyond what stretched spaces after the tab can give
+    /// up, down to a zero tab advance, shifting following pieces left by the same amount.
+    fn shrink_wp_tab(&self, line: &mut Line, wrapped: bool) {
+        if self.frame.shrink.natural.1 <= 0 {
+            return;
+        }
+        let width = self.width();
+        let Some(tab_idx) = line
+            .placed
+            .iter()
+            .rposition(|p| matches!(p.piece, Piece::Tab(_)) && p.tab == Some(TabKind::Left))
+        else {
+            return;
+        };
+        let Some(tab) = line.placed.get(tab_idx) else {
+            return;
+        };
+        let tab_end = tab.x + tab.advance;
+        if tab_end <= width || tab_end > width + self.tab_shrink_room(self.start() + tab_end) {
+            return;
+        }
+        let over = if wrapped {
+            let last_vis = line.last_visible().filter(|&l| l > tab_idx);
+            let vis_end = last_vis
+                .and_then(|l| line.placed.get(l))
+                .map_or(tab_end, |p| p.x + p.advance);
+            let space_shrink: Length = last_vis.map_or(Length::ZERO, |l| {
+                line.placed
+                    .get(tab_idx + 1..=l)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|p| stretches(&p.piece))
+                    .map(|p| {
+                        (p.advance * crate::params::JUSTIFIED_SPACE_SHRINK)
+                            .div_toward_zero(THOUSANDTHS)
+                    })
+                    .sum()
+            });
+            (vis_end - width - space_shrink).max(Length::ZERO)
+        } else {
+            tab_end - width
+        };
+        let take = over.min(tab.advance);
+        if take <= Length::ZERO {
+            return;
+        }
+        if let Some(tab) = line.placed.get_mut(tab_idx) {
+            tab.advance -= take;
+        }
+        if let Some(after) = line.placed.get_mut(tab_idx + 1..) {
+            for placed in after {
+                placed.x -= take;
+            }
+        }
+    }
+
     fn stop_past_end(&self) -> bool {
         let absolute = self.start() + self.x;
         let end = self.start() + self.width();
@@ -3001,8 +3238,9 @@ impl Breaker<'_> {
             .frame
             .tabs
             .next_stop_for_tab(absolute, false, at_implicit);
-        let past = if absolute <= end {
-            stop.position > end
+        let wp_room = self.tab_shrink_room(stop.position);
+        let past = if absolute <= end + wp_room {
+            stop.position > end + wp_room
         } else {
             self.room == Length::ZERO
         };
@@ -3094,11 +3332,18 @@ impl Breaker<'_> {
         after: &[Piece],
     ) -> (Length, Length) {
         let gap = stop.position - absolute;
+        let wp_room = self.tab_shrink_room(stop.position);
+        let past_end = stop.position > end + wp_room;
         // The line may run on up to a stop that lies past its end, which lets the text after a
         // right, center or decimal stop line up there, or, where the line runs on after such a
-        // tab, up to its limit from the column edge.
-        let mut room = self.room.max(stop.position - end);
-        if stop.position > end && self.frame.breaking.past_end_tabs == PastEndTabs::RunOn {
+        // tab, up to its limit from the column edge. Under `WordPerfect` justification, stops
+        // within `end + wp_room` stay inside the line's limit instead of entering past-end run-on.
+        let mut room = if past_end {
+            self.room.max(stop.position - end)
+        } else {
+            self.room
+        };
+        if past_end && self.frame.breaking.past_end_tabs == PastEndTabs::RunOn {
             // quirk: TabPastEndBefore15::RunsOn (src/quirks.rs)
             room = room.max(crate::params::PAST_END_LINE_LIMIT - end);
         }
@@ -3114,7 +3359,12 @@ impl Breaker<'_> {
                 // a right indent leaves between the two, and the line's end otherwise; the
                 // line runs on to where the text ends, and never past the limit.
                 let width = following_width(after, None);
-                if stop.position >= end && !self.frame.limits_past_end {
+                let runs_past = if wp_room > Length::ZERO {
+                    past_end
+                } else {
+                    stop.position >= end
+                };
+                if runs_past && !self.frame.limits_past_end {
                     let advance = at_stop.max(Length::ZERO);
                     room = room.max(absolute + advance + width - end);
                     advance
@@ -3377,7 +3627,7 @@ impl Breaker<'_> {
         {
             return restart;
         }
-        let wider = self.wider_than_its_line(word, (visible, rounding));
+        let wider = self.wider_than_its_line(word, (visible, rounding), place);
         if wider
             && !Self::holds_unsplit_span(word)
             && self.frame.word_overflow == WordOverflow::Split
@@ -3390,12 +3640,26 @@ impl Breaker<'_> {
 
     /// Whether `word`, with the width and rounding that its fit tests, is wider than the line
     /// that it starts, after any wrap before it.
-    fn wider_than_its_line(&self, word: &[Piece], (visible, rounding): (Length, i64)) -> bool {
-        self.line.placed.is_empty()
-            && !ends_within(
-                self.x + visible - self.width() - self.trailing_trim_over(word),
-                self.split_rounding(rounding),
-            )
+    fn wider_than_its_line(
+        &self,
+        word: &[Piece],
+        (visible, rounding): (Length, i64),
+        place: WordPlace,
+    ) -> bool {
+        if !self.line.placed.is_empty() {
+            return false;
+        }
+        // Justified text whose blank halves shrink it into the line is not wider than it.
+        let over = match self.frame.punctuation {
+            Some(compression) if self.stands_without_gaps(compression, self.stretch()) => {
+                self.punctuation_over(word, place)
+            }
+            _ => Length::ZERO,
+        };
+        !ends_within(
+            self.x + visible - self.width() - over.max(self.trailing_trim_over(word)),
+            self.split_rounding(rounding),
+        )
     }
 
     /// Places `word`, which ends at `end` before `next`, whole on the line, with the width and
@@ -3565,10 +3829,7 @@ impl Breaker<'_> {
         (visible, rounding): (Length, i64),
         ends_paragraph: bool,
     ) -> bool {
-        if self.frame.overflow_punct != OverflowPunct::Hang
-            || self.line.hung
-            || self.has_trailing_tab()
-        {
+        if !self.frame.overflow_punct.is_active() || self.line.hung || self.has_trailing_tab() {
             return false;
         }
         let within = if let Some(compression) = self
@@ -3636,14 +3897,7 @@ impl Breaker<'_> {
         let inner_halves = self
             .blank
             .and(Halves::of_with_end(rest, compression.marks, None));
-        let end_gap = match self.line.placed.last().map(|p| &p.piece) {
-            Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
-            _ => Length::ZERO,
-        };
-        let auto_short = (self.auto_space - end_gap).max(Length::ZERO);
-        let auto_short_count = self
-            .auto_space_count
-            .saturating_sub(usize::from(end_gap > Length::ZERO));
+        let (auto_short, auto_short_count) = self.auto_space_before_end();
         let (word_auto, _) = word_auto_space(word, compression.cap);
         let auto_cap = (self.auto_space + word_auto).div_toward_zero(2);
         let inner_punct_cap = inner_halves.total_em.div_toward_zero(2);
@@ -3696,9 +3950,10 @@ impl Breaker<'_> {
     /// The pieces of `word` before a trailing mark matched by `Kinsoku::hangs`, or `None`.
     /// Checks the mark glyph's own run `w:lang w:eastAsia` when present (so an explicit
     /// non-East-Asian run language disables hanging, and an explicit East Asian run language
-    /// activates its script's hanging set under `OverflowPunct::Hang`). A word that ends its
-    /// paragraph (`ends_paragraph`) with a mark that the line shrinks instead
-    /// ([`Self::shrinks_instead_of_hanging`]) has none.
+    /// activates its script's hanging set under `OverflowPunct::Hang`). Under pre-mode-15
+    /// compressed punctuation, a word that ends its paragraph (`ends_paragraph`) hangs only a
+    /// mark that carries an open, unsplit trailing blank right half for its script
+    /// ([`Self::hangs_at_paragraph_end`]).
     fn hanging_prefix<'w>(&self, word: &'w [Piece], ends_paragraph: bool) -> Option<&'w [Piece]> {
         if self.frame.overflow_punct == OverflowPunct::Off {
             return None;
@@ -3708,12 +3963,48 @@ impl Breaker<'_> {
             return None;
         };
         let hangs = match mark.east_asian_language {
-            _ if ends_paragraph && self.shrinks_instead_of_hanging(mark) => false,
+            _ if ends_paragraph && !self.hangs_at_paragraph_end(mark) => false,
             Some(EastAsianLanguage::NonEastAsian) => false,
-            Some(EastAsianLanguage::Script(script)) => Kinsoku::of(script).hangs(mark.ch),
+            Some(EastAsianLanguage::Script(script)) => {
+                self.frame.overflow_punct.hangs_script(script, mark.ch)
+            }
             None => self.frame.kinsoku.is_some_and(|k| k.hangs(mark.ch)),
         };
         hangs.then_some(rest)
+    }
+
+    /// Whether `mark` may hang past the line's right margin at the end of its paragraph.
+    ///
+    /// Under pre-mode-15 compressed punctuation (`ShrinkCap::Line` or
+    /// `EastAsianSpaceShrink::QuarterFace`), Word hangs a trailing mark at the end of a paragraph
+    /// only when the mark carries an open, unsplit trailing blank right half for its script
+    /// ([`TrailingTrim::trims`] and open [`crate::text::PunctuationHalf`]). Every other hanging mark — narrow
+    /// ASCII and half-width marks, non-closing full-width marks (such as `？`, `％`, `℃`, `〃`),
+    /// Traditional Chinese centered marks and `！`, Korean marks, and marks whose script or font
+    /// gives them no blank half (such as `’`/`”` in Latin fonts or Traditional Chinese, and `〞`
+    /// in Simplified Chinese) — wraps instead of hanging at the end of a paragraph, while still
+    /// hanging inside the paragraph.
+    fn hangs_at_paragraph_end(&self, mark: &Glyph) -> bool {
+        let line_cap_active = self
+            .frame
+            .punctuation
+            .is_some_and(|c| c.cap == ShrinkCap::Line)
+            || self.frame.ea_space_shrink == EastAsianSpaceShrink::QuarterFace;
+        if !line_cap_active {
+            return true;
+        }
+        let Some(compression) = self.frame.punctuation else {
+            return false;
+        };
+        if !mark.punctuation_half.unshorten_at_line_end(false).is_open() {
+            return false;
+        }
+        let trim = match mark.east_asian_language {
+            Some(EastAsianLanguage::Script(script)) => TrailingTrim::of(script),
+            Some(EastAsianLanguage::NonEastAsian) => TrailingTrim::None,
+            None => compression.trailing_trim,
+        };
+        trim.trims(mark.ch)
     }
 
     /// Whether the line's marks shrink under [`ShrinkCap::Line`] and `mark` is a Traditional
@@ -3796,6 +4087,34 @@ impl Breaker<'_> {
         self.compression_over(compression, word, place, ea_space_cap)
     }
 
+    /// Whether the line leaves room but has no gap to stretch: it holds nothing yet, or its text
+    /// after its last tab is, for example, one character. No stretch can fill it, so the ratio
+    /// rule of [`ShrinkCap::EachHalf`] sets no limit and the blank halves may give up their whole
+    /// width.
+    fn stands_without_gaps(&self, compression: Compression, stretch: LineStretch) -> bool {
+        compression.cap == ShrinkCap::EachHalf
+            && compression.ratio > 0
+            && stretch.gaps <= 0
+            && stretch.room > Length::ZERO
+            && (self.line.placed.is_empty()
+                || self
+                    .line
+                    .placed
+                    .get(self.line.first_stretched()..)
+                    .is_some_and(|placed| placed.iter().any(|p| !is_trailing_space(&p.piece))))
+    }
+
+    /// The part of `word` whose blank halves may shrink on this line: an opening mark that would
+    /// start the line keeps its own ([`Self::blank_counts`]).
+    fn after_line_start<'p>(&self, word: &'p [Piece]) -> &'p [Piece] {
+        match word.split_first() {
+            Some((Piece::Glyph(g), after)) if self.line.placed.is_empty() && opening_mark(g.ch) => {
+                after
+            }
+            _ => word,
+        }
+    }
+
     /// Computes compression budget for `word` under active `compression`, adding `ea_space_cap`
     /// and applying the pre-mode-15 reach limit under [`ShrinkCap::Line`].
     fn compression_over(
@@ -3815,17 +4134,12 @@ impl Breaker<'_> {
         let restore_closed = compression.trailing_trim == TrailingTrim::None;
         let unshorten_end =
             (ends_at_word_end && place != WordPlace::BeforeHang).then_some(restore_closed);
-        let halves = self
-            .blank
-            .and(Halves::of_with_end(rest, compression.marks, unshorten_end));
-        let end_gap = match self.line.placed.last().map(|p| &p.piece) {
-            Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
-            _ => Length::ZERO,
-        };
-        let auto_short = (self.auto_space - end_gap).max(Length::ZERO);
-        let auto_short_count = self
-            .auto_space_count
-            .saturating_sub(usize::from(end_gap > Length::ZERO));
+        let halves = self.blank.and(Halves::of_with_end(
+            self.after_line_start(rest),
+            compression.marks,
+            unshorten_end,
+        ));
+        let (auto_short, auto_short_count) = self.auto_space_before_end();
         let (word_auto, word_auto_count) = word_auto_space(word, compression.cap);
         let auto_long = self.auto_space + word_auto;
         let auto_long_count = self.auto_space_count + word_auto_count;
@@ -3837,18 +4151,23 @@ impl Breaker<'_> {
         } else {
             Length::ZERO
         };
-        let compressed = compression.over_with_auto(
-            halves,
-            (
-                auto_long,
-                auto_long_count,
-                auto_short,
-                auto_short_count,
-                line_em,
-            ),
-            self.stretch(),
-        );
         let cap = halves.total_em.div_toward_zero(2) + auto_long.div_toward_zero(2);
+        let stretch = self.stretch();
+        let compressed = if self.stands_without_gaps(compression, stretch) {
+            cap
+        } else {
+            compression.over_with_auto(
+                halves,
+                (
+                    auto_long,
+                    auto_long_count,
+                    auto_short,
+                    auto_short_count,
+                    line_em,
+                ),
+                stretch,
+            )
+        };
         let mut over = trimmed + compressed.min(cap);
         if compression.cap == ShrinkCap::Line {
             over += ea_space_cap;
@@ -3899,7 +4218,7 @@ impl Breaker<'_> {
             return base_end;
         }
         let word = pieces.get(i..base_end).unwrap_or(&[]);
-        if self.frame.overflow_punct == OverflowPunct::Hang
+        if self.frame.overflow_punct.is_active()
             && let Some(kinsoku) = self.frame.kinsoku
             && let Some(Piece::Glyph(last)) = word.last()
             && kinsoku.hangs(last.ch)
@@ -4075,6 +4394,7 @@ impl Breaker<'_> {
             });
         let full_width = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.is_east_asian_cell());
         let labeled = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.label);
+        let letter_gaps = LetterGaps::of(self.frame.kinsoku);
         let cjk_gaps = i64::try_from(
             placed
                 .windows(2)
@@ -4082,7 +4402,12 @@ impl Breaker<'_> {
                     let (Some(a), Some(b)) = (pair.first(), pair.get(1)) else {
                         return false;
                     };
-                    !labeled(a) && !labeled(b) && (full_width(a) || full_width(b))
+                    !labeled(a)
+                        && !labeled(b)
+                        && !stretches(&a.piece)
+                        && (full_width(a)
+                            || full_width(b)
+                            || letter_gaps.after_letter(&a.piece, &b.piece))
                 })
                 .count(),
         )
@@ -4139,6 +4464,9 @@ impl Breaker<'_> {
                 .of_natural(self.first_line_indent() + end)
                 .unwrap_or_else(|| self.shrink_over(&last, (space, word), last_space_count, ends))
         };
+        let over = self
+            .space_over_beside_gaps()
+            .map_or(over, |limit| over.min(limit));
         Fit {
             width: self.width(),
             end,
@@ -4180,6 +4508,45 @@ impl Breaker<'_> {
             FitWidth::Exact => 0,
             FitWidth::NearestPart => whole_twips_gain(length),
         }
+    }
+
+    /// How far the line may run past its width because its spaces shrink, where it also stretches
+    /// gaps beside full-width characters: all that they may shrink, times the room that the line
+    /// without the word leaves over how far that line stretches ([`LineStretch::elasticity`]).
+    /// The marks and the automatic spaces shrink by the same share.
+    fn space_over_beside_gaps(&self) -> Option<Length> {
+        if self.frame.space_shrink != SpaceShrink::BySpacesAndGaps || self.space_count == 0 {
+            return None;
+        }
+        let stretch = self.stretch();
+        if !stretch.has_spaces || stretch.cjk_gaps <= 0 || stretch.room <= Length::ZERO {
+            return None;
+        }
+        let ratio = crate::params::PUNCTUATION_SHRINK_RATIO;
+        let elasticity = stretch.elasticity(
+            self.auto_space_before_end(),
+            self.compression_line_em(&[]),
+            ratio,
+        );
+        let shrink = i128::from(stretch.room.units())
+            * i128::from(self.shrink.units())
+            * i128::from(2 * ratio);
+        (elasticity > 0)
+            .then(|| Length::from_units(i64::try_from(shrink / elasticity).unwrap_or(i64::MAX)))
+    }
+
+    /// The sum and the count of the line's automatic spaces but for one after its last glyph,
+    /// which the line drops when it ends there.
+    fn auto_space_before_end(&self) -> (Length, usize) {
+        let end_gap = match self.line.placed.last().map(|p| &p.piece) {
+            Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
+            _ => Length::ZERO,
+        };
+        (
+            (self.auto_space - end_gap).max(Length::ZERO),
+            self.auto_space_count
+                .saturating_sub(usize::from(end_gap > Length::ZERO)),
+        )
     }
 
     /// How far the line may run past its width because its spaces shrink ([`Shrink::over`]),
@@ -4425,16 +4792,7 @@ impl Breaker<'_> {
 
     /// Emits border-edge padding when transitioning between inline character borders before `piece`.
     fn transition_border(&mut self, piece: &Piece) {
-        let next = match piece {
-            Piece::Glyph(g) => g.run_border,
-            Piece::Tab(_)
-            | Piece::LabelTab(_)
-            | Piece::PositionTab(..)
-            | Piece::Object { .. }
-            | Piece::CheckBox { .. }
-            | Piece::Rule { .. } => None,
-            _ => return,
-        };
+        let next = border_at(piece, self.active_border);
         if self.active_border == next {
             return;
         }
@@ -5181,6 +5539,7 @@ fn widths_opt_end(word: &[Piece], restore_closed: Option<bool>) -> (Length, Leng
         .take_while(|p| is_trailing_space(p) || is_operator_space(p))
         .map(|p| advance(p) + counted(p))
         .sum();
+    let kept_operator_half = trailing_operator_half_before(word);
     let last_auto_space = match word.last() {
         Some(Piece::Glyph(g)) => g.trailing_auto_space,
         _ => Length::ZERO,
@@ -5195,7 +5554,7 @@ fn widths_opt_end(word: &[Piece], restore_closed: Option<bool>) -> (Length, Leng
     };
     (
         total,
-        total - trailing - last_auto_space + last_punct_kern + hyphen,
+        total - trailing + kept_operator_half - last_auto_space + last_punct_kern + hyphen,
     )
 }
 
@@ -5262,25 +5621,36 @@ fn border_extra(active: Option<(crate::text::RunBorderIndex, Length)>, word: &[P
     let mut cur = active;
     let mut extra = Length::ZERO;
     for piece in word.get(..visible_len).unwrap_or(&[]) {
-        let next = match piece {
-            Piece::Glyph(g) => g.run_border,
-            Piece::Object { .. } | Piece::CheckBox { .. } | Piece::Rule { .. } => None,
-            _ => continue,
-        };
+        let next = border_at(piece, cur);
         if next != cur {
-            if let Some((_, old_pad)) = cur {
-                extra += old_pad;
-            }
-            if let Some((_, new_pad)) = next {
-                extra += new_pad;
-            }
+            extra += border_pad(cur) + border_pad(next);
             cur = next;
         }
     }
-    if let Some((_, close_pad)) = cur {
-        extra += close_pad;
+    extra + border_pad(cur)
+}
+
+/// The inline character border that stands at `piece`, where `before` stands before it: a piece
+/// without a place in the text keeps that one.
+const fn border_at(
+    piece: &Piece,
+    before: Option<(crate::text::RunBorderIndex, Length)>,
+) -> Option<(crate::text::RunBorderIndex, Length)> {
+    match piece {
+        Piece::Glyph(g) => g.run_border,
+        Piece::Tab(_)
+        | Piece::LabelTab(_)
+        | Piece::PositionTab(..)
+        | Piece::Object { .. }
+        | Piece::CheckBox { .. }
+        | Piece::Rule { .. } => None,
+        _ => before,
     }
-    extra
+}
+
+/// The room that an inline character border takes at each end of its text.
+fn border_pad(border: Option<(crate::text::RunBorderIndex, Length)>) -> Length {
+    border.map_or(Length::ZERO, |(_, pad)| pad)
 }
 
 /// Finalizes inline character border padding at the end of a completed line: strips any orphan
@@ -5308,15 +5678,22 @@ fn close_line_borders(line: &mut Line) {
         Some(Piece::Glyph(g)) => g.run_border.filter(|(_, pad)| *pad > Length::ZERO),
         _ => None,
     };
-    let mut removed_width = Length::ZERO;
-    let mut idx = after;
-    while let Some(placed) = line.placed.get_mut(idx) {
-        if let Piece::BorderPad(w) = placed.piece {
-            removed_width += w;
-            line.placed.remove(idx);
-        } else {
-            placed.x -= removed_width;
-            idx += 1;
+    let strip_after_pads = trailing_border.is_some()
+        || line.placed.get(after..).is_some_and(|rest| {
+            rest.iter()
+                .any(|p| matches!(p.piece, Piece::Glyph(g) if g.run_border.is_some()))
+        });
+    if strip_after_pads {
+        let mut removed_width = Length::ZERO;
+        let mut idx = after;
+        while let Some(placed) = line.placed.get_mut(idx) {
+            if let Piece::BorderPad(w) = placed.piece {
+                removed_width += w;
+                line.placed.remove(idx);
+            } else {
+                placed.x -= removed_width;
+                idx += 1;
+            }
         }
     }
     if let Some((_, pad)) = trailing_border
@@ -5398,6 +5775,7 @@ fn segment_has_rtl(after: &[Piece]) -> bool {
             | Piece::PageBreak
             | Piece::ColumnBreak
             | Piece::Strut(_)
+            | Piece::Bidi(_)
             | Piece::Clear => break,
             _ => {}
         }
@@ -5464,7 +5842,17 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
     let mut total = (Length::ZERO, 0);
     let mut visible = total;
     let mut seen_digit = false;
+    let (mut border, mut pads_placed) = (None, false);
     for piece in after {
+        // The line places the pads of an inline character border around its text
+        // ([`Breaker::transition_border`]), and they count in the width of that text. In a line
+        // that is placed already they stand as pieces of their own.
+        pads_placed |= matches!(piece, Piece::BorderPad(_));
+        let next = border_at(piece, border);
+        if !pads_placed && next != border {
+            total.0 += border_pad(border) + border_pad(next);
+            border = next;
+        }
         match piece {
             Piece::Glyph(glyph) => {
                 if decimal.is_some() && decimal_stops_before(glyph.ch, &mut seen_digit) {
@@ -5475,7 +5863,7 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
                     total.1 + fit_rounding(piece),
                 );
                 if !is_trailing_space(piece) {
-                    visible = total;
+                    visible = (total.0 + border_pad(border), total.1);
                 }
             }
             Piece::Object { width, .. }
@@ -5508,6 +5896,7 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
             | Piece::PageBreak
             | Piece::ColumnBreak
             | Piece::Strut(_)
+            | Piece::Bidi(_)
             | Piece::Clear => break,
         }
     }
@@ -5620,6 +6009,7 @@ pub(crate) const fn advance(piece: &Piece) -> Length {
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
         | Piece::Strut(_)
+        | Piece::Bidi(_)
         | Piece::Clear => Length::ZERO,
     }
 }
@@ -5699,12 +6089,13 @@ pub fn closing_mark(ch: char) -> bool {
 
 /// Whether a character is a full-width punctuation mark that Traditional Chinese places in the
 /// middle of its em, with a blank quarter on each side: the comma, the enumeration comma, the
-/// full stop, the semicolon and the colon. Other scripts place them at the left of the em.
+/// full stop, the full-width period, the semicolon and the colon. Other scripts place them at the
+/// left of the em.
 #[must_use]
 pub const fn centered_mark(ch: char) -> bool {
     matches!(
         ch,
-        '\u{FF0C}' | '\u{3001}' | '\u{3002}' | '\u{FF1B}' | '\u{FF1A}'
+        '\u{FF0C}' | '\u{3001}' | '\u{3002}' | '\u{FF0E}' | '\u{FF1B}' | '\u{FF1A}'
     )
 }
 
@@ -5956,6 +6347,53 @@ fn hanging_operator_space(word: &[Piece]) -> Length {
         .take_while(|piece| is_operator_space(piece))
         .map(advance)
         .sum()
+}
+
+/// Half of the width of trailing `HalfBefore` operator break spaces at the end of `word`, which
+/// stay in the line's width during line breaking instead of hanging.
+fn trailing_operator_half_before(word: &[Piece]) -> Length {
+    let mut total = Length::ZERO;
+    let mut keep_half = false;
+    for piece in word.iter().rev() {
+        if let Piece::Glyph(g) = piece
+            && let SpaceKind::Operator { keep, .. } = g.space
+        {
+            total += advance(piece) + counted(piece);
+            keep_half |= keep == crate::text::OperatorBreakKeep::HalfBefore;
+        } else {
+            break;
+        }
+    }
+    if keep_half {
+        total.div_toward_zero(2)
+    } else {
+        Length::ZERO
+    }
+}
+
+/// The extra width added to `line` (`HalfBefore`) and to the following line (`HalfAfter`) when
+/// `line` wraps at an operator break separated by a typed math space from a math structure.
+fn trailing_operator_break_extra(line: &Line) -> (Length, Length) {
+    let mut total = Length::ZERO;
+    let mut keep = crate::text::OperatorBreakKeep::None;
+    for placed in line.placed.iter().rev() {
+        if let Piece::Glyph(g) = &placed.piece
+            && let SpaceKind::Operator { keep: k, .. } = g.space
+        {
+            total += advance(&placed.piece);
+            if k != crate::text::OperatorBreakKeep::None {
+                keep = k;
+            }
+        } else {
+            break;
+        }
+    }
+    let half = total.div_toward_zero(2);
+    match keep {
+        crate::text::OperatorBreakKeep::None => (Length::ZERO, Length::ZERO),
+        crate::text::OperatorBreakKeep::HalfBefore => (half, Length::ZERO),
+        crate::text::OperatorBreakKeep::HalfAfter => (Length::ZERO, half),
+    }
 }
 
 /// The glyph of a piece that is text of a run; none for a list label, which is not a run of
@@ -6281,6 +6719,7 @@ mod tests {
             equations: EquationLines::InText,
             tabs: Tabs::new([], Length::from_units(25), None),
             shrink: Shrink::default(),
+            space_shrink: super::SpaceShrink::BySpaces,
             thai_keeps_spaces: false,
             end_space_fit: EndSpaceFit::WithoutSpaces,
             kinsoku: None,
@@ -6624,6 +7063,7 @@ mod tests {
                     g.space = SpaceKind::Operator {
                         rank: crate::text::OperatorRank::Main,
                         half_points: 20,
+                        keep: crate::text::OperatorBreakKeep::None,
                     };
                     Piece::Glyph(g)
                 }
@@ -6650,7 +7090,11 @@ mod tests {
                     } else {
                         crate::text::OperatorRank::Main
                     };
-                    g.space = SpaceKind::Operator { rank, half_points };
+                    g.space = SpaceKind::Operator {
+                        rank,
+                        half_points,
+                        keep: crate::text::OperatorBreakKeep::None,
+                    };
                 }
                 before = Some(g.ch);
             }
@@ -6857,6 +7301,7 @@ mod tests {
                     g.space = SpaceKind::Operator {
                         rank: crate::text::OperatorRank::Main,
                         half_points: 20,
+                        keep: crate::text::OperatorBreakKeep::None,
                     };
                     Piece::Glyph(g)
                 }
@@ -6894,6 +7339,7 @@ mod tests {
                     g.space = SpaceKind::Operator {
                         rank: crate::text::OperatorRank::Main,
                         half_points: 20,
+                        keep: crate::text::OperatorBreakKeep::None,
                     };
                     Piece::Glyph(g)
                 }
@@ -6906,6 +7352,55 @@ mod tests {
             vec!["a=\u{200a}\u{a0}b=\u{200a}\u{a0}", "cd"]
         );
         assert_eq!(lines[0].last_visible(), Some(5));
+    }
+
+    fn operator_break_pieces(text: &str, keep: crate::text::OperatorBreakKeep) -> Vec<Piece> {
+        glyphs(text)
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Glyph(mut g) if matches!(g.ch, '\u{200a}' | '\u{a0}') => {
+                    g.space = SpaceKind::Operator {
+                        rank: crate::text::OperatorRank::Main,
+                        half_points: 24,
+                        keep,
+                    };
+                    Piece::Glyph(g)
+                }
+                other => other,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn operator_break_half_before_and_half_after_add_half_break_space_to_line_width() {
+        use crate::text::OperatorBreakKeep;
+        // HalfBefore: each glyph is 10 units; `ab\u{a0}cd\u{a0}` fits width 55 with +5 extra.
+        let before = operator_break_pieces("ab\u{a0}cd\u{a0}ef", OperatorBreakKeep::HalfBefore);
+        let lines = break_lines(&before, &frame(55));
+        assert_eq!(texts(&lines), vec!["ab\u{a0}cd\u{a0}", "ef"]);
+        assert_eq!(
+            (lines[0].width(), lines[1].width()),
+            (Length::from_units(55), Length::from_units(20))
+        );
+
+        // Relation (`\u{200a}\u{a0}`, 20 units total) keeps half = 10 units on HalfBefore.
+        let rel = operator_break_pieces("ab\u{200a}\u{a0}cd", OperatorBreakKeep::HalfBefore);
+        let rel_lines = break_lines(&rel, &frame(35));
+        assert_eq!(
+            (texts(&rel_lines), rel_lines[0].width()),
+            (
+                vec!["ab\u{200a}\u{a0}".to_owned(), "cd".to_owned()],
+                Length::from_units(30)
+            )
+        );
+
+        // HalfAfter: Line 1 (the last line) inherits half of Line 0's break space (+5 -> width 25).
+        let after = operator_break_pieces("ab\u{a0}cd", OperatorBreakKeep::HalfAfter);
+        let after_lines = break_lines(&after, &frame(35));
+        assert_eq!(
+            (after_lines[0].width(), after_lines[1].width()),
+            (Length::from_units(20), Length::from_units(25))
+        );
     }
 
     #[test]
@@ -8115,6 +8610,19 @@ mod tests {
             super::word_auto_space(&word, super::ShrinkCap::EachHalf),
             (u(300), 1)
         );
+        // A GPOS-kerned end keeps its own gap, and the gap inside the word still counts.
+        let kerned = [('1', 200), ('2', 300)].map(|(ch, auto)| {
+            Piece::Glyph(Glyph {
+                advance: u(700 + auto),
+                trailing_auto_space: u(auto),
+                auto_space_at_end: super::AutoSpaceAtEnd::GivesNothing,
+                ..Glyph::plain(FaceIndex::nth(0), ch)
+            })
+        });
+        assert_eq!(
+            super::word_auto_space(&kerned, super::ShrinkCap::EachHalf),
+            (u(200), 1)
+        );
     }
 
     #[test]
@@ -8596,11 +9104,185 @@ mod tests {
         assert!(lines.iter().all(|line| !line.hung));
     }
 
+    fn line_cap_hang_frame(
+        script: crate::props::EastAsianScript,
+        cap: super::ShrinkCap,
+        trailing_trim: super::TrailingTrim,
+    ) -> Frame {
+        Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(script)),
+            overflow_punct: super::OverflowPunct::Hang,
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::of(Some(script)),
+                trailing_trim,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+                cap,
+            }),
+            ..frame(100)
+        }
+    }
+
+    fn marked_para_word(
+        mark: char,
+        punctuation_half: crate::text::PunctuationHalf,
+        east_asian_language: Option<crate::props::EastAsianLanguage>,
+        tail: bool,
+    ) -> Vec<Piece> {
+        let mut pieces = glyphs("永永永永永永永永永永");
+        pieces.push(Piece::Glyph(Glyph {
+            advance: Length::from_units(5),
+            punctuation_half,
+            east_asian_language,
+            ..Glyph::plain(FaceIndex::nth(0), mark)
+        }));
+        if tail {
+            pieces.extend(glyphs("乙"));
+        }
+        pieces
+    }
+
+    #[test]
+    fn under_the_line_cap_only_trimmable_open_closing_marks_hang_at_paragraph_end() {
+        use crate::props::EastAsianScript::{Japanese, Simplified, Traditional};
+        use crate::text::PunctuationHalf::{Absent, Open};
+
+        let hung = |ch, half, tail, f: &Frame| {
+            break_lines(&marked_para_word(ch, half, None, tail), f)[0].hung
+        };
+        let zh_cn = line_cap_hang_frame(
+            Simplified,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::Closing,
+        );
+        let zh_tw = line_cap_hang_frame(
+            Traditional,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::NonTraditionalCentered,
+        );
+        let ja_jp = line_cap_hang_frame(
+            Japanese,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::NonJapaneseCentered,
+        );
+        let cases = [
+            (&zh_cn, '.', Open, false),
+            (&zh_cn, '？', Open, false),
+            (&zh_cn, '％', Open, false),
+            (&zh_cn, '’', Absent, false),
+            (&zh_cn, '〞', Absent, false),
+            (&zh_cn, '。', Open, true),
+            (&zh_cn, '！', Open, true),
+            (&zh_cn, '）', Open, true),
+            (&zh_cn, '’', Open, true),
+            (&zh_tw, '。', Open, false),
+            (&zh_tw, '．', Open, false),
+            (&zh_tw, '！', Open, false),
+            (&zh_tw, '.', Open, false),
+            (&zh_tw, '）', Open, true),
+            (&ja_jp, '.', Open, false),
+            (&ja_jp, '｡', Open, false),
+            (&ja_jp, '､', Open, false),
+            (&ja_jp, '。', Open, true),
+            (&ja_jp, '．', Open, true),
+            (&ja_jp, '）', Open, true),
+        ];
+        for (f, ch, half, hangs_at_end) in cases {
+            assert_eq!(hung(ch, half, false, f), hangs_at_end, "end {ch}");
+            assert!(hung(ch, half, true, f), "mid {ch}");
+        }
+    }
+
+    #[test]
+    fn under_the_line_cap_paragraph_end_hang_follows_run_script_and_korean_and_mode15() {
+        use crate::props::EastAsianLanguage::Script;
+        use crate::props::EastAsianScript::{Korean, Simplified, Traditional};
+        use crate::text::PunctuationHalf::Open;
+
+        let hung = |ch, lang, tail, f: &Frame| {
+            break_lines(&marked_para_word(ch, Open, lang, tail), f)[0].hung
+        };
+        let zh_cn = line_cap_hang_frame(
+            Simplified,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::Closing,
+        );
+        let zh_tw = line_cap_hang_frame(
+            Traditional,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::NonTraditionalCentered,
+        );
+        let ko_kr = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(Korean)),
+            overflow_punct: super::OverflowPunct::Hang,
+            punctuation: None,
+            ea_space_shrink: super::EastAsianSpaceShrink::QuarterFace,
+            ..frame(100)
+        };
+        let mode15 = line_cap_hang_frame(
+            Simplified,
+            super::ShrinkCap::EachHalf,
+            super::TrailingTrim::None,
+        );
+        let no_comp = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(Simplified)),
+            overflow_punct: super::OverflowPunct::Hang,
+            ..frame(100)
+        };
+        let cases = [
+            (&zh_cn, '。', Some(Script(Traditional)), false, false),
+            (&zh_cn, '！', Some(Script(Traditional)), false, false),
+            (&zh_cn, '）', Some(Script(Traditional)), false, true),
+            (&zh_tw, '。', Some(Script(Simplified)), false, true),
+            (&zh_tw, '！', Some(Script(Simplified)), false, true),
+            (&ko_kr, '.', None, false, false),
+            (&ko_kr, '.', None, true, true),
+            (&ko_kr, '）', None, false, false),
+            (&ko_kr, '）', None, true, true),
+            (&mode15, '.', None, false, true),
+            (&no_comp, '.', None, false, true),
+        ];
+        for (f, ch, lang, tail, want) in cases {
+            assert_eq!(hung(ch, lang, tail, f), want, "{ch} tail={tail}");
+        }
+    }
+
     fn hanging_traditional_frame(width: i64) -> Frame {
         Frame {
             overflow_punct: super::OverflowPunct::Hang,
             ..traditional_line_cap_frame(width)
         }
+    }
+
+    #[test]
+    fn under_the_line_cap_a_japanese_middle_dot_that_ends_the_line_gives_nothing() {
+        let frame = |width| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Japanese,
+            )),
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::Japanese,
+                trailing_trim: super::TrailingTrim::NonJapaneseCentered,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                cap: super::ShrinkCap::Line,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+            }),
+            ..frame(width)
+        };
+        // The inner middle dot gives 5, and the one that ends the line of 60 gives nothing.
+        let text = glyphs("永・永永永・永");
+        assert_eq!(
+            texts(&break_lines(&text, &frame(55))),
+            ["永・永永永・", "永"]
+        );
+        assert_eq!(
+            texts(&break_lines(&text, &frame(54))),
+            ["永・永永", "永・永"]
+        );
     }
 
     #[test]
@@ -9136,6 +9818,62 @@ mod tests {
     }
 
     #[test]
+    fn a_justified_line_without_a_gap_takes_a_word_by_the_whole_blank_halves() {
+        let frame = |width, ratio| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Japanese,
+            )),
+            punctuation: Some(super::Compression {
+                ratio,
+                marks: super::BlankMarks::All,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                cap: super::ShrinkCap::EachHalf,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+            }),
+            ..frame(width)
+        };
+        // One character and a word of 20 with a blank half of 5 at its end: the character alone
+        // has no gap to stretch, so the word may run 5 past the width, and no further.
+        let pieces = glyphs("永永」");
+        assert_eq!(texts(&break_lines(&pieces, &frame(25, 32))), ["永永」"]);
+        assert_eq!(texts(&break_lines(&pieces, &frame(24, 32))), ["永", "永」"]);
+        // A line that is not justified has no ratio and shrinks nothing.
+        assert_eq!(texts(&break_lines(&pieces, &frame(25, 0))), ["永", "永」"]);
+    }
+
+    #[test]
+    fn a_justified_word_that_starts_its_line_stays_whole_by_its_blank_halves() {
+        let frame = |width, ratio| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Japanese,
+            )),
+            punctuation: Some(super::Compression {
+                ratio,
+                marks: super::BlankMarks::Japanese,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                cap: super::ShrinkCap::EachHalf,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+            }),
+            ..frame(width)
+        };
+        // A word that starts the line has no gap before it: five middle marks that no line
+        // may start with, of 50 with blank halves of 25, stand on a line of 25, and split on a
+        // line of 24.
+        let marks = glyphs("・・・・・");
+        assert_eq!(texts(&break_lines(&marks, &frame(25, 32))), ["・・・・・"]);
+        assert!(break_lines(&marks, &frame(24, 32)).len() > 1);
+        assert_eq!(texts(&break_lines(&marks, &frame(25, 0)))[0], "・・");
+        // An opening mark at the start of the line keeps its blank half.
+        let marks = glyphs("（（（（（");
+        assert_eq!(texts(&break_lines(&marks, &frame(30, 32))), ["（（（（（"]);
+        assert!(break_lines(&marks, &frame(29, 32)).len() > 1);
+    }
+
+    #[test]
     fn japanese_middle_dot_carries_a_blank_half_only_when_middle_dot_is_enabled() {
         let pieces = glyphs("所属・役職");
         let make = |middle_dot| Frame {
@@ -9575,6 +10313,48 @@ mod tests {
     }
 
     #[test]
+    fn gaps_beside_full_width_characters_limit_how_much_the_spaces_shrink() {
+        use super::SpaceShrink::{BySpaces, BySpacesAndGaps};
+        let u = Length::from_units;
+        let text = [
+            "国".repeat(10),
+            "国".repeat(5),
+            "国".repeat(5),
+            "国".repeat(11),
+        ]
+        .join(" ");
+        let pieces: Vec<Piece> = text
+            .chars()
+            .map(|ch| {
+                Piece::Glyph(Glyph {
+                    advance: u(if ch == ' ' { 60 } else { 120 }),
+                    ..Glyph::plain(FaceIndex::nth(0), ch)
+                })
+            })
+            .collect();
+        let whole = |space_shrink, over: i64| {
+            let frame = Frame {
+                kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                    crate::props::EastAsianScript::Japanese,
+                )),
+                shrink: Shrink {
+                    permille: 250,
+                    stretch_permille: 500,
+                    ..Shrink::default()
+                },
+                space_shrink,
+                ..frame(3_900 - over)
+            };
+            break_lines(&pieces, &frame).len() == 1
+        };
+        // Three spaces of 60 shrink by up to 45. Without its last character, the line leaves
+        // 120 - over and stretches by half of its spaces, 90, and 29 gaps of 120 / 64 each:
+        // over / 45 = (120 - over) / 144.375 at 28.5.
+        assert!(whole(BySpacesAndGaps, 28) && !whole(BySpacesAndGaps, 29));
+        assert!(whole(BySpaces, 40));
+    }
+
+    #[test]
     fn trailing_unicode_spaces_strip_and_hang_without_stretching() {
         for ch in [' ', '\u{2002}', '\u{2003}', '\u{2005}', '\u{3000}'] {
             let text = format!("ab{ch}{ch}{ch}");
@@ -9634,6 +10414,37 @@ mod tests {
         noted.push(Piece::Note(NoteNumber::of_index(0), 1));
         noted.extend(glyphs("cd"));
         assert_eq!(following_width(&noted, None), Length::from_units(40));
+
+        // The pads of an inline character border count around its text, before the line places
+        // them and after, and not around the trailing space.
+        let border = Some((
+            crate::text::RunBorderIndex::from_slot(0).unwrap(),
+            Length::from_units(3),
+        ));
+        let bordered = |text: &str| -> Vec<Piece> {
+            glyphs(text)
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Glyph(g) => Piece::Glyph(crate::text::Glyph {
+                        run_border: border,
+                        ..g
+                    }),
+                    other => other,
+                })
+                .collect()
+        };
+        assert_eq!(
+            following_width(&bordered("ab "), None),
+            Length::from_units(26)
+        );
+        let mut placed = vec![Piece::BorderPad(Length::from_units(3))];
+        placed.extend(bordered("ab"));
+        placed.push(Piece::BorderPad(Length::from_units(3)));
+        assert_eq!(following_width(&placed, None), Length::from_units(26));
+        let mut mixed = glyphs("c");
+        mixed.extend(bordered("ab"));
+        mixed.extend(glyphs("d"));
+        assert_eq!(following_width(&mixed, None), Length::from_units(46));
 
         // Border box shift + diagonal + trailing shift includes both pads.
         let mut boxed = vec![
@@ -9913,6 +10724,77 @@ mod tests {
         };
         assert_eq!(break_lines(&pieces, &first_indented).len(), 1);
         assert_eq!(break_lines(&pieces, &left_indented).len(), 2);
+    }
+
+    #[test]
+    fn wp_justification_keeps_and_shrinks_tabs_within_natural_shrink_limit() {
+        let wp = Shrink {
+            natural: (3, 80),
+            ..Shrink::default()
+        };
+        let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
+        let wp_frame = |width_twips: i64, dtab: i64, stops: &[(i64, TabKind)]| Frame {
+            first_width: twips(width_twips),
+            width: twips(width_twips),
+            area_width: twips(width_twips),
+            tabs: Tabs::new(
+                stops.iter().map(|&(p, kind)| TabStop {
+                    position: twips(p),
+                    kind,
+                    leader: None,
+                }),
+                twips(dtab),
+                None,
+            ),
+            shrink: wp,
+            breaking: LineBreaking {
+                past_end_tabs: PastEndTabs::RunOn,
+                ends_aligned_text: true,
+                ..LineBreaking::default()
+            },
+            limits_past_end: false,
+            ..frame(width_twips * Length::UNITS_PER_TWIP)
+        };
+
+        // Single-twip threshold on width = 8000 twips: 8312 * 77 / 80 rounds to 8000 (stays),
+        // 8313 * 77 / 80 rounds to 8001 (wraps).
+        let trail = tab_text(&format!("{}\t", "a".repeat(38)), 200);
+        let one_x = tab_text(&format!("{}\tX", "a".repeat(44)), 200);
+        let two_x = tab_text(&format!("{}\tXX", "a".repeat(44)), 200);
+        let wrapped = tab_text(&format!("{}\tX {}", "a".repeat(44), "w".repeat(12)), 200);
+        let lines_one = break_lines(&one_x, &wp_frame(9240, 720, &[]));
+        let lines_wrap = break_lines(&wrapped, &wp_frame(9240, 720, &[]));
+        let x_end = lines_wrap[0]
+            .placed
+            .iter()
+            .find(|p| matches!(p.piece, Piece::Glyph(g) if g.ch == 'X'))
+            .map(|p| p.x + p.advance);
+        let at_9600 = break_lines(&one_x, &wp_frame(9240, 720, &[(9600, TabKind::Right)]));
+        let at_10080 = break_lines(&one_x, &wp_frame(9240, 720, &[(10080, TabKind::Right)]));
+        assert_eq!(
+            (
+                break_lines(&trail, &wp_frame(8000, 8312, &[])).len(),
+                break_lines(&trail, &wp_frame(8000, 8313, &[])).len(),
+                lines_one.len(),
+                lines_one[0].placed.last().unwrap().x,
+                break_lines(&two_x, &wp_frame(9240, 720, &[])).len(),
+                lines_wrap.len(),
+                x_end,
+                at_9600[0].placed.last().unwrap().x + twips(200),
+                at_10080[0].placed.last().unwrap().x + twips(200),
+            ),
+            (
+                1,
+                2,
+                1,
+                twips(9240),
+                2,
+                2,
+                Some(twips(9240)),
+                twips(9240),
+                twips(10080),
+            )
+        );
     }
 
     /// The pieces of `text` in glyphs `glyph` twips wide, with `\t` for a tab.

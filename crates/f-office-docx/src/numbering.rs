@@ -497,6 +497,18 @@ pub struct ListCounters {
     earlier_tab: bool,
 }
 
+impl ListCounters {
+    /// The counters of the lists in `start`, in a flow that has laid out an earlier tab when
+    /// this one has.
+    #[must_use]
+    pub(crate) fn with_lists_of(&self, start: &Self) -> Self {
+        Self {
+            earlier_tab: self.earlier_tab,
+            ..start.clone()
+        }
+    }
+}
+
 /// One level's place in the count of its list definition.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct LevelCount {

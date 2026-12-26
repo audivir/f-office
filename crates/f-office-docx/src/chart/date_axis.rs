@@ -8,12 +8,14 @@ use f_office_units::scale::TENTHS;
 use f_office_xml::{Document, NodeId};
 
 use super::error_bars::{ErrorBarValue, ErrorBars};
+use super::label_format::{DigitShape, without_languages};
 use super::{
     Axis, AxisKind, CategoryCache, ChartReason, ChartSeries, Decimal, FormatCode, LabelPlace,
     LabelPosition, PlotRules, Series, SeriesFill, SeriesLabels, Values, own, plain_written,
     val_case,
 };
-use crate::dates::{DateTime, days_in_month};
+use crate::configuration::Region;
+use crate::dates::{DateTime, ShortMonths, days_in_month};
 use crate::params::{
     CHART_DATE_AUTO_MAX_TICKS, DAYS_PER_WEEK, FULL_NAME_LETTERS, MAX_CHART_DATE_SLOTS,
     MONTHS_PER_YEAR, SHORT_NAME_LETTERS, YEAR_DIGITS, YEARS_PER_CENTURY,
@@ -58,6 +60,8 @@ pub(super) fn axis_num_fmt(doc: &Document, axis: NodeId) -> Option<FormatCode> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DateFormat {
     parts: Vec<DatePart>,
+    short_months: ShortMonths,
+    digits: DigitShape,
 }
 
 /// One token in a [`DateFormat`].
@@ -69,13 +73,28 @@ enum DatePart {
     Literal(String),
 }
 
+impl DatePart {
+    /// Whether the part writes the name of a day or a month, not a number or a text.
+    const fn is_name(&self) -> bool {
+        !matches!(
+            self,
+            Self::Day(..=2) | Self::Month(..=2) | Self::Year(_) | Self::Literal(_)
+        )
+    }
+}
+
 impl DateFormat {
     /// Parses a pure Excel date format code (such as `mmm-yy`, `mmm yyyy`, `yyyy-mm`, `m/d/yyyy`,
     /// `d-mmm-yy`, `mm/dd/yyyy`, `[$-409]mmm-yy;@`), returning `None` for non-date, time,
-    /// numeric, non-English locale, or unsupported codes.
-    pub(super) fn parse(raw: &str) -> Option<Self> {
+    /// numeric, non-English locale, or unsupported codes. A code that names no language takes the
+    /// month names of the machine's `region`, and two codes stand for the region's own dates
+    /// ([`region_code`]).
+    pub(super) fn parse(raw: &str, region: Region) -> Option<Self> {
         let primary = strip_trailing_text_section(raw)?;
-        let body = strip_date_prefixes(primary)?;
+        let language = date_language(primary)?;
+        let (written, [digits, ..]) = without_languages(primary);
+        let body = region_code(&written, language, region).unwrap_or(&written);
+        let short_months = language.short_months(region);
         let chars: Vec<char> = body.chars().collect();
         let mut parts = Vec::new();
         let mut has_field = false;
@@ -83,7 +102,18 @@ impl DateFormat {
         while let Some(&ch) = chars.get(i) {
             i = parse_date_token(&chars, i, ch, &mut parts, &mut has_field)?;
         }
-        has_field.then_some(Self { parts })
+        let known = language != DateLanguage::Other || !parts.iter().any(DatePart::is_name);
+        (has_field && known).then_some(Self {
+            parts,
+            short_months,
+            digits,
+        })
+    }
+
+    /// Whether the format writes a space, at which a label can break.
+    fn has_space(&self) -> bool {
+        (self.parts.iter())
+            .any(|part| matches!(part, DatePart::Literal(text) if text.contains(' ')))
     }
 
     /// Formats Excel serial day `serial` under `date1904` into a label string.
@@ -91,9 +121,9 @@ impl DateFormat {
         let dt = DateTime::from_excel_serial(serial, date1904)?;
         let mut out = String::new();
         for part in &self.parts {
-            write_date_part(dt, part, &mut out);
+            write_date_part((dt, self.short_months), part, &mut out);
         }
-        Some(out)
+        Some(self.digits.shaped(out))
     }
 }
 
@@ -113,48 +143,69 @@ fn strip_trailing_text_section(raw: &str) -> Option<&str> {
     Some(first)
 }
 
-/// Strips optional leading `[$-...]` English/system locale bracket prefixes from `code`.
-fn strip_date_prefixes(mut code: &str) -> Option<&str> {
-    while let Some(rest) = code.strip_prefix('[') {
-        let (token, after) = rest.split_once(']')?;
-        if !is_supported_date_bracket(token) {
-            return None;
-        }
-        code = after;
-    }
-    Some(code)
+/// The language that a date format code names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DateLanguage {
+    /// None: the region of the machine gives it.
+    Region,
+    /// The region's long date (`[$-F800]`, `[$-x-sysdate]`).
+    RegionLongDate,
+    /// The English of one country, with the way in which it shortens the month names.
+    English(ShortMonths),
+    /// Another language, whose names of months and days F-Office does not know. It changes
+    /// nothing in a date of numbers.
+    Other,
 }
 
-/// Whether bracket token `token` inside `[...]` is a supported English/system date locale tag.
-fn is_supported_date_bracket(token: &str) -> bool {
-    let Some(rest) = token.strip_prefix('$') else {
-        return false;
-    };
-    if rest.is_empty() {
-        return true;
+impl DateLanguage {
+    /// How the language shortens the month names on a machine in `region`.
+    const fn short_months(self, region: Region) -> ShortMonths {
+        match (self, region) {
+            (Self::English(short), _) => short,
+            (_, Region::EnUs) => ShortMonths::ThreeLetters,
+            (_, Region::EnSg) => ShortMonths::Sept,
+        }
     }
-    let Some(locale) = rest.strip_prefix('-') else {
-        return false;
-    };
-    let lower = locale.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "409"
-            | "0409"
-            | "809"
-            | "0809"
-            | "c09"
-            | "0c09"
-            | "1009"
-            | "1409"
-            | "1809"
-            | "en-us"
-            | "en-gb"
-            | "en-au"
-            | "en-ca"
-            | "f800"
-            | "x-sysdate"
-    )
+}
+
+/// The code of the date that Word writes for `code` in the order of the machine's `region`: its
+/// short date for `m/d/yyyy` without a language, and its long date for a code whose language
+/// asks for it. `None` when Word writes the code as it stands, as `en-US` does with both.
+fn region_code(code: &str, language: DateLanguage, region: Region) -> Option<&'static str> {
+    match (region, language) {
+        (Region::EnSg, DateLanguage::Region) if code.eq_ignore_ascii_case("m/d/yyyy") => {
+            Some("d/m/yyyy")
+        }
+        (Region::EnSg, DateLanguage::RegionLongDate) => Some("dddd, d mmmm yyyy"),
+        (Region::EnUs | Region::EnSg, _) => None,
+    }
+}
+
+/// The language that the last `[$...]` bracket of `code` names, or `None` for a bracket that is no
+/// language.
+fn date_language(code: &str) -> Option<DateLanguage> {
+    let mut brackets = code.split('[').skip(1);
+    brackets.try_fold(DateLanguage::Region, |_, rest| {
+        date_bracket(rest.split_once(']')?.0)
+    })
+}
+
+/// The language of the bracket token `token` inside `[...]`, or `None` for a token that names
+/// none.
+fn date_bracket(token: &str) -> Option<DateLanguage> {
+    let rest = token.strip_prefix('$')?;
+    if rest.is_empty() {
+        return Some(DateLanguage::Region);
+    }
+    match rest.strip_prefix('-')?.to_ascii_lowercase().as_str() {
+        // The United States, Great Britain, Australia and Canada.
+        "409" | "0409" | "809" | "0809" | "c09" | "0c09" | "1009" | "en-us" | "en-gb" | "en-au"
+        | "en-ca" => Some(DateLanguage::English(ShortMonths::ThreeLetters)),
+        // New Zealand and Ireland.
+        "1409" | "1809" => Some(DateLanguage::English(ShortMonths::Sept)),
+        "f800" | "x-sysdate" => Some(DateLanguage::RegionLongDate),
+        _ => Some(DateLanguage::Other),
+    }
 }
 
 /// Consumes one token at `chars[i]` into `parts`, returning the next index.
@@ -216,7 +267,7 @@ const fn date_field_part(ch: char, run: usize) -> Option<DatePart> {
 }
 
 /// Writes one [`DatePart`] for `dt` onto `out`.
-fn write_date_part(dt: DateTime, part: &DatePart, out: &mut String) {
+fn write_date_part((dt, short_months): (DateTime, ShortMonths), part: &DatePart, out: &mut String) {
     match part {
         DatePart::Day(1) => {
             let _ = write!(out, "{}", dt.day);
@@ -231,8 +282,10 @@ fn write_date_part(dt: DateTime, part: &DatePart, out: &mut String) {
         DatePart::Month(2) => {
             let _ = write!(out, "{:02}", dt.month);
         }
-        DatePart::Month(n) if *n == FULL_NAME_LETTERS + 1 => out.push_str(&dt.month_name(1)),
-        DatePart::Month(n) => out.push_str(&dt.month_name(*n)),
+        DatePart::Month(n) if *n == FULL_NAME_LETTERS + 1 => {
+            out.push_str(&dt.month_name(1, short_months));
+        }
+        DatePart::Month(n) => out.push_str(&dt.month_name(*n, short_months)),
         DatePart::Year(2) => {
             let yy = dt.year.rem_euclid(YEARS_PER_CENTURY);
             let _ = write!(out, "{yy:02}");
@@ -344,6 +397,14 @@ pub(super) fn is_numeric_date_axis(
             .min
             .zip(axis.scaling.max)
             .is_none_or(|(lo, hi)| lo <= hi)
+}
+
+/// Whether `axis` is a serial numeric `<c:dateAx>` over the categories of `series` that writes
+/// its labels in a date format without a space, under `rules`.
+pub(super) fn writes_unspaced_dates(axis: &Axis, series: &[ChartSeries], rules: PlotRules) -> bool {
+    let code = effective_date_format_code(axis, series.first().map(|first| &first.categories));
+    is_numeric_date_axis(axis, has_numeric_categories(series), rules)
+        && DateFormat::parse(&code.0, rules.region()).is_some_and(|format| !format.has_space())
 }
 
 /// Expands `series` (and `error_bars`) onto the uniform calendar grid of `axis`, returning the
@@ -665,7 +726,7 @@ enum SlotFormatter {
 
 impl SlotFormatter {
     fn of(format_code: &FormatCode, rules: PlotRules) -> Result<Self, ChartReason> {
-        if let Some(df) = DateFormat::parse(&format_code.0) {
+        if let Some(df) = DateFormat::parse(&format_code.0, rules.region()) {
             Ok(Self::Date(df))
         } else {
             Ok(Self::Number(

@@ -12,12 +12,15 @@ pub mod desktop;
 pub mod message;
 #[cfg(target_family = "wasm")]
 pub mod web;
+#[cfg(target_family = "wasm")]
+pub mod web_presence;
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use f_office_docx::transaction::VersionId;
 use gpui::{
@@ -31,21 +34,29 @@ use crate::chrome::link_popover::caret_link_range;
 use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
-    AboutUpdatesSnapshot, AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, EditorShell,
-    FindStatus, FolderListing, FontChoices, PageStatus, RecentDocument, UpdateMode, UpdatePillKind,
-    WordCountStatus, bind_keys,
+    AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
+    ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, PresenceAction,
+    RecentDocument, ReviewItems, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
+use crate::collab::SessionHost;
 use crate::contract::{
-    CommandOutcome, DocHost, EditRefusal, EditorCommand, EditorViewState, HostAction,
-    HostCapabilities, MeasurementUnit, NullHost, PageSetup, SelectionFormat, ThemeMode, UiDialog,
-    ZoomLevel,
+    CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorSession,
+    EditorViewState, HostAction, HostCapabilities, MeasurementUnit, NullHost, PageSetup,
+    SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
-use crate::flat_text::FlatText;
+use crate::flat_text::{FlatText, FlatTextChange};
+use crate::latency;
+use crate::presence::LocalPresence;
 use crate::view::EditorView;
 use crate::viewport::Viewport;
+
+/// The least time between two messages of the reader's presence to the live room, in
+/// milliseconds: at most 20 a second while the person types or moves the caret, as the
+/// collaboration plan's latency budget sets.
+pub const PRESENCE_SEND_MS: f64 = 50.0;
 
 /// The theme fonts of Office's theme, which Word's blank document takes: the font list shows
 /// them first. The edit session does not read a document's theme yet.
@@ -68,6 +79,19 @@ pub const OFFICE_THEME_COLORS: ThemeColors = ThemeColors([
 
 /// What the app needs of a document host beyond [`DocHost`].
 pub trait AppHost: DocHost + 'static {
+    /// What the person may do with the document, as their role in the file's live room says:
+    /// every edit while the host knows no role.
+    fn editing_access(&self) -> EditingAccess {
+        EditingAccess::Edit
+    }
+
+    /// The person's name, which their suggestions and comments record, as Word records its
+    /// user name: none while the host knows no name, and then the session refuses both.
+    fn revision_author(&self, cx: &App) -> Option<String> {
+        let _ = cx;
+        None
+    }
+
     /// Carries out `action` in the app itself, such as a file dialog of the desktop, and says
     /// whether it did; an action that it leaves goes to [`DocHost::send_action`].
     fn carry_out(
@@ -230,6 +254,22 @@ pub trait AppHost: DocHost + 'static {
         AboutUpdatesSnapshot::default()
     }
 
+    /// The desktop account for the header's account control, `None` on web.
+    fn account_state(&self, _cx: &App) -> Option<AccountState> {
+        None
+    }
+
+    /// Carries out an action of the desktop account control.
+    fn account_action(
+        &mut self,
+        _action: AccountAction,
+        _window: &mut Window,
+        _cx: &mut Context<HostedView<Self>>,
+    ) where
+        Self: Sized,
+    {
+    }
+
     /// Persists a new desktop [`UpdateMode`].
     fn set_update_mode(&mut self, _mode: UpdateMode, _cx: &mut Context<HostedView<Self>>)
     where
@@ -328,6 +368,29 @@ pub trait AppHost: DocHost + 'static {
     fn format_changed(&mut self, format: &SelectionFormat) {
         let _ = format;
     }
+
+    /// Whether the host hears what the reader's session shares with the live room
+    /// ([`AppHost::presence_changed`]); the view works it out only for a host that hears it.
+    fn hears_presence(&self) -> bool {
+        false
+    }
+
+    /// Hears what the reader's session shares after it changed: its selection and the first
+    /// line of its view, at most once every [`PRESENCE_SEND_MS`], and always its last state.
+    fn presence_changed(&mut self, presence: &LocalPresence) {
+        let _ = presence;
+    }
+
+    /// Hears that follow mode started for the person `actor_id`, or stopped with none, as the
+    /// avatar stack, Escape, a scroll, a click or an edit changed it.
+    fn following_changed(&mut self, actor_id: Option<&str>) {
+        let _ = actor_id;
+    }
+
+    /// Hears that the person's edits in the live room made operations that the document has
+    /// not handed over yet ([`DocSession::take_room_update`]), once after each such change of
+    /// the document.
+    fn collab_changed(&mut self) {}
 
     /// Hears that the person hid the menus (`compact`) or showed them again, once for each
     /// change, so that a header of the page's own can hide and show with them.
@@ -483,6 +546,16 @@ pub struct HostedView<H: AppHost> {
     /// Whether the open document (or newly typed non-ASCII text) needs a deferred missing-font
     /// scan after the next painted frame so opening a large document never blocks its first paint.
     fonts_need_scan: bool,
+    /// What the reader's session shares that the host last heard of, for a host that hears it.
+    presence: Option<LocalPresence>,
+    /// When the host last heard of it, on the input ledger's clock.
+    presence_sent_at: f64,
+    /// The send of the last state that waits for [`PRESENCE_SEND_MS`] to pass.
+    presence_send: Option<Task<()>>,
+    /// The review panel's items of the source's version that the chrome last read, with the
+    /// person's name then, so that a frame lists the threads and the changes again only after
+    /// an edit.
+    review: RefCell<Option<(VersionId, Rc<ReviewItems>)>>,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
     /// page drawn.
     _subscriptions: [Subscription; 2],
@@ -515,6 +588,9 @@ impl<H: AppHost> HostedView<H> {
                 this.revision = revision;
                 this.host
                     .document_version_changed(DocumentRevision(revision), version);
+                if view.doc().room_update_waits() {
+                    this.host.collab_changed();
+                }
             }
             let mut new_characters = false;
             if this.host.hears_fonts_needed() {
@@ -563,6 +639,21 @@ impl<H: AppHost> HostedView<H> {
             if new_characters {
                 this.request_document_missing_fonts(cx);
             }
+            if this.host.hears_presence() {
+                this.share_presence(cx);
+            }
+            if this
+                .view
+                .update(cx, |view, _| view.take_following_changed())
+            {
+                let following = this
+                    .view
+                    .read(cx)
+                    .presences()
+                    .following()
+                    .map(str::to_owned);
+                this.host.following_changed(following.as_deref());
+            }
             if edited {
                 let view_entity = this.view.clone();
                 this.host
@@ -608,16 +699,54 @@ impl<H: AppHost> HostedView<H> {
             text,
             characters,
             fonts_need_scan,
+            presence: None,
+            presence_sent_at: f64::NEG_INFINITY,
+            presence_send: None,
+            review: RefCell::default(),
             _subscriptions: [events, edits],
         }
     }
 
+    /// The comment threads and the tracked changes of the session's current version, with the
+    /// person's name: the list that the chrome read last while the version and the name stay,
+    /// or else a new one.
+    fn review_items(&self, session: &EditorSession<SessionHost>) -> Rc<ReviewItems> {
+        let source = session.source();
+        let version = source.version();
+        let author = source.revision_author();
+        let mut cache = self.review.borrow_mut();
+        if let Some((cached, items)) = cache.as_ref()
+            && *cached == version
+            && items.author.as_deref() == author
+        {
+            return Rc::clone(items);
+        }
+        let items = Rc::new(ReviewItems::of(session));
+        *cache = Some((version, Rc::clone(&items)));
+        items
+    }
+
+    /// Gives the session the person's access and name as the host knows them now
+    /// ([`AppHost::editing_access`], [`AppHost::revision_author`]). The host's changes of
+    /// either, such as a role that the live room gives or a new state of the page, call it, and
+    /// each frame calls it for the changes that only redraw the view, such as a sign-in.
+    pub fn take_person(&mut self, cx: &mut Context<Self>) {
+        let access = self.host.editing_access();
+        let author = self.host.revision_author(cx);
+        self.view.update(cx, |view, cx| {
+            view.set_editing_access(access, cx);
+            view.set_revision_author(author, cx);
+        });
+    }
+
     /// Puts the edit session `doc` in place of the document, as when the page opens its file
-    /// again after another writer changed it. The view keeps its size, zoom, scroll position and
-    /// focus. The new session takes the old one's view settings (the zoom, the theme, the ruler,
-    /// the formatting marks, the compact chrome, the word count pill, and an open dialog other
-    /// than the find bar) and its selection at the same offsets of the body's text, or at the
-    /// text's end. The find bar closes, because the new session has no search, and the undo
+    /// again after another writer, such as another person in the live room, changed it. The view
+    /// keeps its size, zoom and focus, and the first line on the screen stays at its height (the
+    /// **scroll anchor**), so that an edit above the screen does not move the reader's text. The
+    /// new session takes the old one's view settings (the zoom, the theme, the ruler, the
+    /// formatting marks, the compact chrome, the word count pill, and an open dialog other than
+    /// the find bar). Its selection, the anchor's line and the other people's carets keep their
+    /// text through the [`FlatTextChange`] between the two body texts. The find bar closes, because the new session has no search, and the undo
     /// history starts empty. The host hears of no change: the document is its own file. The
     /// host had the document's bytes at `opened_at`, on the input ledger's clock
     /// ([`crate::latency::now_ms`]): the open is an input of the ledger from then until the first frame
@@ -625,8 +754,14 @@ impl<H: AppHost> HostedView<H> {
     pub fn replace_document(&mut self, doc: DocSession, opened_at: f64, cx: &mut Context<Self>) {
         self.view.update(cx, |view, cx| {
             let (anchor, focus) = view.flat_selection();
+            let scroll_anchor = view.scroll_anchor();
+            let earlier = Arc::clone(view.doc().flat_text());
             let settings = view.session().view_state().clone();
+            let access = view.session().editing_access();
+            let author = view.session().source().revision_author().map(str::to_owned);
             view.doc = doc;
+            view.doc.set_editing_access(access);
+            view.doc.set_revision_author(author);
             view.start_document_epoch();
             view.begin_open(opened_at);
             let fresh = view.session().view_state().clone();
@@ -640,7 +775,9 @@ impl<H: AppHost> HostedView<H> {
             let laid_at = view.relayout_pages();
             view.note_layout(laid_at);
             view.clear_refusal(cx);
-            view.set_selection(anchor, focus, cx);
+            let change = FlatTextChange::between(&earlier, view.doc().flat_text());
+            view.set_selection(change.map(anchor), change.map(focus), cx);
+            view.keep_places_through(&earlier, change, scroll_anchor);
         });
         self.revision = self.view.read(cx).session().revision();
         let version = self.view.read(cx).doc().source().version();
@@ -660,6 +797,47 @@ impl<H: AppHost> HostedView<H> {
             self.fonts_need_scan = false;
         }
         cx.notify();
+    }
+
+    /// Tells the host what the reader's session shares when it changed: at once when the last
+    /// message is [`PRESENCE_SEND_MS`] old, or else when that time has passed, with the state of
+    /// then, so that the last state always goes.
+    fn share_presence(&mut self, cx: &mut Context<Self>) {
+        let presence = self.view.read(cx).local_presence();
+        if self.presence.as_ref() == Some(&presence) {
+            return;
+        }
+        let now = latency::now_ms();
+        let wait_ms = PRESENCE_SEND_MS - (now - self.presence_sent_at);
+        if wait_ms <= 0.0 {
+            self.presence_send = None;
+            self.presence_sent_at = now;
+            self.host.presence_changed(&presence);
+            self.presence = Some(presence);
+        } else if self.presence_send.is_none() {
+            let delay = Duration::from_secs_f64(wait_ms / 1000.0);
+            self.presence_send = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                this.update(cx, |this, cx| {
+                    this.presence_send = None;
+                    this.share_presence(cx);
+                })
+                .ok();
+            }));
+        }
+    }
+
+    /// Carries out an action of the avatar stack on the view: a jump to a person, or the start
+    /// or the end of follow mode.
+    pub fn run_presence_action(&mut self, action: &PresenceAction, cx: &mut Context<Self>) {
+        self.view.update(cx, |view, cx| match action {
+            PresenceAction::Jump(actor_id) => {
+                view.jump_to_collaborator(actor_id, cx);
+            }
+            PresenceAction::Follow(actor_id) => {
+                view.set_following(actor_id.as_deref(), cx);
+            }
+        });
     }
 
     /// Adds dynamically fetched font files (for example Compatifont stand-ins loaded on demand),
@@ -903,6 +1081,9 @@ fn view_setting_commands(
         .into_iter()
         .filter_map(|(differs, command)| differs.then_some(command))
         .collect();
+    if settings.editing_mode != fresh.editing_mode {
+        commands.push(EditorCommand::SetEditingMode(settings.editing_mode));
+    }
     commands.push(EditorCommand::SetZoom(settings.zoom));
     commands.push(EditorCommand::SetTheme(settings.theme));
     commands.push(EditorCommand::SetMeasurementUnit(settings.unit));
@@ -925,6 +1106,7 @@ const fn reopen_command(dialog: UiDialog) -> Option<EditorCommand> {
         UiDialog::WordCount => Some(EditorCommand::OpenWordCount),
         UiDialog::MenuSearch => Some(EditorCommand::OpenMenuSearch),
         UiDialog::KeyboardShortcuts => Some(EditorCommand::OpenShortcuts),
+        UiDialog::CommentDraft => Some(EditorCommand::OpenCommentDraft),
     }
 }
 
@@ -991,6 +1173,7 @@ impl<H: AppHost> Focusable for HostedView<H> {
 
 impl<H: AppHost> Render for HostedView<H> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_person(cx);
         if self.fonts_need_scan {
             self.fonts_need_scan = false;
             if self.host.hears_fonts_needed() {
@@ -1052,6 +1235,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             auto_save: self.host.auto_save_enabled(),
             agents: self.host.live_agent_count(cx),
             update_pill: self.host.update_pill(cx),
+            account: self.host.account_state(cx),
             drawing_font: format
                 .font_family
                 .as_deref()
@@ -1090,6 +1274,10 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             selection_bounds: selection_bounds(view),
             link_bounds: view.active_link_bounds(),
             refusal: view.refusal().cloned(),
+            collaborators: view.presences().avatars(latency::now_ms()),
+            following: view.presences().following().map(SharedString::from),
+            access: session.editing_access(),
+            review: self.review_items(session),
             format,
         }
     }
@@ -1242,6 +1430,26 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
 
     fn take_pending_whats_new(&mut self, cx: &mut Context<Self>) -> bool {
         self.host.take_pending_whats_new(cx)
+    }
+
+    fn account_action(
+        &mut self,
+        action: AccountAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.host.account_action(action, window, cx);
+        cx.notify();
+    }
+
+    fn presence_action(
+        &mut self,
+        action: PresenceAction,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_presence_action(&action, cx);
+        cx.notify();
     }
 }
 
@@ -1788,6 +1996,7 @@ mod tests {
             .add_item(CustomItem {
                 id: "compare".into(),
                 menu: TopMenu::Tools,
+                top_group: None,
                 label: "Compare with Word".into(),
                 key: None,
             })
@@ -1874,7 +2083,7 @@ mod tests {
         assert_eq!(changes.get(), 1, "no view setting changes the document");
         let settings: EditorViewState = session(cx).0;
 
-        // Another writer's file: the view settings and the caret's offset stay, and the host
+        // Another writer's file: the view settings stay, the caret keeps its text, and the host
         // hears of no change.
         let file = |text: &str| {
             let mut other = EditorSession::blank().expect("a new document");
@@ -1904,11 +2113,10 @@ mod tests {
             (view.snapshot().text.to_string(), view.flat_selection())
         });
         assert!(text.contains("Replaced by an agent"), "{text:?}");
-        assert_eq!(
-            caret,
-            ("Draft ".len(), "Draft ".len()),
-            "the caret's offset stays"
-        );
+        // The caret was at the end of the text that the file replaced, so it is at the end of
+        // the new text.
+        let end = "Replaced by an agent".len();
+        assert_eq!(caret, (end, end), "the caret moves with its text");
         assert_eq!(session(cx).0, settings);
         assert_eq!(changes.get(), 1, "the new file is the host's own");
 
@@ -1922,9 +2130,8 @@ mod tests {
         };
         let reopened = EditorSession::from_docx_bytes(file).expect("the saved file opens");
         let text = reopened.source().plain_text(None);
-        // "Mine " went in at the caret, which kept its offset after "Draft ".
-        let (before, after) = "Replaced by an agent".split_at("Draft ".len());
-        assert!(text.contains(&format!("{before}Mine {after}")), "{text:?}");
+        // "Mine " went in at the caret, at the end of the new text.
+        assert!(text.contains("Replaced by an agentMine "), "{text:?}");
         assert_eq!(frames.get(), 1, "the first page drawn, once");
 
         // The find bar closes with the old document's search.
