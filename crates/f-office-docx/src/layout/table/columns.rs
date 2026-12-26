@@ -2083,7 +2083,12 @@ fn propagate_one_span_min(
             .collect();
         match rules.percent_least() {
             PercentLeast::RoundedShares => {
-                apply_rounded_percent_shares(mut_slice, eff_min, &weights);
+                apply_rounded_percent_shares(mut_slice, eff_min, &weights, FloorGrowth::Grows);
+                return;
+            }
+            PercentLeast::RoundedSharesFloorNotGrown => {
+                let floor = FloorGrowth::NotGrown(raw_slice);
+                apply_rounded_percent_shares(mut_slice, eff_min, &weights, floor);
                 return;
             }
             PercentLeast::WhatTheyLack if eff_min > cur_asked => {
@@ -2199,9 +2204,15 @@ fn apply_weighted_span_min(
 /// pass `total` in whole twips are first taken back, one from each column in turn, from the last
 /// and again from the last while twips are left. A column whose own least width in whole twips
 /// passes its share grows from that share by its least width less its exact share, rounded up,
-/// so that it ends one twip wider than its least width where its share kept all its twips. A
-/// column of no weight takes nothing and gives nothing back.
-fn apply_rounded_percent_shares(slice: &mut [ColumnSpec], total: Length, weights: &[i64]) {
+/// so that it ends one twip wider than its least width where its share kept all its twips, unless
+/// `floor` says that its least width is only the least content width of a column with no cell
+/// over it alone, which does not grow. A column of no weight takes nothing and gives nothing back.
+fn apply_rounded_percent_shares(
+    slice: &mut [ColumnSpec],
+    total: Length,
+    weights: &[i64],
+    floor: FloorGrowth<'_>,
+) {
     let w_sum: i64 = weights.iter().copied().filter(|&w| w > 0).sum();
     if w_sum <= 0 {
         return;
@@ -2221,8 +2232,12 @@ fn apply_rounded_percent_shares(slice: &mut [ColumnSpec], total: Length, weights
         let excess = parts.iter().sum::<i64>() - total_t;
         take_back_from_last(&mut parts, weights, excess);
     }
-    for ((spec, part_t), &w) in slice.iter_mut().zip(parts).zip(weights) {
-        let least_t = round_twip(ceil_twip(spec.min));
+    for (k, ((spec, part_t), &w)) in slice.iter_mut().zip(parts).zip(weights).enumerate() {
+        let least_t = if floor.holds_only_floor(k, spec) {
+            0
+        } else {
+            round_twip(ceil_twip(spec.min))
+        };
         let width_t = if w > 0 && least_t > part_t {
             let lack = least_t * w_sum - total_t * w;
             part_t + (lack + w_sum - 1) / w_sum
@@ -2232,6 +2247,30 @@ fn apply_rounded_percent_shares(slice: &mut [ColumnSpec], total: Length, weights
         if let Some(width) = Length::from_twips(width_t) {
             spec.min = spec.min.max(width);
             spec.max = spec.max.max(spec.min);
+        }
+    }
+}
+
+/// Whether a column whose least width is only the least content width of a column with no cell
+/// over it alone grows past its share of a spanning cell's least width in percents.
+#[derive(Clone, Copy, Debug)]
+enum FloorGrowth<'a> {
+    /// It grows from its share by that least width less its exact share, as any column does.
+    Grows,
+    /// It keeps its share, or the floor where the share is narrower; the slice holds the least
+    /// widths of the columns' cells of one column, before the floor, which tell such a column.
+    NotGrown(&'a [Length]),
+}
+
+impl FloorGrowth<'_> {
+    /// Whether the column at `k`, with `spec`, holds only the floor and does not grow: no cell of
+    /// one column gives it a least width, and no earlier cell raised it past the floor.
+    fn holds_only_floor(self, k: usize, spec: &ColumnSpec) -> bool {
+        match self {
+            Self::Grows => false,
+            Self::NotGrown(raw_mins) => {
+                raw_mins.get(k) == Some(&Length::ZERO) && spec.min <= MIN_TABLE_CELL_CONTENT
+            }
         }
     }
 }

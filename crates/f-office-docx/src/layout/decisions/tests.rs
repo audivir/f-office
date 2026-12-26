@@ -1815,4 +1815,8 @@ fn counts_the_least_width_over_columns_in_percents_as_each_variant_says() {
         least(PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds),
         PercentLeast::RoundedShares
     );
+    assert_eq!(
+        least(PercentSpanLeast::PercentSharesKeptFloorNotGrown),
+        PercentLeast::RoundedSharesFloorNotGrown
+    );
 }
