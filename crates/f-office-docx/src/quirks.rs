@@ -7694,27 +7694,27 @@ pub enum PercentSpanLeast {
     /// - class: undocumented
     /// - status: fitted
     PercentSharesTakenBack,
-    /// As `PercentSharesTakenBack` where each column of the cell has a percent of its own; where
-    /// a column's percent is deduced from a cell over several columns, no column gives a twip
-    /// back, and the shares keep their rounded-up twips.
+    /// As `PercentSharesTakenBack` where the cell's least width does not pass the room of the
+    /// table's columns; where it passes the room, which only a table that prefers a width beyond
+    /// the room lets it do, no column gives a twip back, and the shares keep their rounded-up
+    /// twips.
     ///
     /// - class: undocumented
     /// - status: fitted
-    PercentSharesKeptWhereDeduced,
-    /// As `PercentSharesTakenBack` where each column of the cell has a percent of its own; where
-    /// a column's percent is deduced from a cell over several columns, only the columns whose
-    /// percent is deduced give twips back, from the last.
+    PercentSharesTakenBackWithinRoom,
+    /// As `PercentSharesTakenBack`, but no column gives a twip back, so that the shares keep their
+    /// rounded-up twips in every cell.
     ///
     /// - class: undocumented
     /// - status: fitted
-    PercentSharesTakenFromDeduced,
+    PercentSharesKept,
 }
 quirk!(
     PercentSpanLeast: WhatTheyLack,
     PercentShares,
     PercentSharesTakenBack,
-    PercentSharesKeptWhereDeduced,
-    PercentSharesTakenFromDeduced
+    PercentSharesTakenBackWithinRoom,
+    PercentSharesKept
 );
 
 /// How the text of a cell over several columns of a table of automatic layout counts toward the

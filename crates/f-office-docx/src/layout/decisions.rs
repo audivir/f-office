@@ -2046,25 +2046,35 @@ pub(in crate::layout) enum PercentLeast {
     /// wherever that is more than its own least width.
     Shares(SpanShare),
     /// Each column takes its share in proportion to its percent, rounded up, after the twips by
-    /// which the shares pass the cell's least width are taken back from the columns that the
-    /// inner rule names, from the last; a column whose own least width passes its share grows
-    /// from that share by its least width less its exact share, rounded up.
+    /// which the shares pass the cell's least width are taken back from the last column where the
+    /// inner rule says; a column whose own least width passes its share grows from that share by
+    /// its least width less its exact share, rounded up.
     SharesTakenBack(PercentTakeBack),
 }
 
-/// Which columns of a cell over several columns that all ask for a percent give back the twips
-/// by which their rounded-up shares of its least width pass it (`PercentLeast::SharesTakenBack`).
+/// Whether a cell over several columns that all ask for a percent takes back the twips by which
+/// their rounded-up shares of its least width pass it (`PercentLeast::SharesTakenBack`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum PercentTakeBack {
-    /// Every column, from the last.
-    FromLast,
-    /// Every column, from the last, where each column has a percent of its own; none where a
-    /// column's percent is deduced from a cell over several columns, so that the shares keep
-    /// their rounded-up twips.
-    NoneWhereDeduced,
-    /// Every column, from the last, where each column has a percent of its own; else only the
-    /// columns whose percent is deduced from a cell over several columns, from the last.
-    FromDeduced,
+    /// Every cell.
+    Always,
+    /// A cell whose least width does not pass the room of the table's columns; a cell whose
+    /// least width passes it keeps the twips.
+    WithinRoom,
+    /// No cell.
+    Never,
+}
+
+impl PercentTakeBack {
+    /// Whether a cell takes the twips back, where `past_room` says whether its least width passes
+    /// the room of the table's columns.
+    pub(in crate::layout) const fn takes_back(self, past_room: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::WithinRoom => !past_room,
+            Self::Never => false,
+        }
+    }
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -2144,11 +2154,10 @@ impl TableRules {
     /// rounded up, where it passes what they ask for together, else as what they lack
     /// (`PercentSpanLeast::WhatTheyLack`); or each column's share in proportion to its percent,
     /// rounded as `span_share` says, wherever that is more than the column's own
-    /// (`PercentShares`); or each column's share rounded up after the twips that the shares
-    /// pass the cell's least width by are taken back from the last of every column
-    /// (`PercentSharesTakenBack`), of none where a column's percent is deduced
-    /// (`PercentSharesKeptWhereDeduced`), or of the columns whose percent is deduced
-    /// (`PercentSharesTakenFromDeduced`).
+    /// (`PercentShares`); or each column's share rounded up, with the twips that the shares
+    /// pass the cell's least width by taken back from the last column in every cell
+    /// (`PercentSharesTakenBack`), in a cell whose least width does not pass the room of the
+    /// table's columns (`PercentSharesTakenBackWithinRoom`), or in none (`PercentSharesKept`).
     pub(in crate::layout) const fn percent_least(self) -> PercentLeast {
         match self.0.percent_span_least {
             PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
@@ -2156,15 +2165,15 @@ impl TableRules {
             PercentSpanLeast::PercentShares => PercentLeast::Shares(self.span_share()),
             // quirk: PercentSpanLeast::PercentSharesTakenBack (src/quirks.rs)
             PercentSpanLeast::PercentSharesTakenBack => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::FromLast)
+                PercentLeast::SharesTakenBack(PercentTakeBack::Always)
             }
-            // quirk: PercentSpanLeast::PercentSharesKeptWhereDeduced (src/quirks.rs)
-            PercentSpanLeast::PercentSharesKeptWhereDeduced => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::NoneWhereDeduced)
+            // quirk: PercentSpanLeast::PercentSharesTakenBackWithinRoom (src/quirks.rs)
+            PercentSpanLeast::PercentSharesTakenBackWithinRoom => {
+                PercentLeast::SharesTakenBack(PercentTakeBack::WithinRoom)
             }
-            // quirk: PercentSpanLeast::PercentSharesTakenFromDeduced (src/quirks.rs)
-            PercentSpanLeast::PercentSharesTakenFromDeduced => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::FromDeduced)
+            // quirk: PercentSpanLeast::PercentSharesKept (src/quirks.rs)
+            PercentSpanLeast::PercentSharesKept => {
+                PercentLeast::SharesTakenBack(PercentTakeBack::Never)
             }
         }
     }

@@ -1815,17 +1815,23 @@ fn takes_back_the_twips_of_rounded_up_percent_shares_from_the_columns_of_each_va
     for (variant, take_back) in [
         (
             PercentSpanLeast::PercentSharesTakenBack,
-            PercentTakeBack::FromLast,
+            PercentTakeBack::Always,
         ),
         (
-            PercentSpanLeast::PercentSharesKeptWhereDeduced,
-            PercentTakeBack::NoneWhereDeduced,
+            PercentSpanLeast::PercentSharesTakenBackWithinRoom,
+            PercentTakeBack::WithinRoom,
         ),
-        (
-            PercentSpanLeast::PercentSharesTakenFromDeduced,
-            PercentTakeBack::FromDeduced,
-        ),
+        (PercentSpanLeast::PercentSharesKept, PercentTakeBack::Never),
     ] {
         assert_eq!(least(variant), PercentLeast::SharesTakenBack(take_back));
+    }
+    // Past the room, only the cell of `PercentSharesTakenBackWithinRoom` keeps its twips.
+    for past_room in [false, true] {
+        assert!(PercentTakeBack::Always.takes_back(past_room));
+        assert_eq!(
+            PercentTakeBack::WithinRoom.takes_back(past_room),
+            !past_room
+        );
+        assert!(!PercentTakeBack::Never.takes_back(past_room));
     }
 }
