@@ -394,7 +394,7 @@ impl<'a> Layout<'a> {
     ) -> Option<(Page, Vec<PlacedLine>)> {
         let page = self.output.pages.get(index)?.clone();
         let (items, lines) = if self.output.blank_pages.contains(&index) {
-            (Vec::new(), Vec::new())
+            (super::page_items::SourcedItems::default(), Vec::new())
         } else {
             let saved_warnings = self.output.warnings.clone();
             let saved_story_warnings = self.output.story_warnings.clone();

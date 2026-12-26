@@ -76,6 +76,7 @@ use f_office_units::{Length, count_factor};
 use crate::body::{Block, Body, NoteId, Notes, ParagraphId, Section, SectionStart, Sections};
 use crate::comments::Comments;
 use crate::dates::DateTime;
+use crate::item_sources::ItemSource;
 use crate::note_setup::{ByNoteKind, NoteLabel, NoteSetup};
 use crate::numbering::{Label, NumberContext, Numbering};
 use crate::props::{ParaProps, RunProps};
@@ -1182,6 +1183,8 @@ pub struct Pass {
     pub warnings: crate::Warnings,
     /// The fonts that the pass and its stories drew in another way than the runs ask.
     pub font_notes: crate::text::FontNotes,
+    /// The item source of each item of each page.
+    pub item_sources: Vec<Vec<ItemSource>>,
 }
 
 /// How a line that holds nothing meets the floating drawings of its story.
@@ -2411,7 +2414,7 @@ impl<'a> Layout<'a> {
         let mut lines = Vec::new();
         for index in 0..page_len {
             if self.output.blank_pages.contains(&index) {
-                behind.push(Vec::new());
+                behind.push(page_items::SourcedItems::default());
                 continue;
             }
             let (items, page_lines) = self.headers_and_footers(index, count);
@@ -2419,17 +2422,22 @@ impl<'a> Layout<'a> {
             lines.extend(page_lines);
         }
         let pages = std::mem::take(&mut self.output.pages);
+        let mut body_sources = std::mem::take(&mut self.output.page_sources).into_iter();
         let page_color = self.settings.page_color;
-        let (pages, prefixes) = pages
-            .into_iter()
-            .zip(behind)
-            .map(|(page, items)| stamp_page(page, items, page_color))
-            .unzip();
-        StampedPages {
-            pages,
-            prefixes,
+        let mut stamped = StampedPages {
+            pages: Vec::with_capacity(page_len),
+            prefixes: Vec::with_capacity(page_len),
+            sources: Vec::with_capacity(page_len),
             lines,
+        };
+        for (page, chrome) in pages.into_iter().zip(behind) {
+            let (page, mut sources) = stamp_page(page, chrome, page_color);
+            stamped.prefixes.push(sources.len());
+            sources.extend(body_sources.next().unwrap_or_default());
+            stamped.pages.push(page);
+            stamped.sources.push(sources);
         }
+        stamped
     }
 
     /// Finalizes a body pass after all sections have flowed: ends the body's flow
@@ -2481,6 +2489,7 @@ impl<'a> Layout<'a> {
         let count = count_factor(self.output.pages.len());
         let stamped = self.stamp_pages_with_chrome(count);
         self.output.pages = stamped.pages;
+        self.output.page_sources = stamped.sources;
         if decisions::shape_shadow(&self.context.quirks, || ()).is_some() {
             shadow::trim_effect_pictures(&mut self.output.pages);
         }
@@ -2514,6 +2523,7 @@ impl<'a> Layout<'a> {
             tables: last_columns(self.output.table_columns),
             warnings: self.output.warnings,
             font_notes: self.shaper.take_notes(),
+            item_sources: self.output.page_sources,
         };
         (
             pass,
@@ -2567,17 +2577,20 @@ pub(super) struct StampedPages {
     /// How many items each page has before its body: its page color, and the items of its
     /// header and footer.
     pub(super) prefixes: Vec<usize>,
+    /// The item source of each item of each page.
+    pub(super) sources: Vec<Vec<ItemSource>>,
     /// The lines of the headers and footers, in the order of their pages.
     pub(super) lines: Vec<PlacedLine>,
 }
 
-/// Puts the items of the header and footer `items` and the page color `page_color` behind the
-/// body of `page`, and gives the page with how many items it has before its body.
-pub(super) fn stamp_page(
+/// Puts the items of the header and footer `chrome` and the page color `page_color` behind
+/// the body of `page`, and gives the page with the item sources of the items that it has
+/// before its body, as many as those items.
+fn stamp_page(
     page: f_office_paint::Page,
-    items: Vec<Item>,
+    chrome: page_items::SourcedItems,
     page_color: Option<[u8; 3]>,
-) -> (f_office_paint::Page, usize) {
+) -> (f_office_paint::Page, Vec<ItemSource>) {
     // The page color fills the whole page under the headers, the footers and the body.
     let color = page_color.map(|[r, g, b]| {
         Item::Rect(Rect {
@@ -2588,10 +2601,12 @@ pub(super) fn stamp_page(
             color: Rgb { r, g, b },
         })
     });
-    let prefix = usize::from(color.is_some()) + items.len();
+    let mut sources = Vec::with_capacity(usize::from(color.is_some()) + chrome.sources.len());
+    sources.extend(color.as_ref().map(|_| ItemSource::Decoration));
+    sources.extend(chrome.sources);
     let page = page.map_items(|mut body| {
-        body.splice(0..0, color.into_iter().chain(items));
+        body.splice(0..0, color.into_iter().chain(chrome.items));
         body
     });
-    (page, prefix)
+    (page, sources)
 }

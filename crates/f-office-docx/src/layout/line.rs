@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use f_office_units::Length;
 use f_office_units::scale::LINE;
 
+use crate::item_sources::{ItemSource, ShownParagraph};
 use crate::lines::{Line, LineEnd, Piece};
 use crate::params;
 use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps};
@@ -1576,7 +1577,11 @@ impl Layout<'_> {
             self.free_space_and_rounding(line, &shift, origin.space_extra);
         let item = self.record_item();
         let entry_start = self.items.len();
+        // The line's items show its paragraph's text, and its label where they show it alone.
+        let shown = ShownParagraph::text_of(place.paragraph, props);
+        let outside = self.items.set_source(ItemSource::Paragraph(shown));
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
+        self.items.set_source(outside);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
         self.output.placed.push(super::PlacedLine {
@@ -1619,8 +1624,11 @@ impl Layout<'_> {
             markup_scale: None,
             text: self.placed_text(line, (origin.x, &drawn.edges), &drawn.order, place.last),
         });
+        // A line's number and its change bar decorate the page.
+        let outside = self.items.set_source(ItemSource::Decoration);
         self.line_number(props, line, base);
         self.line_change_bar(line, props, (mark, before), (&size, &place, paginate));
+        self.items.set_source(outside);
         self.move_past_line(line, &size, &place, paginate);
     }
 

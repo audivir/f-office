@@ -18,6 +18,7 @@ mod chart;
 mod comments;
 pub mod configuration;
 mod dates;
+mod document_language;
 mod editable_layout;
 mod embedded_fonts;
 mod enumerations;
@@ -27,6 +28,7 @@ mod font_choice;
 mod grid;
 mod image_loader;
 mod incremental;
+mod item_sources;
 mod kinds;
 mod kinsoku;
 mod layout;
@@ -687,6 +689,7 @@ pub use configuration::{
 pub use dates::DateTime;
 pub(crate) use font_choice::FontChoice;
 pub use grid::{EdgeCheck, FixedPlace, ObjectStart};
+pub use item_sources::{ItemSource, ListPlace, ParagraphPart, ShownParagraph};
 pub use layout::{
     AlignedParts, BaselineForm, CellEdgeParts, CellFrame, CellPlace, CheckpointDisabled,
     ContentKind, DrawnGlyph, FastPathBailout, FirstItem, LineArea, LineStory, LineText,
@@ -831,6 +834,13 @@ pub struct LaidOut {
     pub page_numbers: Vec<String>,
     /// Formatted page number text recorded during layout for each bookmark.
     pub bookmark_pages: std::collections::BTreeMap<String, String>,
+    /// The item source of each item of each page of `list`: what the item shows of the
+    /// document.
+    pub item_sources: Vec<Vec<ItemSource>>,
+    /// The document language: the language of the document's text that its styles name, as a
+    /// BCP 47 language tag in its canonical case, such as `en-US` (`w:lang` of the default
+    /// paragraph style over the document defaults); none when they name none.
+    pub language: Option<String>,
 }
 
 /// The first warnings of a package's layout: one for each entry that the package skips as
@@ -1309,6 +1319,8 @@ impl LaidOut {
             comments,
             page_numbers: pass.page_numbers,
             bookmark_pages,
+            item_sources: pass.item_sources,
+            language: styles.document_language(),
         };
         Ok(Warned::new(laid_out, warnings))
     }

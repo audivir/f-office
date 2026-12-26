@@ -37,6 +37,9 @@ pub(super) struct PassOutput {
     /// its header and footer are stamped: after the drawings behind the text and the page's
     /// own fills, at the places that the groups of its cells leave them.
     pub(super) page_body_places: Vec<super::page_items::BodyPlaces>,
+    /// The item source of each item of each finished page, one for each of its items: of its
+    /// body's items until its header and footer are stamped, and of all its items after.
+    pub(super) page_sources: Vec<Vec<crate::item_sources::ItemSource>>,
     /// The uniform vertical alignment shift applied to each finished page's body items and lines
     /// (`Some(ZERO)` when unshifted, `Some(dy)` for `center`/`bottom`, `None` for non-uniform
     /// `both` justification).

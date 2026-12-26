@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::Write;
 
 use f_office_paint::Page;
-use pdf_writer::types::{ArtifactType, StructRole};
+use pdf_writer::types::{ArtifactAttachment, ArtifactSubtype, ArtifactType, StructRole};
 use pdf_writer::writers::StructTreeRoot;
 use pdf_writer::{Chunk, Content, Finish, Name, Null, Ref};
 
@@ -122,21 +122,52 @@ pub enum PdfItemTag {
     },
 }
 
-/// The kind of an artifact, which its property list's `/Type` gives.
+/// The kind of an artifact, which its property list gives, or the lack of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PdfArtifactKind {
-    /// A part of the pagination, such as a running header or footer or a page number.
+    /// An artifact whose kind the PDF does not state: its marked content has no property list
+    /// (`/Artifact BMC`).
+    Unstated,
+    /// A part of the pagination, such as a page number.
     Pagination,
+    /// A running header: a part of the pagination of the subtype `Header`, attached to the top
+    /// of the page.
+    Header,
+    /// A running footer: a part of the pagination of the subtype `Footer`, attached to the
+    /// bottom of the page.
+    Footer,
     /// A part of the layout, such as a rule or a border.
     Layout,
 }
 
 impl PdfArtifactKind {
-    const fn artifact_type(self) -> ArtifactType {
-        match self {
-            Self::Pagination => ArtifactType::Pagination,
-            Self::Layout => ArtifactType::Layout,
+    /// Opens the marked-content sequence of an artifact of this kind.
+    fn open(self, content: &mut Content) {
+        let (kind, running) = match self {
+            Self::Unstated => {
+                content.begin_marked_content(Name(b"Artifact"));
+                return;
+            }
+            Self::Pagination => (ArtifactType::Pagination, None),
+            Self::Header => (
+                ArtifactType::Pagination,
+                Some((ArtifactAttachment::Top, ArtifactSubtype::Header)),
+            ),
+            Self::Footer => (
+                ArtifactType::Pagination,
+                Some((ArtifactAttachment::Bottom, ArtifactSubtype::Footer)),
+            ),
+            Self::Layout => (ArtifactType::Layout, None),
+        };
+        let mut mark = content.begin_marked_content_with_properties(Name(b"Artifact"));
+        let mut artifact = mark.properties().artifact();
+        if let Some((edge, _)) = running {
+            artifact.attached([edge]);
+        }
+        artifact.kind(kind);
+        if let Some((_, subtype)) = running {
+            artifact.subtype(subtype);
         }
     }
 }
@@ -348,24 +379,20 @@ impl std::error::Error for PdfStructureFault {}
 pub(crate) enum ItemMark {
     Unmarked,
     Artifact(PdfArtifactKind),
-    Content { mcid: i32, role: PdfStructRole },
+    Content { mcid: i32 },
 }
 
 impl ItemMark {
-    /// Opens the marked-content sequence of the mark, or nothing for an unmarked item.
+    /// Opens the marked-content sequence of the mark, or nothing for an unmarked item. The
+    /// sequence of a structure element's content takes the tag `/Span`, whatever the element's
+    /// role, as Word for Windows writes it.
     pub(crate) fn open(self, content: &mut Content) {
         match self {
             Self::Unmarked => {}
-            Self::Artifact(kind) => {
+            Self::Artifact(kind) => kind.open(content),
+            Self::Content { mcid } => {
                 content
-                    .begin_marked_content_with_properties(Name(b"Artifact"))
-                    .properties()
-                    .artifact()
-                    .kind(kind.artifact_type());
-            }
-            Self::Content { mcid, role } => {
-                content
-                    .begin_marked_content_with_properties(role.struct_role().to_name())
+                    .begin_marked_content_with_properties(Name(b"Span"))
                     .properties()
                     .identify(mcid);
             }
@@ -410,7 +437,7 @@ impl<'s> Tagging<'s> {
             .iter()
             .zip(&owners)
             .enumerate()
-            .map(|(page, (tags, owners))| marks(page, tags, owners, &structure.nodes))
+            .map(|(page, (tags, owners))| marks(page, tags, owners))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             structure,
@@ -631,28 +658,27 @@ fn owners(
     Ok(owners)
 }
 
-/// The mark of each item of page `page` from its tags, with the role of the element that names
-/// each marked-content identifier, when one element names each identifier that the tags give.
+/// The mark of each item of page `page` from its tags, when one element names each
+/// marked-content identifier that the tags give.
 fn marks(
     page: usize,
     tags: &[PdfItemTag],
     owners: &[Option<usize>],
-    nodes: &[PdfStructNode],
 ) -> Result<Vec<ItemMark>, PdfStructureFault> {
     tags.iter()
         .map(|tag| match *tag {
             PdfItemTag::Unmarked => Ok(ItemMark::Unmarked),
             PdfItemTag::Artifact(kind) => Ok(ItemMark::Artifact(kind)),
             PdfItemTag::Content { mcid } => {
-                let unowned = PdfStructureFault::UnownedContent { page, mcid };
-                let node = usize::try_from(mcid)
+                let owned = usize::try_from(mcid)
                     .ok()
                     .and_then(|at| owners.get(at).copied().flatten())
-                    .and_then(|owner| nodes.get(owner))
-                    .ok_or(unowned)?;
+                    .is_some();
+                if !owned {
+                    return Err(PdfStructureFault::UnownedContent { page, mcid });
+                }
                 Ok(ItemMark::Content {
                     mcid: mcid_number(page, mcid)?,
-                    role: node.role,
                 })
             }
         })

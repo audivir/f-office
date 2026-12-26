@@ -23,6 +23,9 @@ use crate::{
 
 const LAYOUT: PdfItemTag = PdfItemTag::Artifact(PdfArtifactKind::Layout);
 const PAGINATION: PdfItemTag = PdfItemTag::Artifact(PdfArtifactKind::Pagination);
+const HEADER: PdfItemTag = PdfItemTag::Artifact(PdfArtifactKind::Header);
+const FOOTER: PdfItemTag = PdfItemTag::Artifact(PdfArtifactKind::Footer);
+const UNSTATED: PdfItemTag = PdfItemTag::Artifact(PdfArtifactKind::Unstated);
 
 fn untagged(list: &DisplayList, fonts: &FontDb) -> Vec<u8> {
     write_pdf(list, fonts).unwrap().value
@@ -51,7 +54,7 @@ fn tag(mcid: u32) -> PdfItemTag {
 
 /// The structure of the sample's two pages: a heading and a paragraph of two runs on the first
 /// page, with its rule as a layout artifact, and a list item of two sequences on the second, with
-/// its first rectangle as a pagination artifact.
+/// its first rectangle as a running header.
 fn sample_structure() -> PdfStructure {
     use PdfStructRole::{Document, H1, L, LI, P};
     PdfStructure::new(
@@ -65,7 +68,7 @@ fn sample_structure() -> PdfStructure {
         ],
         vec![
             vec![tag(0), LAYOUT, tag(1), tag(1)],
-            vec![PAGINATION, tag(0), tag(1)],
+            vec![HEADER, tag(0), tag(1)],
         ],
     )
 }
@@ -74,16 +77,44 @@ fn sample_structure() -> PdfStructure {
 #[derive(Debug, PartialEq, Eq)]
 struct Sequence {
     tag: String,
+    /// Whether the sequence has a property list (`BDC`), not only a tag (`BMC`).
+    listed: bool,
     mcid: Option<i32>,
     /// The `/Type` of an artifact's property list.
     artifact: Option<String>,
+    /// The `/Subtype` of an artifact's property list.
+    subtype: Option<String>,
+    /// The edges of the page that an artifact's property list names as `/Attached`.
+    attached: Vec<String>,
 }
 
+/// A sequence with a property list that gives at most an identifier and an artifact's type.
 fn sequence(tag: &str, mcid: Option<i32>, artifact: Option<&str>) -> Sequence {
     Sequence {
         tag: tag.to_owned(),
+        listed: true,
         mcid,
         artifact: artifact.map(str::to_owned),
+        subtype: None,
+        attached: Vec::new(),
+    }
+}
+
+/// The sequence of a running header or footer: a pagination artifact of the subtype `subtype`,
+/// attached to the page's edge `edge`.
+fn running(subtype: &str, edge: &str) -> Sequence {
+    Sequence {
+        subtype: Some(subtype.to_owned()),
+        attached: vec![edge.to_owned()],
+        ..sequence("Artifact", None, Some("Pagination"))
+    }
+}
+
+/// The sequence of an artifact without a property list.
+fn unstated() -> Sequence {
+    Sequence {
+        listed: false,
+        ..sequence("Artifact", None, None)
     }
 }
 
@@ -164,15 +195,32 @@ fn sequences(content: &[u8]) -> Vec<Sequence> {
             TypedInstruction::BeginMarkedContentWithProperties(begin) => {
                 if depth == 0 {
                     let properties = begin.1.clone().into_dict().unwrap();
+                    let attached = properties.get::<Array<'_>>(b"Attached");
                     found.push(Sequence {
                         tag: begin.0.as_str().to_owned(),
+                        listed: true,
                         mcid: properties.get::<i32>(b"MCID"),
                         artifact: name(&properties, b"Type"),
+                        subtype: name(&properties, b"Subtype"),
+                        attached: attached.map_or_else(Vec::new, |edges| {
+                            edges
+                                .iter::<PdfName<'_>>()
+                                .map(|edge| edge.as_str().to_owned())
+                                .collect()
+                        }),
                     });
                 }
                 depth += 1;
             }
-            TypedInstruction::BeginMarkedContent(_) => depth += 1,
+            TypedInstruction::BeginMarkedContent(begin) => {
+                if depth == 0 {
+                    found.push(Sequence {
+                        listed: false,
+                        ..sequence(begin.0.as_str(), None, None)
+                    });
+                }
+                depth += 1;
+            }
             TypedInstruction::EndMarkedContent(_) => depth = depth.checked_sub(1).unwrap(),
             _ => {}
         }
@@ -353,24 +401,55 @@ fn marks_a_tagged_pdf_with_its_structure_tree_root() {
 }
 
 /// Items of one identifier that follow one another share one sequence, an artifact's sequence
-/// gives its kind, and each sequence takes its element's role as its tag.
+/// gives its kind, and each sequence of an element's content takes the tag `Span`, whatever the
+/// element's role.
 #[test]
-fn wraps_the_items_of_each_identifier_in_one_sequence_with_its_role() {
+fn wraps_the_items_of_each_identifier_in_one_span_sequence() {
     let (fonts, font) = carlito().unwrap();
     let list = sample(&fonts, font);
     let found = found(&tagged(&list, &fonts, &sample_structure()).unwrap());
     let first = [
-        sequence("H1", Some(0), None),
+        sequence("Span", Some(0), None),
         sequence("Artifact", None, Some("Layout")),
-        sequence("P", Some(1), None),
+        sequence("Span", Some(1), None),
     ];
     let second = [
-        sequence("Artifact", None, Some("Pagination")),
-        sequence("LI", Some(0), None),
-        sequence("LI", Some(1), None),
+        running("Header", "Top"),
+        sequence("Span", Some(0), None),
+        sequence("Span", Some(1), None),
     ];
     assert_eq!(found.pages[0].sequences, first);
     assert_eq!(found.pages[1].sequences, second);
+}
+
+/// Each kind of artifact writes its own form: a running header or footer a pagination artifact
+/// of its subtype attached to its edge of the page, an artifact of no stated kind a sequence
+/// without a property list, and the others their type alone. Artifacts of one kind that follow
+/// one another share one sequence.
+#[test]
+fn writes_each_kind_of_artifact_in_its_form() {
+    let (fonts, font) = carlito().unwrap();
+    let list = sample(&fonts, font);
+    let structure = PdfStructure::new(
+        None,
+        vec![node(PdfStructRole::Document, Vec::new())],
+        vec![
+            vec![UNSTATED, FOOTER, LAYOUT, PAGINATION],
+            vec![HEADER, UNSTATED, UNSTATED],
+        ],
+    );
+    let found = found(&tagged(&list, &fonts, &structure).unwrap());
+    let first = [
+        unstated(),
+        running("Footer", "Bottom"),
+        sequence("Artifact", None, Some("Layout")),
+        sequence("Artifact", None, Some("Pagination")),
+    ];
+    assert_eq!(found.pages[0].sequences, first);
+    assert_eq!(
+        found.pages[1].sequences,
+        [running("Header", "Top"), unstated()]
+    );
 }
 
 /// Each element names its role and its parent, each parent names it back as a child, and the
@@ -475,7 +554,7 @@ fn tags_only_the_pages_with_tags() {
     assert_eq!(found.catalog(), (None, Some(true), true));
     let pages = [UNTAGGED_PAGE, (false, Some(1), Some("S"), 1)];
     assert_eq!(found.page_entries(), pages);
-    assert_eq!(found.pages[1].sequences, [sequence("P", Some(0), None)]);
+    assert_eq!(found.pages[1].sequences, [sequence("Span", Some(0), None)]);
     assert_eq!(found.parent_tree.keys().collect::<Vec<_>>(), [&1]);
 }
 

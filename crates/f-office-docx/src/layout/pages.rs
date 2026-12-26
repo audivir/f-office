@@ -21,7 +21,7 @@ use super::decisions;
 use super::line::height::{REST_PARTS, twips_rest};
 use super::notes::{Footnote, Separator};
 use super::output::{BodyArea, PassOutput};
-use super::page_items::{BodyPlaces, painted};
+use super::page_items::{BodyPlaces, SourcedItems, painted};
 use super::sections::Parity;
 use super::style_refs::StyledPages;
 use super::table::move_items;
@@ -29,6 +29,7 @@ use super::{
     BodyTop, Kind, Layout, LineStory, PartStory, PlacedLine, Story, StoryKind, StoryNumbers,
 };
 use super::{art_borders, piece_borders};
+use crate::item_sources::ItemSource;
 
 /// Combines the current page's effective vertical alignment with a continuous section that starts
 /// on the same page. Word applies `both` whenever any section on the page sets `both`, preserves a
@@ -356,13 +357,13 @@ impl<'a> Layout<'a> {
     }
 
     /// Lays out the header from the header distance down, and the footer so that it ends at
-    /// the footer distance from the bottom edge. Gives their items and the records of their
-    /// lines.
+    /// the footer distance from the bottom edge. Gives their items, and the page's borders
+    /// after them, each with its item source, and the records of their lines.
     pub(super) fn headers_and_footers(
         &mut self,
         index: usize,
         count: i64,
-    ) -> (Vec<Item>, Vec<PlacedLine>) {
+    ) -> (SourcedItems, Vec<PlacedLine>) {
         self.story_page = Some(self.first_page + index);
         let kind = self.kind(index);
         let info = self.page_info(index);
@@ -387,18 +388,18 @@ impl<'a> Layout<'a> {
             .copied()
             .unwrap_or(between);
         let (mut items, lines) = self.with_story_margin_area(&section, &margins, body, |layout| {
-            let (mut items, mut lines) = (Vec::new(), Vec::new());
+            let (mut items, mut lines) = (SourcedItems::default(), Vec::new());
             if let Some(header) = headers.get(kind) {
                 let mut hdr = layout.header_layout(&margins, header, section.header, numbers);
                 lines.extend(story_lines(&mut hdr, index));
-                items.extend(hdr.page_items());
+                items.extend(hdr.page_items(), ItemSource::Header);
             }
             if let Some(footer) = footers.get(kind) {
                 let height = layout.footer_height(&margins, footer, numbers);
                 let top = footer_start(section.height - section.footer, height);
                 let mut ftr = layout.footer_layout(&margins, footer, top, Some(height.0), numbers);
                 lines.extend(story_lines(&mut ftr, index));
-                items.extend(ftr.page_items());
+                items.extend(ftr.page_items(), ItemSource::Footer);
             }
             (items, lines)
         });
@@ -439,8 +440,11 @@ impl<'a> Layout<'a> {
                 &borders,
                 (&section, &self.device, drawing),
                 (text, pictures),
-                &mut items,
+                &mut items.items,
             );
+            items
+                .sources
+                .resize(items.items.len(), ItemSource::Decoration);
             if limited {
                 self.output.warnings.push(crate::Warning::LimitReached {
                     part: (*self.body_part).clone(),
@@ -1297,25 +1301,29 @@ impl<'a> Layout<'a> {
     /// Takes the items of the page being filled, with the drawings behind the text first and
     /// the drawings in front of it last, each layer from the bottom of its stack up.
     fn page_items(&mut self) -> Vec<Item> {
-        self.placed_page_items().0
+        self.placed_page_items().0.items
     }
 
     /// Takes the items of the page being filled as [`Self::page_items`] does, with the places
     /// of the items of its body entries among them, and the range of those items, between the
     /// drawings behind the text and those in front of it.
-    fn placed_page_items(&mut self) -> (Vec<Item>, BodyPlaces, Range<usize>) {
+    fn placed_page_items(&mut self) -> (SourcedItems, BodyPlaces, Range<usize>) {
         let stacked = |mut layer: Vec<(u64, Item)>| {
             layer.sort_by_key(|(stack, _)| *stack);
             layer.into_iter().map(|(_, item)| item)
         };
         let prefix = self.behind.len() + self.items.page_fills_len();
         let mut items: Vec<Item> = stacked(std::mem::take(&mut self.behind)).collect();
-        let (mut body, places) = self.items.take();
+        let mut sources = vec![ItemSource::Other; items.len()];
+        let (mut body, places, mut body_sources) = self.items.take();
         let start = items.len();
         items.append(&mut body);
+        sources.append(&mut body_sources);
         let body = start..items.len();
         items.extend(stacked(std::mem::take(&mut self.front)));
-        (items, BodyPlaces::new(prefix, places), body)
+        sources.resize(items.len(), ItemSource::Other);
+        let placed = SourcedItems { items, sources };
+        (placed, BodyPlaces::new(prefix, places), body)
     }
 
     /// Whether the layout is laying out the top-level document body (outside nested stories and
@@ -1656,9 +1664,11 @@ impl<'a> Layout<'a> {
         self.output.page_numbers.push(page_text);
         self.output.body_areas.push(area);
         let cells = self.cell_slots_flat();
-        let (mut items, body_places, body) = self.placed_page_items();
+        let (placed, body_places, body) = self.placed_page_items();
+        let SourcedItems { mut items, sources } = placed;
         self.place_cell_slots(cells, &body_places);
         self.output.page_body_places.push(body_places);
+        self.output.page_sources.push(sources);
         // A page keeps its exact size; the target's PDF writer rounds it in the output stage.
         // The page carries its section's orientation to the PDF writer's page offsets. The body
         // of a section on a turned page turns onto it, and the floating drawings that stand

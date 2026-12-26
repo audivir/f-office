@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use crate::item_sources::ItemSource;
+
 /// A stretch of places among the flat items of a page, each outside every cell group, whose items
 /// between them joined the finished page one by one, and how many items fewer the finished
 /// page holds before each of them than the flat items do.
@@ -93,6 +95,33 @@ impl ItemPlaces {
             true
         });
         self
+    }
+
+    /// The item source of each of the `count` items of the finished page, from the item
+    /// sources `flat` of the flat items: an item that the walk took alone, outside every cell
+    /// group, takes its flat item's source; the items that the walk made of one cell's items
+    /// take the source of the cell as a whole ([`ItemSource::of_group`]); and an item that the
+    /// places do not name, such as a drawing in front of the text or the group of a cell one of
+    /// whose items went in front of the text, takes [`ItemSource::Other`]. The places are those
+    /// before [`Self::counted_from`].
+    pub(in crate::layout) fn sources(&self, flat: &[ItemSource], count: usize) -> Vec<ItemSource> {
+        let mut sources = vec![ItemSource::Other; count];
+        for stretch in &self.stretches {
+            let finished = stretch.first - stretch.fewer..stretch.last - stretch.fewer;
+            let taken = sources.get_mut(finished).into_iter().flatten();
+            for (source, flat) in taken.zip(flat.get(stretch.first..).unwrap_or_default()) {
+                *source = *flat;
+            }
+        }
+        for cell in &self.cells {
+            let group = flat
+                .get(cell.items.clone())
+                .map_or(ItemSource::Other, ItemSource::of_group);
+            for source in sources.get_mut(cell.finished.clone()).into_iter().flatten() {
+                *source = group;
+            }
+        }
+        sources
     }
 
     /// The places among the finished page's items of the items that the walk made of the flat

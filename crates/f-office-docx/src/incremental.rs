@@ -842,6 +842,7 @@ impl IncrementalLayout {
             tables: std::mem::take(&mut pass.tables),
             warnings: std::mem::take(&mut pass.warnings),
             font_notes: std::mem::take(&mut pass.font_notes),
+            item_sources: std::mem::take(&mut pass.item_sources),
         };
         self.pass_loop.merge_final_font_notes(&mut taken);
         let parsed = &mut self.prepared.parsed;

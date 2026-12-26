@@ -649,6 +649,7 @@ impl Layout<'_> {
             None => {}
         }
         let id = self.shaper.drawn_id(glyph).0;
+        builder.note_label(glyph.label);
         if blank_mark {
             builder.push_with_text((glyph.ch, ' ', id, Some(index)), at, placed, trailing);
         } else {
@@ -2489,6 +2490,8 @@ impl Layout<'_> {
             return;
         };
         run.step_edges.0 = origin.lead_end;
+        // A run of the label alone shows that part of its paragraph.
+        let shown = self.items.show_label(run.shows_label_alone());
         // On a centered line whose pieces' middles lie on one line, each run moves to its
         // face's place, in whole dots of the device.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -2548,6 +2551,7 @@ impl Layout<'_> {
             self.emit_glyph_run(&face, glyphs, &horizontal, &upright_places, pushed);
             self.items.extend(emphasis_marks);
         }
+        self.items.set_source(shown);
     }
 
     /// Emits a finished glyph run onto the page, handling turned frames, color emoji expansion,
@@ -3707,11 +3711,15 @@ struct RunBuilder {
     /// cell of its last glyph, at the line's next glyph or past it, at which they end, in place
     /// of the end of its last glyph.
     step_edges: (Option<Length>, Option<Length>),
+    /// Whether each glyph of the line's pieces that it wrote shows the label of its
+    /// paragraph's list level; none before the first.
+    labels: Option<bool>,
 }
 
 impl RunBuilder {
     fn new(face: FaceIndex) -> Self {
         Self {
+            labels: None,
             face,
             text: String::new(),
             glyphs: Vec::new(),
@@ -3729,6 +3737,18 @@ impl RunBuilder {
             split: (None, None),
             step_edges: (None, None),
         }
+    }
+
+    /// Notes whether the next glyph of the line's pieces that it writes shows the label of its
+    /// paragraph's list level (`label`).
+    const fn note_label(&mut self, label: bool) {
+        self.labels = Some(label && !matches!(self.labels, Some(false)));
+    }
+
+    /// Whether it wrote glyphs of the line's pieces and each of them shows the label of its
+    /// paragraph's list level.
+    const fn shows_label_alone(&self) -> bool {
+        matches!(self.labels, Some(true))
     }
 
     /// Whether an edge of its fill and lines lies inside a split cluster whose width on the

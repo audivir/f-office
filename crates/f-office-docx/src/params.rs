@@ -3032,6 +3032,27 @@ pub const OL_CHIKI_RANGE_BIT: u32 = 114;
 /// - status: specified
 pub const SCRIPT_SUBTAG_LETTERS: usize = 4;
 
+/// The fewest letters of the language subtag that starts a language tag (BCP 47, RFC 5646
+/// section 2.2.1), such as `en` in `en-US`; a first subtag of one letter starts an extension
+/// or private use, as `x` in `x-none`, and names no language.
+///
+/// - unit: letters
+/// - status: specified
+pub const LANGUAGE_SUBTAG_FEWEST_LETTERS: usize = 2;
+
+/// The most characters of any subtag of a language tag (BCP 47, RFC 5646 section 2.1).
+///
+/// - unit: characters
+/// - status: specified
+pub const SUBTAG_MOST_CHARACTERS: usize = 8;
+
+/// The length of a region subtag of letters in a language tag (BCP 47, RFC 5646 section
+/// 2.2.4), such as `US` in `en-US`, which the tag's canonical case writes in uppercase.
+///
+/// - unit: letters
+/// - status: specified
+pub const REGION_SUBTAG_LETTERS: usize = 2;
+
 /// The PANOSE family kind of Latin text faces, the first digit of a face's PANOSE number in the
 /// OpenType `OS/2` table, by which the target's table of substitute faces counts a face as sans.
 ///

@@ -20,6 +20,7 @@ use super::decisions::{BracketBar, MarkupFit};
 use crate::body::{Block, Content, ParagraphId, Run, RunRecord};
 use crate::comments::Comments;
 use crate::grid::{DOT, Device};
+use crate::item_sources::ItemSource;
 use crate::lines::CommentIndex;
 use crate::props::{FontRef, LineSpacing, RunProps};
 use crate::styles::Styles;
@@ -545,12 +546,16 @@ fn bounded(units: i128) -> Length {
 }
 
 /// The items of a page's body with the fills `fills` of the comments' ranges before its first
-/// glyphs, so that the text and the drawings after it stand in front of them.
-fn with_fills(mut body: Vec<Item>, fills: Vec<Item>) -> Vec<Item> {
+/// glyphs, so that the text and the drawings after it stand in front of them; the fills take
+/// their places among the item sources `sources` of the items as decorations.
+fn with_fills(mut body: Vec<Item>, fills: Vec<Item>, sources: &mut Vec<ItemSource>) -> Vec<Item> {
     let at = body
         .iter()
         .position(|item| matches!(item, Item::Glyphs(_)))
         .unwrap_or(body.len());
+    let source_at = at.min(sources.len());
+    let decorations = std::iter::repeat_n(ItemSource::Decoration, fills.len());
+    sources.splice(source_at..source_at, decorations);
     body.splice(at..at, fills);
     body
 }
@@ -634,11 +639,16 @@ impl Layout<'_> {
                 .collect();
             if fills.iter().any(|items| !items.is_empty()) {
                 let pages = std::mem::take(&mut self.output.pages);
+                let mut sources = std::mem::take(&mut self.output.page_sources);
+                sources.resize_with(pages.len(), Vec::new);
                 self.output.pages = pages
                     .into_iter()
-                    .zip(fills)
-                    .map(|(page, fills)| page.map_items(|body| with_fills(body, fills)))
+                    .zip(fills.into_iter().zip(&mut sources))
+                    .map(|(page, (fills, sources))| {
+                        page.map_items(|body| with_fills(body, fills, sources))
+                    })
                     .collect();
+                self.output.page_sources = sources;
             }
             return;
         }
@@ -695,17 +705,25 @@ impl Layout<'_> {
         self.scale_placed_lines(&fronts);
         // Each page keeps its exact size, with the markup area and the balloons behind its own
         // items, and all of them on the paper.
+        // The markup area and the balloons are decorations of the page.
         let pages = std::mem::take(&mut self.output.pages);
+        let mut sources = std::mem::take(&mut self.output.page_sources);
+        sources.resize_with(pages.len(), Vec::new);
         self.output.pages = pages
             .into_iter()
-            .zip(fronts.into_iter().zip(fills))
-            .map(|(page, ((mut items, t), fills))| {
+            .zip(fronts.into_iter().zip(fills).zip(&mut sources))
+            .map(|(page, (((mut items, t), fills), sources))| {
                 page.map_items(|body| {
-                    items.extend(with_fills(body, fills));
+                    let front = std::iter::repeat_n(ItemSource::Decoration, items.len());
+                    sources.splice(0..0, front);
+                    let mut body_sources = sources.split_off(items.len());
+                    items.extend(with_fills(body, fills, &mut body_sources));
+                    sources.append(&mut body_sources);
                     items.into_iter().map(|item| t.item(item)).collect()
                 })
             })
             .collect();
+        self.output.page_sources = sources;
     }
 
     fn scale_placed_lines(&mut self, fronts: &[(Vec<Item>, Transform)]) {

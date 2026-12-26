@@ -10,6 +10,7 @@ use f_office_units::Length;
 use f_office_xml::enumeration::{Values, another, own};
 use f_office_xml::{Document, NodeId};
 
+use crate::document_language::Languages;
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::note_setup::{ByNoteKind, NoteSetup};
 use crate::ns::{A, M, R, W};
@@ -72,6 +73,8 @@ struct Style {
     based_on: Option<String>,
     para: ParaProps,
     run: RunProps,
+    /// The languages of its run properties (`w:rPr/w:lang`), as the part writes them.
+    languages: Languages,
     /// The kind of the style's underline, which tells apart the kinds that the run's underline
     /// flag shares.
     underline_kind: Option<Underline>,
@@ -353,6 +356,9 @@ fn unless_own<T: PartialEq>(template: Option<T>, own: Option<&Option<T>>) -> Opt
 pub struct Styles {
     default_para: ParaProps,
     default_run: RunProps,
+    /// The languages of the run properties of the document defaults (`w:rPrDefault`), as the
+    /// part writes them.
+    default_languages: Languages,
     by_id: HashMap<String, Style>,
     /// The style IDs by lowercase style name.
     names: HashMap<String, String>,
@@ -395,6 +401,7 @@ impl Default for Styles {
         Self {
             default_para: ParaProps::default(),
             default_run: RunProps::default(),
+            default_languages: Languages::default(),
             by_id: HashMap::new(),
             names: HashMap::new(),
             default_paragraph_style: None,
@@ -486,6 +493,7 @@ impl Styles {
         };
         if let Some(rpr) = inner("rPrDefault", "rPr") {
             self.default_run = RunProps::read(reader, rpr);
+            self.default_languages = Languages::of_run_properties(doc, rpr);
         }
         if let Some(ppr) = inner("pPrDefault", "pPr") {
             self.default_para = ParaProps::read(reader, ppr);
@@ -563,6 +571,9 @@ impl Styles {
             run: doc
                 .child(node, W, "rPr")
                 .map_or_default(|r| RunProps::read(reader, r)),
+            languages: doc
+                .child(node, W, "rPr")
+                .map_or_default(|r| Languages::of_run_properties(doc, r)),
             table,
             shading,
             shading_pattern,
@@ -653,6 +664,19 @@ impl Styles {
     #[must_use]
     pub fn default_paragraph_style(&self) -> Option<&str> {
         self.default_paragraph_style.as_deref()
+    }
+
+    /// The document language: the language that the default paragraph style's chain names
+    /// over the document defaults ([`Languages::document_language`]); none when they name no
+    /// well-formed language tag.
+    pub(crate) fn document_language(&self) -> Option<String> {
+        let chain = self.chain(self.default_paragraph_style.as_deref());
+        chain
+            .into_iter()
+            .fold(self.default_languages.clone(), |under, style| {
+                style.languages.clone().over(under)
+            })
+            .document_language()
     }
 
     /// The resolved font size of the default paragraph style (`Normal`), falling back to

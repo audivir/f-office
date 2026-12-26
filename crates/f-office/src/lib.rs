@@ -17,6 +17,7 @@ mod incremental;
 mod outline;
 pub mod package_check;
 mod pdf_nav;
+mod pdf_structure;
 mod pictures;
 mod redline;
 mod review;
@@ -341,6 +342,11 @@ pub struct Document {
     bookmark_pages: std::collections::BTreeMap<String, String>,
     fidelity: FidelityReport,
     fonts: FontDb,
+    /// The item source of each item of each page of `list`, or none where the layout gave
+    /// none, as for the pages of a layout that is still running.
+    item_sources: Vec<Vec<f_office_docx::ItemSource>>,
+    /// The document language, as a BCP 47 language tag.
+    language: Option<String>,
 }
 
 impl Document {
@@ -587,35 +593,48 @@ impl Document {
         self.text_map.story(story)
     }
 
-    /// Writes the pages as a PDF file, with the fonts subset and embedded, clickable link
-    /// annotations, document outlines (bookmarks), and the warnings of the PDF writer.
+    /// Writes the pages as a tagged PDF file, with the fonts subset and embedded, clickable link
+    /// annotations, document outlines (bookmarks), the language of the document's text and its
+    /// logical structure, and the warnings of the PDF writer.
     ///
     /// Each page becomes one PDF page of the same size, with every glyph at its laid out position
-    /// and with its text, so that a viewer can search and copy it. The same document and fonts
-    /// always give the same bytes.
+    /// and with its text, so that a viewer can search and copy it. The structure names the
+    /// document's headings, paragraphs and lists in reading order, and marks running headers,
+    /// footers and decorations as artifacts; it changes nothing that the pages show. The same
+    /// document and fonts always give the same bytes.
     ///
     /// # Errors
     ///
     /// Returns an error when the pages cannot be written as PDF.
     pub fn write_pdf(&self) -> Result<Warned<Vec<u8>>, Error> {
         let navigation = pdf_nav::build(self);
+        let structure = pdf_structure::build(self);
         let pdf = f_office_docx::timing::span("pdf", || {
-            f_office_pdf::write_pdf_with_navigation(&self.list, &self.fonts, &navigation)
+            f_office_pdf::write_pdf_with_structure(&self.list, &self.fonts, &navigation, &structure)
         })
         .map_err(Error::Pdf)?;
         Ok(Warned::new(pdf.value, pdf.warnings.map(Warning::Pdf)))
     }
 
-    /// Streams the pages directly as a PDF 1.7 document into `writer` without buffering the
-    /// complete PDF bytes in memory, including clickable link annotations and document outlines.
+    /// Streams the pages directly as a tagged PDF 1.7 document into `writer` without buffering
+    /// the complete PDF bytes in memory, including clickable link annotations, document
+    /// outlines, the language of the document's text and its logical structure, as
+    /// [`Document::write_pdf`] writes them.
     ///
     /// # Errors
     ///
     /// Returns an error when the pages cannot be written as PDF or when writing to `writer` fails.
     pub fn write_pdf_to<W: std::io::Write>(&self, writer: &mut W) -> Result<Warned<()>, Error> {
         let navigation = pdf_nav::build(self);
+        let structure = pdf_structure::build(self);
         let pdf = f_office_docx::timing::span("pdf", || {
-            f_office_pdf::write_pdf_with_navigation_to(&self.list, &self.fonts, &navigation, writer)
+            f_office_pdf::write_pdf_with_structure_to(
+                &self.list,
+                &self.fonts,
+                &navigation,
+                &structure,
+                writer,
+            )
         })
         .map_err(Error::Pdf)?;
         Ok(Warned::new((), pdf.warnings.map(Warning::Pdf)))
@@ -1344,6 +1363,8 @@ mod tests {
 mod comment_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod pdf_structure_tests;
 #[cfg(test)]
 mod pdf_tests;
 #[cfg(test)]
