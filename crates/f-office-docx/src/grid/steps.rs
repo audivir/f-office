@@ -319,6 +319,9 @@ pub struct EquationRunStep {
     /// (`prev_italic > 0`), snap directly to `snap(x + shift)` instead of keeping an ahead
     /// step (used when entering a typed breakable math space).
     pub snap_prev_italic: bool,
+    /// When `clamp_forward` is set, snap directly to `snap(x + shift)` even when `prev_italic` is
+    /// zero (used when entering a base-height delimiter that begins `m:func/m:e`).
+    pub snap_exact: bool,
     /// When entering a stacked script part (`m:sub` or `m:sup`) across a lead shift `lead` with
     /// base `MATH` italic correction `italic`, step `base.advance`, then `italic`, then
     /// `lead - italic` separately through the run's edge check.
@@ -583,6 +586,7 @@ impl EdgeSteps {
             prev_italic: Length::ZERO,
             clamp_forward: false,
             snap_prev_italic: false,
+            snap_exact: false,
             script_lead: None,
         });
     }
@@ -1313,7 +1317,7 @@ impl EdgeSteps {
         );
         if step.clamp_forward {
             let snapped = device.snap(x_box + step.shift);
-            let at = if step.snap_prev_italic && ic != Length::ZERO {
+            let at = if step.snap_exact || (step.snap_prev_italic && ic != Length::ZERO) {
                 snapped
             } else {
                 prev_end.max(snapped)
@@ -2306,6 +2310,7 @@ pub(in crate::grid) mod tests {
             prev_italic: Length::ZERO,
             clamp_forward: false,
             snap_prev_italic: false,
+            snap_exact: false,
             script_lead: None,
         });
         let at1 = edge.place(&device, numbers, x0 + brace_adv, brace_adv);
@@ -2324,6 +2329,7 @@ pub(in crate::grid) mod tests {
             prev_italic: j_ic,
             clamp_forward: false,
             snap_prev_italic: false,
+            snap_exact: false,
             script_lead: None,
         });
         let at_close = edge.place(&device, numbers, x0 + j_adv + j_ic, brace_adv);
@@ -2344,6 +2350,7 @@ pub(in crate::grid) mod tests {
             prev_italic: Length::ZERO,
             clamp_forward: true,
             snap_prev_italic: false,
+            snap_exact: false,
             script_lead: None,
         });
         let at_next = edge.place(&device, numbers, x0 + u(132_893), u(30_480));
@@ -2360,6 +2367,7 @@ pub(in crate::grid) mod tests {
             prev_italic: Length::ZERO,
             clamp_forward: true,
             snap_prev_italic: false,
+            snap_exact: false,
             script_lead: None,
         });
         let at_next2 = edge.place(&device, numbers, x0 + u(147_523), u(30_480));
@@ -2379,11 +2387,30 @@ pub(in crate::grid) mod tests {
             prev_italic: z_ic,
             clamp_forward: true,
             snap_prev_italic: true,
+            snap_exact: false,
             script_lead: None,
         });
         let at_sp = edge.place(&device, numbers, x_ic + z_adv + z_ic, u(61_570));
         assert_eq!((at_sp - at_z).units() / dot, 54);
         assert_eq!(at_sp, device.snap(x_ic + z_adv + z_ic));
+
+        // 5. Entering a function argument's opening delimiter (clamp_forward + snap_exact):
+        // snaps directly to `snap(x + shift)` even with zero italic correction.
+        let mut edge = EdgeSteps::default();
+        let x_fn = x0 + u(2_971); // +0.97 dots ahead of grid -> snaps to +1 dot
+        let s_adv = u(120_055); // 39.388 dots -> rounds to 39, total exact 40.36 dots
+        let _at_s = edge.place(&device, numbers, x_fn, s_adv);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: Length::ZERO,
+            clamp_forward: true,
+            snap_prev_italic: false,
+            snap_exact: true,
+            script_lead: None,
+        });
+        let at_open = edge.place(&device, numbers, x_fn + s_adv, u(115_000));
+        assert_eq!(at_open, device.snap(x_fn + s_adv));
     }
 
     #[test]

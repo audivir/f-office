@@ -284,7 +284,7 @@ impl PrevState {
     /// keeps the state of its character.
     fn on_delimiter_character(&mut self, role: MathDelimiter) {
         match role {
-            MathDelimiter::Open => {
+            MathDelimiter::Open | MathDelimiter::FuncOpen => {
                 self.operand = OperandState::None;
                 self.wants_fraction_space = false;
             }
@@ -1601,6 +1601,7 @@ fn emit_function(
     if !delimited {
         emit_control_thin(control, state, runs);
     }
+    let arg_start = runs.len();
     emit_part_or_placeholder(
         control,
         Some(argument),
@@ -1608,6 +1609,21 @@ fn emit_function(
         state,
         runs,
     );
+    if delimited
+        && f.name.is_some()
+        && let Some(run) = runs
+            .get_mut(arg_start..)
+            .unwrap_or_default()
+            .iter_mut()
+            .find(|run| {
+                run.props
+                    .math_script
+                    .is_some_and(|script| script.delimiter_role() == MathDelimiter::Open)
+            })
+        && let Some(script) = run.props.math_script
+    {
+        run.props.math_script = Some(script.with_delimiter(MathDelimiter::FuncOpen));
+    }
     state.finish_operand_structure();
     if control.script.style() < MathStyle::Script
         && !state.ends_with_math_space()

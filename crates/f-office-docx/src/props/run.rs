@@ -1108,10 +1108,21 @@ pub enum MathDelimiter {
     None,
     /// Opening character (`m:begChr`) of a base-height delimiter object (`m:d`).
     Open,
+    /// Opening character (`m:begChr`) of a base-height delimiter object (`m:d`) that begins the
+    /// argument of a function (`m:func/m:e`).
+    FuncOpen,
     /// Closing character (`m:endChr`) of a base-height delimiter object (`m:d`).
     Close,
     /// Separator character (`m:sepChr`) of a base-height delimiter object (`m:d`).
     Separator,
+}
+
+impl MathDelimiter {
+    /// Whether this role is an opening delimiter character (`m:begChr`).
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        matches!(self, Self::Open | Self::FuncOpen)
+    }
 }
 
 /// Whether a part of an equation lies in a structure, and the size in half-points that the

@@ -214,7 +214,8 @@ impl Layout<'_> {
                     && edge_steps.before != DrawnBefore::EquationTypedSpace;
                 let leaving_typed_space = kind != DrawnBefore::EquationTypedSpace
                     && edge_steps.before == DrawnBefore::EquationTypedSpace;
-                let clamp_forward = cur_delimiter == crate::props::MathDelimiter::Open
+                let entering_func_delim = cur_delimiter == crate::props::MathDelimiter::FuncOpen;
+                let clamp_forward = cur_delimiter.is_open()
                     || prev_delimiter == crate::props::MathDelimiter::Close
                     || entering_typed_space
                     || leaving_typed_space;
@@ -227,6 +228,7 @@ impl Layout<'_> {
                         prev_italic,
                         clamp_forward,
                         snap_prev_italic: entering_typed_space,
+                        snap_exact: entering_func_delim,
                         script_lead,
                     },
                 );
