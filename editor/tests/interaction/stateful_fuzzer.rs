@@ -34,7 +34,7 @@ use f_office_editor::contract::{
     FindQuery, HighlightColor, HostAction, HostActionKind, LineSpacingPreset, LineStyle,
     MeasurementUnit, NullHost, TableEdit, ThemeMode, ZoomLevel,
 };
-use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
 use f_office_editor::host::desktop::updater::CHECK_FOR_UPDATES_ITEM_ID;
 use f_office_editor::host::{HostedView, font_families, hosted_view, open_document};
@@ -226,7 +226,7 @@ fn open_fuzz_rig<'a>(
     docx: &[u8],
 ) -> (FuzzRig, &'a mut VisualTestContext) {
     cx.update(gpui_component::init);
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let families = font_families(&fonts);
     let (doc, viewport) = open_document(docx, fonts.clone(), face_count).expect("document opens");
     let hosted_slot: Rc<RefCell<Option<Entity<HostedView<NullHost>>>>> = Rc::default();

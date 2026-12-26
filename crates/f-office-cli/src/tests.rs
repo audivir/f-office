@@ -644,7 +644,7 @@ fn warns_of_each_font_file_that_does_not_load_and_of_deep_folders() {
     let file = write_docx(dir.path(), "doc.docx", &paragraph("", "x"));
     let fonts = dir.path().join("fonts");
     let mut deep = fonts.clone();
-    for level in 0..=super::fonts::FOLDER_DEPTH_LIMIT {
+    for level in 0..=f_office_fonts::FOLDER_DEPTH_LIMIT {
         deep.push(format!("d{level}"));
     }
     std::fs::create_dir_all(&deep).unwrap();
@@ -1018,21 +1018,6 @@ fn reads_an_agent_from_each_agent_variable_that_has_a_value() {
     }
     let other = Environment::of_variables(&|name| (name == "TERM").then(|| "xterm".into()));
     assert!(!other.agent);
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-#[test]
-fn finds_the_users_font_folders_before_the_systems() {
-    let var = |name: &str| (name == "HOME").then(|| std::ffi::OsString::from("/home/u"));
-    let folders = super::fonts::system_folders(&var);
-    let expected = [
-        "/home/u/.local/share/fonts",
-        "/home/u/.fonts",
-        "/usr/local/share/fonts",
-        "/usr/share/fonts",
-    ]
-    .map(PathBuf::from);
-    assert_eq!(folders, expected);
 }
 
 #[test]

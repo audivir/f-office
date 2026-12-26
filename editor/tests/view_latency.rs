@@ -27,7 +27,7 @@ use std::fmt;
 use std::time::Duration;
 
 use f_office_editor::contract::{EditorCommand, FindQuery, ZoomLevel};
-use f_office_editor::doc::{load_native_system_fonts, pixmap_to_render_image};
+use f_office_editor::doc::{load_test_fonts, pixmap_to_render_image};
 use f_office_editor::export::DocxExportJob;
 use f_office_editor::view::EditorView;
 use f_office_editor::viewport::SCROLL_SETTLE_MS;
@@ -205,7 +205,7 @@ const KNOWN_VIOLATIONS: &[(&str, &str, &str, &str)] = &[
 /// The fonts of the tests: the system's open fonts, whose faces draw the Chinese and the Arabic
 /// of the stress documents, and Carlito, the font of the synthetic documents.
 fn fonts() -> (FontDb, usize) {
-    let (mut fonts, faces) = load_native_system_fonts();
+    let (mut fonts, faces) = load_test_fonts();
     let added = fonts.add_font(CARLITO.to_vec()).expect("Carlito loads");
     (fonts, faces + added.len())
 }

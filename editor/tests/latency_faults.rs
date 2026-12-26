@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use f_office_docx::blank::{BlankDocument, PageSize};
 use f_office_editor::contract::{Affinity, EditPosition, EditorCommand, Selection, Zoom};
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::latency::{
     CanvasFrame, CanvasPage, Disposition, FrameIdentity, InputLedger, InputRecord,
     LEDGER_TIMEOUT_MS, LedgerReport,
@@ -199,7 +199,7 @@ impl Rig {
     /// each, its pages drawn, the caret at the start of its first line, and the changed bands of
     /// the edits drawn by the raster worker alone, which the faults reach.
     fn open() -> Self {
-        let (fonts, face_count) = load_native_system_fonts();
+        let (fonts, face_count) = load_test_fonts();
         let mut doc = DocSession::open_docx_bytes(fonts, face_count, &document(), None)
             .expect("the file opens");
         let mut viewport = Viewport::open(&mut doc);

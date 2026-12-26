@@ -33,16 +33,6 @@ pub(crate) use file_metrics::TargetFileMetrics;
 use symbols::SymbolDrawing;
 pub(crate) use symbols::SymbolFonts;
 
-/// Whether `family` is a placeholder, last-resort, or dot-prefixed private system face that
-/// must never be chosen as a glyph stand-in (for example `.LastResort`, `LastResort`, `Last
-/// Resort`, or macOS dot-prefixed internal UI/fallback faces).
-fn is_excluded_stand_in_family(family: &str) -> bool {
-    let trimmed = family.trim();
-    trimmed.starts_with('.')
-        || FamilyName::new(trimmed).is("LastResort")
-        || FamilyName::new(trimmed).is("Last Resort")
-}
-
 /// The metrics to lay out with for Word's line `line`, in the drawing font's units, which also
 /// measure its glyph advances. Decorations keep the drawing font's own values. Each part is
 /// rounded to the nearest font unit, a half away from zero.
@@ -818,7 +808,7 @@ impl<'a> FontChoice<'a> {
             .faces()
             .filter(|(_, info)| {
                 f_office_fonts::SymbolFont::of(&info.family).is_none()
-                    && !is_excluded_stand_in_family(&info.family)
+                    && !FamilyName::new(info.family.as_str()).is_hidden()
                     && (!east_asian || info.classification.east_asian)
             })
             .collect();

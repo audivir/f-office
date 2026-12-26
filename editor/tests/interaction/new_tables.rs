@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use f_office_editor::contract::EditorCommand;
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 use crate::support::{
@@ -98,7 +98,7 @@ fn a_new_table_takes_typing_clicks_at_the_bottom_edge_tab_and_keeps_its_cells(
     let bytes = view
         .read_with(cx, |view, _| view.doc().build_docx_bytes())
         .expect("the editor writes the document");
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let reopened =
         DocSession::open_docx_bytes(fonts, face_count, &bytes, None).expect("the file opens again");
     assert_eq!(reopened.flat_text().to_string(), edited);

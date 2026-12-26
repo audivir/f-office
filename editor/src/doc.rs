@@ -1531,26 +1531,75 @@ pub fn bundled_ui_font_faces() -> Vec<&'static [u8]> {
     regular.into_iter().chain(bold).collect()
 }
 
-/// Loads native system open-source fonts from disk and supplements any missing families with
-/// bundled Compatifont metric-compatible fallback faces so Windows Word documents (Arial, Times
-/// New Roman, Calibri, Cambria, Aptos, Georgia, Courier New, etc.) lay out faithfully on Linux
-/// and macOS. Strictly native-only (never compiled into WebAssembly).
+/// Loads the fonts installed on the computer, from the operating system's font folders and the
+/// user's ([`f_office_fonts::system_font_folders`]: on macOS `/System/Library/Fonts` with its
+/// `Supplemental` folder, `/Library/Fonts` and the user's `Library/Fonts`; on Windows the
+/// Windows and the user's font folders; on Linux the freedesktop folders), so that a document
+/// names an installed font, such as Times New Roman, and gets it. The open fonts of Compatifont
+/// then join for the families that the computer lacks, so that Word's fonts (Arial, Times New
+/// Roman, Calibri, Cambria, Aptos, Georgia, Courier New and others) lay out with faces of their
+/// widths. Strictly native-only (never compiled into WebAssembly).
 #[cfg(not(target_family = "wasm"))]
 pub fn load_native_system_fonts() -> (FontDb, usize) {
+    let folders = f_office_fonts::system_font_folders(&|name| std::env::var_os(name));
+    load_fonts_of_folders(&folders)
+}
+
+/// The font files besides the open fonts with which the editor's tests lay out
+/// ([`load_test_fonts`]): a fixed set of open fonts of a Linux system, so that a test's pages do
+/// not change with the fonts that the computer that runs it has installed.
+#[cfg(not(target_family = "wasm"))]
+const TEST_FONT_FILES: [&str; 5] = [
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+];
+
+/// The fonts with which the editor's tests lay out, with the number of faces: the files of a fixed
+/// set that the computer has, then the open fonts of the families that they lack. The app lays out
+/// with the fonts installed on the computer instead ([`load_native_system_fonts`]). Strictly
+/// native-only (never compiled into WebAssembly).
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub fn load_test_fonts() -> (FontDb, usize) {
+    let files: Vec<std::path::PathBuf> = TEST_FONT_FILES
+        .iter()
+        .map(std::path::PathBuf::from)
+        .filter(|file| file.is_file())
+        .collect();
+    load_font_files(&files)
+}
+
+/// The fonts of the files of `folders`, each folder with its subfolders, then the open fonts of
+/// the families that they lack, with the number of faces. A folder that does not exist is one that
+/// this computer does not have, and a part of a folder that cannot be searched goes to the log.
+#[cfg(not(target_family = "wasm"))]
+fn load_fonts_of_folders(folders: &[std::path::PathBuf]) -> (FontDb, usize) {
+    let mut found = f_office_fonts::FontFiles::default();
+    for folder in folders.iter().filter(|folder| folder.is_dir()) {
+        found.walk(folder);
+    }
+    for problem in &found.problems {
+        crate::host::log_error(&problem.to_string());
+    }
+    load_font_files(&found.files)
+}
+
+/// The fonts of the font files `files`, in their order, then the open fonts of the families that
+/// they lack, with the number of faces. Of each file, only the faces' names, style and metrics are
+/// read here, and its bytes at the first choice of one of its faces ([`FontDb::add_files`]), so
+/// that many large collections, such as a system's East Asian fonts, do not hold up the start. A
+/// file that does not load goes to the log, and the other files still load.
+#[cfg(not(target_family = "wasm"))]
+fn load_font_files(files: &[std::path::PathBuf]) -> (FontDb, usize) {
     let mut db = FontDb::new();
     let mut faces = 0;
-    let candidates = [
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-    ];
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Ok(added) = db.add_font(bytes)
-        {
-            faces += added.len();
+    for file in files {
+        match db.add_files(std::slice::from_ref(file)) {
+            Ok(added) => faces += added.len(),
+            Err(not_added) => crate::host::log_error(&not_added.to_string()),
         }
     }
     match f_office_fonts::open_fonts::add_missing(&mut db) {
@@ -1636,5 +1685,46 @@ mod tests {
         assert_eq!(band(300, 310).and(band(100, 120)), band(100, 310));
         assert_eq!(band(100, 120).and(PageChange::Whole), PageChange::Whole);
         assert_eq!(PageChange::Whole.and(band(100, 120)), PageChange::Whole);
+    }
+
+    /// The installed fonts load from each font folder with its subfolders, as macOS keeps most
+    /// of its fonts in `/System/Library/Fonts/Supplemental`: an installed family takes the
+    /// place of its open font, a file that does not load stops no other, and the open fonts
+    /// join for the families that the folders lack.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn loads_the_installed_fonts_of_each_folder_and_its_subfolders() {
+        use f_office_fonts::{FaceOrigin, FamilyName};
+
+        let root = std::env::temp_dir().join(format!(
+            "f-office-editor-installed-fonts-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let fonts_folder = root.join("Fonts");
+        let supplemental = fonts_folder.join("Supplemental");
+        std::fs::create_dir_all(&supplemental).unwrap();
+        let arimo = super::bundled_ui_font_faces();
+        std::fs::write(supplemental.join("Arimo CF.ttf"), arimo[0]).unwrap();
+        std::fs::write(fonts_folder.join("broken.ttf"), b"not a font").unwrap();
+
+        let (fonts, faces) = super::load_fonts_of_folders(&[root.join("missing"), fonts_folder]);
+        let _ = std::fs::remove_dir_all(&root);
+
+        let of_family = |family: &str| {
+            fonts
+                .faces()
+                .filter(|(_, info)| FamilyName::new(info.family.as_str()).is(family))
+                .map(|(id, _)| fonts.origin(id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of_family("Arimo CF"), [Some(FaceOrigin::Caller)]);
+        assert!(
+            of_family("Tinos CF")
+                .iter()
+                .all(|origin| *origin == Some(FaceOrigin::BuiltIn))
+        );
+        assert!(!of_family("Tinos CF").is_empty());
+        assert_eq!(faces, fonts.len());
     }
 }
