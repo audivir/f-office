@@ -407,6 +407,9 @@ impl Layout<'_> {
             let previous = drawn.filter(|_| !stand_in || !off_grid);
             let stepped = edge_steps.numbers.is_some() && from_right.place(index).is_none();
             let pdf_steps = drawn_x(&self.device, previous, (x, placed.advance), (size, em));
+            let _dbg_prev = edge_steps.edge.last_placed();
+            let _dbg_run = edge_steps.run;
+            let _dbg_ic = edge_steps.prev_math_italic;
             let at = self.place_line_glyph(
                 (line, origin, index, placed, &glyph),
                 (x, size, stretch, starts, &marks, right_to_left),
@@ -423,6 +426,23 @@ impl Layout<'_> {
             );
             let next = (line, exact.as_slice(), index, at);
             self.flush_to_step(ended_before.take(), next, origin, &mut line_marks);
+            if std::env::var_os("DBG_SS").is_some()
+                && matches!(glyph.ch, '𝑦' | '𝑘' | '𝑚' | '𝑥' | '𝑠' | 'b' | 'm')
+                && (x.units() as f64 / 25400.0) > 312.0
+                && (x.units() as f64 / 25400.0) < 335.0
+            {
+                eprintln!(
+                    "G ch={:?} x={:.4} at={:.4} prev={:?} run={:?} prev_ic={:.4} adv={:.4}",
+                    glyph.ch,
+                    x.units() as f64 / 25400.0,
+                    at.units() as f64 / 25400.0,
+                    _dbg_prev
+                        .map(|(e, a)| (e.units() as f64 / 25400.0, a.units() as f64 / 25400.0)),
+                    _dbg_run,
+                    _dbg_ic.units() as f64 / 25400.0,
+                    placed.advance.units() as f64 / 25400.0,
+                );
+            }
             let records = edge_steps.records(stepped, from_right.take_check(index));
             drawn = Some(Drawn { at, ..pdf_steps });
             if stepped {
@@ -510,7 +530,12 @@ impl Layout<'_> {
             &mut rules::LineMarks,
         ),
     ) -> Option<crate::text::Glyph> {
-        if placed.advance != Length::ZERO && !matches!(placed.piece, Piece::Glyph(_)) {
+        let keeps_script_cursor =
+            edge_steps.script_shift && matches!(placed.piece, Piece::Shift(_));
+        if placed.advance != Length::ZERO
+            && !matches!(placed.piece, Piece::Glyph(_))
+            && !keeps_script_cursor
+        {
             edge_steps.note_equation_start();
             edge_steps.end_equation(&self.device, x);
         }
@@ -5023,6 +5048,21 @@ struct EdgeGlyphs {
     /// The last inline object with a width that the line drew after a glyph: its piece's index
     /// and the dot where the written text before it ends on the device's steps.
     object_start: Option<(usize, Length)>,
+    /// Saved base cursors for active stacked scripts (`m:sSubSup`).
+    script_bases: Vec<ScriptBaseCursor>,
+    /// Whether the next `Piece::Shift` is the lead shift of a stacked script's part and must keep
+    /// the base cursor instead of resetting steps.
+    script_shift: bool,
+}
+
+/// Cursor state saved right before a stacked script's subscript and restored before its
+/// superscript so both scripts step from the base's last placed glyph.
+#[derive(Clone, Copy)]
+struct ScriptBaseCursor {
+    edge: crate::grid::EdgeSteps,
+    before: DrawnBefore,
+    run: EquationRun,
+    prev_math_delimiter: crate::props::MathDelimiter,
 }
 
 /// Candidate for a leading space glyph at the visual-left start of a right-to-left text object.
@@ -5513,6 +5553,21 @@ impl EdgeGlyphs {
         object_step: Option<Length>,
         run: Option<&mut RunBuilder>,
     ) {
+        if let Piece::ScriptPart(part) = placed.piece {
+            if device.steps_scripts_from_base() {
+                self.at_script_part(part);
+            }
+            return;
+        }
+        let keeps_script_cursor =
+            std::mem::take(&mut self.script_shift) && matches!(placed.piece, Piece::Shift(_));
+        if keeps_script_cursor {
+            if placed.advance != Length::ZERO {
+                self.objects.restart();
+                self.finish(run);
+            }
+            return;
+        }
         self.tabs.at_piece(&placed.piece, device, &self.edge);
         if placed.advance != Length::ZERO {
             let label = std::mem::take(&mut self.after_label);
@@ -5542,6 +5597,36 @@ impl EdgeGlyphs {
             self.edge.after_drop_down(device);
             self.objects.restart();
             self.finish(run);
+        }
+    }
+
+    /// Saves, restores, or pops the base cursor across the shifts of a stacked script
+    /// (`m:sSubSup`).
+    fn at_script_part(&mut self, part: crate::lines::ScriptPart) {
+        match part {
+            crate::lines::ScriptPart::Save => {
+                self.script_bases.push(ScriptBaseCursor {
+                    edge: self.edge,
+                    before: self.before,
+                    run: self.run,
+                    prev_math_delimiter: self.prev_math_delimiter,
+                });
+                self.script_shift = true;
+            }
+            crate::lines::ScriptPart::Restore(italic) => {
+                if let Some(saved) = self.script_bases.last().copied() {
+                    self.edge = saved.edge;
+                    self.before = saved.before;
+                    self.run = saved.run;
+                    self.prev_math_delimiter = saved.prev_math_delimiter;
+                    self.prev_math_italic = italic;
+                }
+                self.script_shift = true;
+            }
+            crate::lines::ScriptPart::End => {
+                let _ = self.script_bases.pop();
+                self.script_shift = false;
+            }
         }
     }
 

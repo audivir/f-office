@@ -2275,6 +2275,7 @@ impl Layout<'_> {
                         | Piece::NoteMarkEnd(_)
                         | Piece::EndnoteMarkEnd(_)
                         | Piece::DropDownEnd(_)
+                        | Piece::ScriptPart(_)
                         | Piece::BorderPad(_)
                         | Piece::Shift(_)
                         | Piece::Advance(_)

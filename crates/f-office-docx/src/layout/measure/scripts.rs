@@ -12,7 +12,7 @@ use super::gap_minimums;
 use super::structures::{close_italic_box, ending_glyph};
 use crate::body::{BarSide, BaseBox, PreBaseBoxes, ScriptMark, ScriptSide};
 use crate::grid::Device;
-use crate::lines::Piece;
+use crate::lines::{Piece, ScriptPart};
 use crate::params;
 use crate::props::RunProps;
 use crate::text::{Glyph, Shaper};
@@ -108,9 +108,16 @@ pub(in crate::layout) fn mark(
         }
         ScriptMark::Start(side) => {
             if let Some(scripts) = open.last_mut() {
-                scripts.script = Some((side, pieces.len()));
                 if scripts.stacked && scripts.limits.is_none() {
+                    let marker = match side {
+                        ScriptSide::Sub => ScriptPart::Save,
+                        ScriptSide::Sup => ScriptPart::Restore(Length::ZERO),
+                    };
+                    pieces.push(Piece::ScriptPart(marker));
+                    scripts.script = Some((side, pieces.len()));
                     pieces.push(Piece::Shift(Length::ZERO));
+                } else {
+                    scripts.script = Some((side, pieces.len()));
                 }
             }
         }
@@ -216,14 +223,21 @@ fn after(
     (open, pieces): (&mut Vec<OpenScripts>, &mut Vec<Piece>),
     props: &RunProps,
 ) {
-    if open.pop().is_some_and(|scripts| scripts.limits.is_none())
-        && let Some(face) = shaper.face(props, true)
+    if let Some(scripts) = open.pop()
+        && scripts.limits.is_none()
     {
-        let space = shaper.space_after_script(face);
-        if let Some(Piece::Glyph(glyph)) = ending_glyph(pieces).and_then(|at| pieces.get_mut(at)) {
-            shaper.widen_glyph(glyph, space);
-        } else {
-            add_space(pieces, space);
+        if let Some(face) = shaper.face(props, true) {
+            let space = shaper.space_after_script(face);
+            if let Some(Piece::Glyph(glyph)) =
+                ending_glyph(pieces).and_then(|at| pieces.get_mut(at))
+            {
+                shaper.widen_glyph(glyph, space);
+            } else {
+                add_space(pieces, space);
+            }
+        }
+        if scripts.stacked {
+            pieces.push(Piece::ScriptPart(ScriptPart::End));
         }
     }
 }
@@ -433,6 +447,19 @@ fn end_script(
         give_back(pieces, scripts, (side, start));
         return;
     };
+    if scripts.stacked
+        && scripts.limits.is_none()
+        && side == ScriptSide::Sup
+        && let Some(base) = scripts.base.and_then(|at| match pieces.get(at) {
+            Some(Piece::Glyph(glyph)) => Some(*glyph),
+            _ => None,
+        })
+        && let Some(italic) = shaper.glyph_italic_correction(&base)
+        && let Some(Piece::ScriptPart(ScriptPart::Restore(slot))) =
+            start.checked_sub(1).and_then(|at| pieces.get_mut(at))
+    {
+        *slot = italic;
+    }
     add_lead(shaper, pieces, scripts, (start, lead));
 }
 

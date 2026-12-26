@@ -1922,6 +1922,7 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         | Piece::NoteMarkEnd(_)
         | Piece::EndnoteMarkEnd(_)
         | Piece::DropDownEnd(_)
+        | Piece::ScriptPart(_)
         | Piece::Comment(_)
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)

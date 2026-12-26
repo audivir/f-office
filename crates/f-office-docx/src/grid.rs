@@ -543,6 +543,17 @@ impl Device {
         }
     }
 
+    /// Whether each script of a stacked script (`m:sSubSup`) steps from the base's last placed
+    /// glyph across the stack's shifts (`EquationRunSteps::RunChecked`).
+    #[must_use]
+    pub(crate) const fn steps_scripts_from_base(self) -> bool {
+        // quirk: EquationRunSteps (src/quirks.rs)
+        matches!(
+            self.quirks.equation_run_steps,
+            crate::quirks::EquationRunSteps::RunChecked
+        )
+    }
+
     /// Tells `edge` where the first glyph of an equation's math text after a glyph of other text,
     /// or at the line's start, goes: one step after the glyph before, or at the dot nearest to
     /// its exact place counted from the glyph that started the steps last, without starting them

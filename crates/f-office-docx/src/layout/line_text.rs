@@ -289,6 +289,7 @@ fn piece_char(piece: &Piece) -> Option<char> {
         | Piece::NoteMarkEnd(_)
         | Piece::EndnoteMarkEnd(_)
         | Piece::DropDownEnd(_)
+        | Piece::ScriptPart(_)
         | Piece::Comment(_)
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)

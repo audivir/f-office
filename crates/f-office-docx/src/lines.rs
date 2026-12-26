@@ -21,6 +21,19 @@ use joints::JointCounts;
 /// The no-break space, U+00A0, which joins the words on both of its sides.
 const NO_BREAK_SPACE: char = '\u{a0}';
 
+/// A zero-width marker emitted inside a stacked script (`m:sSubSup`) so each script's first glyph
+/// steps from the base's last placed glyph instead of restarting across the stack's shifts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptPart {
+    /// Save the base's cursor right before `m:sub`'s lead shift.
+    Save,
+    /// Restore the base's cursor right before `m:sup`'s lead shift, carrying the base glyph's
+    /// `MATH` italic correction when included in the superscript's lead shift.
+    Restore(Length),
+    /// Pop the saved base cursor at the end of `m:sSubSup`.
+    End,
+}
+
 /// One unit of paragraph content after measuring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
@@ -53,6 +66,9 @@ pub enum Piece {
     EndnoteMarkEnd(u16),
     /// A mark without width right after a `FORMDROPDOWN` form field's entry with this many glyphs.
     DropDownEnd(u16),
+    /// A mark without width bounding each part of a stacked script (`m:sSubSup`) so its scripts
+    /// step from the base's last placed glyph across the stack's shifts.
+    ScriptPart(ScriptPart),
     /// A mark without width for the anchor of the comment with this index, whose balloon goes
     /// beside the line.
     Comment(CommentIndex),
@@ -2752,6 +2768,7 @@ impl Breaker<'_> {
                 | Piece::NoteMarkEnd(_)
                 | Piece::EndnoteMarkEnd(_)
                 | Piece::DropDownEnd(_)
+                | Piece::ScriptPart(_)
                 | Piece::Comment(_)
                 | Piece::Strut(_)
                 | Piece::Bidi(_)
@@ -4987,7 +5004,8 @@ fn word_end_with_joined(
                 | Piece::Endnote(_)
                 | Piece::NoteMarkEnd(_)
                 | Piece::EndnoteMarkEnd(_)
-                | Piece::DropDownEnd(_),
+                | Piece::DropDownEnd(_)
+                | Piece::ScriptPart(_),
             ) => j += 1,
             // A single inline VML vector shape attaches to the word before it and allows a break
             // after it.
@@ -5886,6 +5904,7 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
             | Piece::NoteMarkEnd(_)
             | Piece::EndnoteMarkEnd(_)
             | Piece::DropDownEnd(_)
+            | Piece::ScriptPart(_)
             | Piece::Comment(_)
             | Piece::Anchor(_)
             | Piece::DisplayLine(_) => {}
@@ -6005,6 +6024,7 @@ pub(crate) const fn advance(piece: &Piece) -> Length {
         | Piece::NoteMarkEnd(_)
         | Piece::EndnoteMarkEnd(_)
         | Piece::DropDownEnd(_)
+        | Piece::ScriptPart(_)
         | Piece::Comment(_)
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
