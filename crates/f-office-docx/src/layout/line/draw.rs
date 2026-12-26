@@ -5619,7 +5619,12 @@ impl EdgeGlyphs {
         run: Option<&mut RunBuilder>,
     ) -> bool {
         if let Piece::ScriptPart(part) = placed.piece {
-            device.on_equation_run(|| self.at_script_part(part));
+            match part {
+                crate::lines::ScriptPart::Lead(italic) => {
+                    self.script_shift = ScriptShiftState::Pending(italic);
+                }
+                _ => device.on_equation_run(|| self.at_script_part(part)),
+            }
             return true;
         }
         if let (ScriptShiftState::Pending(italic), Piece::Shift(lead)) =
@@ -5663,6 +5668,7 @@ impl EdgeGlyphs {
                 let _ = self.script_bases.pop();
                 self.script_shift = ScriptShiftState::None;
             }
+            crate::lines::ScriptPart::Lead(_) => {}
         }
     }
 

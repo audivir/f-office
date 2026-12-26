@@ -108,10 +108,11 @@ pub(in crate::layout) fn mark(
         }
         ScriptMark::Start(side) => {
             if let Some(scripts) = open.last_mut() {
-                if scripts.stacked && scripts.limits.is_none() {
-                    let marker = match side {
-                        ScriptSide::Sub => ScriptPart::Save,
-                        ScriptSide::Sup => ScriptPart::Restore(Length::ZERO),
+                if scripts.limits.is_none() {
+                    let marker = match (scripts.stacked, side) {
+                        (true, ScriptSide::Sub) => ScriptPart::Save,
+                        (true, ScriptSide::Sup) => ScriptPart::Restore(Length::ZERO),
+                        (false, _) => ScriptPart::Lead(Length::ZERO),
                     };
                     pieces.push(Piece::ScriptPart(marker));
                     scripts.script = Some((side, pieces.len()));
@@ -447,15 +448,14 @@ fn end_script(
         give_back(pieces, scripts, (side, start));
         return;
     };
-    if scripts.stacked
-        && scripts.limits.is_none()
+    if scripts.limits.is_none()
         && side == ScriptSide::Sup
         && let Some(base) = scripts.base.and_then(|at| match pieces.get(at) {
             Some(Piece::Glyph(glyph)) => Some(*glyph),
             _ => None,
         })
         && let Some(italic) = shaper.glyph_italic_correction(&base)
-        && let Some(Piece::ScriptPart(ScriptPart::Restore(slot))) =
+        && let Some(Piece::ScriptPart(ScriptPart::Restore(slot) | ScriptPart::Lead(slot))) =
             start.checked_sub(1).and_then(|at| pieces.get_mut(at))
     {
         *slot = italic;
@@ -518,7 +518,7 @@ fn add_lead(
     scripts: &OpenScripts,
     (start, change): (usize, Length),
 ) {
-    let at = if scripts.stacked {
+    let at = if scripts.limits.is_none() {
         Some(start)
     } else {
         scripts.base
@@ -564,7 +564,7 @@ fn give_back(pieces: &mut [Piece], scripts: &OpenScripts, (side, start): (Script
     if !matches!(side, ScriptSide::Sub) {
         return;
     }
-    let at = if scripts.stacked {
+    let at = if scripts.limits.is_none() {
         Some(start)
     } else {
         start.checked_sub(1)

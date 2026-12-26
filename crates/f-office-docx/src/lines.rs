@@ -30,6 +30,10 @@ pub enum ScriptPart {
     /// Restore the base's cursor right before `m:sup`'s lead shift, carrying the base glyph's
     /// `MATH` italic correction when included in the superscript's lead shift.
     Restore(Length),
+    /// Mark the lead `Piece::Shift` of a lone `m:sSub` or `m:sSup` without pushing or popping the
+    /// stacked-script cursor stack, carrying the base glyph's `MATH` italic correction (`0` for
+    /// `m:sSub`).
+    Lead(Length),
     /// Pop the saved base cursor at the end of `m:sSubSup`.
     End,
 }
