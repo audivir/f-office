@@ -2781,6 +2781,22 @@ fn the_blank_after_an_end_marks_ink_is_half_its_em_or_a_quarter_when_it_is_cente
 }
 
 #[test]
+fn a_centered_end_mark_stays_in_only_where_its_paragraph_and_its_script_hang_it() {
+    use crate::lines::OverflowPunct;
+    assert_eq!(
+        CenteredEnd::of(OverflowPunct::Hang, true),
+        CenteredEnd::StaysIn
+    );
+    for (overflow, hangs) in [
+        (OverflowPunct::Hang, false),
+        (OverflowPunct::HangAlt, true),
+        (OverflowPunct::Off, true),
+    ] {
+        assert_eq!(CenteredEnd::of(overflow, hangs), CenteredEnd::Shares);
+    }
+}
+
+#[test]
 fn a_centered_end_mark_shares_the_overrun_with_the_inner_marks() {
     let u = Length::from_units;
     let sides = MarkSides::Centered;

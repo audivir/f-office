@@ -702,11 +702,7 @@ impl Layout<'_> {
         } else {
             Length::ZERO
         };
-        let end = if self.overflow_punct(props) == crate::lines::OverflowPunct::Hang {
-            CenteredEnd::StaysIn
-        } else {
-            CenteredEnd::Shares
-        };
+        let end = CenteredEnd::of(self.overflow_punct(props), self.end_mark_hangs(line, props));
         let justified = props.justifies_lines();
         let space_cap = self.overfull_space_cap(line, every_line || spaces_every_line, justified);
         if !line.hung && !justified {

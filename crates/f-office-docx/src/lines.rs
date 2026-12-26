@@ -1661,10 +1661,12 @@ impl ShrinkCap {
 /// blank half under [`ShrinkCap::Line`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WordPlace {
-    /// Pieces other than spaces follow the word in its paragraph, or the paragraph may hang a
-    /// mark past the margin ([`OverflowPunct::Hang`]), where a mark that ends the paragraph keeps
-    /// its box within the line as one inside it does.
+    /// Pieces other than spaces follow the word in its paragraph.
     Inside,
+    /// Nothing but spaces follows the word in a paragraph that may hang a mark past the margin
+    /// ([`OverflowPunct::Hang`]), where a mark that hangs in its script keeps its box within the
+    /// line as one inside the paragraph does.
+    HangingParagraphEnd,
     /// Nothing but spaces follows the word in a paragraph that hangs no mark.
     ParagraphEnd,
     /// The word would hang its last mark past the margin, and the line measures whether that
@@ -1679,21 +1681,31 @@ impl WordPlace {
     /// The place of a word that ends its paragraph or not, in a paragraph whose trailing marks
     /// do what `overflow` says.
     fn of(ends_paragraph: bool, overflow: OverflowPunct) -> Self {
-        if overflow != OverflowPunct::Hang && ends_paragraph {
-            Self::ParagraphEnd
-        } else {
-            Self::Inside
+        match (ends_paragraph, overflow) {
+            (false, _) => Self::Inside,
+            (true, OverflowPunct::Hang) => Self::HangingParagraphEnd,
+            (true, _) => Self::ParagraphEnd,
         }
     }
 }
 
 /// Whether `ch`, the mark that ends a word at `place`, gives both its blank quarters to the line
 /// under [`ShrinkCap::Line`]: a Traditional Chinese mark that stands in the middle of its em
-/// ([`centered_mark`]) at the end of its paragraph or where its word would hang it.
+/// ([`centered_mark`]) at the end of its paragraph or where its word would hang it, and a
+/// Japanese one ([`japanese_centered_mark`]), which never hangs, at the end of every paragraph.
 fn gives_quarters(ch: char, marks: BlankMarks, place: WordPlace) -> bool {
-    matches!(place, WordPlace::ParagraphEnd | WordPlace::Hanging)
-        && marks == BlankMarks::Traditional
-        && centered_mark(ch)
+    match marks {
+        BlankMarks::Traditional => {
+            matches!(place, WordPlace::ParagraphEnd | WordPlace::Hanging) && centered_mark(ch)
+        }
+        BlankMarks::Japanese => {
+            matches!(
+                place,
+                WordPlace::ParagraphEnd | WordPlace::HangingParagraphEnd
+            ) && japanese_centered_mark(ch)
+        }
+        BlankMarks::All | BlankMarks::None => false,
+    }
 }
 
 /// The blank halves of the punctuation marks of some pieces: how many, the advance of the
@@ -9260,6 +9272,33 @@ mod tests {
             texts(&break_lines(&inside, &frame(109))),
             ["永永、永永永、永永永", "永。永"]
         );
+    }
+
+    #[test]
+    fn under_the_line_cap_a_middle_dot_that_ends_its_paragraph_gives_its_half() {
+        let frame = |width, overflow_punct| Frame {
+            overflow_punct,
+            ..Frame {
+                first_width: Length::from_units(width),
+                width: Length::from_units(width),
+                area_width: Length::from_units(width),
+                ..line_cap_hang_frame(
+                    crate::props::EastAsianScript::Japanese,
+                    super::ShrinkCap::Line,
+                    super::TrailingTrim::NonJapaneseCentered,
+                )
+            }
+        };
+        // Two inner commas give 10, and the dot that ends the paragraph 5 more, whether or not
+        // the paragraph may hang a mark. Inside the paragraph the dot gives nothing.
+        let last = glyphs("永永、永永永、永永永永・");
+        let inside = glyphs("永永、永永永、永永永永・永");
+        for overflow in [super::OverflowPunct::Hang, super::OverflowPunct::Off] {
+            let count = |text: &[Piece], width| break_lines(text, &frame(width, overflow)).len();
+            assert_eq!((count(&last, 105), count(&last, 104)), (1, 2));
+            let first = |width| texts(&break_lines(&inside, &frame(width, overflow)))[0].len();
+            assert!(first(110) > first(109));
+        }
     }
 
     #[test]

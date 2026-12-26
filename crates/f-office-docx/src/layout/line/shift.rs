@@ -7,7 +7,7 @@ use super::LinePlace;
 use crate::character_class::CharacterClass;
 use crate::layout::measure::JUSTIFIED_SHRINK;
 use crate::layout::{Layout, decisions};
-use crate::lines::{Line, LineEnd, Piece, shrinks_space, stretches};
+use crate::lines::{Line, LineEnd, OverflowPunct, Piece, shrinks_space, stretches};
 use crate::mode::ShareRounding;
 use crate::params;
 use crate::props::{Alignment, ParaProps};
@@ -564,9 +564,22 @@ pub(in crate::layout) enum CenteredEnd {
     Shares,
     /// Its box stays within the line while the inner marks and the line's characters can give
     /// the overrun with no more than the end mark's right blank quarter from the characters
-    /// ([`staying_in`]), and it takes a share as with [`CenteredEnd::Shares`] past that: in a
-    /// paragraph where Word may hang a mark past the margin.
+    /// ([`staying_in`]), and it takes a share as with [`CenteredEnd::Shares`] past that: a mark
+    /// that hangs in its script, in a paragraph where Word may hang a mark past the margin.
     StaysIn,
+}
+
+impl CenteredEnd {
+    /// What a centered mark that ends a line does in a paragraph whose trailing marks do what
+    /// `overflow` says, when the mark is one that hangs in its script (`hangs`) or not, such as a
+    /// Japanese middle dot.
+    pub(in crate::layout) fn of(overflow: OverflowPunct, hangs: bool) -> Self {
+        if overflow == OverflowPunct::Hang && hangs {
+            Self::StaysIn
+        } else {
+            Self::Shares
+        }
+    }
 }
 
 /// How the marks of `line` share its overrun `over` where the line ends with a mark that stands
