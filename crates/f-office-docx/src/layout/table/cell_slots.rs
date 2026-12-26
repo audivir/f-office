@@ -26,24 +26,24 @@ use crate::numbering::ListCounters;
 pub(crate) enum CellItems {
     /// While the layout fills the cell's page: the entries of the page's items that hold them.
     Entries(Range<usize>),
-    /// Among the finished page's items: the group under the cell's clip that holds each of
-    /// them and no other item, by its place.
-    Group(usize),
+    /// Among the finished page's items: the items at these places, which hold each of them and
+    /// no other item: the group under the cell's clip, or its groups and the items of the cell
+    /// that stand alone between them, such as an inline picture under a clip of its own.
+    Group(Range<usize>),
     /// Among the finished page's items: each of them alone, at these places.
     Flat(Range<usize>),
     /// Nowhere that a layout of the cell alone can take: a cell's group holds some of them with
-    /// items of another cell, or an item of the cell stands alone between parts of its group.
+    /// items of another cell, or one of them stands in front of the text after the page's other
+    /// items.
     Mixed,
 }
 
 impl CellItems {
-    /// The places among the finished page's items that hold the cell's items: one place for
-    /// the cell's group.
+    /// The places among the finished page's items that hold the cell's items.
     pub(crate) fn places(&self) -> Option<Range<usize>> {
         match self {
             Self::Entries(_) | Self::Mixed => None,
-            Self::Group(at) => Some(*at..at + 1),
-            Self::Flat(range) => Some(range.clone()),
+            Self::Group(range) | Self::Flat(range) => Some(range.clone()),
         }
     }
 
@@ -53,12 +53,15 @@ impl CellItems {
         match self {
             Self::Entries(range) => Self::Entries(range.clone()),
             Self::Mixed => Self::Mixed,
-            Self::Group(at) => Self::Group(at.saturating_add_signed(delta)),
-            Self::Flat(range) => Self::Flat(
-                range.start.saturating_add_signed(delta)..range.end.saturating_add_signed(delta),
-            ),
+            Self::Group(range) => Self::Group(moved_range(range, delta)),
+            Self::Flat(range) => Self::Flat(moved_range(range, delta)),
         }
     }
+}
+
+/// The places `range` moved by `delta`.
+fn moved_range(range: &Range<usize>, delta: isize) -> Range<usize> {
+    range.start.saturating_add_signed(delta)..range.end.saturating_add_signed(delta)
 }
 
 /// The place of a cell in its row on its page: the row's index, the cell's index among the
@@ -191,8 +194,8 @@ pub(super) struct RowPlace {
 }
 
 /// The layout of the content of one cell alone from its slot: the items of its page, grouped
-/// under the cell's clip where the target cuts what a cell draws, whether they are one group
-/// that holds each of the cell's items, what the cell gives its row, its line records, whether
+/// under the cell's clip where the target cuts what a cell draws, whether they are the groups
+/// and the items between them that hold each of the cell's items, what the cell gives its row, its line records, whether
 /// it added notes, and whether the list counters after it are those after the cell of the slot.
 pub(crate) struct CellAlone {
     pub(crate) items: Vec<Item>,
@@ -336,15 +339,16 @@ impl Layout<'_> {
 
     /// Puts the items of the cell slots `flat`, as [`Self::cell_slots_flat`] gave them, at
     /// their places among the items of the page just finished, as `body` gives them: the
-    /// group of each cell's items, or each item alone.
+    /// groups of each cell's items with the items of it that stand alone between them, or each
+    /// item alone.
     pub(in crate::layout) fn place_cell_slots(
         &mut self,
         flat: Vec<(usize, Range<usize>)>,
         body: &BodyPlaces,
     ) {
         for (index, items) in flat {
-            let place = match body.cell_group(&items) {
-                Some(at) => CellItems::Group(at),
+            let place = match body.cell_places(&items) {
+                Some(places) => CellItems::Group(places),
                 None => body.range(items).map_or(CellItems::Mixed, CellItems::Flat),
             };
             if let Some((_, slot)) = self.output.cell_slots.get_mut(index) {
@@ -406,7 +410,7 @@ impl Layout<'_> {
             (None, None) => false,
         };
         let (taken, places) = self.items.take();
-        let grouped = taken.len() == 1 && places.cell_group(&flat) == Some(0);
+        let grouped = places.cell_places(&flat) == Some(0..taken.len());
         Some(CellAlone {
             items: taken,
             grouped,

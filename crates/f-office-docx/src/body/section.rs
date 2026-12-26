@@ -20,15 +20,24 @@ use crate::styles::SideMargins;
 use crate::table::{TEXT_DIRECTION, TextDirection, turns_text};
 use crate::warnings::Feature;
 
-/// The relationship IDs of the headers or of the footers of a section.
+/// A section's reference to the part of a header or a footer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    /// The relationship ID of the part.
+    pub id: String,
+    /// Whether the section has no reference of the kind and takes that of the section before.
+    pub inherited: bool,
+}
+
+/// The references to the headers or to the footers of a section.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct References {
     /// The header or footer of most pages.
-    pub default: Option<String>,
+    pub default: Option<Reference>,
     /// The header or footer of the first page, when the section has `w:titlePg`.
-    pub first: Option<String>,
+    pub first: Option<Reference>,
     /// The header or footer of even pages, when the settings have `w:evenAndOddHeaders`.
-    pub even: Option<String>,
+    pub even: Option<Reference>,
 }
 
 /// Page size and margins.
@@ -902,6 +911,18 @@ fn read_piece_side(reader: &mut PartReader, node: NodeId) -> Option<PieceSide> {
     })
 }
 
+impl SectionPart {
+    /// Which of the section's headers and footers it takes from the section before, in the order
+    /// of [`crate::story_lists::reading_order`].
+    pub(crate) fn inherited_stories(&self) -> [bool; 6] {
+        let of = |refs: &References| {
+            [&refs.default, &refs.first, &refs.even]
+                .map(|slot| slot.as_ref().is_some_and(|reference| reference.inherited))
+        };
+        crate::story_lists::reading_order(of(&self.headers), of(&self.footers))
+    }
+}
+
 /// A section without a header or footer of a kind takes the previous section's.
 pub(super) fn inherit_references(sections: &mut Sections<SectionPart>) {
     let mut previous: Option<(References, References)> = None;
@@ -921,7 +942,10 @@ fn fill(refs: &mut References, from: &References) {
         (&mut refs.even, &from.even),
     ] {
         if slot.is_none() {
-            slot.clone_from(other);
+            *slot = other.clone().map(|reference| Reference {
+                inherited: true,
+                ..reference
+            });
         }
     }
 }
@@ -1096,7 +1120,10 @@ fn read_references(reader: &mut PartReader, node: NodeId, name: &str) -> Referen
             Some(HeaderKind::Even) => &mut refs.even,
             Some(HeaderKind::Default) | None => &mut refs.default,
         };
-        *slot = Some(id.to_owned());
+        *slot = Some(Reference {
+            id: id.to_owned(),
+            inherited: false,
+        });
     }
     refs
 }

@@ -96,6 +96,12 @@ impl StoryCounts {
     pub(crate) const fn hdr_txbx_base(self) -> u32 {
         self.txbx_base().saturating_add(self.txbx)
     }
+
+    /// The `CP` just after the last character of the last story (`hdr_txbx_base +
+    /// ccpHdrTxbx`).
+    pub(crate) const fn end(self) -> u32 {
+        self.hdr_txbx_base().saturating_add(self.hdr_txbx)
+    }
 }
 
 /// Auxiliary Phase 2 & 3 table ranges from `FibRgFcLcb97` (`[MS-DOC]` section 2.5.6).
@@ -137,6 +143,8 @@ pub(crate) struct AuxTables {
 pub(crate) struct Fib {
     /// Effective version (from `FibRgCswNew` when present, else `FibBase.nFib`).
     pub(crate) version: u16,
+    /// East Asian document language ID from `FibRgW97.lidFE` (`[MS-DOC]` section 2.5.5, word 13).
+    pub(crate) lid_fe: u16,
     /// Table stream name: `"1Table"` if `fWhichTblStm` is set, else `"0Table"`.
     pub(crate) table_stream_name: &'static str,
     /// Story character counts from `FibRgLw97`.
@@ -182,6 +190,11 @@ impl Fib {
         };
 
         let word_count = usize::from(read_u16(word_doc, 0x20, "FIB csw")?);
+        let lid_fe = if word_count >= 14 {
+            read_u16(word_doc, 0x22 + 13 * 2, "FIB lidFE")?
+        } else {
+            0
+        };
         let lw_header = 0x22usize
             .checked_add(word_count.saturating_mul(2))
             .ok_or(Error::Corrupt("FIB FibRgW overflow"))?;
@@ -202,6 +215,7 @@ impl Fib {
 
         Ok(Self {
             version,
+            lid_fe,
             table_stream_name,
             stories,
             stshf: read_pair(word_doc, fclcb_start, cb_rg_fclcb, 1)?,

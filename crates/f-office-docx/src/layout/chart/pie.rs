@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use f_office_drawingml::color::{DrawColor, SchemeColors};
 use f_office_drawingml::custom::circle_arc;
 use f_office_drawingml::gradient::LinearGradient;
+use f_office_drawingml::pattern::PatternFill;
 use f_office_drawingml::shape::ShapeLook;
 use f_office_effects::{
     Angle, GradientStop, Picture, Pie, PixelLength, Scene, Share, Slice, SliceGradient,
@@ -19,15 +20,20 @@ use f_office_paint::{
     InkConversion, Item, Opacity, PathCommand, Point, stroke,
 };
 use f_office_units::binary::Binary64;
+use f_office_units::fixed;
 use f_office_units::scale::{DEGREE, DRAWING_WHOLE, FULL_TURN, PERCENT, QUARTER_TURN, THOUSANDTHS};
 use f_office_units::{Edges, Length, div_round_i128};
 
 use super::bars::{SHARE_EXPONENT, SHARE_SCALE};
-use super::best_fit::{FitText, best_fit, on_frame_pixels};
+use super::best_fit::{
+    BestFitPlace, FitText, TopPlane, best_fit, best_fit_3d_classified, best_fit_classified,
+    on_frame_pixels,
+};
 use super::labels::{
     LabelPoint, LineSpan, ShapedLabel, apply_point_layout, category_name_at, label_box_size,
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
 };
+use super::leaders::{AnnularSlice, LabelLeader};
 use super::legend::KeyFill;
 use super::{DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_decimal_to};
 use crate::chart::{
@@ -36,12 +42,12 @@ use crate::chart::{
     Series, SeriesFill, SeriesLabels, SliceFill, SliceOutline, Title,
 };
 use crate::configuration::NumberSeparators;
-use crate::layout::Layout;
 use crate::layout::decisions::{self, SliceStroke, SolidPaint};
 use crate::layout::shadow::{self, ChartShadow};
+use crate::layout::{Layout, pattern_fills};
 use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_LEADER_BEND, CHART_LEADER_LEAST_GAPS, CHART_LEADER_SIDE_GAP,
-    CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_MARGIN,
+    CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_LABEL_UNITS, CHART_PIE_3D_MARGIN,
     CHART_PIE_3D_PIXELS_PER_INCH, CHART_PIE_3D_THICKNESS, CHART_PIE_INNER_END_GAP,
     CHART_PIE_OUTER_END_ACROSS, CHART_PIE_OUTER_END_DOWN, CHART_PIE_OUTER_END_SLIDE,
     CHART_PIE_OUTER_END_WIDTH, CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT, CHART_TITLE_TOP,
@@ -55,6 +61,30 @@ type SliceLooks<'a> = (&'a [SliceFill], &'a [Option<SliceOutline>]);
 pub(super) enum SlicePaint<'a> {
     Solid(SolidPaint),
     Gradient(Cow<'a, LinearGradient>),
+    Pattern(&'a PatternFill),
+}
+
+impl SlicePaint<'_> {
+    /// The item that fills the path of `commands` with this paint, a gradient over the box from
+    /// the first to the second of `bounds`, or `None` when a color does not resolve.
+    pub(super) fn item(
+        &self,
+        commands: Vec<PathCommand>,
+        bounds: (Point, Point),
+        scheme: &SchemeColors,
+    ) -> Option<Item> {
+        Some(match self {
+            Self::Solid(paint) => paint.layered_item(path(commands, paint.color)),
+            Self::Gradient(gradient) => {
+                Item::Gradient(gradient.fill_path(commands, FillRule::NonZero, bounds, scheme)?)
+            }
+            Self::Pattern(pattern) => pattern_fills::tiling(
+                commands,
+                FillRule::NonZero,
+                pattern_fills::picture(pattern, scheme)?,
+            ),
+        })
+    }
 }
 
 impl Layout<'_> {
@@ -111,12 +141,14 @@ impl Layout<'_> {
                 ),
                 (
                     PieLabelPlace::BestFit,
-                    leaders.map(|lines| PieLeaders {
-                        lines,
-                        surface: PieLeaderSurface::Picture(&picture),
-                    }),
+                    leaders,
+                    Some(PieSurface::Picture(&picture)),
                 ),
-                |(bisector, _), pull, room, eff| {
+                |(bisector, swing), pull, room, eff| {
+                    if eff == PieLabelPlace::BestFit {
+                        let text = picture.best_fit((bisector, swing), pull, &room.text)?;
+                        return room.best_fit_center(text, frame);
+                    }
                     picture.label_box_center(eff, bisector, pull, room.size)
                 },
             )
@@ -142,10 +174,8 @@ impl Layout<'_> {
                 ),
                 (
                     PieLabelPlace::BestFit,
-                    leaders.map(|lines| PieLeaders {
-                        lines,
-                        surface: PieLeaderSurface::Circle(center, radius),
-                    }),
+                    leaders,
+                    Some(PieSurface::Circle(center, radius)),
                 ),
                 |(bisector, swing), pull, room, eff| {
                     let apex = slice_center(center, radius, bisector, pull)?;
@@ -294,15 +324,16 @@ impl Layout<'_> {
 
     /// The items of the doughnut `chart`, whose first slice starts at `first_angle` degrees and
     /// whose inner hole is `hole_size` percent of the outer diameter (`0` draws a solid circle),
-    /// with one concentric ring per series from inside out and centered data labels at each
-    /// ring's midpoint. Automatic layouts shrink the outer circle by
+    /// with one concentric ring per series from inside out (including all-zero spacer rings, which
+    /// keep their radial band empty) and centered data labels at each ring's midpoint with frame
+    /// clamping and leader lines when moved. Automatic layouts shrink the outer circle by
     /// [`CHART_PIE_OUTSIDE_LABEL_SHARE`] whenever any series shows data labels; manual layouts
     /// keep their box size while the legend stays beside the automatic plot area. The shadows
     /// of all rings' slices come before every ring ([`Self::slice_shadows`]).
     pub(super) fn doughnut(
         &mut self,
         chart: &Columns,
-        (first_angle, hole_size): (i64, u32),
+        (first_angle, hole_size, ring_outlines): (i64, u32, &[Vec<Option<ShapeLook>>]),
         frame: Edges<Length>,
     ) -> Option<(Vec<Item>, DrawnParts)> {
         let (plot, legend_plot) = self.pie_plot(chart, frame)?;
@@ -317,41 +348,38 @@ impl Layout<'_> {
         let rings = i64::try_from(chart.series.len()).ok().filter(|&n| n > 0)?;
         let mut items = Vec::with_capacity(chart.categories * chart.series.len() * 2 + 2);
         let mut shadows = Vec::new();
+        let mut labels = Vec::new();
         let mut data_labels = true;
-        let strokes = self.doughnut_strokes(&chart.series_outlines);
         for (index, series) in chart.series.iter().enumerate() {
             let idx = i64::try_from(index).ok()?;
             let r_in = hole + band.checked_mul(idx)?.div_round(rings);
             let r_out = hole + band.checked_mul(idx + 1)?.div_round(rings);
-            let angles = slice_angles(&series.values, first_angle)?;
+            let angles = doughnut_ring_angles(&series.values, first_angle)?;
             let SeriesFill::Points(fills) = &series.fill else {
                 return None;
             };
             let paints = self.doughnut_slice_paints(chart, index, fills)?;
+            let strokes =
+                self.doughnut_strokes(ring_outlines.get(index).map_or(&[], Vec::as_slice));
             let scheme = &self.shaper.theme().shapes.colors;
             let mut slices =
                 doughnut_slices((center, r_in, r_out), &angles, (&paints, &strokes), scheme)?;
             shadows.extend(self.slice_shadows(chart, index, &slices, frame));
             self.apply_slice_bevels(chart, index, &mut slices);
             items.extend(slices.into_iter().flat_map(|(_, drawn)| drawn));
-            let zeros = vec![0_u32; angles.len()];
-            let r_mid = Length::from_units(r_in.units().midpoint(r_out.units()));
-            let drawn = self.pie_labels(
+            let drawn = self.doughnut_labels(
                 chart,
                 series,
-                (
-                    PieSlices::of(&angles, &zeros, PieLabelFills::Colors(fills)),
-                    frame,
-                ),
-                (PieLabelPlace::Center, None),
-                |(bisector, _), _, _, _| Some(circle_arc(center, r_mid, [bisector, 0])?.0),
+                (&angles, fills),
+                (center, r_in, r_out, frame),
             );
             if let Some(drawn) = drawn {
-                items.extend(drawn);
+                labels.extend(drawn);
             } else {
                 data_labels = false;
             }
         }
+        items.extend(labels);
         let (axes_and_legend, extra) = self.radial_chrome(chart, legend_plot, frame);
         items.extend(extra);
         shadows.extend(items);
@@ -364,6 +392,84 @@ impl Layout<'_> {
                 units: UnitParts::ALL,
             },
         ))
+    }
+
+    /// Data labels of one doughnut ring centered on `(center, r_mid)` along each slice's bisector,
+    /// with frame clamping and `bar_leader_points` leader lines when moved outside its annular slice.
+    fn doughnut_labels(
+        &mut self,
+        chart: &Columns,
+        series: &Series,
+        (angles, fills): (&[(i64, i64)], &[DrawColor]),
+        (center, r_in, r_out, frame): (Point, Length, Length, Edges<Length>),
+    ) -> Option<Vec<Item>> {
+        let series_labels = match &series.labels {
+            SeriesLabels::Hidden => return Some(Vec::new()),
+            SeriesLabels::Values(labels) => labels,
+            SeriesLabels::Other => return None,
+        };
+        let r_mid = Length::from_units(r_in.units().midpoint(r_out.units()));
+        let percents = SlicePercents::of(series, series_labels);
+        let mut items = Vec::with_capacity(series.values.len());
+        for (idx, (value, &(start, swing))) in series.values.iter().zip(angles).enumerate() {
+            let Some(value) = *value else {
+                continue;
+            };
+            let Some((labels, rich_lines, layout)) = resolve_point_label(series_labels, idx) else {
+                continue;
+            };
+            let percent = percents
+                .at(
+                    (&labels.parts.percent, &series_labels.parts.percent),
+                    (&series.values, idx),
+                )
+                .ok()?;
+            let point = LabelPoint {
+                series_name: series.name.as_deref(),
+                category_name: category_name_at(chart, idx),
+                category_index: idx,
+                value,
+                bubble_size: None,
+                percent,
+                rich_lines,
+            };
+            let anchor = circle_arc(center, r_mid, [start + swing / 2, 0])?.0;
+            let key_fill = fills.get(idx).map(KeyFill::Color);
+            let slice = AnnularSlice {
+                center,
+                inner: r_in,
+                outer: r_out,
+                start_angle: start,
+                swing,
+            };
+            let leader = series_labels
+                .leader_lines
+                .as_ref()
+                .map(|lines| LabelLeader::doughnut(lines, anchor, slice));
+            self.push_resolved_label(
+                &mut items,
+                (labels, &point, key_fill),
+                (layout, frame, leader),
+                |extent, lines| {
+                    let (room, auto_height) = label_box_size(
+                        (extent.width, extent.line_count),
+                        (labels.insets, lines),
+                        labels.turn,
+                    )?;
+                    let height = extent.manual_height.unwrap_or(auto_height);
+                    Some(turned_box_origin(
+                        (
+                            anchor.x - room.div_toward_zero(2),
+                            anchor.y - height.div_toward_zero(2),
+                        ),
+                        (room, height),
+                        (extent.width, labels.insets, lines),
+                        labels.turn,
+                    ))
+                },
+            )?;
+        }
+        Some(items)
     }
 
     /// Title and legend items for a radial chart (pie or doughnut), plus whether both drew.
@@ -402,6 +508,7 @@ impl Layout<'_> {
                 SliceFill::Gradient(gradient) => {
                     Some(SlicePaint::Gradient(Cow::Borrowed(gradient)))
                 }
+                SliceFill::Pattern(pattern) => Some(SlicePaint::Pattern(pattern)),
             })
             .collect()
     }
@@ -435,6 +542,7 @@ impl Layout<'_> {
                 SliceFill::Gradient(gradient) => {
                     Some(SlicePaint::Gradient(Cow::Borrowed(gradient)))
                 }
+                SliceFill::Pattern(pattern) => Some(SlicePaint::Pattern(pattern)),
             })
             .collect()
     }
@@ -486,7 +594,11 @@ impl Layout<'_> {
         chart: &Columns,
         series: &Series,
         (slices, frame): (PieSlices<'_>, Edges<Length>),
-        (default_place, leaders): (PieLabelPlace, Option<PieLeaders<'_>>),
+        (default_place, leaders, surface): (
+            PieLabelPlace,
+            Option<&LeaderLines>,
+            Option<PieSurface<'_>>,
+        ),
         box_center: impl Fn((i64, i64), u32, &LabelRoom, PieLabelPlace) -> Option<Point>,
     ) -> Option<Vec<Item>> {
         let series_labels = match &series.labels {
@@ -496,6 +608,8 @@ impl Layout<'_> {
         };
         let series_place = pie_place_of(series_labels.position).unwrap_or(default_place);
         let percents = SlicePercents::of(series, series_labels);
+        let pie_leaders =
+            surface.and_then(|surface| leaders.map(|lines| PieLeaders { lines, surface }));
         let mut items = Vec::with_capacity(series.values.len());
         for (idx, ((value, &(start, swing)), &pull)) in series
             .values
@@ -527,16 +641,21 @@ impl Layout<'_> {
                 rich_lines,
             };
             let key_fill = slices.fills.key_at(idx);
-            let label = self.shaped_label((labels, &point), (frame, key_fill))?;
+            let slice = (start + swing / 2, swing);
+            let label = self.fit_pie_label(
+                (labels, &point, layout),
+                (frame, key_fill),
+                (series_place, surface, slice, pull),
+            )?;
             let spans = label.line_spans();
             let place = place_pie_point_label(
                 (&label, &spans, labels, layout),
-                (frame, series_place, (start + swing / 2, swing), pull),
+                (frame, series_place, slice, pull),
                 &box_center,
             )?;
             let text_dy = label.vertical_text_offset()?;
             items.extend(self.label_leader(
-                leaders,
+                pie_leaders,
                 (&layout, labels.turn),
                 (start + swing / 2, pull),
                 ((place.0, place.1 + text_dy), label.width()),
@@ -550,6 +669,72 @@ impl Layout<'_> {
             label.push(&mut items, place, self.label_looks())?;
         }
         Some(items)
+    }
+
+    /// Shapes a pie data label, narrowing its automatic word-wrap width step by step for upright
+    /// automatic `BestFit` labels that overflow their slice at the default fifth-of-frame width.
+    /// Returns the widest narrower wrap that fits inside the slice, or falls back to the initial
+    /// fifth-of-frame wrap when no wrap fits inside (so outside placement uses the default wrap).
+    fn fit_pie_label<'a>(
+        &mut self,
+        (labels, point, layout): (&DataLabelText, &LabelPoint<'_>, PointLabelLayout),
+        (frame, key_fill): (Edges<Length>, Option<KeyFill<'a>>),
+        (series_place, surface, slice, pull): (
+            PieLabelPlace,
+            Option<PieSurface<'_>>,
+            (i64, i64),
+            u32,
+        ),
+    ) -> Option<ShapedLabel<'a>> {
+        let initial = self.shaped_label((labels, point), (frame, key_fill))?;
+        let eff = pie_place_of(labels.position).unwrap_or(series_place);
+        let Some(surface) = surface else {
+            return Some(initial);
+        };
+        let sides = labels.insets.left + labels.insets.right;
+        if eff != PieLabelPlace::BestFit
+            || layout != PointLabelLayout::Automatic
+            || labels.turn != DataLabelTurn::None
+            || labels.manual_size.is_some()
+            || decisions::chart_label_wrap(&self.context.quirks, frame.right - frame.left, sides)
+                .is_none()
+        {
+            return Some(initial);
+        }
+        let fits_inside = |candidate: &ShapedLabel<'_>| {
+            let spans = candidate.line_spans();
+            let room = LabelRoom::of(
+                (candidate.width(), &spans),
+                (labels.insets, candidate.lines),
+                (labels.turn, labels.box_look.is_some()),
+                candidate.manual_outer_size(),
+            )?;
+            Some(matches!(
+                surface.classify(slice, pull, &room.text)?,
+                BestFitPlace::Inside(_)
+            ))
+        };
+        if fits_inside(&initial).unwrap_or(true) {
+            return Some(initial);
+        }
+        let mut current_w = initial.text_width();
+        while current_w > Length::from_units(1) {
+            let limit = current_w - Length::from_units(1);
+            let Some(cand) =
+                self.shaped_label_wrapped((labels, point), (frame, key_fill), Some(limit))
+            else {
+                break;
+            };
+            let cand_w = cand.text_width();
+            if cand_w >= current_w {
+                break;
+            }
+            if fits_inside(&cand).unwrap_or(false) {
+                return Some(cand);
+            }
+            current_w = cand_w;
+        }
+        Some(initial)
     }
 
     /// The items of the leader line of a label of a pie whose labels show `leaders`, when its
@@ -585,7 +770,8 @@ impl Layout<'_> {
 }
 
 /// Computes the final text origin of one pie/doughnut point's shaped data label, applying
-/// `box_center`, per-point manual layout, and frame clamping for moved `BestFit` labels.
+/// `box_center` and per-point manual layout. The target keeps a label that a manual layout moves
+/// inside the chart's frame, and starts one at the best fit from the outer end.
 fn place_pie_point_label(
     (label, spans, labels, layout): (
         &ShapedLabel<'_>,
@@ -607,8 +793,8 @@ fn place_pie_point_label(
     )?;
     let (room, height) = label_room.size;
     let eff = pie_place_of(labels.position).unwrap_or(series_place);
-    let moved_best_fit = eff == PieLabelPlace::BestFit && layout != PointLabelLayout::Automatic;
-    let anchor = if moved_best_fit {
+    let moved = layout != PointLabelLayout::Automatic;
+    let anchor = if moved && eff == PieLabelPlace::BestFit {
         PieLabelPlace::OuterEnd
     } else {
         eff
@@ -631,7 +817,7 @@ fn place_pie_point_label(
         (insets, lines),
         label.manual_height(),
     )?;
-    Some(if moved_best_fit {
+    Some(if moved {
         clamp_label_to_frame(
             placed,
             (room, height),
@@ -644,20 +830,40 @@ fn place_pie_point_label(
     })
 }
 
-/// The geometry surface from which a pie's leader lines start.
+/// The geometry surface of a pie chart (2-D circle or 3-D projected picture), used for leader
+/// line anchor geometry and `BestFit` slice-interior classification.
 #[derive(Clone, Copy)]
-enum PieLeaderSurface<'a> {
+enum PieSurface<'a> {
     /// A 2-D pie's circle, whose center each pulled-out slice moves along its bisector.
     Circle(Point, Length),
-    /// A 3-D pie's projected picture, whose leader lines start on the outer silhouette rim.
+    /// A 3-D pie's projected picture.
     Picture(&'a PiePicture),
+}
+
+impl PieSurface<'_> {
+    /// Classifies whether `text` fits inside the slice `(bisector, swing)` pulled out by `pull`
+    /// percent or falls back outside the pie.
+    fn classify(
+        self,
+        (bisector, swing): (i64, i64),
+        pull: u32,
+        text: &FitText,
+    ) -> Option<BestFitPlace> {
+        match self {
+            Self::Circle(center, radius) => {
+                let apex = slice_center(center, radius, bisector, pull)?;
+                best_fit_classified((apex, radius), (bisector, swing), text)
+            }
+            Self::Picture(picture) => picture.best_fit_classified((bisector, swing), pull, text),
+        }
+    }
 }
 
 /// The leader lines of a pie's moved data labels: their look and the pie surface they start on.
 #[derive(Clone, Copy)]
 struct PieLeaders<'a> {
     lines: &'a LeaderLines,
-    surface: PieLeaderSurface<'a>,
+    surface: PieSurface<'a>,
 }
 
 /// The text of a moved data label that a leader line joins to its slice.
@@ -681,8 +887,8 @@ impl PieLeaders<'_> {
     /// 2-D pies and `0.50 pt` on 3-D pies.
     fn default_width(self) -> Length {
         match self.surface {
-            PieLeaderSurface::Circle(_, _) => CHART_LEADER_WIDTH,
-            PieLeaderSurface::Picture(_) => CHART_BAR_LEADER_WIDTH,
+            PieSurface::Circle(_, _) => CHART_LEADER_WIDTH,
+            PieSurface::Picture(_) => CHART_BAR_LEADER_WIDTH,
         }
     }
 
@@ -739,11 +945,11 @@ impl PieLeaders<'_> {
             line_boxes.push((line, baseline));
         }
         match self.surface {
-            PieLeaderSurface::Circle(center, radius) => {
+            PieSurface::Circle(center, radius) => {
                 let circle = (slice_center(center, radius, bisector, pull)?, radius);
                 leader_points(circle, bisector, (text, text_box), &line_boxes)
             }
-            PieLeaderSurface::Picture(picture) => {
+            PieSurface::Picture(picture) => {
                 let start = picture.leader_start(bisector, pull)?;
                 let center = picture.top_point_at(bisector, Share::ratio(0, 1)?, pull)?;
                 leader_polyline(start, center, text, &line_boxes)
@@ -919,14 +1125,12 @@ fn clamp_label_to_frame(
 #[derive(Clone, Copy)]
 enum PieLabelFills<'a> {
     Slices(&'a [SliceFill]),
-    Colors(&'a [DrawColor]),
 }
 
 impl<'a> PieLabelFills<'a> {
     fn key_at(self, idx: usize) -> Option<KeyFill<'a>> {
         match self {
             Self::Slices(fills) => fills.get(idx).map(KeyFill::of_slice),
-            Self::Colors(fills) => fills.get(idx).map(KeyFill::Color),
         }
     }
 }
@@ -1187,6 +1391,18 @@ pub(super) fn slice_percents(
     values: &[Option<Decimal>],
     percent_format: Option<&LabelFormat>,
 ) -> Option<Vec<Option<String>>> {
+    if values.iter().flatten().all(|value| value.digits == 0) {
+        let zero = match percent_format {
+            Some(fmt) => written_plain_text(fmt, Decimal::ZERO)?.0,
+            None => "0%".to_owned(),
+        };
+        return Some(
+            values
+                .iter()
+                .map(|value| value.map(|_| zero.clone()))
+                .collect(),
+        );
+    }
     match percent_format {
         Some(fmt) => {
             let (scaled, total) = scaled_slice_totals(values)?;
@@ -1459,13 +1675,8 @@ pub(super) fn pie_slices(
         let mut commands = vec![PathCommand::MoveTo(apex), PathCommand::LineTo(from)];
         commands.extend(curves);
         commands.push(PathCommand::Close);
-        let fill_item = match paint {
-            SlicePaint::Solid(paint) => paint.layered_item(path(commands, paint.color)),
-            SlicePaint::Gradient(gradient) => {
-                let bounds = slice_bounds(apex, radius, (start, swing))?;
-                Item::Gradient(gradient.fill_path(commands, FillRule::NonZero, bounds, scheme)?)
-            }
-        };
+        let bounds = slice_bounds(apex, radius, (start, swing))?;
+        let fill_item = paint.item(commands, bounds, scheme)?;
         let mut items = vec![fill_item];
         // Each slice's outline follows its fill, before the next slice.
         // quirk: ChartSliceOutline::RoundJoins (src/quirks.rs)
@@ -1532,13 +1743,8 @@ fn doughnut_slices(
             continue;
         }
         let commands = annular_wedge_commands((center, inner, outer), (start, swing))?;
-        let fill_item = match paint {
-            SlicePaint::Solid(paint) => paint.layered_item(path(commands, paint.color)),
-            SlicePaint::Gradient(gradient) => {
-                let bounds = slice_bounds(center, outer, (start, swing))?;
-                Item::Gradient(gradient.fill_path(commands, FillRule::NonZero, bounds, scheme)?)
-            }
-        };
+        let bounds = slice_bounds(center, outer, (start, swing))?;
+        let fill_item = paint.item(commands, bounds, scheme)?;
         let mut items = vec![fill_item];
         if let Some(&SliceStroke::Round { paint, width }) = strokes.get(index) {
             let half = width.div_toward_zero(2);
@@ -1670,18 +1876,22 @@ fn pie_3d_gradient(
         Some([sx, sy])
     };
     let first = item.stops.first()?.color;
-    let stops = item
-        .stops
-        .into_iter()
-        .map(|s| GradientStop {
-            place: s.place,
-            rgba: [s.color.r, s.color.g, s.color.b, u8::MAX],
-        })
-        .collect();
+    let (start, end) = (scale(item.start)?, scale(item.end)?);
     Some((
         [first.r, first.g, first.b],
-        SliceGradient::new(scale(item.start)?, scale(item.end)?, stops),
+        SliceGradient::new(start, end, effect_stops(item.stops)),
     ))
+}
+
+/// The stops of a painted gradient as those of an effect picture's gradient, each opaque.
+pub(super) fn effect_stops(stops: Vec<f_office_paint::GradientStop>) -> Vec<GradientStop> {
+    stops
+        .into_iter()
+        .map(|stop| GradientStop {
+            place: stop.place,
+            rgba: [stop.color.r, stop.color.g, stop.color.b, u8::MAX],
+        })
+        .collect()
 }
 
 impl PiePicture {
@@ -1723,15 +1933,20 @@ impl PiePicture {
                     }
                     SliceStroke::None | SliceStroke::LeftOut => None,
                 };
-                let (color, gradient) = match paint {
+                let (color, gradient, tile) = match paint {
                     SlicePaint::Solid(paint) => {
                         let c = paint.over_white();
-                        ([c.r, c.g, c.b], None)
+                        ([c.r, c.g, c.b], None, None)
                     }
                     SlicePaint::Gradient(g) => {
                         let (fallback, grad) = pie_3d_gradient(g.as_ref(), (start, swing), scheme)?;
-                        (fallback, Some(grad))
+                        (fallback, Some(grad), None)
                     }
+                    SlicePaint::Pattern(pattern) => (
+                        [0; 3],
+                        None,
+                        Some(pattern_fills::slice_tile(pattern, scheme)?),
+                    ),
                 };
                 Some(Slice {
                     start: Angle::from_sixty_thousandths(start),
@@ -1740,6 +1955,7 @@ impl PiePicture {
                     explosion,
                     outline,
                     gradient,
+                    tile,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -1894,12 +2110,50 @@ impl PiePicture {
         self.plot_point(point)
     }
 
+    /// The point that holds the data label of the slice on `bisector`, `reach` label units of its
+    /// radius ([`CHART_PIE_3D_LABEL_UNITS`]) from its apex, on the pie's top face or for `bottom`
+    /// on its bottom face, and how large the pie looks there. The target puts it on whole units
+    /// across and toward the viewer ([`label_units`]), the pull-out by `explosion` percent on its
+    /// own.
+    fn label_point(
+        &self,
+        bisector: i64,
+        (reach, explosion): (i64, u32),
+        bottom: bool,
+    ) -> Option<(Point, Share)> {
+        let [sin, cos] = fixed::sin_cos(i128::from(bisector) * fixed::ONE);
+        let pulled = i64::from(explosion) * CHART_PIE_3D_LABEL_UNITS / PERCENT;
+        let along = |part: i128| {
+            let units = label_units(part, reach)? + label_units(part, pulled)?;
+            i32::try_from(units.checked_mul(DRAWING_WHOLE)? / CHART_PIE_3D_LABEL_UNITS).ok()
+        };
+        let face = (self.picture).face_point((along(cos)?, along(sin)?), bottom)?;
+        Some((self.plot_point(face.point)?, face.magnification))
+    }
+
+    /// The ray along which the data label of the slice on `bisector` stands off from its rim: on
+    /// the pie's top face, or for a label `outside` the pie on the face whose rim is the outer
+    /// silhouette there.
+    fn label_ray(&self, bisector: i64, explosion: u32, outside: bool) -> Option<LabelRay> {
+        let [sin, _] = fixed::sin_cos(i128::from(bisector) * fixed::ONE);
+        let bottom = outside && sin >= 0;
+        let (center, _) = self.label_point(bisector, (0, explosion), bottom)?;
+        let (rim, magnification) =
+            self.label_point(bisector, (CHART_PIE_3D_LABEL_UNITS, explosion), bottom)?;
+        Some(LabelRay {
+            center,
+            rim,
+            magnification,
+        })
+    }
+
     /// The center of the text box of a data label at the center of the slice whose bisector
     /// lies at `bisector` (in 60,000ths of a degree clockwise from the right) and whose pull-out
     /// is `explosion` percent: the point of the slice's top face at half the slice radius on the
     /// bisector, where the picture shows it. `None` when the pie does not fit the picture.
     pub(super) fn label_center(&self, bisector: i64, explosion: u32) -> Option<Point> {
-        self.top_point_at(bisector, Share::ratio(1, 2)?, explosion)
+        let half = CHART_PIE_3D_LABEL_UNITS / 2;
+        Some(self.label_point(bisector, (half, explosion), false)?.0)
     }
 
     /// The center of the text box of `size` for a 3-D pie data label at `place`:
@@ -1908,7 +2162,8 @@ impl PiePicture {
     ///   [`CHART_PIE_INNER_END_GAP`] plus half the box's reach along that ray.
     /// - `OuterEnd`: outside the slice's outer silhouette rim (bottom rim on the front half, top
     ///   rim on the back half) using the 2-D `outer_end` offsets along the projected bisector ray.
-    /// - `BestFit`: `None`, whose place on a 3-D pie these rules do not know.
+    /// - `BestFit`: `None`, which needs the slice's swing and text lines and is placed by
+    ///   [`Self::best_fit`] instead.
     pub(super) fn label_box_center(
         &self,
         place: PieLabelPlace,
@@ -1919,21 +2174,49 @@ impl PiePicture {
         match place {
             PieLabelPlace::Center => self.label_center(bisector, explosion),
             PieLabelPlace::InnerEnd => {
-                let center = self.top_point_at(bisector, Share::ratio(0, 1)?, explosion)?;
-                let rim = self.top_point_at(bisector, Share::ratio(1, 1)?, explosion)?;
-                inner_end_along(center, rim, size)
+                let ray = self.label_ray(bisector, explosion, false)?;
+                inner_end_along(ray, size)
             }
             PieLabelPlace::OuterEnd => {
-                let center = self.top_point_at(bisector, Share::ratio(0, 1)?, explosion)?;
-                let top_rim = self.top_point_at(bisector, Share::ratio(1, 1)?, explosion)?;
-                let sil = self.plot_point(
-                    self.picture
-                        .slice_rim_point(Angle::from_sixty_thousandths(bisector), explosion)?,
-                )?;
-                outer_end_along(sil, (top_rim.x - center.x, top_rim.y - center.y), size)
+                let ray = self.label_ray(bisector, explosion, true)?;
+                let gap = |part: Length| ray.stretched(part);
+                outer_end_along(ray.rim, (gap(ray.across())?, gap(ray.down())?), size)
             }
             PieLabelPlace::BestFit => None,
         }
+    }
+
+    /// The center of the text `text` (without insets) of a 3-D pie's data label at the best fit
+    /// on the slice whose bisector lies at `bisector`, swing is `swing`, and pull-out is
+    /// `explosion` percent.
+    pub(super) fn best_fit(
+        &self,
+        (bisector, swing): (i64, i64),
+        explosion: u32,
+        text: &FitText,
+    ) -> Option<Point> {
+        self.best_fit_classified((bisector, swing), explosion, text)
+            .map(BestFitPlace::point)
+    }
+
+    /// Like [`Self::best_fit`], also reporting whether `text` fit inside the slice's top face or
+    /// fell back outside the outer silhouette rim.
+    pub(super) fn best_fit_classified(
+        &self,
+        (bisector, swing): (i64, i64),
+        explosion: u32,
+        text: &FitText,
+    ) -> Option<BestFitPlace> {
+        let zero = Share::ratio(0, 1)?;
+        let whole = Share::ratio(1, 1)?;
+        let plane = TopPlane::from_cardinals(
+            self.top_point_at(0, zero, 0)?,
+            self.top_point_at(0, whole, 0)?,
+            self.top_point_at(QUARTER_TURN, whole, 0)?,
+            self.top_point_at(-QUARTER_TURN, whole, 0)?,
+        )?;
+        let silhouette = self.leader_start(bisector, explosion)?;
+        best_fit_3d_classified(plane, (bisector, swing), (explosion, silhouette), text)
     }
 }
 
@@ -2013,17 +2296,61 @@ fn inner_end(
     Some(circle_arc(center, radius - gap - reach, [bisector, 0])?.0)
 }
 
-/// Inner-end label box center along a projected 3-D pie bisector ray from `center` to `rim`.
-fn inner_end_along(center: Point, rim: Point, (width, height): (Length, Length)) -> Option<Point> {
+/// The whole label units of `reach` ones along `part`, a sine or a cosine in [`fixed::UNIT`]s: the
+/// largest whole number below the exact one, on both sides of the slice's apex.
+fn label_units(part: i128, reach: i64) -> Option<i64> {
+    let exact = part.abs().checked_mul(i128::from(reach))?;
+    let below = (exact - 1).max(0) / fixed::UNIT;
+    i64::try_from(below * part.signum()).ok()
+}
+
+/// The ray along which the data label of a 3-D pie's slice stands off from its rim, on the page.
+#[derive(Clone, Copy)]
+struct LabelRay {
+    /// The slice's apex, on the face of the rim.
+    center: Point,
+    /// The point of the rim.
+    rim: Point,
+    /// How large the pie looks at the rim beside its center.
+    magnification: Share,
+}
+
+impl LabelRay {
+    fn across(&self) -> Length {
+        self.rim.x - self.center.x
+    }
+
+    fn down(&self) -> Length {
+        self.rim.y - self.center.y
+    }
+
+    /// The factor in [`DRAWING_WHOLE`]s by which the label's distance from the rim is longer than a
+    /// flat pie's share of the ray: the square root of the magnification.
+    fn stretch(&self) -> i128 {
+        let whole = u128::from(DRAWING_WHOLE.unsigned_abs());
+        fixed::root(u128::from(self.magnification.hundred_thousandths()) * whole)
+    }
+
+    /// `part` of the ray times [`Self::stretch`].
+    fn stretched(&self, part: Length) -> Option<Length> {
+        let units = i128::from(part.units()).checked_mul(self.stretch())?;
+        let units = div_round_i128(units, i128::from(DRAWING_WHOLE));
+        i64::try_from(units).ok().map(Length::from_units)
+    }
+}
+
+/// Inner-end label box center along the ray of a 3-D pie's label.
+fn inner_end_along(ray: LabelRay, (width, height): (Length, Length)) -> Option<Point> {
     let scale = i128::from(THOUSANDTHS) * i128::from(THOUSANDTHS);
-    let (across, down) = (rim.x - center.x, rim.y - center.y);
+    let (center, across, down) = (ray.center, ray.across(), ray.down());
     let reach = [(width, across), (height, down)]
         .into_iter()
         .filter(|(_, part)| *part != Length::ZERO)
         .map(|(side, part)| i128::from(side.units()) * scale / (i128::from(part.units().abs()) * 2))
         .min()?;
     let (gap, whole) = CHART_PIE_INNER_END_GAP;
-    let gap = i128::from(gap) * scale / i128::from(whole);
+    let gap =
+        i128::from(gap) * scale * ray.stretch() / (i128::from(whole) * i128::from(DRAWING_WHOLE));
     let keep = (scale - gap - reach).max(0);
     let step = |delta: Length| {
         i64::try_from(i128::from(delta.units()) * keep / scale)
@@ -2177,11 +2504,11 @@ impl Layout<'_> {
                 plot.bottom -= self.horizontal_legend_room(chart, lines, frame)?;
             }
             LegendPlace::Top => plot.top += self.horizontal_legend_room(chart, lines, frame)?,
-            LegendPlace::Left => plot.left += self.side_legend(chart, lines)?,
-            LegendPlace::Right => plot.right -= self.side_legend(chart, lines)?,
+            LegendPlace::Left => plot.left += self.side_legend(chart, lines, frame)?,
+            LegendPlace::Right => plot.right -= self.side_legend(chart, lines, frame)?,
             LegendPlace::TopRight => {
-                let (top_room, bottom_pad) = self.top_right_legend_room(chart, lines)?;
-                plot.right -= self.side_legend(chart, lines)?;
+                let (top_room, bottom_pad) = self.top_right_legend_room(chart, lines, frame)?;
+                plot.right -= self.side_legend(chart, lines, frame)?;
                 plot.top += top_room;
                 plot.bottom -= bottom_pad;
             }
@@ -2194,6 +2521,16 @@ impl Layout<'_> {
     fn pie_title_room(&mut self, title: &Title, frame: Edges<Length>) -> Option<Length> {
         Some(self.title_block_height(title, &title.font, frame)? + CHART_TITLE_TOP)
     }
+}
+
+/// Slice `(start, swing)` angles for one doughnut ring, returning zero-swing angles at
+/// `first_angle` when every value in the ring is zero (an empty spacer ring).
+fn doughnut_ring_angles(values: &[Option<Decimal>], first_angle: i64) -> Option<Vec<(i64, i64)>> {
+    if values.iter().flatten().all(|value| value.digits == 0) {
+        let first = first_angle.checked_mul(DEGREE)? - QUARTER_TURN;
+        return Some(vec![(first, 0); values.len()]);
+    }
+    slice_angles(values, first_angle)
 }
 
 /// The start and the swing of each point's slice, in 60,000ths of a degree clockwise from the
@@ -2246,6 +2583,7 @@ mod tests {
             size: points(1_000),
             line: points(1_100),
             top: points(900),
+            dot_top: points(900),
             single_top: points(1_000),
             single_line: points(1_200),
             taller_line: points(1_200),
@@ -2281,6 +2619,24 @@ mod tests {
                 x: points(8_700 + 1_300),
                 y: points(4_350 + 750),
             })
+        );
+    }
+
+    #[test]
+    fn puts_a_3d_pies_label_on_the_largest_whole_unit_below_its_point() {
+        use super::{DEGREE, fixed, label_units};
+
+        let sixty_degrees = fixed::sin_cos(60 * i128::from(DEGREE) * fixed::ONE);
+        // 86.6 and 43.3 units of the sine.
+        assert_eq!(
+            [100, 50].map(|reach| label_units(sixty_degrees[0], reach)),
+            [Some(86), Some(43)]
+        );
+        assert_eq!(label_units(-sixty_degrees[0], 100), Some(-86));
+        // Straight along an axis, a whole number of units gives one less.
+        assert_eq!(
+            [100, 50, 0].map(|reach| label_units(fixed::UNIT, reach)),
+            [Some(99), Some(49), Some(0)]
         );
     }
 }

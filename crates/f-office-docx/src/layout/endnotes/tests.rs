@@ -157,6 +157,13 @@ fn keeps_separator_space_before_on_next_page_in_mode_14_and_drops_it_in_mode_15(
 }
 
 fn continuation_notice_list(note_lines: usize, list_notice: bool) -> DisplayList {
+    continuation_notice_layout(note_lines, list_notice).list
+}
+
+/// Lays out a paragraph that references endnote 2 of `note_lines` paragraphs "e", below a
+/// separator and a continuation separator, with a continuation notice "C" of 400 twips that
+/// the settings list when `list_notice` holds.
+fn continuation_notice_layout(note_lines: usize, list_notice: bool) -> crate::LaidOut {
     let body = r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p>"#;
     let sep = r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>"#;
     let csep = r#"<w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>"#;
@@ -185,7 +192,6 @@ fn continuation_notice_list(note_lines: usize, list_notice: bool) -> DisplayList
     )
     .unwrap()
     .value
-    .list
 }
 
 #[test]
@@ -198,6 +204,31 @@ fn reserves_and_draws_listed_endnote_continuation_notice_on_continuing_pages() {
     let on_p1 = find_all(&listed, 'e').iter().filter(|g| g.0 == 0).count();
     let notices = find_all(&listed, 'C');
     assert_eq!((on_p1, notices.len(), notices[0].0), (60, 1, 0));
+}
+
+/// The lines of the continuation notice at the foot of an endnote page are lines of the
+/// endnotes' text, as the separators' and the endnotes' are: the body's text holds only the
+/// paragraph that references the endnote, which has an address.
+#[test]
+fn the_endnote_continuation_notice_is_text_of_the_endnotes() {
+    use crate::TextStory;
+
+    let laid = continuation_notice_layout(70, true);
+    let body = laid.text_map.story(TextStory::Body);
+    let texts: Vec<&str> = body
+        .iter()
+        .map(|paragraph| paragraph.text.as_str())
+        .collect();
+    assert_eq!(texts.len(), 1, "the body's text: {texts:?}");
+    assert!(
+        body.iter()
+            .all(|paragraph| paragraph.head.address.is_some())
+    );
+    let endnotes = laid.text_map.story(TextStory::Endnotes);
+    assert!(
+        endnotes.iter().any(|paragraph| paragraph.text == "C"),
+        "the endnotes' text holds the notice"
+    );
 }
 
 #[test]

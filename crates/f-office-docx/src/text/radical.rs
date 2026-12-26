@@ -61,8 +61,12 @@ pub struct RadicalUnits {
 pub struct RadicalElement {
     /// The extent of the element's ink at the exact places of its glyphs.
     pub extent: Option<(Length, Length)>,
-    /// The element's box with the ink of each glyph on the nearest dot of its exact place.
+    /// The element's box with the ink of each glyph on the nearest dot of its exact place, and
+    /// each inner radical by its unrounded `exact_box`.
     pub box_dots: Option<(Length, Length)>,
+    /// The element's unrounded box (each glyph and bar at its exact place and each inner radical
+    /// by its unrounded `exact_box`), used to compute this radical's own `exact_box`.
+    pub exact: Option<(Length, Length)>,
 }
 
 /// A root sign once placed: the bottom and the top of its ink above the line's baseline at its
@@ -79,6 +83,9 @@ pub struct RootSign {
     pub bar_top: Length,
     /// The top of the bar above the drawn sign's baseline as the device draws it, on a dot.
     pub drawn_bar_top: Length,
+    /// Under `RootSignPlace::WholeDots`, the unrounded bottom and top of the sign's ink
+    /// relative to the drawn sign's baseline, for an enclosing radical's box.
+    pub exact_box: Option<(Length, Length)>,
 }
 
 impl Shaper<'_> {
@@ -138,7 +145,11 @@ impl Shaper<'_> {
     pub fn root_sign(
         &mut self,
         glyph: &mut Glyph,
-        RadicalElement { extent, box_dots }: RadicalElement,
+        RadicalElement {
+            extent,
+            box_dots,
+            exact,
+        }: RadicalElement,
         lengths: &RadicalLengths,
     ) -> Option<RootSign> {
         let f = self.faces().get(glyph.face).copied()?;
@@ -177,6 +188,22 @@ impl Shaper<'_> {
         let bar_top = dot.snap(at(i64::from(summit)));
         let (drawn_rise, drawn_bar_top) =
             whole.map_or((rise, bar_top), |(above, own)| (baseline + above, own.1));
+        let exact_box = whole.map(|_| {
+            // Under RootSignPlace::WholeDots, compute ex_rise from the element's unrounded box
+            // so rounding error cannot accumulate across nesting depths 3+.
+            let (ex_low, ex_high) = exact.unwrap_or((baseline, baseline));
+            let ex_top = ex_high.max(baseline + lengths.least_top);
+            let ex_centered = (ex_low + ex_top).div_round(2) + lengths.rule - own_middle;
+            let ex_rise = if lengths.display {
+                ex_centered.max(ex_top + lengths.gap + lengths.rule - at(i64::from(summit)))
+            } else {
+                ex_centered
+            };
+            (
+                ex_rise + at(i64::from(bottom)) - drawn_rise,
+                ex_rise + at(i64::from(summit)) - drawn_rise,
+            )
+        });
         let mut drawn = f;
         drawn.rise = drawn_rise;
         drawn.raised = rise;
@@ -192,6 +219,7 @@ impl Shaper<'_> {
             high: rise + at(i64::from(summit)),
             bar_top: rise + bar_top - drawn_rise,
             drawn_bar_top,
+            exact_box,
         })
     }
 }

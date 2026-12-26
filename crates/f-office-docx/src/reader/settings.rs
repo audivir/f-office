@@ -20,9 +20,9 @@ use crate::body::{BufferOnly, NoteId, ParagraphIds, Section, Updates};
 use crate::chart::{
     AutomaticTitle, BarColorMode, BarStacking, CategoryCrossing, ChartGroup, Columns, ComboSecond,
     Crossing, Decimal, LabelFormat, LabelPlace, MissingFlags, PieExplosion, PlotRule,
-    PointLabelDefaults, ValueCrossing,
+    PointLabelDefaults, ValueCrossing, without_languages,
 };
-use crate::configuration::NumberSeparators;
+use crate::configuration::{NumberSeparators, Region};
 use crate::numbering::{Form, Format};
 use crate::params::{
     A4_PAGE_SIZE, AUTHOR_COLORS, BALLOON_FILL, BALLOON_LINE, BUILT_IN_LIST_INDENT,
@@ -89,6 +89,7 @@ pub(crate) struct ReaderSettings {
     section_end_foot: SectionEndFoot,
     markup: Markup,
     markup_mode: Option<crate::revisions::MarkupMode>,
+    text_store: crate::TextStore,
     list_levels: ListLevels,
     plot_rules: PlotRules,
     own_separator_spacing: OwnSeparatorSpacing,
@@ -146,6 +147,7 @@ impl ReaderSettings {
             section_end_foot: quirks.section_end_foot,
             markup: quirks.markup,
             markup_mode: None,
+            text_store: crate::TextStore::PackageMarkup,
             list_levels: ListLevels::of(quirks),
             plot_rules: PlotRules::of(quirks),
             own_separator_spacing: quirks.own_separator_spacing,
@@ -406,6 +408,21 @@ impl ReaderSettings {
         }
     }
 
+    /// These settings with the region of the machine, which gives the dates of chart labels their
+    /// names and order; `en-US` when the profile gives none.
+    pub(crate) const fn with_region(self, region: Option<Region>) -> Self {
+        Self {
+            plot_rules: PlotRules {
+                region: match region {
+                    Some(region) => region,
+                    None => Region::EnUs,
+                },
+                ..self.plot_rules
+            },
+            ..self
+        }
+    }
+
     /// The section of a body without section properties: the page that the target gives such a
     /// document, US Letter under `PageWithoutSection::Letter` and A4 (`A4_PAGE_SIZE`) under
     /// `A4`, with the defaults of a section that says nothing.
@@ -566,6 +583,17 @@ impl ReaderSettings {
     pub(crate) const fn with_markup_mode(mut self, mode: crate::revisions::MarkupMode) -> Self {
         self.markup_mode = Some(mode);
         self
+    }
+
+    /// These settings for a document whose text `store` holds.
+    pub(crate) const fn with_text_store(mut self, store: crate::TextStore) -> Self {
+        self.text_store = store;
+        self
+    }
+
+    /// What holds the document's text.
+    pub(crate) const fn text_store(self) -> crate::TextStore {
+        self.text_store
     }
 
     /// Resolves the active [`crate::revisions::MarkupMode`], defaulting to the target profile's `Markup` quirk
@@ -918,6 +946,8 @@ pub(crate) struct PlotRules {
     /// The decimal and group separators of the machine's numbers, or `None` when the profile
     /// gives none.
     separators: Option<NumberSeparators>,
+    /// The region of the machine.
+    region: Region,
 }
 
 impl PlotRules {
@@ -955,6 +985,7 @@ impl PlotRules {
             axis_crossings: quirks.chart_axis_crossings,
             label_formats: quirks.chart_label_formats,
             separators: None,
+            region: Region::EnUs,
         }
     }
 
@@ -994,7 +1025,13 @@ impl PlotRules {
             axis_crossings: ChartAxisCrossings::Unknown,
             label_formats: ChartLabelFormats::Unknown,
             separators: None,
+            region: Region::EnUs,
         }
+    }
+
+    /// The region of the machine.
+    pub(crate) const fn region(self) -> Region {
+        self.region
     }
 
     /// These rules with the quirk `ChartAutomaticTitle` at `automatic_title`, as the tests
@@ -1363,12 +1400,14 @@ impl PlotRules {
     }
 
     /// The drawn chart group for a doughnut (`c:doughnutChart`) starting at `first_angle` degrees
-    /// with `hole_size` percent inner hole (`0` when `c:holeSize` is omitted), or
-    /// `ChartReason::OtherGroup` when the target does not draw doughnuts.
-    pub(crate) const fn doughnut_group(
+    /// with `hole_size` percent inner hole (`0` when `c:holeSize` is omitted) and per-ring slice
+    /// outlines `ring_outlines`, or `ChartReason::OtherGroup` when the target does not draw
+    /// doughnuts.
+    pub(crate) fn doughnut_group(
         self,
         first_angle: i64,
         hole_size: u32,
+        ring_outlines: Vec<Vec<Option<f_office_drawingml::shape::ShapeLook>>>,
     ) -> Result<ChartGroup, ChartReason> {
         match self.doughnuts {
             ChartDoughnuts::Unknown => Err(ChartReason::OtherGroup),
@@ -1376,6 +1415,7 @@ impl PlotRules {
             ChartDoughnuts::Annulus => Ok(ChartGroup::Doughnut {
                 first_angle,
                 hole_size,
+                ring_outlines,
             }),
         }
     }
@@ -1495,22 +1535,25 @@ impl PlotRules {
     /// (`General` where the part writes none), or `None` for a format that it does not write.
     /// Under `ChartLabelFormats::Codes`, with the machine's separators, General writes a value
     /// in the few characters of the label's place `place` ([`LabelFormat::general`]) and each
-    /// other code that [`LabelFormat::code`] reads writes it as the code says. Under `Unknown`,
+    /// other code that [`LabelFormat::code`] reads writes it as the code says, both in the digits
+    /// of the language that the code names ([`without_languages`]). Under `Unknown`,
     /// and without separators, only General is written, with every digit of the value.
     pub(crate) fn label_format(self, code: &str, place: LabelPlace) -> Option<LabelFormat> {
-        let general = code.eq_ignore_ascii_case("General");
+        let general = |code: &str| code.eq_ignore_ascii_case("General");
         match self.label_formats {
             // quirk: ChartLabelFormats::Codes (src/quirks.rs)
             ChartLabelFormats::Codes => {
                 let separators = self.separators?;
-                if general {
-                    Some(LabelFormat::general(separators, place))
+                let (code, digits) = without_languages(code);
+                let format = if general(&code) {
+                    LabelFormat::general(separators, place)
                 } else {
-                    LabelFormat::code(code, separators)
-                }
+                    LabelFormat::code(&code, separators)?
+                };
+                format.in_digits(digits)
             }
             ChartLabelFormats::Unknown => {
-                (general && place != LabelPlace::CategoryAxis).then(LabelFormat::all_digits)
+                (general(code) && place != LabelPlace::CategoryAxis).then(LabelFormat::all_digits)
             }
         }
     }
@@ -1641,10 +1684,10 @@ impl PlotRules {
     }
 
     /// The default size of a chart's own title that writes none when the chart space's text writes
-    /// no size either, in half-points: [`CHART_STYLED_TITLE_SIZE`] (18 pt) when the chart names
+    /// no size either: [`CHART_STYLED_TITLE_SIZE`] (18 pt) when the chart names
     /// its style in Word's form (`styled`, `<c14:style>`) or when Word 2007 or earlier saved the
     /// document (`SavingApplication::EarlyWord`), else `fallback`.
-    pub(crate) const fn default_title_size(self, styled: bool, fallback: i64) -> i64 {
+    pub(crate) const fn default_title_size(self, styled: bool, fallback: Length) -> Length {
         if styled || matches!(self.saving_application, SavingApplication::EarlyWord) {
             CHART_STYLED_TITLE_SIZE
         } else {

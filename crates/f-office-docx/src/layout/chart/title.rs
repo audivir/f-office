@@ -1,34 +1,29 @@
-//! The text of a drawn chart's own title and of its axis titles where the target's quirk
+//! The text of a drawn chart's own title where the target's quirk
 //! `ChartPlotArea` is `FontLines` and the reader keeps the title's text. Each paragraph of the
 //! chart's title goes on as many lines as its width needs: a line holds the most whole words
 //! that are not wider than a share of the frame's width less a length. Each line stands
 //! centered on the frame in the title's face at its size, below the frame's top, or, for a
 //! title at the corner of its manual layout, centered on its widest line in a box at that
-//! corner. An axis title of one or more paragraphs stands beside its side of the plot area,
-//! with each line centered on it (or on its widest line at a manual corner) and empty paragraphs
-//! keeping their line slot ([`Layout::axis_title_items`]).
+//! corner. The lines of a mixed-format title serve the titles beside its axes too.
 
 use f_office_paint::{Item, Rgb};
 use f_office_units::scale::{DRAWING_WHOLE, THOUSANDTHS};
 use f_office_units::{Edges, Length};
 
 use crate::chart::{
-    AxisTitle, Columns, LayoutCorner, LayoutMode, LegendPlace, PlotPlace, Title, TitleAlong,
-    TitleParagraph, TitleRun, TitleText, title_size_length,
+    AxisTitle, LayoutCorner, LayoutMode, Title, TitleParagraph, TitleRun, TitleText,
 };
 use crate::layout::Layout;
 use crate::params::{
-    CHART_AXIS_TITLE_GAP, CHART_CATEGORY_TITLE_BOTTOM, CHART_LINES_LABEL_START,
     CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP, CHART_TITLE_LINE_INSET,
     CHART_TITLE_LINE_SHARE, CHART_TITLE_LINE_TOP, CHART_TRENDLINE_SCRIPT_SCALE,
-    CHART_UNIT_LABEL_END, CHART_VALUE_TITLE_LEFT,
 };
 use crate::props::RunProps;
 
-use super::categories::{DOWNWARD, UPWARD};
+use super::downward::DownwardLetters;
 use super::labels::ChartText;
-use super::wrap::wrap_word_spans;
-use super::{LabelLines, ONE, RightLabels, ValueAxis, layout_corner, share};
+use super::wrap::{WordBreaks, wrap_word_spans};
+use super::{ONE, share};
 
 impl Layout<'_> {
     /// The lines of the chart's title `title` in the frame `frame`, or `None` when F-Office does
@@ -45,7 +40,7 @@ impl Layout<'_> {
             return self.styled_chart_title(title, styled, frame);
         }
         let lines = self.title_lines(title, frame)?;
-        let props = title_props(title.size, title.exact_size, text);
+        let props = title_props(title.size, text);
         let face = self.shaper.face(&props, true)?;
         let face = self.shaper.faces().get(face)?;
         let line = face.line_height();
@@ -113,481 +108,6 @@ impl Layout<'_> {
         Some(items)
     }
 
-    /// The rooms that the chart's axis titles (and any enabled primary left display unit label)
-    /// take from the plot area, at its left and at its bottom: each the sum of its lines'
-    /// single-line heights (including empty paragraphs) plus [`CHART_AXIS_TITLE_GAP`], or nothing
-    /// without the title. Manual-layout axis titles and unit labels still reserve this room from
-    /// an automatic plot area.
-    pub(super) fn axis_title_rooms(&mut self, chart: &Columns) -> Option<(Length, Length)> {
-        let (left, bottom) = chart.axis_titles.sides(&chart.group)?;
-        let mut left_room = self.single_axis_title_room(left)?;
-        if chart.draw_unit_labels
-            && let Some(unit) = chart.unit_label.as_deref()
-        {
-            left_room += self.axis_title_block_height(unit)? + CHART_AXIS_TITLE_GAP;
-        }
-        Some((left_room, self.single_axis_title_room(bottom)?))
-    }
-
-    /// Room reserved by one optional non-overlaid axis title (`block_height + gap`, or zero).
-    fn single_axis_title_room(&mut self, title: Option<&AxisTitle>) -> Option<Length> {
-        let Some(title) = title.filter(|title| !title.overlay) else {
-            return Some(Length::ZERO);
-        };
-        Some(self.axis_title_block_height(title)? + CHART_AXIS_TITLE_GAP)
-    }
-
-    /// Total line-box stack height of an axis title (`N * single_line` for uniform titles, or the
-    /// sum of per-line heights for mixed-format titles).
-    fn axis_title_block_height(&mut self, title: &AxisTitle) -> Option<Length> {
-        if let Some(styled) = title.text.styled_lines.as_deref() {
-            let lines = self.styled_axis_title_lines(title, styled)?;
-            return lines
-                .iter()
-                .try_fold(Length::ZERO, |acc, line| acc.checked_add(line.height));
-        }
-        let count = i64::try_from(title.text.lines.len()).ok()?;
-        let single = self.lines_of(&axis_title_props(title))?.single_line;
-        single.checked_mul(count)
-    }
-
-    /// The room that the chart's secondary right value-axis title and any enabled display unit
-    /// label take from `plot.right`: the sum of each element's lines' heights plus
-    /// [`CHART_AXIS_TITLE_GAP`], or zero without either.
-    pub(super) fn secondary_axis_title_room(&mut self, chart: &Columns) -> Option<Length> {
-        let Some(sec) = chart.secondary_axis.as_deref() else {
-            return Some(Length::ZERO);
-        };
-        let mut room = self.single_axis_title_room(sec.title.as_ref().map(|t| &t.title))?;
-        if chart.draw_unit_labels
-            && let Some(unit) = sec.unit_label.as_deref()
-        {
-            room += self.axis_title_block_height(unit)? + CHART_AXIS_TITLE_GAP;
-        }
-        Some(room)
-    }
-
-    /// The items of the secondary right value-axis title and any enabled display unit label
-    /// beside `plot` in `frame`, or empty without either.
-    pub(super) fn secondary_axis_title_items(
-        &mut self,
-        chart: &Columns,
-        secondary: Option<&ValueAxis>,
-        plot: Edges<Length>,
-        frame: Edges<Length>,
-    ) -> Option<Vec<Item>> {
-        let Some(sec) = chart.secondary_axis.as_deref() else {
-            return Some(Vec::new());
-        };
-        let mut items = Vec::new();
-        if let Some(sec_title) = sec.title.as_ref() {
-            items.extend(self.paint_secondary_vertical_title(
-                chart,
-                (&sec_title.title, sec_title.upward, Length::ZERO),
-                (secondary, plot, frame),
-            )?);
-        }
-        if chart.draw_unit_labels
-            && let Some(unit) = sec.unit_label.as_deref()
-        {
-            let inset = self.single_axis_title_room(sec.title.as_ref().map(|t| &t.title))?;
-            items.extend(self.paint_secondary_vertical_title(
-                chart,
-                (unit, true, inset),
-                (secondary, plot, frame),
-            )?);
-        }
-        Some(items)
-    }
-
-    /// Paints one secondary right vertical title or display unit label, shifted inward by `inset`
-    /// when positioned automatically.
-    fn paint_secondary_vertical_title(
-        &mut self,
-        chart: &Columns,
-        (title, upward, inset): (&AxisTitle, bool, Length),
-        (secondary, plot, frame): (Option<&ValueAxis>, Edges<Length>, Edges<Length>),
-    ) -> Option<Vec<Item>> {
-        let lines = self.axis_title_all_lines(title)?;
-        let (max_width, block) = styled_block_size(&lines)?;
-        let (box_left, corner_top) = self.right_axis_title_anchor(
-            chart,
-            title.corner,
-            (secondary, plot, frame),
-            (max_width, block),
-        )?;
-        let placed_left = if corner_top.is_some() {
-            box_left
-        } else {
-            box_left - inset
-        };
-        paint_vertical_axis_title(
-            lines,
-            (placed_left, block, max_width),
-            (plot, corner_top),
-            (upward, title.along),
-        )
-    }
-
-    /// Computes `(box_left, manual_box_top)` for a secondary right value-axis title.
-    fn right_axis_title_anchor(
-        &mut self,
-        chart: &Columns,
-        corner: Option<LayoutCorner>,
-        (secondary, plot, frame): (Option<&ValueAxis>, Edges<Length>, Edges<Length>),
-        (max_width, block): (Length, Length),
-    ) -> Option<(Length, Option<Length>)> {
-        if let Some(corner) = corner {
-            let (left, top) = layout_corner(frame, corner)?;
-            let box_left =
-                left.min(frame.right - block - CHART_TITLE_CORNER_TOP - CHART_TITLE_CORNER_TOP);
-            let box_top = top
-                .min(frame.bottom - max_width - CHART_TITLE_CORNER_LEFT - CHART_TITLE_CORNER_LEFT);
-            return Some((box_left + CHART_TITLE_CORNER_TOP, Some(box_top)));
-        }
-        if max_width > plot.bottom - plot.top {
-            return None;
-        }
-        let box_right = match chart.plot_place {
-            PlotPlace::Automatic => {
-                let right_legend = if chart.legend_reserves_room()
-                    && matches!(
-                        chart.legend,
-                        Some(LegendPlace::Right | LegendPlace::TopRight)
-                    ) {
-                    let leg_lines = self.legend_lines(chart)?;
-                    self.side_legend(chart, leg_lines)?
-                } else {
-                    Length::ZERO
-                };
-                frame.right - right_legend - CHART_CATEGORY_TITLE_BOTTOM
-            }
-            PlotPlace::Manual(_) => {
-                let right_room = match self.right_labels_room(chart, secondary)? {
-                    RightLabels::Shown(room) => room,
-                    RightLabels::Absent => Length::ZERO,
-                };
-                plot.right + right_room + (block + CHART_AXIS_TITLE_GAP)
-                    - (CHART_CATEGORY_TITLE_BOTTOM - CHART_LINES_LABEL_START)
-            }
-            PlotPlace::Other => return None,
-        };
-        Some((box_right - block, None))
-    }
-
-    /// Shapes an axis title (uniform or mixed-format) into [`StyledTitleLine`]s.
-    fn axis_title_all_lines(&mut self, title: &AxisTitle) -> Option<Vec<StyledTitleLine>> {
-        if let Some(styled) = title.text.styled_lines.as_deref() {
-            return self.styled_axis_title_lines(title, styled);
-        }
-        let (shaped_lines, metrics, color) = self.axis_title_lines(title)?;
-        let descent = metrics.single_line - metrics.single_top;
-        let out = shaped_lines
-            .into_iter()
-            .map(|shaped| match shaped {
-                Some(text) => {
-                    let width = text.width();
-                    StyledTitleLine {
-                        runs: vec![ShapedTitleRun {
-                            text,
-                            color,
-                            y_lift: Length::ZERO,
-                        }],
-                        width,
-                        height: metrics.single_line,
-                        descent,
-                    }
-                }
-                None => StyledTitleLine {
-                    runs: Vec::new(),
-                    width: Length::ZERO,
-                    height: metrics.single_line,
-                    descent,
-                },
-            })
-            .collect();
-        Some(out)
-    }
-
-    /// The items of the chart's axis titles beside its plot area `plot` in the frame `frame`,
-    /// or `None` when a title does not shape in one face or an automatic title has a line longer
-    /// than its side of the plot area, which F-Office does not break.
-    pub(super) fn axis_title_items(
-        &mut self,
-        chart: &Columns,
-        (axis, plot): (&ValueAxis, Edges<Length>),
-        frame: Edges<Length>,
-    ) -> Option<Vec<Item>> {
-        let (left, bottom) = chart.axis_titles.sides(&chart.group)?;
-        let mut items = Vec::new();
-        if let Some(title) = left {
-            items.extend(self.left_axis_title_items(
-                chart,
-                (title, Length::ZERO),
-                (axis, plot),
-                frame,
-            )?);
-        }
-        if chart.draw_unit_labels
-            && let Some(unit) = chart.unit_label.as_deref()
-        {
-            let inset = self.single_axis_title_room(left)?;
-            items.extend(self.left_axis_title_items(chart, (unit, inset), (axis, plot), frame)?);
-        }
-        if let Some(title) = bottom {
-            items.extend(self.bottom_axis_title_items(chart, title, (axis, plot), frame)?);
-        }
-        Some(items)
-    }
-
-    /// The upward-rotated items of the left axis title `title`: at its manual layout corner
-    /// (the `-90°` transpose of [`corner_place`]), at [`CHART_VALUE_TITLE_LEFT`] plus `inset` on
-    /// an automatic plot area, or beside the left tick labels on a manual plot area; along the
-    /// plot area's side as its place along says ([`TitleAlong`]). Each further line advances
-    /// rightward by `single_line`; empty lines keep their slot and draw nothing.
-    fn left_axis_title_items(
-        &mut self,
-        chart: &Columns,
-        (title, inset): (&AxisTitle, Length),
-        (axis, plot): (&ValueAxis, Edges<Length>),
-        frame: Edges<Length>,
-    ) -> Option<Vec<Item>> {
-        if let Some(styled) = title.text.styled_lines.as_deref() {
-            return self.styled_left_axis_title_items(
-                chart,
-                (title, inset),
-                styled,
-                (axis, plot),
-                frame,
-            );
-        }
-        let (shaped_lines, lines, color) = self.axis_title_lines(title)?;
-        let (max_width, block, _) = title_block_size(&shaped_lines, lines.single_line)?;
-        let (box_left, corner_top) = self.left_axis_title_anchor(
-            chart,
-            title.corner,
-            (axis, plot, frame),
-            (max_width, block),
-        )?;
-        let placed_left = if corner_top.is_some() {
-            box_left
-        } else {
-            box_left + inset
-        };
-        let mut items = Vec::with_capacity(shaped_lines.len());
-        let mut baseline_x = placed_left + lines.single_top;
-        for shaped in shaped_lines {
-            if let Some(shaped) = shaped {
-                let along =
-                    left_title_along(title.along, plot, corner_top, (max_width, shaped.width()));
-                shaped.push_turned_items(
-                    (baseline_x, along),
-                    (UPWARD, color),
-                    |reached| Some((Length::ZERO, -reached)),
-                    &mut items,
-                )?;
-            }
-            baseline_x += lines.single_line;
-        }
-        Some(items)
-    }
-
-    /// Upward-rotated items for a mixed-format left axis title.
-    fn styled_left_axis_title_items(
-        &mut self,
-        chart: &Columns,
-        (title, inset): (&AxisTitle, Length),
-        paragraphs: &[TitleParagraph],
-        (axis, plot): (&ValueAxis, Edges<Length>),
-        frame: Edges<Length>,
-    ) -> Option<Vec<Item>> {
-        let lines = self.styled_axis_title_lines(title, paragraphs)?;
-        let (max_width, block) = styled_block_size(&lines)?;
-        let (box_left, corner_top) = self.left_axis_title_anchor(
-            chart,
-            title.corner,
-            (axis, plot, frame),
-            (max_width, block),
-        )?;
-        let placed_left = if corner_top.is_some() {
-            box_left
-        } else {
-            box_left + inset
-        };
-        paint_upward_axis_title(
-            lines,
-            (placed_left, max_width),
-            (plot, corner_top),
-            title.along,
-        )
-    }
-
-    /// Computes `(box_left, manual_box_top)` for a left upward axis title.
-    pub(super) fn left_axis_title_anchor(
-        &mut self,
-        chart: &Columns,
-        corner: Option<LayoutCorner>,
-        (axis, plot, frame): (&ValueAxis, Edges<Length>, Edges<Length>),
-        (max_width, block): (Length, Length),
-    ) -> Option<(Length, Option<Length>)> {
-        if let Some(corner) = corner {
-            let (left, top) = layout_corner(frame, corner)?;
-            let box_left =
-                left.min(frame.right - block - CHART_TITLE_CORNER_TOP - CHART_TITLE_CORNER_TOP);
-            let box_top = top
-                .min(frame.bottom - max_width - CHART_TITLE_CORNER_LEFT - CHART_TITLE_CORNER_LEFT);
-            return Some((box_left + CHART_TITLE_CORNER_TOP, Some(box_top)));
-        }
-        if max_width > plot.bottom - plot.top {
-            return None;
-        }
-        let box_left = match chart.plot_place {
-            PlotPlace::Automatic => {
-                let left_legend =
-                    if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
-                        let leg_lines = self.legend_lines(chart)?;
-                        self.side_legend(chart, leg_lines)?
-                    } else {
-                        Length::ZERO
-                    };
-                frame.left + left_legend + CHART_VALUE_TITLE_LEFT
-            }
-            PlotPlace::Manual(_) => {
-                let labels = self.left_labels_room(chart, axis)?;
-                (plot.left - labels) - (block + CHART_AXIS_TITLE_GAP)
-                    + (CHART_VALUE_TITLE_LEFT - CHART_LINES_LABEL_START)
-            }
-            PlotPlace::Other => return None,
-        };
-        Some((box_left, None))
-    }
-
-    /// The upright items of the bottom axis title `title`: at its manual layout corner
-    /// ([`CHART_TITLE_CORNER_LEFT`], [`CHART_TITLE_CORNER_TOP`]), above any bottom legend at
-    /// [`CHART_CATEGORY_TITLE_BOTTOM`] on an automatic plot area, or below the bottom tick labels
-    /// on a manual plot area. Each further line advances downward by its line-box height; empty
-    /// lines keep their slot and draw nothing.
-    fn bottom_axis_title_items(
-        &mut self,
-        chart: &Columns,
-        title: &AxisTitle,
-        (axis, plot): (&ValueAxis, Edges<Length>),
-        frame: Edges<Length>,
-    ) -> Option<Vec<Item>> {
-        if let Some(styled) = title.text.styled_lines.as_deref() {
-            return self.styled_bottom_axis_title_items(chart, title, styled, (axis, plot), frame);
-        }
-        let (shaped_lines, lines, color) = self.axis_title_lines(title)?;
-        let (max_width, block, _) = title_block_size(&shaped_lines, lines.single_line)?;
-        let (box_top, corner_left) = self.bottom_axis_title_anchor(
-            chart,
-            title.corner,
-            (axis, plot, frame),
-            (max_width, block),
-        )?;
-        let mut items = Vec::with_capacity(shaped_lines.len());
-        let mut baseline = box_top + lines.single_top;
-        for shaped in shaped_lines {
-            if let Some(shaped) = shaped {
-                let width = shaped.width();
-                let start = bottom_title_start(plot, corner_left, (max_width, width));
-                shaped.push_items(start, baseline, color, &mut items)?;
-            }
-            baseline += lines.single_line;
-        }
-        Some(items)
-    }
-
-    /// Upright items for a mixed-format bottom axis title.
-    fn styled_bottom_axis_title_items(
-        &mut self,
-        chart: &Columns,
-        title: &AxisTitle,
-        paragraphs: &[TitleParagraph],
-        (axis, plot): (&ValueAxis, Edges<Length>),
-        frame: Edges<Length>,
-    ) -> Option<Vec<Item>> {
-        let lines = self.styled_axis_title_lines(title, paragraphs)?;
-        let (max_width, block) = styled_block_size(&lines)?;
-        let (mut box_y, corner_left) = self.bottom_axis_title_anchor(
-            chart,
-            title.corner,
-            (axis, plot, frame),
-            (max_width, block),
-        )?;
-        let mut items = Vec::with_capacity(lines.len());
-        for line in lines {
-            let baseline = box_y + line.height - line.descent;
-            let mut cursor_x = bottom_title_start(plot, corner_left, (max_width, line.width));
-            for run in line.runs {
-                let width = run.text.width();
-                run.text
-                    .push_items(cursor_x, baseline - run.y_lift, run.color, &mut items)?;
-                cursor_x += width;
-            }
-            box_y += line.height;
-        }
-        Some(items)
-    }
-
-    /// Computes `(box_top, manual_box_left)` for a bottom upright axis title.
-    fn bottom_axis_title_anchor(
-        &mut self,
-        chart: &Columns,
-        corner: Option<LayoutCorner>,
-        (axis, plot, frame): (&ValueAxis, Edges<Length>, Edges<Length>),
-        (max_width, block): (Length, Length),
-    ) -> Option<(Length, Option<Length>)> {
-        if let Some(corner) = corner {
-            let (left, top) = layout_corner(frame, corner)?;
-            let box_left = left
-                .min(frame.right - max_width - CHART_TITLE_CORNER_LEFT - CHART_TITLE_CORNER_LEFT);
-            let box_top =
-                top.min(frame.bottom - block - CHART_TITLE_CORNER_TOP - CHART_TITLE_CORNER_TOP);
-            return Some((box_top + CHART_TITLE_CORNER_TOP, Some(box_left)));
-        }
-        if max_width > plot.right - plot.left {
-            return None;
-        }
-        let box_bottom = match chart.plot_place {
-            PlotPlace::Automatic => {
-                let legend =
-                    if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Bottom) {
-                        let leg_lines = self.legend_lines(chart)?;
-                        self.horizontal_legend_room(chart, leg_lines, frame)?
-                    } else {
-                        Length::ZERO
-                    };
-                frame.bottom - legend - CHART_CATEGORY_TITLE_BOTTOM
-            }
-            PlotPlace::Manual(_) => {
-                let below = self.below_labels_room(chart, axis, plot, frame)?;
-                plot.bottom + below + (block + CHART_AXIS_TITLE_GAP) - CHART_CATEGORY_TITLE_BOTTOM
-            }
-            PlotPlace::Other => return None,
-        };
-        Some((box_bottom - block, None))
-    }
-
-    /// The lines of the axis title `title` shaped in its face at its size (`None` for an empty
-    /// paragraph), with the win line and top of that face and the title's color.
-    fn axis_title_lines(
-        &mut self,
-        title: &AxisTitle,
-    ) -> Option<(Vec<Option<ChartText>>, LabelLines, Rgb)> {
-        let props = axis_title_props(title);
-        let mut shaped = Vec::with_capacity(title.text.lines.len());
-        for line in &title.text.lines {
-            if line.is_empty() {
-                shaped.push(None);
-            } else {
-                shaped.push(Some(self.chart_text(&props, line)?));
-            }
-        }
-        let lines = self.lines_of(&props)?;
-        Some((shaped, lines, self.label_color(title.text.fill.as_ref())))
-    }
-
     /// Total height of the chart's title `title` in `frame`, measured in each line's own face and
     /// style (`bold`/`italic`), including any taller complex-script line growth. Falls back to
     /// `fallback_font` when the target does not draw the title's text (`title.text` is `None`).
@@ -612,12 +132,11 @@ impl Layout<'_> {
             });
         }
         let line = match title.text.as_ref() {
-            Some(text) => self.line_of(&title_props(title.size, title.exact_size, text))?,
+            Some(text) => self.line_of(&title_props(title.size, text))?,
             None => self.line_of(&RunProps {
                 font_ascii: Some(fallback_font.clone()),
                 font_hansi: Some(fallback_font.clone()),
-                exact_size: Some(title.size_length()),
-                ..RunProps::default()
+                ..RunProps::of_size(title.size)
             })?,
         };
         let growth = self.title_growth(title, frame).unwrap_or(Length::ZERO);
@@ -629,7 +148,7 @@ impl Layout<'_> {
     /// ([`title_line`]).
     fn title_growth(&mut self, title: &Title, frame: Edges<Length>) -> Option<Length> {
         let text = title.text.as_ref()?;
-        let props = title_props(title.size, title.exact_size, text);
+        let props = title_props(title.size, text);
         let face = self.shaper.face(&props, true)?;
         let face = self.shaper.faces().get(face)?;
         let (line, descent) = (face.line_height(), face.win_line() - face.win_top());
@@ -671,10 +190,14 @@ impl Layout<'_> {
             .checked_mul(CHART_TITLE_LINE_SHARE)?
             .div_toward_zero(THOUSANDTHS)
             - CHART_TITLE_LINE_INSET;
-        let default_font = &title.font;
+        let look = TitleLook {
+            default_font: &title.font,
+            letters: None,
+            breaks: WordBreaks::AtSpaces,
+        };
         let mut out = Vec::with_capacity(paragraphs.len());
         for para in paragraphs {
-            self.wrap_styled_paragraph(para, default_font, limit, &mut out)?;
+            self.wrap_styled_paragraph(para, look, limit, &mut out)?;
         }
         Some(out)
     }
@@ -683,14 +206,14 @@ impl Layout<'_> {
     fn wrap_styled_paragraph(
         &mut self,
         para: &TitleParagraph,
-        default_font: &crate::props::FontRef,
+        look: TitleLook<'_>,
         limit: Length,
         out: &mut Vec<StyledTitleLine>,
     ) -> Option<()> {
         let (full, run_of_byte) = flatten_runs(&para.runs);
         let trimmed = full.trim_end_matches(' ');
         if trimmed.is_empty() {
-            let (height, descent) = self.paragraph_empty_metrics(para, default_font)?;
+            let (height, descent) = self.paragraph_empty_metrics(para, look.default_font)?;
             out.push(StyledTitleLine {
                 runs: Vec::new(),
                 width: Length::ZERO,
@@ -703,14 +226,14 @@ impl Layout<'_> {
             para,
             (&full, &run_of_byte),
             (0, trimmed.len(), full.len()),
-            default_font,
+            look,
         )?;
         if whole.width <= limit {
             out.push(whole);
             return Some(());
         }
-        let spans = wrap_word_spans(trimmed, limit, |s, e| {
-            self.measure_styled_slice(para, (trimmed, &run_of_byte), (s, e))
+        let spans = wrap_word_spans(trimmed, limit, look.breaks, |s, e| {
+            self.measure_styled_slice(para, (trimmed, &run_of_byte), (s, e), look.letters)
         })?;
         for (line_start, line_end, next_start) in spans {
             let metric_end = next_start.unwrap_or(full.len());
@@ -718,39 +241,31 @@ impl Layout<'_> {
                 para,
                 (&full, &run_of_byte),
                 (line_start, line_end, metric_end),
-                default_font,
+                look,
             )?);
         }
         Some(())
     }
 
-    /// Lays out mixed-format axis title paragraphs (one line per paragraph, no wrapping).
-    fn styled_axis_title_lines(
+    /// Appends the lines of the mixed-format paragraph `para` of an axis title in `look`: one line
+    /// with its trailing spaces, or more when it is wider than `limit` without them.
+    pub(super) fn push_styled_paragraph(
         &mut self,
-        title: &AxisTitle,
-        paragraphs: &[TitleParagraph],
-    ) -> Option<Vec<StyledTitleLine>> {
-        let mut out = Vec::with_capacity(paragraphs.len());
-        for para in paragraphs {
-            let (full, run_of_byte) = flatten_runs(&para.runs);
-            if full.is_empty() {
-                let (height, descent) = self.paragraph_empty_metrics(para, &title.text.font)?;
-                out.push(StyledTitleLine {
-                    runs: Vec::new(),
-                    width: Length::ZERO,
-                    height,
-                    descent,
-                });
-            } else {
-                out.push(self.shape_styled_range(
-                    para,
-                    (&full, &run_of_byte),
-                    (0, full.len(), full.len()),
-                    &title.text.font,
-                )?);
-            }
+        para: &TitleParagraph,
+        look: TitleLook<'_>,
+        limit: Length,
+        out: &mut Vec<StyledTitleLine>,
+    ) -> Option<()> {
+        let (full, run_of_byte) = flatten_runs(&para.runs);
+        let trimmed = full.trim_end_matches(' ');
+        let bare = (0, trimmed.len());
+        let width = self.measure_styled_slice(para, (trimmed, &run_of_byte), bare, look.letters)?;
+        if width > limit {
+            return self.wrap_styled_paragraph(para, look, limit, out);
         }
-        Some(out)
+        let all = (0, full.len(), full.len());
+        out.push(self.shape_styled_range(para, (&full, &run_of_byte), all, look)?);
+        Some(())
     }
 
     /// Computes total advance width of `text[start..end]` across contiguous same-run slices.
@@ -759,6 +274,7 @@ impl Layout<'_> {
         para: &TitleParagraph,
         (text, run_of_byte): (&str, &[usize]),
         (start, end): (usize, usize),
+        letters: Option<DownwardLetters>,
     ) -> Option<Length> {
         let mut total = Length::ZERO;
         let mut pos = start;
@@ -770,7 +286,9 @@ impl Layout<'_> {
             }
             let run = para.runs.get(run_idx)?;
             let (props, _) = styled_run_drawn_props(run);
-            total += self.chart_text(&props, text.get(pos..seg_end)?)?.width();
+            total += self
+                .downward_text(letters, &props, text.get(pos..seg_end)?)?
+                .width();
             pos = seg_end;
         }
         Some(total)
@@ -783,7 +301,7 @@ impl Layout<'_> {
         para: &TitleParagraph,
         (full, run_of_byte): (&str, &[usize]),
         (start, draw_end, metric_end): (usize, usize, usize),
-        default_font: &crate::props::FontRef,
+        look: TitleLook<'_>,
     ) -> Option<StyledTitleLine> {
         let mut runs = Vec::new();
         let mut width = Length::ZERO;
@@ -796,7 +314,7 @@ impl Layout<'_> {
             }
             let run = para.runs.get(run_idx)?;
             let (props, y_lift) = styled_run_drawn_props(run);
-            let shaped = self.chart_text(&props, full.get(pos..seg_end)?)?;
+            let shaped = self.downward_text(look.letters, &props, full.get(pos..seg_end)?)?;
             width += shaped.width();
             runs.push(ShapedTitleRun {
                 text: shaped,
@@ -806,7 +324,7 @@ impl Layout<'_> {
             pos = seg_end;
         }
         let (height, descent) =
-            self.range_line_metrics(para, run_of_byte, (start, metric_end), default_font)?;
+            self.range_line_metrics(para, run_of_byte, (start, metric_end), look.default_font)?;
         Some(StyledTitleLine {
             runs,
             width,
@@ -883,7 +401,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Vec<Option<ChartText>>> {
         let text = title.text.as_ref()?;
-        let props = title_props(title.size, title.exact_size, text);
+        let props = title_props(title.size, text);
         let limit = (frame.right - frame.left)
             .checked_mul(CHART_TITLE_LINE_SHARE)?
             .div_toward_zero(THOUSANDTHS)
@@ -917,7 +435,7 @@ impl Layout<'_> {
         paragraph: &str,
         limit: Length,
     ) -> Option<Vec<ChartText>> {
-        let spans = wrap_word_spans(paragraph, limit, |s, e| {
+        let spans = wrap_word_spans(paragraph, limit, WordBreaks::AtSpaces, |s, e| {
             self.chart_text(props, paragraph.get(s..e)?)
                 .map(|shaped| shaped.width())
         })?;
@@ -1001,20 +519,48 @@ fn corner_place_width(
     Some((middle, top))
 }
 
+/// How the paragraphs of a mixed-format title are shaped and broken.
+#[derive(Clone, Copy)]
+pub(super) struct TitleLook<'a> {
+    /// The font of a paragraph without runs.
+    pub(super) default_font: &'a crate::props::FontRef,
+    /// How the East Asian letters of a title that reads downward stand, or `None` for a title
+    /// whose letters all turn with it.
+    pub(super) letters: Option<DownwardLetters>,
+    /// Where its lines may break.
+    pub(super) breaks: WordBreaks,
+}
+
 /// One shaped run within a [`StyledTitleLine`].
-struct ShapedTitleRun {
-    text: ChartText,
-    color: Rgb,
+pub(super) struct ShapedTitleRun {
+    pub(super) text: ChartText,
+    pub(super) color: Rgb,
     /// Perpendicular baseline shift: positive lifts toward ascent, negative lowers toward descent.
-    y_lift: Length,
+    pub(super) y_lift: Length,
 }
 
 /// One laid-out line of a mixed-format chart or axis title.
-struct StyledTitleLine {
-    runs: Vec<ShapedTitleRun>,
-    width: Length,
-    height: Length,
-    descent: Length,
+pub(super) struct StyledTitleLine {
+    pub(super) runs: Vec<ShapedTitleRun>,
+    pub(super) width: Length,
+    pub(super) height: Length,
+    pub(super) descent: Length,
+}
+
+impl StyledTitleLine {
+    /// The line of an axis title with the larger top and the larger descent of its own and of the
+    /// faces that draw its Arabic, Hebrew or East Asian letters.
+    pub(super) fn grown(self) -> Self {
+        let face = (self.height - self.descent, self.height);
+        let (top, height) = (self.runs.iter())
+            .filter_map(|run| run.text.heights.or(run.text.east_asian))
+            .fold(face, |line, heights| heights.with_lines(line));
+        Self {
+            height,
+            descent: height - top,
+            ..self
+        }
+    }
 }
 
 /// Concatenates the texts of `runs` and returns a parallel per-byte run index vector.
@@ -1029,129 +575,28 @@ fn flatten_runs(runs: &[TitleRun]) -> (String, Vec<usize>) {
     (full, map)
 }
 
-/// Returns `(max_line_width, total_line_block)` for mixed-format axis title lines.
-fn styled_block_size(lines: &[StyledTitleLine]) -> Option<(Length, Length)> {
-    let block = lines
-        .iter()
-        .try_fold(Length::ZERO, |acc, line| acc.checked_add(line.height))?;
-    let max_width = lines
-        .iter()
-        .map(|line| line.width)
-        .max()
-        .unwrap_or(Length::ZERO);
-    Some((max_width, block))
-}
-
-/// Returns the upright start `x` coordinate for a bottom axis title line of `width`.
-fn bottom_title_start(
-    plot: Edges<Length>,
-    corner_left: Option<Length>,
-    (max_width, width): (Length, Length),
-) -> Length {
-    match corner_left {
-        Some(box_left) => {
-            box_left + CHART_TITLE_CORNER_LEFT + (max_width - width).div_toward_zero(2)
-        }
-        None => (plot.left + plot.right - width).div_toward_zero(2),
-    }
-}
-
-/// Paints a vertical axis title whose horizontal line-box span is `box_left..box_left + block`,
-/// reading upward (`-90°`, lines stepping rightward) when `upward` is `true`, or downward
-/// (`+90°`, lines stepping leftward from `box_left + block`) when `upward` is `false`.
-fn paint_vertical_axis_title(
-    lines: Vec<StyledTitleLine>,
-    (box_left, block, max_width): (Length, Length, Length),
-    (plot, corner_top): (Edges<Length>, Option<Length>),
-    (upward, along): (bool, TitleAlong),
-) -> Option<Vec<Item>> {
-    if upward {
-        paint_upward_axis_title(lines, (box_left, max_width), (plot, corner_top), along)
-    } else {
-        paint_downward_axis_title(lines, (box_left + block, max_width), (plot, corner_top))
-    }
-}
-
-/// Paints an upward (`-90°`) vertical axis title starting at `box_left` and stepping rightward.
-fn paint_upward_axis_title(
-    lines: Vec<StyledTitleLine>,
-    (mut box_x, max_width): (Length, Length),
-    (plot, corner_top): (Edges<Length>, Option<Length>),
-    along: TitleAlong,
-) -> Option<Vec<Item>> {
-    let mut items = Vec::with_capacity(lines.len());
-    for line in lines {
-        let baseline_x = box_x + line.height - line.descent;
-        let mut cursor_y = left_title_along(along, plot, corner_top, (max_width, line.width));
-        for run in line.runs {
-            let width = run.text.width();
-            run.text.push_turned_items(
-                (baseline_x - run.y_lift, cursor_y),
-                (UPWARD, run.color),
-                |reached| Some((Length::ZERO, -reached)),
-                &mut items,
-            )?;
-            cursor_y -= width;
-        }
-        box_x += line.height;
-    }
-    Some(items)
-}
-
-/// Paints a downward (`+90°`) vertical axis title starting at `box_right` and stepping leftward.
-fn paint_downward_axis_title(
-    lines: Vec<StyledTitleLine>,
-    (mut box_x, max_width): (Length, Length),
-    (plot, corner_top): (Edges<Length>, Option<Length>),
-) -> Option<Vec<Item>> {
-    let mut items = Vec::with_capacity(lines.len());
-    for line in lines {
-        let baseline_x = box_x - (line.height - line.descent);
-        let mut cursor_y = match corner_top {
-            Some(top) => {
-                top + CHART_TITLE_CORNER_LEFT + (max_width - line.width).div_toward_zero(2)
-            }
-            None => (plot.top + plot.bottom - line.width).div_toward_zero(2),
-        };
-        for run in line.runs {
-            let width = run.text.width();
-            run.text.push_turned_items(
-                (baseline_x + run.y_lift, cursor_y),
-                (DOWNWARD, run.color),
-                |reached| Some((Length::ZERO, reached)),
-                &mut items,
-            )?;
-            cursor_y += width;
-        }
-        box_x -= line.height;
-    }
-    Some(items)
-}
-
 /// The run properties of a styled title paragraph `para` without runs: the title's default
 /// font `default_font` at the paragraph's default size.
 fn empty_paragraph_props(para: &TitleParagraph, default_font: &crate::props::FontRef) -> RunProps {
     RunProps {
         font_ascii: Some(default_font.clone()),
         font_hansi: Some(default_font.clone()),
-        size: Some(para.default_size),
-        exact_size: para.default_exact_size,
-        ..RunProps::default()
+        ..RunProps::of_size(para.default_size)
     }
 }
 
 /// The looks of the title text `text` with the texts that the layout measures in each, for
 /// [`super::chart_text_looks`]: the runs of its styled paragraphs in their own looks, with the
 /// look of an empty paragraph in the title's default font `default_font`, or its lines in the
-/// title's look at `size` half-points (or `exact_size`).
+/// title's look at the size `size`.
 pub(super) fn title_text_looks(
     text: &TitleText,
     default_font: &crate::props::FontRef,
-    (size, exact_size): (i64, Option<Length>),
+    size: Length,
     visit: &mut dyn FnMut(&RunProps, Option<&str>),
 ) {
     let Some(paragraphs) = text.styled_lines.as_deref() else {
-        let props = title_props(size, exact_size, text);
+        let props = title_props(size, text);
         visit(&props, None);
         for line in &text.lines {
             visit(&props, Some(line));
@@ -1174,7 +619,7 @@ pub(super) fn title_text_looks(
 
 /// The looks of the axis title `title` with its texts ([`title_text_looks`]).
 pub(super) fn axis_title_looks(title: &AxisTitle, visit: &mut dyn FnMut(&RunProps, Option<&str>)) {
-    title_text_looks(&title.text, &title.text.font, (title.size, None), visit);
+    title_text_looks(&title.text, &title.text.font, title.size, visit);
 }
 
 /// Returns `(drawn_size, baseline_lift)` for a chart text run with base size `base` and OOXML
@@ -1206,15 +651,13 @@ fn styled_run_props(run: &TitleRun) -> RunProps {
         font_hansi: Some(run.font.clone()),
         font_cs: run.complex.font.clone().map(Box::new),
         lang: run.complex.lang.as_deref().map(Box::from),
-        size: Some(run.size),
-        exact_size: run.exact_size,
         bold: run.bold.then_some(true),
         italic: run.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
         kern: Some(run.kern),
-        ..RunProps::default()
+        ..RunProps::of_size(run.size)
     }
 }
 
@@ -1225,69 +668,25 @@ fn styled_run_drawn_props(run: &TitleRun) -> (RunProps, Length) {
     if run.baseline == 0 {
         return (props, Length::ZERO);
     }
-    let base = title_size_length(run.size, run.exact_size);
-    let (drawn, y_lift) = script_run_size_and_lift(base, run.baseline);
-    let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
-    props.size = Some((run.size * scale_num + scale_den / 2) / scale_den);
-    props.exact_size = Some(drawn);
+    let (drawn, y_lift) = script_run_size_and_lift(run.size, run.baseline);
+    props.set_exact_size(drawn);
     (props, y_lift)
 }
 
-/// Returns `(max_line_width, total_line_block, line_count)` for an axis title's shaped lines.
-fn title_block_size(
-    shaped_lines: &[Option<ChartText>],
-    single_line: Length,
-) -> Option<(Length, Length, i64)> {
-    let count = i64::try_from(shaped_lines.len()).ok()?;
-    let block = single_line.checked_mul(count)?;
-    let max_width = shaped_lines
-        .iter()
-        .flatten()
-        .map(ChartText::width)
-        .max()
-        .unwrap_or(Length::ZERO);
-    Some((max_width, block, count))
-}
-
-/// Returns the upward start `y` coordinate along the left axis for a line of `width`.
-fn left_title_along(
-    along: TitleAlong,
-    plot: Edges<Length>,
-    corner_top: Option<Length>,
-    (max_width, width): (Length, Length),
-) -> Length {
-    if let Some(box_top) = corner_top {
-        box_top + CHART_TITLE_CORNER_LEFT + (max_width + width).div_toward_zero(2)
-    } else {
-        match along {
-            TitleAlong::Middle => (plot.top + plot.bottom + width).div_toward_zero(2),
-            TitleAlong::BelowTop => plot.top + CHART_UNIT_LABEL_END + width,
-        }
-    }
-}
-
-/// The run properties of the axis title `title`: its font, bold and italic at its size.
-fn axis_title_props(title: &AxisTitle) -> RunProps {
-    title_props(title.size, None, &title.text)
-}
-
-/// The run properties of a title's text `text` at `size` half-points (or `exact_size` when finer
-/// than half-points): its font, bold, italic and capitals as it says.
-fn title_props(size: i64, exact_size: Option<Length>, text: &TitleText) -> RunProps {
+/// The run properties of a title's text `text` at the size `size`: its font, bold, italic and capitals as it says.
+pub(super) fn title_props(size: Length, text: &TitleText) -> RunProps {
     let (caps, small_caps, small_caps_form) = text.caps.run_caps();
     RunProps {
         font_ascii: Some(text.font.clone()),
         font_hansi: Some(text.font.clone()),
         font_cs: text.complex.font.clone().map(Box::new),
         lang: text.complex.lang.as_deref().map(Box::from),
-        size: Some(size),
-        exact_size,
         bold: text.bold.then_some(true),
         italic: text.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
         kern: Some(text.kern),
-        ..RunProps::default()
+        ..RunProps::of_size(size)
     }
 }

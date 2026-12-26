@@ -1,7 +1,13 @@
 //! Shared line-wrapping helpers for chart labels (category labels, data labels, legend entries,
 //! and chart / axis titles).
 
+use std::collections::VecDeque;
+
 use f_office_units::Length;
+
+use crate::character_class::CharacterClass;
+use crate::kinsoku::{Kinsoku, breaks_between_cells};
+use crate::props::EastAsianLanguage;
 
 /// How [`wrap_text`] handles an unbreakable token wider than the line limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +99,7 @@ impl WrapRules {
         overwide: Overwide::SplitChars,
     };
 
-    /// Vertical (`-90°`) category labels: fast-fit whole text, break at spaces and after internal
+    /// Vertical (`-90°`) category labels, and those beside a placed box of horizontal bars: fast-fit whole text, break at spaces and after internal
     /// hyphens (`'-'`), return no lines for empty text, and split over-wide tokens between
     /// characters.
     pub(super) const VERTICAL_CATEGORY: Self = Self {
@@ -119,8 +125,12 @@ impl WrapRules {
 pub(super) struct WrappedLines {
     /// Wrapped line strings, in top-to-bottom order.
     pub lines: Vec<String>,
-    /// Widest measured width among [`Self::lines`] (`Length::ZERO` when empty).
+    /// Widest measured width among [`Self::lines`] (`Length::ZERO` when empty), with
+    /// [`Self::tail`].
     pub widest: Length,
+    /// The part of [`Self::widest`] behind the widest line that only spaces take: the lines
+    /// center before it.
+    pub tail: Length,
 }
 
 /// Outcome of [`wrap_text`].
@@ -195,6 +205,18 @@ pub(super) fn trailing_space_shift(
     space_w: Length,
     em_w: Length,
 ) -> Option<Length> {
+    Some(trailing_space_room(text, lines, space_w, em_w)?.div_toward_zero(2))
+}
+
+/// The room that the spaces behind the lines of a label take beyond its widest trimmed line, when
+/// the label ends with an ASCII space: the lines center on their trimmed widths, and the box
+/// around them holds the spaces behind each.
+fn trailing_space_room(
+    text: &str,
+    lines: &[SpacedLine],
+    space_w: Length,
+    em_w: Length,
+) -> Option<Length> {
     if !text.ends_with(' ') || lines.is_empty() {
         return Some(Length::ZERO);
     }
@@ -211,7 +233,7 @@ pub(super) fn trailing_space_shift(
         let right = line.width.div_toward_zero(2) + trail + nl_extra;
         box_right = box_right.max(right);
     }
-    Some((box_right - half_max).max(Length::ZERO).div_toward_zero(2))
+    Some((box_right - half_max).max(Length::ZERO))
 }
 
 /// Non-empty paragraph split into leading spaces, words with their preceding space counts, and
@@ -355,6 +377,7 @@ fn try_whole_fit(
         EarlyFit::Hit(WrapOutcome::Lines(WrappedLines {
             lines: vec![text.to_owned()],
             widest: whole,
+            tail: Length::ZERO,
         }))
     } else {
         EarlyFit::Miss
@@ -395,9 +418,48 @@ pub(super) fn wrap_text(
         }
         let widest = spaced.iter().map(|l| l.width).max().unwrap_or(Length::ZERO);
         let lines = spaced.into_iter().map(|l| l.text).collect();
-        return Some(WrapOutcome::Lines(WrappedLines { lines, widest }));
+        return Some(WrapOutcome::Lines(WrappedLines {
+            lines,
+            widest,
+            tail: Length::ZERO,
+        }));
     }
-    pack_paragraph(text, limit, rules, &mut measure)
+    let WrapOutcome::Lines(packed) = pack_paragraph(text, limit, rules, &mut measure)? else {
+        return Some(WrapOutcome::Wider);
+    };
+    if rules.breaks != BreakMode::SpacesAndHyphens || packed.lines.len() < 2 {
+        return Some(WrapOutcome::Lines(packed));
+    }
+    Some(WrapOutcome::Lines(with_tail(text, &packed, &mut measure)?))
+}
+
+/// The lines `packed` of the broken name `text` without the spaces behind them, and with the room
+/// that these take ([`trailing_space_room`]).
+fn with_tail(
+    text: &str,
+    packed: &WrappedLines,
+    measure: &mut impl FnMut(&str) -> Option<Length>,
+) -> Option<WrappedLines> {
+    let mut rest = text;
+    let mut spaced = Vec::with_capacity(packed.lines.len());
+    for line in &packed.lines {
+        let bare = line.trim_end_matches(' ');
+        let behind = rest.strip_prefix(bare)?;
+        rest = behind.trim_start_matches(' ');
+        spaced.push(SpacedLine {
+            text: bare.to_owned(),
+            width: measure(bare)?,
+            trail_spaces: behind.len() - rest.len(),
+            newline_after: false,
+        });
+    }
+    let tail = trailing_space_room(text, &spaced, measure(" ")?, Length::ZERO)?;
+    let widest = spaced.iter().map(|line| line.width).max()?;
+    Some(WrappedLines {
+        lines: spaced.into_iter().map(|line| line.text).collect(),
+        widest: widest + tail,
+        tail,
+    })
 }
 
 /// Splits `text` on `'\n'` (stripping trailing `'\r'`) and packs each paragraph using `rules`.
@@ -421,7 +483,11 @@ fn wrap_newline_hyphen_paragraphs(
         widest = widest.max(packed.widest);
         lines.extend(packed.lines);
     }
-    Some(WrapOutcome::Lines(WrappedLines { lines, widest }))
+    Some(WrapOutcome::Lines(WrappedLines {
+        lines,
+        widest,
+        tail: Length::ZERO,
+    }))
 }
 
 /// Splits one paragraph into `(piece, space_before)` tokens according to `rules`.
@@ -488,10 +554,15 @@ fn pack_paragraph(
     }
     let widest = rows.iter().map(|(_, w)| *w).max().unwrap_or(Length::ZERO);
     let lines = rows.into_iter().map(|(line, _)| line).collect();
-    Some(WrapOutcome::Lines(WrappedLines { lines, widest }))
+    Some(WrapOutcome::Lines(WrappedLines {
+        lines,
+        widest,
+        tail: Length::ZERO,
+    }))
 }
 
-/// Attempts to append `piece` onto the last line in `rows` if it still fits within `limit`.
+/// Attempts to append `piece` onto the last line in `rows` if it still fits within `limit`, or if
+/// it is empty: a space more at the end of the line.
 fn try_append(
     rows: &mut [(String, Length)],
     piece: &str,
@@ -508,7 +579,8 @@ fn try_append(
         format!("{last}{piece}")
     };
     let joined_w = measure(&joined)?;
-    if joined_w <= limit {
+    // A space that does not fit hangs at the end of its line, which it widens.
+    if joined_w <= limit || piece.is_empty() {
         *last = joined;
         *last_w = joined_w;
         return Some(true);
@@ -570,6 +642,7 @@ pub(super) fn truncate_with_ellipsis(
         }
     }
     wrapped.widest = widest;
+    wrapped.tail = Length::ZERO;
     Some(())
 }
 
@@ -632,40 +705,105 @@ fn word_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Greedily packs ASCII-space-delimited words of `text` into lines whose `measure(start, end)` is
-/// at most `limit`, preserving leading spaces on the first line and consecutive spaces between
-/// words on the same line. Returns `(line_start, line_end, next_word_start)` byte indices for each
-/// line, or `None` if `text` has no words, `measure` fails, or any single word exceeds `limit`.
+/// Where [`wrap_word_spans`] breaks a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WordBreaks {
+    /// At spaces only.
+    AtSpaces,
+    /// At spaces, beside an East Asian letter, and inside a word that is wider than a line. The
+    /// marks that may not start or end a line in the text's language keep their letter
+    /// ([`Kinsoku::of_chart_text`]).
+    BesideLetters(Option<EastAsianLanguage>),
+}
+
+/// The pieces of `text` that stay on one line under `breaks`, as byte ranges.
+fn pieces(text: &str, breaks: WordBreaks) -> Vec<(usize, usize)> {
+    let words = word_spans(text);
+    let WordBreaks::BesideLetters(language) = breaks else {
+        return words;
+    };
+    let kinsoku = Kinsoku::of_chart_text(language);
+    let mut pieces = Vec::new();
+    for (mut start, end) in words {
+        let word = text.get(start..end).unwrap_or_default();
+        let base = start;
+        let nexts = word.char_indices().skip(1);
+        for (before, (at, after)) in word.chars().zip(nexts) {
+            if breaks_beside(before, after, kinsoku) {
+                pieces.push((start, base + at));
+                start = base + at;
+            }
+        }
+        pieces.push((start, end));
+    }
+    pieces
+}
+
+/// Whether a line of a title may break between `before` and `after` under the rule `kinsoku`.
+fn breaks_beside(before: char, after: char, kinsoku: Kinsoku) -> bool {
+    let wide = |ch| CharacterClass::FullWidthCell.contains(ch);
+    breaks_between_cells(before, wide(before), after, wide(after), Some(kinsoku))
+}
+
+/// Greedily packs the words of `text`, or their pieces under `breaks`, into lines whose
+/// `measure(start, end)` is at most `limit`, preserving leading spaces on the first line and
+/// consecutive spaces between words on the same line. Returns `(line_start, line_end,
+/// next_start)` byte indices for each line, or `None` if `text` has no words, `measure` fails, or
+/// a word exceeds `limit` and may not break.
 pub(super) fn wrap_word_spans(
     text: &str,
     limit: Length,
+    breaks: WordBreaks,
     mut measure: impl FnMut(usize, usize) -> Option<Length>,
 ) -> Option<Vec<(usize, usize, Option<usize>)>> {
-    let spans = word_spans(text);
-    if spans.is_empty() {
+    let mut left: VecDeque<(usize, usize)> = pieces(text, breaks).into();
+    if left.is_empty() {
         return None;
     }
-    let mut lines = Vec::new();
-    let mut start = 0;
-    while start < spans.len() {
-        let line_start = if start == 0 { 0 } else { spans.get(start)?.0 };
-        let mut end = start;
-        let mut line_end = spans.get(end)?.1;
-        if measure(line_start, line_end)? > limit {
-            return None;
+    let mut lines: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    while let Some(piece) = left.pop_front() {
+        let line_start = if lines.is_empty() { 0 } else { piece.0 };
+        let mut fits = |end| Some(measure(line_start, end)? <= limit);
+        let mut line_end = first_part(text, piece, breaks, &mut fits)?;
+        if line_end < piece.1 {
+            left.push_front((line_end, piece.1));
         }
-        while let Some(&(_, next_end)) = spans.get(end + 1) {
-            if measure(line_start, next_end)? > limit {
+        while let Some(&(_, next_end)) = left.front() {
+            if !fits(next_end)? {
                 break;
             }
             line_end = next_end;
-            end += 1;
+            left.pop_front();
         }
-        let next_start = spans.get(end + 1).map(|&(s, _)| s);
-        lines.push((line_start, line_end, next_start));
-        start = end + 1;
+        lines.push((line_start, line_end, left.front().map(|&(start, _)| start)));
     }
     Some(lines)
+}
+
+/// The end of the part of the piece `text[start..end]` that opens a line: the whole piece when it
+/// `fits`, else its most characters that do, at least one, or `None` when `breaks` keeps it whole.
+fn first_part(
+    text: &str,
+    (start, end): (usize, usize),
+    breaks: WordBreaks,
+    mut fits: impl FnMut(usize) -> Option<bool>,
+) -> Option<usize> {
+    if fits(end)? {
+        return Some(end);
+    }
+    if breaks == WordBreaks::AtSpaces {
+        return None;
+    }
+    let piece = text.get(start..end)?;
+    let mut ends = piece.char_indices().skip(1).map(|(at, _)| start + at);
+    let mut found = ends.next().unwrap_or(end);
+    for next in ends {
+        if !fits(next)? {
+            break;
+        }
+        found = next;
+    }
+    Some(found)
 }
 
 #[cfg(test)]
@@ -681,6 +819,31 @@ mod tests {
     }
 
     #[test]
+    fn breaks_titles_beside_letters_and_inside_words() {
+        let lines = |text: &str, limit, breaks| {
+            wrap_word_spans(text, pt(limit), breaks, |s, e| chars_pt(&text[s..e]))
+                .unwrap()
+                .into_iter()
+                .map(|(start, end, _)| text[start..end].to_owned())
+                .collect::<Vec<_>>()
+        };
+        let [free, chinese] = ["en-US", "zh-CN"]
+            .map(|lang| WordBreaks::BesideLetters(Some(EastAsianLanguage::of(lang))));
+        assert_eq!(lines("降水（毫米）、气", 5, free), ["降水（毫米", "）、气"]);
+        assert_eq!(
+            lines("降水（毫米）、气", 5, chinese),
+            ["降水（毫", "米）、气"]
+        );
+        assert_eq!(lines("森林面積Ha", 5, free), ["森林面積", "Ha"]);
+        // Small kana start no line in a run without a language, and do in Chinese.
+        let none = WordBreaks::BesideLetters(None);
+        assert_eq!(lines("売上高ァィ", 3, none), ["売上", "高ァィ"]);
+        assert_eq!(lines("売上高ァィ", 3, chinese), ["売上高", "ァィ"]);
+        // A word that is wider alone breaks, and its end takes the words that follow.
+        assert_eq!(lines("a northern b", 7, free), ["a", "norther", "n b"]);
+    }
+
+    #[test]
     fn wraps_category_and_data_labels_with_newlines_and_overwide_failure() {
         assert_eq!(
             wrap_text(
@@ -692,6 +855,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["Alpha Beta".into(), "Gamma".into()],
                 widest: pt(10),
+                tail: Length::ZERO,
             }))
         );
         // Single-line trailing space is preserved when it fits.
@@ -700,6 +864,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["Q1 ".into()],
                 widest: pt(3),
+                tail: Length::ZERO,
             }))
         );
         // Word wider than box triggers Overwide::Fail.
@@ -780,6 +945,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["Alpha-Beta-".into(), "Gamma".into()],
                 widest: pt(11),
+                tail: Length::ZERO,
             }))
         );
         // Leading/trailing hyphen is not an internal break; overwide piece stays intact.
@@ -788,6 +954,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["-LongToken-".into()],
                 widest: pt(11),
+                tail: Length::ZERO,
             }))
         );
     }
@@ -799,6 +966,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["North  Coast".into()],
                 widest: pt(12),
+                tail: Length::ZERO,
             }))
         );
         assert_eq!(
@@ -806,6 +974,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["Southe".into(), "rn Ex".into()],
                 widest: pt(6),
+                tail: Length::ZERO,
             }))
         );
         assert_eq!(
@@ -813,6 +982,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["A".into(), "b".into()],
                 widest: pt(1),
+                tail: Length::ZERO,
             }))
         );
     }
@@ -820,15 +990,43 @@ mod tests {
     #[test]
     fn wraps_title_word_spans_preserving_leading_and_internal_spaces() {
         let text = "  Foo  Bar Baz";
-        let spans = wrap_word_spans(text, pt(10), |s, e| chars_pt(&text[s..e])).unwrap();
+        let spans = wrap_word_spans(text, pt(10), WordBreaks::AtSpaces, |s, e| {
+            chars_pt(&text[s..e])
+        })
+        .unwrap();
         let pieces: Vec<&str> = spans.iter().map(|&(s, e, _)| &text[s..e]).collect();
         assert_eq!(pieces, vec!["  Foo  Bar", "Baz"]);
         assert_eq!(spans[0].2, Some(11));
         assert_eq!(spans[1].2, None);
         assert_eq!(
-            wrap_word_spans("Overwide ok", pt(4), |s, e| chars_pt(&"Overwide ok"[s..e])),
+            wrap_word_spans("Overwide ok", pt(4), WordBreaks::AtSpaces, |s, e| chars_pt(
+                &"Overwide ok"[s..e]
+            )),
             None
         );
+    }
+
+    #[test]
+    fn hangs_the_spaces_at_the_end_of_a_name_on_its_line() {
+        let wrapped = |name: &str, limit| {
+            let outcome = wrap_text(name, pt(limit), WrapRules::VERTICAL_CATEGORY, chars_pt);
+            let Some(WrapOutcome::Lines(lines)) = outcome else {
+                panic!("no lines for {name}")
+            };
+            (lines.lines, lines.widest)
+        };
+        // The name fits, one space more fits or not, and the name stays on one line.
+        for limit in [7, 8, 9] {
+            assert_eq!(
+                wrapped("Kharkiv  ", limit),
+                (vec!["Kharkiv  ".into()], pt(9))
+            );
+        }
+        let lines = vec!["Region of".into(), "north".into()];
+        assert_eq!(wrapped("Region of north   ", 9), (lines, pt(10)));
+        // Spaces between two words hang too, and take no room in a name that ends without one.
+        let lines = vec!["Lviv".into(), "city".into()];
+        assert_eq!(wrapped("Lviv    city", 5), (lines, pt(4)));
     }
 
     #[test]
@@ -847,6 +1045,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["Tanger-Tetouan-Al".into(), "Hoceima".into()],
                 widest: pt(17),
+                tail: Length::ZERO,
             }))
         );
         assert_eq!(
@@ -859,6 +1058,7 @@ mod tests {
             Some(WrapOutcome::Lines(WrappedLines {
                 lines: vec!["Superlongu".into(), "nbreakable".into(), "word".into()],
                 widest: pt(10),
+                tail: Length::ZERO,
             }))
         );
     }
@@ -881,6 +1081,7 @@ mod tests {
                     "ord".into(),
                 ],
                 widest: pt(10),
+                tail: Length::ZERO,
             }))
         );
     }
@@ -891,6 +1092,7 @@ mod tests {
         let mut fits = WrappedLines {
             lines: vec!["Alpha".into(), "Beta".into()],
             widest: pt(5),
+            tail: Length::ZERO,
         };
         truncate_with_ellipsis(&mut fits, 2, pt(10), chars_pt).unwrap();
         assert_eq!(fits.lines, vec!["Alpha", "Beta"]);
@@ -899,6 +1101,7 @@ mod tests {
         let mut word_trim = WrappedLines {
             lines: vec!["2 Regional Transport".into(), "Event".into()],
             widest: pt(20),
+            tail: Length::ZERO,
         };
         truncate_with_ellipsis(&mut word_trim, 1, pt(20), chars_pt).unwrap();
         assert_eq!(word_trim.lines, vec!["2 Regional\u{2026}"]);
@@ -908,6 +1111,7 @@ mod tests {
         let mut hyphen_trim = WrappedLines {
             lines: vec!["Alpha-Beta-Gamma".into(), "Delta".into()],
             widest: pt(16),
+            tail: Length::ZERO,
         };
         truncate_with_ellipsis(&mut hyphen_trim, 1, pt(16), chars_pt).unwrap();
         assert_eq!(hyphen_trim.lines, vec!["Alpha-Beta-\u{2026}"]);
@@ -917,9 +1121,31 @@ mod tests {
         let mut char_trim = WrappedLines {
             lines: vec!["Superlong".into(), "tail".into()],
             widest: pt(9),
+            tail: Length::ZERO,
         };
         truncate_with_ellipsis(&mut char_trim, 1, pt(6), chars_pt).unwrap();
         assert_eq!(char_trim.lines, vec!["Super\u{2026}"]);
         assert_eq!(char_trim.widest, pt(5));
+    }
+
+    #[test]
+    fn keeps_the_room_of_the_spaces_behind_a_broken_name() {
+        let wrap = |text: &str| match wrap_text(text, pt(6), WrapRules::VERTICAL_CATEGORY, chars_pt)
+        {
+            Some(WrapOutcome::Lines(wrapped)) => wrapped,
+            other => panic!("expected lines, found {other:?}"),
+        };
+        // The space at the break counts when the name ends with a space, and not without it.
+        let ended = wrap("North of ");
+        assert_eq!(ended.lines, ["North", "of"]);
+        assert_eq!((ended.widest, ended.tail), (pt(6), pt(1)));
+        let plain = wrap("North of");
+        assert_eq!((plain.widest, plain.tail), (pt(5), Length::ZERO));
+        // Spaces behind a short line stay inside the box of the widest one.
+        let short = wrap("Of North ");
+        assert_eq!((short.widest, short.tail), (pt(6), pt(1)));
+        let inside = wrap("Of Norths  a ");
+        assert_eq!(inside.lines, ["Of", "Norths", "a"]);
+        assert_eq!((inside.widest, inside.tail), (pt(8), pt(2)));
     }
 }

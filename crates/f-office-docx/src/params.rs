@@ -524,14 +524,14 @@ pub const CHART_AXIS_STEPS: i64 = 10;
 /// - status: measured
 pub const CHART_AXIS_LABEL_ROOM: Length = points(10);
 
-/// The single lines of the chart text, beyond one for each major unit, that the plot area must
-/// hold where the count of major units of a deleted value axis is limited: n units fit when
-/// n plus this many lines of the chart text fit the height of the plot area without category
-/// labels below it.
+/// The single lines, beyond one for each major unit, that must fit where the count of major units
+/// is limited on a 3-D chart and on a deleted value axis: n units fit when n plus this many lines
+/// of the axis' labels fit the height of the 3-D figure's front, or of the chart text the height
+/// of the plot area without category labels below it.
 ///
 /// - unit: lines
 /// - status: measured
-pub const CHART_DELETED_AXIS_LINES: i64 = 2;
+pub const CHART_AXIS_SPARE_LINES: i64 = 2;
 
 /// The largest power of ten, up or down, that the digits of a cached chart value may carry. A
 /// value beyond it does not read, so its chart keeps its empty frame. The 17 digits of a double
@@ -611,12 +611,19 @@ pub const CHART_FORMAT_RED: Rgb = Rgb {
     b: 0,
 };
 
+/// The radius of the round corners of a chart's frame (`c:roundedCorners`), whatever the size of
+/// the frame: 10 pt.
+///
+/// - unit: length
+/// - status: measured
+pub const CHART_CORNER_RADIUS: Length = points(10);
+
 /// The size of a chart's text when neither the element's own text nor the chart space's text
 /// (`c:txPr` of `c:chartSpace`) sets one: 10 pt (ECMA-376 Part 1, 21.2.3.46).
 ///
-/// - unit: half-points
+/// - unit: length
 /// - status: specified
-pub const CHART_TEXT_SIZE: i64 = 20;
+pub const CHART_TEXT_SIZE: Length = points(10);
 
 /// The smallest size at which the text of a chart's title or of an axis title is kerned when
 /// neither the title nor the chart space's text (`c:txPr` of `c:chartSpace`) writes `kern`:
@@ -630,9 +637,9 @@ pub const CHART_TITLE_KERN: i64 = 24;
 /// form (`c14:style`) and whose chart space's text writes no size, where the target draws a
 /// title's text: 18 pt.
 ///
-/// - unit: half-points
+/// - unit: length
 /// - status: measured
-pub const CHART_STYLED_TITLE_SIZE: i64 = 36;
+pub const CHART_STYLED_TITLE_SIZE: Length = points(18);
 
 /// The scale of a chart title that writes no size relative to the chart space's text size `S`
 /// (`c:chartSpace/c:txPr/a:p/a:pPr/a:defRPr/@sz`), where the target draws a title's text: `1.2`
@@ -751,6 +758,13 @@ pub const CHART_PIE_3D_THICKNESS: (i64, i64) = (24, 100);
 /// - status: measured
 pub const CHART_PIE_3D_MARGIN: (i64, i64) = (139, 10_000);
 
+/// The units of the slices' radius on which the points that hold a 3-D pie's data labels lie: the
+/// target puts them on whole units across and toward the viewer.
+///
+/// - unit: units per radius
+/// - status: measured
+pub const CHART_PIE_3D_LABEL_UNITS: i64 = 100;
+
 /// The pixels of the picture of a 3-D column chart for each inch of its box, across and down.
 ///
 /// - unit: pixels per inch
@@ -803,12 +817,12 @@ pub const CHART_COLUMN_3D_CATEGORY_DROP: Length = emus(1_524);
 /// - status: measured
 pub const CHART_COLUMN_3D_LINE_TONE: (i64, i64) = (991, 1_000);
 
-/// The width of a gridline on the walls of a 3-D column chart's figure, before its scale, over
-/// the gridline's own width: a numerator and a denominator.
+/// The least width of a line in a 3-D chart's figure, before its scale: a gridline or an outline
+/// of a wall or of a column. A wider line has its own width.
 ///
-/// - unit: share
+/// - unit: points
 /// - status: measured
-pub const CHART_COLUMN_3D_LINE_WIDTH: (i64, i64) = (4, 3);
+pub const CHART_COLUMN_3D_LEAST_LINE: Length = points(1);
 
 /// The pixels of the picture of a shape's outer shadow for each inch of the picture, across and
 /// down, without a blur; a blurred shadow's picture has the largest whole part of them at which
@@ -995,6 +1009,13 @@ pub const CHART_PIE_BEST_FIT_CORNER_GAP: Length = point_parts(375, 100);
 /// - unit: pixels per inch
 /// - status: measured
 pub const CHART_PIE_BEST_FIT_PIXELS_PER_INCH: i64 = 96;
+
+/// Maximum fixed-point iterations for solving a 3-D pie `bestFit` label's perspective top-face
+/// placement before terminating (converges within 1 micro-radius in 4–6 steps).
+///
+/// - unit: iterations
+/// - status: limit
+pub const CHART_PIE_3D_BEST_FIT_STEPS: usize = 12;
 
 /// The gap across between the text of a pie's moved data label and the end of its leader line,
 /// when the line ends beside the text on its first baseline.
@@ -1290,7 +1311,7 @@ pub const PATTERN_OPACITY_ROUND_TRIPS: u32 = 4;
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LINES_TITLE_LABEL_TOP: Length = point_parts(1_403, PERCENT);
+pub const CHART_LINES_TITLE_LABEL_TOP: Length = points(14);
 /// The distance from the chart frame's top to the plot area's top without a title, and
 /// from the plot area's bottom to the room of the legend at the bottom when the category labels
 /// stand inside the plot area.
@@ -1304,14 +1325,14 @@ pub const CHART_LINES_UNTITLED_TOP: Length = points(11);
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LINES_UNTITLED_LABEL_TOP: Length = point_parts(503, PERCENT);
-/// The distance from the plot area's bottom to the chart frame's bottom with the category
-/// labels and the legend below it, less a band of each: its line and a part of its ascent
+pub const CHART_LINES_UNTITLED_LABEL_TOP: Length = points(5);
+/// The distance from the plot area's bottom to the chart frame's bottom with labels below it and
+/// no legend there, less the labels' line and two parts of their ascent
 /// ([`CHART_LINES_BAND_ASCENT_PARTS`]).
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LINES_BOTTOM: Length = point_parts(1_836, PERCENT);
+pub const CHART_LINES_BOTTOM: Length = point_parts(650, PERCENT);
 /// The distance from the chart frame's left edge to the plot area's left edge beyond the reach
 /// of category labels turned 45 degrees: the most by which a label's advance over the square
 /// root of two passes its category's middle, with the categories of a plot area that would
@@ -1320,6 +1341,13 @@ pub const CHART_LINES_BOTTOM: Length = point_parts(1_836, PERCENT);
 /// - unit: thousandths of a point
 /// - status: measured
 pub const CHART_TURNED_LABEL_LEFT: Length = point_parts(10_906, THOUSANDTHS);
+/// The category width that the first label of a date axis needs to stand level where its format
+/// writes no space, as a share of its own width: six fifths. In a narrower one Word turns every
+/// label of the axis, and the turned labels take the same share of their line side by side.
+///
+/// - unit: a share, as numerator and denominator
+/// - status: measured
+pub const CHART_FIRST_LABEL_SHARE: (i64, i64) = (6, 5);
 /// The share of the chart frame's height above which the room of category labels turned 90
 /// degrees below the plot area makes Word wrap them into lines side by side, and above which
 /// F-Office leaves out labels turned 45 degrees beside a manual plot area: a half.
@@ -1354,6 +1382,29 @@ pub const CHART_UNIT_LABEL_END: Length = point_parts(311, PERCENT);
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_245, PERCENT);
+/// The part of the win line, one part in so many, by which each 100 of `c:lblOffset` moves the
+/// category labels from their axis: a quarter.
+///
+/// - unit: parts of the win line
+/// - status: measured
+pub const CHART_LABEL_OFFSET_PARTS: i64 = 4;
+/// The largest `c:lblOffset`, in hundredths of the default distance (`ST_LblOffset`).
+///
+/// - unit: hundredths of the default distance
+/// - status: specified
+pub const CHART_LABEL_OFFSET_MOST: i64 = 1_000;
+/// The least distance by which each 100 of `c:lblOffset` moves the category labels: 3 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_LABEL_OFFSET_LEAST: Length = points(3);
+/// The part of its length by which the last category label that its flow (`vert`) turns by 90
+/// degrees counts right of its category's middle: 15 parts in 16. The right edge of an
+/// automatic plot area leaves room for it.
+///
+/// - unit: parts of the label's length
+/// - status: measured
+pub const CHART_FLOW_LABEL_REACH: (i64, i64) = (15, 16);
 /// The part in points of the room that a legend takes from the plot area, at the bottom, the
 /// top, the left or the right: 12 pt.
 ///
@@ -1381,6 +1432,13 @@ pub const CHART_LINES_SIDE_LEGEND: i64 = 900;
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_LINES_OUTER_GAP: Length = point_parts(150, PERCENT);
+
+/// The room between the last value label below horizontal bars and the frame's right edge that a
+/// placed inner box must leave: 6 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_BAR_BOX_END: Length = points(6);
 /// The part of the frame's top above the line of a chart's title: 7.50 pt. The title's first
 /// baseline lies its face's single line, less its win descent, below that line's top.
 ///
@@ -1400,6 +1458,12 @@ pub const CHART_TITLE_LINE_SHARE: i64 = 800;
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_TITLE_LINE_INSET: Length = point_parts(600, PERCENT);
+/// The share of the chart's width or height that a line of an axis title takes at most where it
+/// runs across its side of the plot area, less the insets of the title's box: 0.2.
+///
+/// - unit: thousandths of the chart's length
+/// - status: measured
+pub const CHART_AXIS_TITLE_ACROSS_SHARE: i64 = 200;
 /// The part of a scatter chart's frame width that its x axis' units leave: 22 pt. The x axis
 /// takes at most as many units as the rest of the width holds at
 /// [`CHART_SCATTER_ZERO_SPACING`].
@@ -1413,6 +1477,14 @@ pub const CHART_SCATTER_FRAME_ROOM: Length = points(22);
 /// - unit: tenths of the zero's advance
 /// - status: measured
 pub const CHART_SCATTER_ZERO_SPACING: i64 = 75;
+
+/// The digits before the decimal point for which [`CHART_SCATTER_ZERO_SPACING`] is the room of a
+/// unit of an axis across the chart; a largest value of more digits needs the same share of it
+/// for each.
+///
+/// - unit: digits
+/// - status: measured
+pub const CHART_STEP_DIGITS: i64 = 6;
 /// How far the clip of a scatter chart's series lines reaches past the plot area's right edge
 /// and bottom before it is rounded down to the layout device's dots: 0.75 pt.
 ///
@@ -1570,6 +1642,28 @@ pub const CHART_LEGEND_BOX_GRID_MARGIN: Length = Length::from_units(38_684);
 /// - unit: thousandths of a point
 /// - status: fitted
 pub const CHART_LEGEND_BOX_WRAP_ROOM: Length = point_parts(1_838, THOUSANDTHS);
+/// The part of the chart's width that a legend at the left or the right takes at most at its
+/// automatic place, one part in so many: a third. A name that does not fit in a box so wide
+/// ([`CHART_LEGEND_BOX_WRAP_ROOM`]) breaks into lines, and the plot area leaves room for the
+/// widest line.
+///
+/// - unit: parts of the chart's width
+/// - status: measured
+pub const CHART_SIDE_LEGEND_WIDEST: i64 = 3;
+/// What the plot area leaves beside the widest legend at the left or the right
+/// ([`CHART_SIDE_LEGEND_WIDEST`]): 9 pt. The room of a legend whose widest line comes near the
+/// limit stops there.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_SIDE_LEGEND_BESIDE: Length = points(9);
+/// The part of the chart's height below its title, one part in so many, up to which the rows of a
+/// legend at the top right and [`CHART_LEGEND_BOX_WRAP_ROOM`] take room above the plot area: a
+/// third. A taller legend stands beside the plot area.
+///
+/// - unit: parts of the height below the title
+/// - status: measured
+pub const CHART_TOP_RIGHT_LEGEND_TALLEST: i64 = 3;
 /// The share of the legend's line by which a key of a legend with broken names stands above its
 /// row's middle, for each line after the first of the tallest name, halved: 0.990.
 ///
@@ -1689,11 +1783,11 @@ pub const CHART_DATA_TABLE_KEY_OFFSET: Length = point_parts(75, PERCENT);
 /// - status: measured
 pub const CHART_DATA_TABLE_NO_KEY_LEFT: Length = point_parts(189, PERCENT);
 /// Right padding from the widest series name in a data table's stub to the plot area's left
-/// edge: 2.62 pt.
+/// edge: 2.57 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_DATA_TABLE_STUB_RIGHT: Length = point_parts(262, PERCENT);
+pub const CHART_DATA_TABLE_STUB_RIGHT: Length = point_parts(257, PERCENT);
 /// Upward shift of a data table series row's key middle and text baseline anchor above the
 /// row's vertical midpoint: 0.25 pt.
 ///
@@ -2636,13 +2730,300 @@ pub const WANSUNG_CODE_PAGE_BIT: u32 = 19;
 /// - status: specified
 pub const BIG5_CODE_PAGE_BIT: u32 = 20;
 
-/// The bit of the Unicode range Bopomofo in the `w:usb1` field of a font table entry's font
-/// signature, which holds the ranges 32 to 63 of `ulUnicodeRange` in the OpenType `OS/2` table:
-/// the range 51.
+/// The number of Unicode ranges in one of the four fields `w:usb0` to `w:usb3` of a font table
+/// entry's font signature, which hold the bits 0 to 127 of `ulUnicodeRange1` to
+/// `ulUnicodeRange4` of the OpenType `OS/2` table in order.
+///
+/// - unit: bits
+/// - status: specified
+pub const UNICODE_RANGES_PER_FIELD: u32 = 32;
+
+/// The bit of the Unicode range Coptic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
 ///
 /// - unit: bit number
 /// - status: specified
-pub const BOPOMOFO_RANGE_BIT: u32 = 19;
+pub const COPTIC_RANGE_BIT: u32 = 8;
+
+/// The bit of the Unicode range Armenian in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const ARMENIAN_RANGE_BIT: u32 = 10;
+
+/// The bit of the Unicode range Vai in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const VAI_RANGE_BIT: u32 = 12;
+
+/// The bit of the Unicode range N'Ko in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const NKO_RANGE_BIT: u32 = 14;
+
+/// The bit of the Unicode range Devanagari in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const DEVANAGARI_RANGE_BIT: u32 = 15;
+
+/// The bit of the Unicode range Bengali in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BENGALI_RANGE_BIT: u32 = 16;
+
+/// The bit of the Unicode range Gurmukhi in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GURMUKHI_RANGE_BIT: u32 = 17;
+
+/// The bit of the Unicode range Gujarati in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GUJARATI_RANGE_BIT: u32 = 18;
+
+/// The bit of the Unicode range Oriya in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const ORIYA_RANGE_BIT: u32 = 19;
+
+/// The bit of the Unicode range Tamil in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TAMIL_RANGE_BIT: u32 = 20;
+
+/// The bit of the Unicode range Telugu in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TELUGU_RANGE_BIT: u32 = 21;
+
+/// The bit of the Unicode range Kannada in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const KANNADA_RANGE_BIT: u32 = 22;
+
+/// The bit of the Unicode range Malayalam in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const MALAYALAM_RANGE_BIT: u32 = 23;
+
+/// The bit of the Unicode range Lao in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const LAO_RANGE_BIT: u32 = 25;
+
+/// The bit of the Unicode range Georgian in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GEORGIAN_RANGE_BIT: u32 = 26;
+
+/// The bit of the Unicode range Bopomofo in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BOPOMOFO_RANGE_BIT: u32 = 51;
+
+/// The bit of the Unicode range Phags-pa in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const PHAGS_PA_RANGE_BIT: u32 = 53;
+
+/// The bit of the Unicode range Tibetan in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TIBETAN_RANGE_BIT: u32 = 70;
+
+/// The bit of the Unicode range Syriac in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const SYRIAC_RANGE_BIT: u32 = 71;
+
+/// The bit of the Unicode range Thaana in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const THAANA_RANGE_BIT: u32 = 72;
+
+/// The bit of the Unicode range Sinhala in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const SINHALA_RANGE_BIT: u32 = 73;
+
+/// The bit of the Unicode range Myanmar in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const MYANMAR_RANGE_BIT: u32 = 74;
+
+/// The bit of the Unicode range Ethiopic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const ETHIOPIC_RANGE_BIT: u32 = 75;
+
+/// The bit of the Unicode range Cherokee in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const CHEROKEE_RANGE_BIT: u32 = 76;
+
+/// The bit of the Unicode range Unified Canadian Aboriginal Syllabics in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const CANADIAN_SYLLABICS_RANGE_BIT: u32 = 77;
+
+/// The bit of the Unicode range Ogham in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OGHAM_RANGE_BIT: u32 = 78;
+
+/// The bit of the Unicode range Runic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const RUNIC_RANGE_BIT: u32 = 79;
+
+/// The bit of the Unicode range Khmer in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const KHMER_RANGE_BIT: u32 = 80;
+
+/// The bit of the Unicode range Mongolian in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const MONGOLIAN_RANGE_BIT: u32 = 81;
+
+/// The bit of the Unicode range Braille Patterns in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BRAILLE_RANGE_BIT: u32 = 82;
+
+/// The bit of the Unicode range Yi Syllables in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const YI_RANGE_BIT: u32 = 83;
+
+/// The bit of the Unicode range Old Italic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OLD_ITALIC_RANGE_BIT: u32 = 85;
+
+/// The bit of the Unicode range Gothic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GOTHIC_RANGE_BIT: u32 = 86;
+
+/// The bit of the Unicode range Deseret in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const DESERET_RANGE_BIT: u32 = 87;
+
+/// The bit of the Unicode range Tai Le in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TAI_LE_RANGE_BIT: u32 = 94;
+
+/// The bit of the Unicode range New Tai Lue in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const NEW_TAI_LUE_RANGE_BIT: u32 = 95;
+
+/// The bit of the Unicode range Buginese in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BUGINESE_RANGE_BIT: u32 = 96;
+
+/// The bit of the Unicode range Glagolitic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GLAGOLITIC_RANGE_BIT: u32 = 97;
+
+/// The bit of the Unicode range Tifinagh in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TIFINAGH_RANGE_BIT: u32 = 98;
+
+/// The bit of the Unicode range Osmanya in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OSMANYA_RANGE_BIT: u32 = 106;
+
+/// The bit of the Unicode range Ol Chiki in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OL_CHIKI_RANGE_BIT: u32 = 114;
 
 /// The length of the script subtag of a language tag (BCP 47, RFC 5646 section 2.2.3), such as
 /// `Arab` in `tzm-Arab-MA`, by which the script of a bidi language (`w:lang w:bidi`) is read.
@@ -2812,6 +3193,26 @@ pub const MEDIUM_GAP_PARTS: i64 = 2;
 /// - unit: styles
 /// - status: specified
 pub const LINE_STYLE_NAMES: usize = 27;
+
+/// The number of each line style of `ST_Border`, in its order from `nil` to `inset`, that its
+/// width in eighths of a point is multiplied by to weigh a line where two cells of a table meet:
+/// `single` 1, `thick` 2, `double` 3, `dotDash` 8, `dotDotDash` 9, `triple` 10, and one more for
+/// each style after it up to `inset` 27. It is 0 for `nil` and `none`, which draw no line, and
+/// for `dotted` and `dashed`, which weigh [`DASHED_CELL_LINE_WEIGHT`] whatever their width.
+///
+/// - unit: weight for each eighth of a point
+/// - status: specified
+pub const CELL_LINE_NUMBERS: [i64; LINE_STYLE_NAMES] = [
+    0, 0, 1, 2, 3, 0, 0, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    27,
+];
+
+/// The weight of a `dotted` or a `dashed` line where two cells of a table meet, whatever its
+/// width: as much as a `single` line of one eighth of a point.
+///
+/// - unit: eighths of a point times a style's number
+/// - status: specified
+pub const DASHED_CELL_LINE_WEIGHT: i64 = 1;
 
 /// The parts of a box in which the caller's art pictures give their points: a point of
 /// `ART_PICTURE_UNIT` lies on the box's right or bottom edge. A value of F-Office's own form of
@@ -4269,6 +4670,29 @@ pub const VML_ALIGNED_PIXELS_PER_INCH: i64 = 96;
 /// - status: measured
 pub const VML_TEXT_PATH_ALPHA_STEPS: i64 = 255;
 
+/// How much further the box of the ink of a VML text path's letters reaches to the right of
+/// each row and below the lowest letter, when the path fits its letters' ink to the band between
+/// its rails (`trim` on).
+///
+/// - unit: font units
+/// - status: measured
+pub const VML_TEXT_PATH_INK_PAD: i64 = 1;
+
+/// The parts of a font unit in which a VML text path counts the box of its letters' ink: a
+/// quadratic curve raised to its cubic curve has its control points two thirds of the way from
+/// each end to the quadratic curve's control point, on whole thirds of a font unit.
+///
+/// - unit: parts per font unit
+/// - status: specified
+pub const VML_TEXT_PATH_THIRDS: i64 = 3;
+
+/// Default font size of an unstretched VML `v:textpath` (`fitshape` off) when its CSS `style`
+/// omits `font-size`, measured as `36.006 pt` on Word for Windows.
+///
+/// - unit: length
+/// - status: measured
+pub const VML_TEXT_PATH_DEFAULT_SIZE: Length = points(36);
+
 /// The steps of a millimeter in which a target under `WmfForm::ScreenForm` holds the own size
 /// of the WMF file of a VML picture, inline or floating, rounded down, before it rounds that size
 /// to whole pixels of the screen, and the origin of the bounding box of the WMF file of a
@@ -4546,6 +4970,14 @@ pub const HIDDEN_MARK_BORDERS_MODE: CompatibilityMode = CompatibilityMode::Mode1
 /// - status: measured
 pub const FIRST_ROW_ALIGNMENT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a first-line indent that starts the first line
+/// right of the left indent counts in the least width of a paragraph in a cell of a table of
+/// automatic layout. Before it, the first word counts from the left indent.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const FIRST_LINE_LEAST_WIDTH_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which every line of a run-on paragraph takes the
 /// indents and the alignment of its first run-on lead. Before it, only the first line does, and
 /// the other lines take those of the paragraph that the leads run on into.
@@ -4604,10 +5036,11 @@ pub const PLACED_ROW_SPLITS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// body placed from the page or the margin that breaks across pages, where the target's quirks
 /// `FloatingTableBreaks` and `FloatingBreakTop` say so, stays in the body: its rows break at the
 /// body's end below the table's top, it holds no more rows than the flow holds from the
-/// column's top, and where its rows break in the flow below a line of its page and its top lies
-/// above its place in the flow, it starts on the next page. Before it, and in a document that
-/// names no mode, the part holds the rows of its part in the flow, moved to the table's top,
-/// also where they run below the body's end.
+/// column's top, and below a line of its page it starts on the next page where its rows break in
+/// the flow and its top does not lie below its place there, and where no row has room below its
+/// top. Before it, and in a document that names no mode, the part holds the rows of its part in
+/// the flow, moved to the table's top, also where they run below the body's end, and at least
+/// the first row.
 ///
 /// - unit: compatibility mode
 /// - status: measured
@@ -4623,6 +5056,36 @@ pub const FLOATING_PART_BODY_MODE: CompatibilityMode = CompatibilityMode::Mode15
 /// - unit: compatibility mode
 /// - status: measured
 pub const FLOATING_OVERLAP_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// centered in its horizontal anchor (`sprmTDxaAbs` and `sprmPDxaAbs`). Where the
+/// target's quirks `FloatingOffsetCodes` and `FrameOffsetCodes` say so, the same `w:tblpX` or
+/// `w:x` of a DOCX file names that alignment too; the offset 0 names the alignment left.
+///
+/// - unit: twips
+/// - status: specified
+pub const CENTER_OFFSET_CODE: i64 = -4;
+
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// aligned right in its horizontal anchor, read as [`CENTER_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const RIGHT_OFFSET_CODE: i64 = -8;
+
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// aligned inside (left on odd pages, right on even pages), read as [`CENTER_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const INSIDE_OFFSET_CODE: i64 = -12;
+
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// aligned outside (right on odd pages, left on even pages), read as [`CENTER_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const OUTSIDE_OFFSET_CODE: i64 = -16;
 
 /// The compatibility mode of Word 2013, from which a header row (`w:tblHeader`) is kept with
 /// the next row of its table: it moves to the next page with the row below it, and a chain of
@@ -5123,15 +5586,6 @@ pub const MATH_AXIS_HEIGHT_DEVICE: (i64, &[i64]) = (
 /// - status: fitted
 pub const MATH_DELIMITER_SHORTFALL: (i64, i64) = (854, 2048);
 
-/// How far short of the ink of a linear or skewed fraction its slash may fall: the slash (`U+2044`)
-/// draws the first vertical variant of its glyph whose height reaches the fraction's ink above
-/// and below the math axis together, less this much, in font units of the math face's em of 2048
-/// at the slash's size. The `MATH` table and ECMA-376 give no such value.
-///
-/// - unit: font units per em
-/// - status: fitted
-pub const MATH_FRACTION_SLASH_SHORTFALL: (i64, i64) = (900, 2048);
-
 /// The share of its content's need that a variant of a growing delimiter must reach: the
 /// variant reaches the larger of the need less `MATH_DELIMITER_SHORTFALL` and this share of the
 /// need, so that this share decides around content of small need and the shortfall around tall
@@ -5575,6 +6029,15 @@ pub const FLOATING_TABLE_LEAST_DISTANCE: Length = twips(10);
 /// - status: measured
 /// - targets: all
 pub const MIN_TABLE_CELL_CONTENT: Length = twips(6);
+
+/// The most by which the least width of a cell over several columns of a table of automatic
+/// layout may pass what its columns ask for together, and leave each column the width it asks for
+/// as its least width: 4 twips, whatever the table's border lines and whatever the columns ask
+/// for. A least width that passes them by more grows their least widths to hold it.
+///
+/// - unit: half-EMU
+/// - status: measured
+pub const SPAN_LEAST_WIDTH_ALLOWANCE: Length = twips(4);
 
 /// Word's 16-bit signed twip cap (`i16::MAX` = 32,767 twips) on unbroken paragraph width during
 /// autofit column sizing.

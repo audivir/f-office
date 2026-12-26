@@ -16,12 +16,14 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+mod region;
 mod separators;
 
 /// Why a target's ID names no target, or the configuration or the target's profile does not
 /// read.
 pub use crate::profile::Error;
 pub use crate::profile::Target;
+pub use region::Region;
 pub use separators::{NumberSeparators, NumberSeparatorsError};
 
 /// The configuration of a layout: the target, and the setup of Word's machine and the fonts.
@@ -44,6 +46,10 @@ pub struct Configuration {
     /// The decimal and the group separator of the numbers of Word's machine, such as `".,"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number_separators: Option<NumberSeparators>,
+    /// The region of Word's machine, such as `"en-US"`, which gives the month names and the order
+    /// of the short date in the dates of charts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<Region>,
     /// Installed proofing languages whose words automatic hyphenation may break (BCP-47 tags
     /// such as `"en"`, `"de"`, `"it"`). When unset, the target profile's default set applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -362,7 +368,7 @@ pub enum FormatLengthUnit {
 
 /// The keys of the configuration in the order of its fields: each the path of a value, or of a
 /// table of values by family name, such as `fonts.installed`.
-const KEYS: [&str; 14] = [
+const KEYS: [&str; 15] = [
     "target",
     "printer.dots_per_inch",
     "printer.page_offset",
@@ -370,6 +376,7 @@ const KEYS: [&str; 14] = [
     "screen.millimeters",
     "zone_minutes",
     "number_separators",
+    "region",
     "proofing_languages",
     "format_balloons",
     "format_words",

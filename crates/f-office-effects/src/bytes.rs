@@ -13,7 +13,7 @@ use crate::{
     ColumnChart, ColumnShape, FillRule, Gradient, GradientKind, GradientStop, InnerShadow,
     LightRig, MaskFormat, MaskSource, Outline, Picture, PictureMask, Pie, PixelLength, Pixels,
     Place, Reflection, ReflectionContent, Scene, SceneKind, Segment, Shadow, Share, Slice,
-    SliceGradient, SoftEdge, SoftEdgeBorder, Stencil, SurfaceReflection, WallLine,
+    SliceGradient, SliceTile, SoftEdge, SoftEdgeBorder, Stencil, SurfaceReflection, WallLine,
 };
 
 /// The first bytes of a picture.
@@ -39,6 +39,12 @@ const SURFACE_REFLECTION: u8 = 6;
 const COLUMNS: u8 = 7;
 /// The shapes of a column chart's columns.
 const SHAPE_BOX: u8 = 0;
+/// The mark of an upright column with a gradient, in the place of whether it lies.
+const COLUMN_GRADIENT: u8 = 2;
+/// The bit of a column with an outline, beside what the mark says otherwise.
+const COLUMN_OUTLINE: u8 = 4;
+/// The bit of a column that is not opaque, beside what the mark says otherwise.
+const COLUMN_OPACITY: u8 = 8;
 const SHAPE_CYLINDER: u8 = 1;
 const SHAPE_CONE: u8 = 2;
 const SHAPE_PYRAMID: u8 = 3;
@@ -201,16 +207,16 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
     }
     write_wall_lines(&chart.gridlines, out);
     write_wall_lines(&chart.vertical_gridlines, out);
-    write_column_entries(&chart.columns, out);
+    write_column_entries(chart, out);
     write_column_perspective(chart.perspective, out);
     write_chart_facets(&chart.facets, out);
     write_chart_strokes(&chart.strokes, out);
 }
 
-/// Appends length-prefixed column entries to `out`.
-fn write_column_entries(columns: &[Column], out: &mut Vec<u8>) {
-    out.extend(count(columns.len()));
-    for column in columns {
+/// Appends the length-prefixed column entries of `chart` to `out`, each with its gradient.
+fn write_column_entries(chart: &ColumnChart, out: &mut Vec<u8>) {
+    out.extend(count(chart.columns.len()));
+    for (index, column) in chart.columns.iter().enumerate() {
         for length in [
             column.left,
             column.right,
@@ -223,8 +229,37 @@ fn write_column_entries(columns: &[Column], out: &mut Vec<u8>) {
         }
         out.extend(column.fill);
         write_column_shape(column.shape, out);
-        out.push(u8::from(column.horizontal));
+        let gradient = chart.gradient_of(index);
+        let mark = if gradient.is_some() {
+            COLUMN_GRADIENT
+        } else {
+            u8::from(column.horizontal)
+        };
+        let clear = if column.opacity == u8::MAX {
+            0
+        } else {
+            COLUMN_OPACITY
+        };
+        out.push(mark | clear | column.outline.map_or(0, |_| COLUMN_OUTLINE));
+        if let Some((_, gradient)) = gradient {
+            write_slice_gradient(gradient, out);
+        }
+        if let Some((width, color)) = column.outline {
+            out.extend(width.0.to_le_bytes());
+            out.extend(color);
+        }
+        if clear != 0 {
+            out.push(column.opacity);
+        }
     }
+}
+
+/// Appends the axis and the stops of `gradient` to `out`.
+fn write_slice_gradient(gradient: &SliceGradient, out: &mut Vec<u8>) {
+    for value in gradient.start.into_iter().chain(gradient.end) {
+        out.extend(value.to_le_bytes());
+    }
+    write_gradient_stops(&gradient.stops, out);
 }
 
 /// Appends an optional perspective `(angle_of_view, margin)` pair to `out`.
@@ -405,10 +440,15 @@ fn write_pie(pie: &Pie, out: &mut Vec<u8>) {
         match &slice.gradient {
             Some(grad) => {
                 out.push(1);
-                for v in [grad.start[0], grad.start[1], grad.end[0], grad.end[1]] {
-                    out.extend(v.to_le_bytes());
-                }
-                write_gradient_stops(&grad.stops, out);
+                write_slice_gradient(grad, out);
+            }
+            None => out.push(0),
+        }
+        match &slice.tile {
+            Some(tile) => {
+                out.push(1);
+                out.extend(tile.side.to_le_bytes());
+                out.extend(tile.pixels.as_flattened());
             }
             None => out.push(0),
         }
@@ -700,6 +740,7 @@ fn read_slice(input: &mut Input) -> Option<Slice> {
         _ => return None,
     };
     let gradient = read_optional_part(input, read_slice_gradient).ok()?;
+    let tile = read_optional_part(input, read_slice_tile).ok()?;
     Some(Slice {
         start,
         swing,
@@ -707,7 +748,16 @@ fn read_slice(input: &mut Input) -> Option<Slice> {
         explosion,
         outline,
         gradient,
+        tile,
     })
+}
+
+/// Reads a [`SliceTile`] payload from `input` after its `1` tag.
+fn read_slice_tile(input: &mut Input) -> Option<SliceTile> {
+    let side = input.u32()?;
+    let count = usize::try_from(side.checked_mul(side)?).ok()?;
+    let bytes = input.slice(count.checked_mul(3)?)?;
+    SliceTile::new(side, bytes.as_chunks::<3>().0.to_vec())
 }
 
 /// Reads a [`SliceGradient`] payload from `input` after its `1` tag.
@@ -759,7 +809,7 @@ fn read_columns(input: &mut Input) -> Option<ColumnChart> {
     chart.walls = [read_wall(input)?, read_wall(input)?, read_wall(input)?];
     chart.gridlines = read_wall_lines(input)?;
     chart.vertical_gridlines = read_wall_lines(input)?;
-    chart.columns = read_column_entries(input)?;
+    (chart.columns, chart.gradients) = read_column_entries(input)?;
     chart.perspective = read_column_perspective(input).ok()?;
     chart.facets = read_chart_facets(input)?;
     chart.strokes = read_chart_strokes(input)?;
@@ -783,27 +833,55 @@ fn read_column_chart_header(input: &mut Input) -> Option<ColumnChart> {
     ))
 }
 
+/// Columns, and the gradients of some of them with their indices.
+type ColumnEntries = (Vec<Column>, Vec<(usize, SliceGradient)>);
+
+/// `column` with the outline that `input` holds next when its mark `mark` has the bit for one.
+fn read_column_outline(column: Column, mark: u8, input: &mut Input) -> Option<Column> {
+    if mark & COLUMN_OUTLINE == 0 {
+        return Some(column);
+    }
+    let outline = (PixelLength(input.i64()?), input.take::<3>()?);
+    Some(column.with_outline(Some(outline)))
+}
+
+/// `column` with the opacity that `input` holds next when its mark `mark` has the bit for one.
+fn read_column_opacity(column: Column, mark: u8, input: &mut Input) -> Option<Column> {
+    if mark & COLUMN_OPACITY == 0 {
+        return Some(column);
+    }
+    let [opacity] = input.take::<1>()?;
+    Some(column.with_opacity(opacity))
+}
+
 /// Reads the length-prefixed column entries of a column chart from `input`.
-fn read_column_entries(input: &mut Input) -> Option<Vec<Column>> {
-    (0..input.u32()?)
-        .map(|_| {
+fn read_column_entries(input: &mut Input) -> Option<ColumnEntries> {
+    let mut gradients = Vec::new();
+    let columns = (0..input.u32()?)
+        .enumerate()
+        .map(|(index, _)| {
             let [left, right, bottom, height, front, back] =
                 [(); 6].map(|()| input.i64().map(PixelLength));
             let fill = input.take::<3>()?;
             let shape = read_column_shape(input)?;
-            let horizontal = match input.take::<1>()? {
-                [0] => false,
-                [1] => true,
+            let [mark] = input.take::<1>()?;
+            let horizontal = match mark & !(COLUMN_OUTLINE | COLUMN_OPACITY) {
+                0 => false,
+                1 => true,
+                COLUMN_GRADIENT => {
+                    gradients.push((index, read_slice_gradient(input)?));
+                    false
+                }
                 _ => return None,
             };
-            Some(
-                Column::new((left?, right?), height?, (front?, back?), fill)
-                    .with_bottom(bottom?)
-                    .with_shape(shape)
-                    .with_horizontal(horizontal),
-            )
+            let column = Column::new((left?, right?), height?, (front?, back?), fill)
+                .with_bottom(bottom?)
+                .with_shape(shape)
+                .with_horizontal(horizontal);
+            read_column_opacity(read_column_outline(column, mark, input)?, mark, input)
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    Some((columns, gradients))
 }
 
 /// Reads length-prefixed 3-D chart facets from `input`.

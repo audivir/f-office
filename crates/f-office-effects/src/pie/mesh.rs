@@ -3,8 +3,9 @@
 //! is cut into steps of at most [`STEP`], each step of the wall with its own light.
 
 use super::camera::Camera;
-use crate::samples::{Projected, Triangle, TriangleFill};
-use crate::{DEGREE, GradientStop, Pie, SUBPIXELS, Slice, SliceGradient, WHOLE, trig};
+use super::texture::Texture;
+use crate::samples::{Inks, Projected, Triangle, TriangleFill};
+use crate::{DEGREE, Pie, SUBPIXELS, Slice, SliceGradient, WHOLE, trig};
 
 /// The widest step of a slice's rim.
 const STEP: i64 = DEGREE;
@@ -23,20 +24,17 @@ const LIGHT: (f64, f64, f64) = (-LIGHT_PART, LIGHT_PART, -LIGHT_PART);
 /// Each part of [`LIGHT`].
 const LIGHT_PART: f64 = 0.4355;
 
-/// The triangles of `pie` seen by `camera`, alongside the slice-gradient stop tables indexed by
-/// gradient triangles.
-pub(crate) fn triangles<'a>(
-    pie: &'a Pie,
-    camera: &Camera,
-) -> (Vec<Triangle>, Vec<&'a [GradientStop]>) {
+/// The triangles of `pie` seen by `camera`, with the gradients and the pattern tiles from which
+/// they take their colors.
+pub(crate) fn triangles<'a>(pie: &'a Pie, camera: &Camera) -> (Vec<Triangle>, Inks<'a>) {
     let mut out = Vec::new();
-    let mut gradients = Vec::new();
+    let mut inks = Inks::default();
     for slice in &pie.slices {
         if slice.swing.0 > 0 {
-            slice_triangles(slice, camera, &mut out, &mut gradients);
+            slice_triangles(slice, camera, &mut out, &mut inks);
         }
     }
-    (out, gradients)
+    (out, inks)
 }
 
 /// Prepared linear gradient axis for evaluating parameter `t` in a slice's 2-D planar coordinates
@@ -51,13 +49,10 @@ struct SliceAxis {
 }
 
 impl SliceAxis {
-    fn from_slice<'a>(
-        gradient: Option<&'a SliceGradient>,
-        gradients: &mut Vec<&'a [GradientStop]>,
-    ) -> Option<Self> {
+    fn from_slice<'a>(gradient: Option<&'a SliceGradient>, inks: &mut Inks<'a>) -> Option<Self> {
         let grad = gradient.filter(|g| !g.stops.is_empty())?;
-        let index = gradients.len();
-        gradients.push(grad.stops.as_slice());
+        let index = inks.gradients.len();
+        inks.gradients.push(grad.stops.as_slice());
         let whole = f64::from(WHOLE);
         let (sx, sy) = (
             f64::from(grad.start[0]) / whole,
@@ -91,6 +86,74 @@ impl SliceAxis {
             gradient: self.gradient,
             t,
             brightness: light,
+            white: 0,
+        }
+    }
+}
+
+/// What fills a slice's faces.
+enum SliceInk {
+    /// Its color.
+    Color([u8; 3]),
+    /// A gradient across it.
+    Gradient(SliceAxis),
+    /// The pattern tile of this index, laid by the slice's texture.
+    Tile(usize, Texture),
+}
+
+/// A corner of a face: its place on the slice's outline seen from above, as a gradient takes it,
+/// and its place in the texture.
+#[derive(Clone, Copy)]
+struct Corner {
+    flat: (f64, f64),
+    pattern: [f64; 2],
+}
+
+impl SliceInk {
+    /// The ink of `slice`, whose apex stands at `apex`, with its gradient or its tile added to
+    /// `inks`.
+    fn of<'a>(slice: &'a Slice, camera: &Camera, apex: (f64, f64), inks: &mut Inks<'a>) -> Self {
+        if let Some(axis) = SliceAxis::from_slice(slice.gradient.as_ref(), inks) {
+            return Self::Gradient(axis);
+        }
+        let Some(tile) = &slice.tile else {
+            return Self::Color(slice.color);
+        };
+        inks.tiles.push(tile);
+        Self::Tile(inks.tiles.len() - 1, Texture::of(slice, camera, apex))
+    }
+
+    /// The corner of the top face at `flat`.
+    fn top(&self, flat: (f64, f64)) -> Corner {
+        let pattern = match self {
+            Self::Tile(_, texture) => texture.on_top(flat),
+            Self::Color(_) | Self::Gradient(_) => [0.0; 2],
+        };
+        Corner { flat, pattern }
+    }
+
+    /// The corner of a wall or of a cut face at `flat`, `below` the top face, whose wall edge lies
+    /// in the direction `angle`.
+    fn wall(&self, flat: (f64, f64), angle: i64, below: f64) -> Corner {
+        let pattern = match self {
+            Self::Tile(_, texture) => texture.on_wall(angle, below),
+            Self::Color(_) | Self::Gradient(_) => [0.0; 2],
+        };
+        Corner { flat, pattern }
+    }
+
+    /// The fill of a triangle of `corners` that keeps the share `light` of its color.
+    fn fill(&self, corners: [Corner; 3], light: f64) -> TriangleFill {
+        match self {
+            Self::Color(color) => TriangleFill::Solid(tone(*color, light)),
+            Self::Gradient(axis) => {
+                axis.fill(corners.map(|c| axis.param(c.flat.0, -c.flat.1)), light)
+            }
+            Self::Tile(tile, _) => TriangleFill::Tile {
+                tile: *tile,
+                at: corners.map(|corner| corner.pattern),
+                brightness: light,
+            },
         }
     }
 }
@@ -100,7 +163,7 @@ fn slice_triangles<'a>(
     slice: &'a Slice,
     camera: &Camera,
     out: &mut Vec<Triangle>,
-    gradients: &mut Vec<&'a [GradientStop]>,
+    inks: &mut Inks<'a>,
 ) {
     let swing = slice.swing.0.min(FULL_TURN);
     let steps = (swing + STEP - 1) / STEP;
@@ -109,28 +172,26 @@ fn slice_triangles<'a>(
     let shift = f64::from(slice.explosion) / 100.0 * r;
     let (bsin, bcos) = trig::sin_cos(slice.start.0 + swing / 2);
     let (ox, oy) = (shift * bcos, -shift * bsin);
-    let rim: Vec<(f64, f64)> = (0..=steps)
-        .map(|step| {
-            let (sin, cos) = trig::sin_cos(slice.start.0 + swing * step / steps);
+    let angles: Vec<i64> = (0..=steps)
+        .map(|step| slice.start.0 + swing * step / steps)
+        .collect();
+    let rim: Vec<(f64, f64)> = (angles.iter())
+        .map(|&angle| {
+            let (sin, cos) = trig::sin_cos(angle);
             (cos, -sin)
         })
         .collect();
-    let axis = SliceAxis::from_slice(slice.gradient.as_ref(), gradients);
-    let param = |x: f64, y: f64| axis.as_ref().map_or(0.0, |a| a.param(x, -y));
-    let shade = |normal, t: [f64; 3]| {
-        let light = brightness(camera.turned(normal));
-        match &axis {
-            Some(a) => a.fill(t, light),
-            None => TriangleFill::Solid(tone(slice.color, light)),
-        }
-    };
-    let t_apex = param(0.0, 0.0);
+    let ink = SliceInk::of(slice, camera, (ox, oy), inks);
+    let shade = |normal, corners| ink.fill(corners, brightness(camera.turned(normal)));
+    // The height of the wall in the slice's radii.
+    let height = (top - bottom) / r;
+    let apex = ink.top((0.0, 0.0));
     let center = (
         camera.project((ox, oy, bottom)),
         camera.project((ox, oy, top)),
     );
-    for pair in rim.windows(2) {
-        let &[(x0, y0), (x1, y1)] = pair else {
+    for (pair, turns) in rim.windows(2).zip(angles.windows(2)) {
+        let (&[(x0, y0), (x1, y1)], &[a0, a1]) = (pair, turns) else {
             continue;
         };
         let (p0, p1) = ((ox + r * x0, oy + r * y0), (ox + r * x1, oy + r * y1));
@@ -139,37 +200,42 @@ fn slice_triangles<'a>(
         let (x, y) = (x0 + x1, y0 + y1);
         let length = crate::math::norm2(x, y);
         let wall_normal = (x / length, y / length, 0.0);
-        let (t0, t1) = (param(x0, y0), param(x1, y1));
+        let foot = [((x0, y0), a0), ((x1, y1), a1)].map(|(p, a)| ink.wall(p, a, height));
+        let head = [((x0, y0), a0), ((x1, y1), a1)].map(|(p, a)| ink.wall(p, a, 0.0));
         out.push(Triangle {
             corners: [center.1, high[0], high[1]],
-            fill: shade((0.0, 0.0, 1.0), [t_apex, t0, t1]),
+            fill: shade(
+                (0.0, 0.0, 1.0),
+                [apex, ink.top((x0, y0)), ink.top((x1, y1))],
+            ),
         });
         out.push(Triangle {
             corners: [low[0], high[0], high[1]],
-            fill: shade(wall_normal, [t0, t0, t1]),
+            fill: shade(wall_normal, [foot[0], head[0], head[1]]),
         });
         out.push(Triangle {
             corners: [low[0], high[1], low[1]],
-            fill: shade(wall_normal, [t0, t1, t1]),
+            fill: shade(wall_normal, [foot[0], head[1], foot[1]]),
         });
     }
     if swing < FULL_TURN {
         // Word lights a 3-D pie's radial cut faces with the inward-pointing horizontal normal
         // (`(y, -x)` at `start`, `(-y, x)` at `end`).
-        let start = rim.first().map(|&(x, y)| ((x, y), (y, -x)));
-        let end = rim.last().map(|&(x, y)| ((x, y), (-y, x)));
-        for ((x, y), (across, along)) in [start, end].into_iter().flatten() {
+        let start = (rim.first().zip(angles.first())).map(|(&(x, y), a)| ((x, y), *a, (y, -x)));
+        let end = (rim.last().zip(angles.last())).map(|(&(x, y), a)| ((x, y), *a, (-y, x)));
+        for ((x, y), angle, (across, along)) in [start, end].into_iter().flatten() {
             let cut_normal = (across, along, 0.0);
-            let t_edge = param(x, y);
+            let [inner_low, inner_high] = [height, 0.0].map(|z| ink.wall((0.0, 0.0), angle, z));
+            let [outer_low, outer_high] = [height, 0.0].map(|z| ink.wall((x, y), angle, z));
             let (px, py) = (ox + r * x, oy + r * y);
             let edge = [(px, py, bottom), (px, py, top)].map(|p| camera.project(p));
             out.push(Triangle {
                 corners: [center.0, center.1, edge[1]],
-                fill: shade(cut_normal, [t_apex, t_apex, t_edge]),
+                fill: shade(cut_normal, [inner_low, inner_high, outer_high]),
             });
             out.push(Triangle {
                 corners: [center.0, edge[1], edge[0]],
-                fill: shade(cut_normal, [t_apex, t_edge, t_edge]),
+                fill: shade(cut_normal, [inner_low, outer_high, outer_low]),
             });
         }
     }

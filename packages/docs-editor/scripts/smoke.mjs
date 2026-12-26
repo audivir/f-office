@@ -289,6 +289,10 @@ await check("the editor's messages read as the package's types", () => {
     sync: "saving",
     agents: 2,
   });
+  assert.deepEqual(host.stateFields({ author: "Ada", role: "commenter" }), {
+    author: "Ada",
+    role: "commenter",
+  });
   assert.equal(host.mimeTypeOf("Report.PDF"), "application/pdf");
 });
 
@@ -330,6 +334,18 @@ export async function go_to_page(page) { calls.push(["go_to_page", page]); }
 export async function insert_image(bytes, name) { calls.push(["insert_image", bytes.length, name]); }
 export async function focus_editor() { calls.push(["focus_editor"]); }
 export async function set_locale(locale, messages) { calls.push(["set_locale", locale, messages]); }
+export async function set_remote_presences(list) { calls.push(["set_remote_presences", list]); }
+export async function local_presence() { return { selection: { anchor: 3, focus: 7 }, viewTop: 0 }; }
+export async function jump_to_collaborator(actor) { calls.push(["jump_to_collaborator", actor]); return actor === "a"; }
+export async function set_following_collaborator(actor) { calls.push(["set_following_collaborator", actor]); return true; }
+export async function collab_state_vector() { return new Uint8Array(state.joined ? [1, 2] : [0]); }
+export async function collab_join(update) { calls.push(["collab_join", update.length]); state.joined = true; }
+export async function collab_apply_update(update) {
+  if (!state.joined) throw "the document is in no live room";
+  calls.push(["collab_apply_update", update.length]);
+}
+export async function collab_leave() { calls.push(["collab_leave"]); state.joined = false; }
+export async function collab_take_update() { return state.joined ? new Uint8Array([9, 9, 9]) : undefined; }
 export function destroy_editor() { calls.push(["destroy_editor"]); }
 `,
   );
@@ -393,6 +409,8 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
       assert.equal(typeof given[name], "function", name);
     }
     assert.equal(given.onFormatChange, undefined, "no format work for a page that does not hear it");
+    assert.equal(given.onPresenceChange, undefined, "no presence work for a page that does not hear it");
+    assert.equal(typeof given.onFollowChange, "function");
   });
 
   await check("the callbacks get typed actions and changes", async () => {
@@ -461,6 +479,101 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.equal(await editor.addFonts([new Uint8Array([1]), new Uint8Array([2])]), 2);
     await editor.insertImage(new Uint8Array([1, 2]), "logo.png");
     assert.deepEqual(fake.calls.at(-1), ["insert_image", 2, "logo.png"]);
+  });
+
+  await check("the handle carries the presence of the live room both ways", async () => {
+    const presences = [];
+    const follows = [];
+    editor.setHostState({
+      onPresenceChange: (presence) => presences.push(presence),
+      onFollowChange: (state) => follows.push(state),
+    });
+    const [name, fields] = fake.calls.at(-1);
+    assert.equal(name, "set_host_state");
+    assert.equal(typeof fields.onPresenceChange, "function");
+    fields.onPresenceChange({ selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1 });
+    fields.onPresenceChange({ selection: { anchor: -1, focus: 5 }, viewTop: null });
+    fields.onPresenceChange({
+      selection: { anchor: 2, focus: 5, anchorCursor: "AAEC", focusCursor: "not base64!" },
+      viewTop: 1,
+      viewTopCursor: "Bwg=",
+    });
+    fields.onPresenceChange({
+      selection: { anchor: 2, focus: 5, anchorCursor: "A".repeat(260), focusCursor: null },
+      viewTop: null,
+      viewTopCursor: "Bwg=",
+    });
+    fields.onPresenceChange("nothing");
+    assert.deepEqual(presences, [
+      { selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1 },
+      { selection: null, viewTop: null },
+      {
+        selection: { anchor: 2, focus: 5, focusLineEnd: false, anchorCursor: "AAEC" },
+        viewTop: 1,
+        viewTopCursor: "Bwg=",
+      },
+      { selection: { anchor: 2, focus: 5, focusLineEnd: false }, viewTop: null },
+    ]);
+    const given = fake.state.host;
+    given.onFollowChange({ actorId: "a" });
+    given.onFollowChange({ actorId: 3 });
+    given.onFollowChange({ actorId: null });
+    assert.deepEqual(follows, [{ actorId: "a" }, { actorId: null }]);
+
+    const presence = {
+      sessionId: "s1",
+      actorId: "a",
+      displayName: "Person A",
+      colorRgb: 0x1e88e5,
+      role: "editor",
+      inactiveMs: 0,
+      selection: { anchor: 1, focus: 4 },
+    };
+    await editor.setRemotePresences([{ ...presence, unknown: true }, { ...presence, sessionId: "s2", selection: null, isAgent: true }]);
+    assert.deepEqual(fake.calls.at(-1), [
+      "set_remote_presences",
+      [
+        { ...presence, selection: { anchor: 1, focus: 4, focusLineEnd: false } },
+        { ...presence, sessionId: "s2", selection: null, isAgent: true },
+      ],
+    ]);
+    const placed = {
+      ...presence,
+      selection: { anchor: 1, focus: 4, anchorCursor: "AAEC", focusCursor: null },
+      viewTop: 0,
+      viewTopCursor: "Bwg=",
+    };
+    await editor.setRemotePresences([placed]);
+    assert.deepEqual(fake.calls.at(-1), [
+      "set_remote_presences",
+      [{ ...placed, selection: { ...placed.selection, focusLineEnd: false } }],
+    ]);
+    assert.deepEqual(await editor.getLocalPresence(), {
+      selection: { anchor: 3, focus: 7, focusLineEnd: false },
+      viewTop: 0,
+    });
+    assert.equal(await editor.jumpToCollaborator("a"), true);
+    assert.equal(await editor.jumpToCollaborator("b"), false);
+    assert.equal(await editor.setFollowingCollaborator("a"), true);
+    assert.equal(await editor.setFollowingCollaborator(null), true);
+    assert.deepEqual(fake.calls.at(-1), ["set_following_collaborator", null]);
+  });
+
+  await check("the handle carries the live room's shared document both ways", async () => {
+    const changes = [];
+    editor.setHostState({ onCollabChange: () => changes.push("changed") });
+    fake.state.host.onCollabChange();
+    assert.deepEqual(changes, ["changed"]);
+    assert.deepEqual(await editor.getCollabStateVector(), new Uint8Array([0]));
+    assert.equal(await editor.takeCollabUpdate(), null, "no update before the join");
+    await assert.rejects(editor.applyCollabUpdate(new Uint8Array([4])), /no live room/);
+    await editor.joinCollab(new Uint8Array([1, 2, 3, 4]));
+    assert.deepEqual(fake.calls.at(-1), ["collab_join", 4]);
+    await editor.applyCollabUpdate(new Uint8Array([5, 6]));
+    assert.deepEqual(fake.calls.at(-1), ["collab_apply_update", 2]);
+    assert.deepEqual(await editor.takeCollabUpdate(), new Uint8Array([9, 9, 9]));
+    await editor.leaveCollab();
+    assert.deepEqual(await editor.getCollabStateVector(), new Uint8Array([0]));
   });
 
   await check("a new editor ends the one before, and destroy ends it", async () => {

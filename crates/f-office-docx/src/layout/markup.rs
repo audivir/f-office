@@ -1044,6 +1044,7 @@ impl Layout<'_> {
             (per_em, div_round(em.units() * 1_000, size.units().max(1)))
         });
         super::Story {
+            list_start: None,
             kind: super::StoryKind::BalloonWords { steps },
             numbers: super::StoryNumbers::PAGE_ONE,
         }
@@ -1232,6 +1233,7 @@ fn text_run(props: RunProps, text: String) -> Run {
         content: vec![Content::Text(text)],
         revisions: Default::default(),
         starts_buffer: false,
+        starts_object: false,
         buffer_only: crate::body::BufferOnly::default(),
         record: RunRecord::default(),
         code_format: None,
@@ -1404,6 +1406,7 @@ fn text_lines(bottoms: &[Length], inside: Length, end: Length) -> Vec<Length> {
 const BALLOON: super::Story = super::Story {
     kind: super::StoryKind::Balloon,
     numbers: super::StoryNumbers::PAGE_ONE,
+    list_start: None,
 };
 
 /// The dot of [`WordsSteps::FineDots`]: 1/600 inch.
@@ -1638,6 +1641,7 @@ mod tests {
                     content,
                     revisions: Default::default(),
                     starts_buffer: false,
+                    starts_object: false,
                     buffer_only: crate::body::BufferOnly::default(),
                     record: RunRecord::default(),
                     code_format: None,
@@ -1691,6 +1695,7 @@ mod tests {
                     content,
                     revisions: Default::default(),
                     starts_buffer: false,
+                    starts_object: false,
                     buffer_only: crate::body::BufferOnly::default(),
                     record: RunRecord::default(),
                     code_format: None,

@@ -12,8 +12,8 @@ use super::{
     MISSING_COMPLEX, MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
     MISSING_SYMBOL_ROMAN, MISSING_THAI_OTHER, MISSING_THAI_SERIF, MISSING_UNICODE_SYMBOL,
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
-    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale,
-    ShadowRoom, SymbolFont, ThemeScript, charset_serif,
+    RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale, ShadowRoom, SymbolFont, ThemeScript,
+    charset_serif,
 };
 use crate::FaceMetrics;
 use crate::body::{BaseBox, RowSpacing};
@@ -37,8 +37,8 @@ use crate::quirks::{
     SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
 };
 use crate::styles::{
-    EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, SetSource, Settings,
-    SpaceBalance, SuffixCharset,
+    EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, ScriptRange, SetSource,
+    Settings, SpaceBalance, SuffixCharset,
 };
 
 /// What the shaper does with a character of a text, from the target's
@@ -157,6 +157,17 @@ pub struct ShaperSettings {
     /// The dots of the size and their length in thousandths of it, by which the letters of those
     /// balloons step.
     pub(crate) dot_steps: Option<(i64, i64)>,
+    /// Whether `w:compat/w:suppressTopSpacingWP` is active (option on and compatibility mode
+    /// below 15), emulating `WordPerfect` 5.x single-line height (`em + 2 pt` for variable-pitch
+    /// non-East-Asian faces, `em` for fixed-pitch, `+ 2 pt` above variable-pitch East Asian
+    /// faces; `+ 0 pt` when `w:noLeading` is also active).
+    pub(crate) suppress_top_spacing_wp: crate::styles::CompatFlag,
+    /// Whether `w:compat/w:useWord97LineBreakRules` is active (option on and compatibility mode
+    /// below 15), rounding each glyph's own advance to whole thousandths of an em (half up)
+    /// before line-fit counting under `LineFitUnit::Whole4096ths` for runs whose resolved East
+    /// Asian font is not `Times New Roman`, and keeping the East Asian room of a face's line
+    /// exact in its height.
+    pub(crate) use_word97_line_break_rules: crate::styles::CompatFlag,
 }
 
 impl ShaperSettings {
@@ -165,13 +176,17 @@ impl ShaperSettings {
     /// takes the document's settings and the target's quirks.
     #[must_use]
     pub fn of(settings: &Settings, quirks: &crate::quirks::Quirks, dot: crate::grid::Dot) -> Self {
-        let no_leading = if settings.no_leading == crate::styles::CompatFlag::On
-            && settings.mode_rules.legacy_compat_options()
-        {
-            crate::styles::CompatFlag::On
-        } else {
-            crate::styles::CompatFlag::Off
+        let legacy = settings.mode_rules.legacy_compat_options();
+        let active_legacy = |flag| {
+            if legacy && flag == crate::styles::CompatFlag::On {
+                crate::styles::CompatFlag::On
+            } else {
+                crate::styles::CompatFlag::Off
+            }
         };
+        let no_leading = active_legacy(settings.no_leading);
+        let suppress_top_spacing_wp = active_legacy(settings.suppress_top_spacing_wp);
+        let use_word97_line_break_rules = active_legacy(settings.use_word97_line_break_rules);
         Self {
             ligatures: settings.mode_rules.joins_ligatures(),
             open_type_figures: settings.open_type_figures,
@@ -191,6 +206,8 @@ impl ShaperSettings {
             no_leading,
             line_dot: None,
             dot_steps: None,
+            suppress_top_spacing_wp,
+            use_word97_line_break_rules,
         }
     }
 
@@ -339,6 +356,17 @@ impl ShaperSettings {
         (low, high): (i64, i64),
         em: i64,
     ) -> Option<(Length, Length)> {
+        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em)?;
+        Some((self.dot.dots(bottom), self.dot.dots(top)))
+    }
+
+    #[must_use]
+    fn bar_glyph_box_dots(
+        self,
+        size: Length,
+        (low, high): (i64, i64),
+        em: i64,
+    ) -> Option<(i64, i64)> {
         match self.quirks.bar_structure_dots {
             // quirk: BarStructureDots::Exact (src/quirks.rs)
             crate::quirks::BarStructureDots::Exact => None,
@@ -347,9 +375,48 @@ impl ShaperSettings {
                 let pixels = self.dot.count(size, crate::grid::Rounding::HalfUp);
                 let top = f_office_units::div_round(high * pixels, em);
                 let height = f_office_units::div_round((high - low) * pixels, em);
-                Some((self.dot.dots(top - height), self.dot.dots(top)))
+                Some((top - height, top))
             }
         }
+    }
+
+    /// The whole-dot vertical shift (up positive) that centers a glyph with ink `(low, high)` in
+    /// font units of a font with `em` units per em at `size` on the math axis when both
+    /// `FractionBarEdges::WholeDotsUp` and `BarStructureDots::GlyphBoxes` hold (Word for
+    /// Windows): the math axis sits at `Dot::math_axis_dots` (at `size` rounded up to whole
+    /// dots, plus the `AxisHeight` device-table delta), the glyph takes its whole-dot box at
+    /// `size` rounded to the nearest dot (`Self::bar_glyph_box_dots`), and the larger half of
+    /// the box's height lies below the axis.
+    #[must_use]
+    pub(super) fn whole_dot_math_axis_shift(
+        self,
+        size: Length,
+        (low, high): (i64, i64),
+        em: i64,
+    ) -> Option<Length> {
+        let crate::quirks::FractionBarEdges::WholeDotsUp = self.quirks.fraction_bar_edges else {
+            return None;
+        };
+        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em)?;
+        let axis_dots = self.dot.math_axis_dots(
+            size,
+            (
+                crate::params::MATH_AXIS_HEIGHT,
+                crate::params::MATH_AXIS_HEIGHT_DEVICE,
+            ),
+        );
+        let height = top - bottom;
+        Some(self.dot.dots(axis_dots - top + height.div_euclid(2)))
+    }
+
+    /// The vertical shift (up positive) that centers a glyph with ink `(low, high)` in font
+    /// units of a font with `em` units per em at `size` on the math axis, falling back to the
+    /// exact shift when [`Self::whole_dot_math_axis_shift`] does not apply.
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn math_axis_shift(self, size: Length, (low, high): (i64, i64), em: i64) -> Length {
+        self.whole_dot_math_axis_shift(size, (low, high), em)
+            .unwrap_or_else(|| exact_math_axis_shift(size, (low, high), em))
     }
 
     /// Where the device places a radical's root sign under `RootSignPlace::WholeDots`, at the
@@ -445,7 +512,7 @@ impl ShaperSettings {
     /// itself, or the shift to the nearest dot of the layout device, so that each part stands at
     /// whole dots from its base's drawn place.
     #[must_use]
-    pub(super) fn math_drawn_step(self, shift: Length) -> Length {
+    pub(crate) fn math_drawn_step(self, shift: Length) -> Length {
         match self.quirks.math_shift_size {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
             crate::quirks::MathShiftSize::Exact => shift,
@@ -761,7 +828,7 @@ impl ShaperSettings {
     pub(crate) fn shown_char(self, ch: char) -> char {
         match ch {
             SOFT_HYPHEN | AUTOMATIC_HYPHEN | LINE_END_HYPHEN => '-',
-            OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => '\u{00A0}',
+            ch if super::operator_break_of(ch).is_some() => '\u{00A0}',
             // quirk: NonBreakingHyphen (src/quirks.rs), whose variant the target carries.
             NON_BREAKING_HYPHEN => match self.quirks.non_breaking_hyphen {
                 NonBreakingHyphen::OwnGlyph => '\u{2011}',
@@ -1120,7 +1187,8 @@ impl ShaperSettings {
     /// a symbol-charset (`w:charset="02"`) fallback (`Segoe UI Symbol` for `OpenSymbol` /
     /// `StarSymbol`, `Symbol` for `roman` or pictorial PANOSE `05`, `Wingdings` for absent/`00`
     /// PANOSE), a non-WGL4 Arabic/Hebrew/Thai or Vietnamese (`w:charset="A3"`) script fallback,
-    /// a classic Windows family-name prefix fallback (`Times*`/`Tms Rmn*`/`New York*`/`CG Times*`
+    /// the face of the entry's **script range** ([`script_range_face`]), a classic Windows
+    /// family-name prefix fallback (`Times*`/`Tms Rmn*`/`New York*`/`CG Times*`
     /// -> `Times New Roman`, `Arial*`/`Helv*`/`Geneva*` -> `Arial`, `Courier*` -> `Courier New`,
     /// `Palatino*` -> `Palatino Linotype`, `MS Sans Serif*` -> `Microsoft Sans Serif`,
     /// `CG Omega*` -> `Candara`), Cambria when the font table has no entry for the font or its
@@ -1129,11 +1197,7 @@ impl ShaperSettings {
         self,
         themed: bool,
         family: &FamilyName,
-        entry: impl FnOnce() -> (
-            FontEntry,
-            Option<crate::styles::SymbolCharset>,
-            Option<crate::styles::EntryScript>,
-        ),
+        entry: impl FnOnce() -> MissingEntry,
     ) -> FamilyName {
         match self.quirks.missing_font_fallback {
             MissingFontFallback::ByTheme if themed => MISSING_WITH_THEME,
@@ -1270,7 +1334,7 @@ impl ShaperSettings {
     /// otherwise the room of the font's lines.
     pub(super) fn math_room(
         self,
-        (operator, part, in_fraction, in_script): (bool, bool, bool, bool),
+        (operator, part, in_fraction, in_script, off_equation_size): (bool, bool, bool, bool, bool),
         (own, equation): (
             impl FnOnce() -> Option<Length>,
             impl FnOnce() -> Option<Length>,
@@ -1287,7 +1351,7 @@ impl ShaperSettings {
             // quirk: LeadingFont::EquationMathFont (src/quirks.rs)
             LeadingFont::EquationMathFont => true,
         };
-        let leading = (operator || part || display_part || script)
+        let leading = (operator || part || display_part || script || off_equation_size)
             .then(|| own().or_else(|| borrows.then(equation).flatten()))
             .flatten();
         match leading {
@@ -1489,6 +1553,8 @@ impl ShaperSettings {
             line_height: self.quirks.line_height,
             no_leading: self.no_leading,
             dot: self.line_dot,
+            wp_line: WpLine::of(self.suppress_top_spacing_wp, self.no_leading),
+            room: RoomUnits::of(self.use_word97_line_break_rules),
         }
     }
 
@@ -1513,6 +1579,51 @@ impl ShaperSettings {
     }
 }
 
+/// How active `w:compat/w:suppressTopSpacingWP` adjusts a face's single-line height below
+/// compatibility mode 15 (`WordPerfect` 5.x emulation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum WpLine {
+    /// Option inactive (or mode 15+).
+    Off,
+    /// Active without 2 pt leading (fixed-pitch face or `w:noLeading` also active).
+    EmOnly,
+    /// Active with 2 pt leading (variable-pitch face and `w:noLeading` off).
+    EmPlusTwoPt,
+}
+
+impl WpLine {
+    const fn of(
+        suppress_top_spacing_wp: crate::styles::CompatFlag,
+        no_leading: crate::styles::CompatFlag,
+    ) -> Self {
+        match (suppress_top_spacing_wp, no_leading) {
+            (crate::styles::CompatFlag::Off, _) => Self::Off,
+            (crate::styles::CompatFlag::On, crate::styles::CompatFlag::On) => Self::EmOnly,
+            (crate::styles::CompatFlag::On, crate::styles::CompatFlag::Off) => Self::EmPlusTwoPt,
+        }
+    }
+}
+
+/// How a face's line takes the East Asian room ([`SingleLine::east_asian_room_hundredths`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RoomUnits {
+    /// Rounded to whole font units, as [`SingleLine::east_asian_room`] gives it.
+    Whole,
+    /// Exact, which the line breaking rules of Word 97 (`w:useWord97LineBreakRules`, active
+    /// below compatibility mode 15) give.
+    Exact,
+}
+
+impl RoomUnits {
+    /// The units of a document whose active `w:useWord97LineBreakRules` is `word97`.
+    const fn of(word97: crate::styles::CompatFlag) -> Self {
+        match word97 {
+            crate::styles::CompatFlag::On => Self::Exact,
+            crate::styles::CompatFlag::Off => Self::Whole,
+        }
+    }
+}
+
 /// The target's rule for a face's single line ([`ShaperSettings::single_line`]), which a face
 /// keeps to give its line height from its metrics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1521,6 +1632,8 @@ pub struct SingleLine {
     no_leading: crate::styles::CompatFlag,
     /// The dot to which the line's height rounds down, if it does.
     dot: Option<Length>,
+    wp_line: WpLine,
+    room: RoomUnits,
 }
 
 impl SingleLine {
@@ -1531,7 +1644,58 @@ impl SingleLine {
             line_height,
             no_leading: crate::styles::CompatFlag::Off,
             dot: None,
+            wp_line: WpLine::Off,
+            room: RoomUnits::Whole,
         }
+    }
+
+    /// Specializes this single-line rule for a face whose pitch is fixed when `fixed_pitch` holds.
+    pub(crate) const fn for_pitch(mut self, fixed_pitch: bool) -> Self {
+        if fixed_pitch && matches!(self.wp_line, WpLine::EmPlusTwoPt) {
+            self.wp_line = WpLine::EmOnly;
+        }
+        self
+    }
+
+    /// The single line height of a face of `m` at `size`, including East Asian room and any
+    /// active `w:compat/w:suppressTopSpacingWP` (`WordPerfect` 5.x) emulation.
+    pub(crate) fn line_height(self, m: &FaceMetrics, size: Length) -> Length {
+        let wp_extra = match self.wp_line {
+            WpLine::EmPlusTwoPt => Length::from_units(2 * Length::UNITS_PER_POINT),
+            WpLine::Off | WpLine::EmOnly => Length::ZERO,
+        };
+        if !matches!(self.wp_line, WpLine::Off) && !m.east_asian {
+            size + wp_extra
+        } else {
+            let em = i64::from(m.units_per_em.max(1)) * f_office_units::scale::PERCENT;
+            let hundredths = self.of_metrics(m) * f_office_units::scale::PERCENT
+                + 2 * self.east_asian_room_hundredths(m);
+            Length::from_units(f_office_units::div_round(hundredths * size.units(), em)) + wp_extra
+        }
+    }
+
+    /// The single line of a face of `m` at `size` in whole parts of
+    /// `params::HEIGHT_PARTS_PER_POINT` of a point, or `None` if it is not an exact whole number
+    /// of parts.
+    pub(crate) fn whole_line_parts(self, m: &FaceMetrics, size: Length) -> Option<i64> {
+        let wp_parts = match self.wp_line {
+            WpLine::EmPlusTwoPt => 2 * crate::params::HEIGHT_PARTS_PER_POINT,
+            WpLine::Off | WpLine::EmOnly => 0,
+        };
+        let base = if !matches!(self.wp_line, WpLine::Off) && !m.east_asian {
+            let scaled = size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
+            (scaled % Length::UNITS_PER_POINT == 0).then_some(scaled / Length::UNITS_PER_POINT)?
+        } else {
+            let per_part = i64::from(m.units_per_em)
+                * Length::UNITS_PER_POINT
+                * f_office_units::scale::PERCENT;
+            let scaled = (self.of_metrics(m) * f_office_units::scale::PERCENT
+                + 2 * self.east_asian_room_hundredths(m))
+                * size.units()
+                * crate::params::HEIGHT_PARTS_PER_POINT;
+            (scaled % per_part == 0).then_some(scaled / per_part)?
+        };
+        Some(base + wp_parts)
     }
 
     /// The single line in font units of a face of the metrics `m`: the `hhea` ascender minus
@@ -1602,6 +1766,20 @@ impl SingleLine {
         Self::east_asian_room_of(m, self.of_metrics(m))
     }
 
+    /// The room that the line of a font of the metrics `m` takes above and below its text in
+    /// its height, in hundredths of a font unit: [`Self::east_asian_room`], or under the line
+    /// breaking rules of Word 97 [`crate::params::EAST_ASIAN_LINE_EXTRA`] of its single line
+    /// each, not rounded, for a font made for East Asian text and 0 for another font.
+    pub(crate) fn east_asian_room_hundredths(self, m: &FaceMetrics) -> i64 {
+        match self.room {
+            RoomUnits::Whole => self.east_asian_room(m) * f_office_units::scale::PERCENT,
+            RoomUnits::Exact if m.east_asian => {
+                self.of_metrics(m) * crate::params::EAST_ASIAN_LINE_EXTRA
+            }
+            RoomUnits::Exact => 0,
+        }
+    }
+
     /// The room that a line of `own_line` font units of a font of the metrics `m` gets above
     /// and below its text, in font units, as [`Self::east_asian_room`] takes it of the font's
     /// own line: for a line that a turned frame grows before the room is taken.
@@ -1646,17 +1824,75 @@ impl StandInLines {
     }
 }
 
+/// What the font table holds of a missing font for its fallback: its font class, its symbol
+/// character set, the complex script that governs its Latin fallback and its **script range**.
+pub(crate) type MissingEntry = (
+    FontEntry,
+    Option<crate::styles::SymbolCharset>,
+    Option<crate::styles::EntryScript>,
+    Option<ScriptRange>,
+);
+
+/// The face that Word for Windows draws a missing font with whose entry's **script range** is
+/// `range` and whose class is `class`: the face of the range's script, the serif face of
+/// Devanagari, Cherokee and Khmer for the class `roman`, and `None` for Bopomofo, whose text the
+/// set Big5 draws.
+fn script_range_face(range: ScriptRange, class: FontEntry) -> Option<FamilyName> {
+    let roman = class == FontEntry::Class(FontClass::Roman);
+    let face = match range {
+        ScriptRange::Bopomofo => return None,
+        ScriptRange::Devanagari if roman => "Kokila",
+        ScriptRange::Cherokee if roman => "Plantagenet Cherokee",
+        ScriptRange::Khmer if roman => "DaunPenh",
+        ScriptRange::Coptic | ScriptRange::Syriac | ScriptRange::OldItalic => "Segoe UI Historic",
+        ScriptRange::Armenian | ScriptRange::Georgian => "Sylfaen",
+        ScriptRange::Vai | ScriptRange::Nko | ScriptRange::Tifinagh | ScriptRange::Osmanya => {
+            "Ebrima"
+        }
+        ScriptRange::Devanagari => "Mangal",
+        ScriptRange::Bengali => "Shonar Bangla",
+        ScriptRange::Gurmukhi => "Raavi",
+        ScriptRange::Gujarati => "Shruti",
+        ScriptRange::Oriya => "Kalinga",
+        ScriptRange::Tamil => "Vijaya",
+        ScriptRange::Telugu | ScriptRange::NewTaiLue => "Microsoft New Tai Lue",
+        ScriptRange::Kannada => "Tunga",
+        ScriptRange::Malayalam => "Kartika",
+        ScriptRange::Lao => "DokChampa",
+        ScriptRange::PhagsPa => "Microsoft PhagsPa",
+        ScriptRange::Tibetan => "Microsoft Himalaya",
+        ScriptRange::Thaana => "MV Boli",
+        ScriptRange::Sinhala => "Iskoola Pota",
+        ScriptRange::Myanmar => "Myanmar Text",
+        ScriptRange::Ethiopic => "Nyala",
+        ScriptRange::Cherokee | ScriptRange::CanadianSyllabics => "Gadugi",
+        ScriptRange::Ogham
+        | ScriptRange::Runic
+        | ScriptRange::Braille
+        | ScriptRange::Gothic
+        | ScriptRange::Deseret
+        | ScriptRange::Glagolitic => "Segoe UI Symbol",
+        ScriptRange::Khmer => "Khmer UI",
+        ScriptRange::Mongolian => "Mongolian Baiti",
+        ScriptRange::Yi => "Microsoft Yi Baiti",
+        ScriptRange::TaiLe => "Microsoft Tai Le",
+        ScriptRange::Buginese => "Leelawadee UI",
+        ScriptRange::OlChiki => "Nirmala UI",
+    };
+    Some(FamilyName::from_static(face))
+}
+
 /// Resolves a missing Latin font under `MissingFontFallback::ByFontTable`.
-fn by_font_table_fallback(
-    family: &FamilyName,
-    entry: (
-        FontEntry,
-        Option<crate::styles::SymbolCharset>,
-        Option<crate::styles::EntryScript>,
-    ),
-) -> FamilyName {
+fn by_font_table_fallback(family: &FamilyName, entry: MissingEntry) -> FamilyName {
     use crate::styles::{EntryScript, SymbolCharset};
-    match entry {
+    let (class, symbol, script, range) = entry;
+    if symbol.is_none()
+        && script.is_none()
+        && let Some(face) = range.and_then(|range| script_range_face(range, class))
+    {
+        return face;
+    }
+    match (class, symbol, script) {
         (_, Some(_), _) if family.is("OpenSymbol") || family.is("StarSymbol") => {
             MISSING_UNICODE_SYMBOL
         }
@@ -1694,4 +1930,13 @@ fn by_font_table_fallback(
 /// for Windows counts for the glyph in the edge check and in the line fit.
 fn advance_parts((scaled, per): (i64, i64)) -> i64 {
     (scaled * ADVANCE_PARTS_PER_POINT).div_euclid(per.max(1) * Length::UNITS_PER_POINT)
+}
+
+/// The exact (unrounded) vertical shift (up positive) that puts the middle of a glyph's ink
+/// `(low, high)` in font units of a font with `em` units per em at `size` on the math axis.
+#[must_use]
+pub(super) fn exact_math_axis_shift(size: Length, (low, high): (i64, i64), em: i64) -> Length {
+    let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
+    let middle = (size * (low + high)).div_round(2 * em);
+    (size * axis).div_round(axis_em) - middle
 }

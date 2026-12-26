@@ -3,7 +3,9 @@
 //! point ([`bar_leader_points`]), each in the look of the labels' leader lines
 //! ([`Layout::leader_items`]).
 
+use f_office_drawingml::custom::circle_arc;
 use f_office_paint::{Item, Point, stroke};
+use f_office_units::scale::FULL_TURN;
 use f_office_units::{Edges, Length};
 
 use super::{LabelLines, path};
@@ -12,18 +14,70 @@ use crate::layout::Layout;
 use crate::layout::decisions::{self, SolidPaint};
 use crate::params::{CHART_LEADER_BEND, CHART_LEADER_COLOR, MAX_CHART_LINE_DASHES};
 
-/// The leader line of a moved data label of a bar, column or line chart: the look of its
-/// series' leader lines, where it starts, and the box of the bar or column that it starts on.
+/// One annular slice of a doughnut ring used to test whether a moved data label sits over its own
+/// slice (suppressing its leader line).
+#[derive(Clone, Copy)]
+pub(super) struct AnnularSlice {
+    pub(super) center: Point,
+    pub(super) inner: Length,
+    pub(super) outer: Length,
+    pub(super) start_angle: i64,
+    pub(super) swing: i64,
+}
+
+/// Geometry that suppresses a moved label's leader line when the label box sits over it.
+#[derive(Clone, Copy)]
+pub(super) enum LeaderBlocker {
+    /// No area blocker (e.g. a line, scatter, or bubble point).
+    None,
+    /// A bar or 3-D column front rectangle.
+    Box(Edges<Length>),
+    /// A doughnut ring's annular slice.
+    Annulus(AnnularSlice),
+}
+
+/// The leader line of a moved data label of a bar, column, line, or doughnut chart: the look of
+/// its series' leader lines, where it starts, and the area that suppresses the line when the
+/// label overlaps it.
 #[derive(Clone, Copy)]
 pub(super) struct LabelLeader<'a> {
     /// The look of the series' leader lines.
     pub(super) lines: &'a LeaderLines,
-    /// Where the line starts: the middle of a bar's or column's outer end, or a line chart's
-    /// point.
+    /// Where the line starts: the middle of a bar's or column's outer end, a line chart's point,
+    /// or a doughnut slice's midpoint arc.
     pub(super) start: Point,
-    /// The box of the bar, or of a 3-D column's front on the page, which the label's text box
-    /// must not meet for a line; `None` for a point of a line chart.
-    pub(super) bar: Option<Edges<Length>>,
+    /// The area that suppresses the leader line when overlapped by the moved label box.
+    pub(super) blocker: LeaderBlocker,
+}
+
+impl<'a> LabelLeader<'a> {
+    pub(super) const fn point(lines: &'a LeaderLines, start: Point) -> Self {
+        Self {
+            lines,
+            start,
+            blocker: LeaderBlocker::None,
+        }
+    }
+
+    pub(super) const fn bar(lines: &'a LeaderLines, start: Point, bar: Edges<Length>) -> Self {
+        Self {
+            lines,
+            start,
+            blocker: LeaderBlocker::Box(bar),
+        }
+    }
+
+    pub(super) const fn doughnut(
+        lines: &'a LeaderLines,
+        start: Point,
+        slice: AnnularSlice,
+    ) -> Self {
+        Self {
+            lines,
+            start,
+            blocker: LeaderBlocker::Annulus(slice),
+        }
+    }
 }
 
 /// The text box of an upright data label whose first baseline starts at `place`, whose
@@ -104,6 +158,79 @@ fn boxes_meet(one: Edges<Length>, other: Edges<Length>) -> bool {
         && other.top < one.bottom
 }
 
+/// Whether `label` is blocked by the doughnut slice `slice` centered around `start`: either any
+/// corner of `label` lies inside the annular sector `(inner..=outer, start_angle..=start_angle +
+/// swing)` or `label` intersects the ring-thickness disc centered at `start` (radius `(outer -
+/// inner) / 2`).
+fn label_meets_annulus(label: Edges<Length>, start: Point, slice: AnnularSlice) -> bool {
+    if slice.swing <= 0 {
+        return false;
+    }
+    let half_band = (slice.outer - slice.inner).div_toward_zero(2);
+    if rect_meets_disc(label, start, half_band) {
+        return true;
+    }
+    let origin = Point {
+        x: Length::ZERO,
+        y: Length::ZERO,
+    };
+    let Some((ray0, _)) = circle_arc(origin, slice.outer, [slice.start_angle, 0]) else {
+        return false;
+    };
+    let Some((ray1, _)) = circle_arc(origin, slice.outer, [slice.start_angle + slice.swing, 0])
+    else {
+        return false;
+    };
+    let r_in = i128::from(slice.inner.units());
+    let r_out = i128::from(slice.outer.units());
+    let r_in2 = r_in * r_in;
+    let r_out2 = r_out * r_out;
+    let (ax, ay) = (i128::from(ray0.x.units()), i128::from(ray0.y.units()));
+    let (bx, by) = (i128::from(ray1.x.units()), i128::from(ray1.y.units()));
+    for x in [label.left, label.right] {
+        for y in [label.top, label.bottom] {
+            let dx = i128::from((x - slice.center.x).units());
+            let dy = i128::from((y - slice.center.y).units());
+            let r2 = dx * dx + dy * dy;
+            if r2 < r_in2 || r2 > r_out2 {
+                continue;
+            }
+            let in_angle = if slice.swing >= FULL_TURN {
+                true
+            } else if slice.swing <= FULL_TURN / 2 {
+                ax * dy - ay * dx >= 0 && dx * by - dy * bx >= 0
+            } else {
+                !(bx * dy - by * dx > 0 && dx * ay - dy * ax > 0)
+            };
+            if in_angle {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `rect` meets the open disc of radius `radius` around `center`.
+fn rect_meets_disc(rect: Edges<Length>, center: Point, radius: Length) -> bool {
+    if radius <= Length::ZERO {
+        return false;
+    }
+    let across = i128::from(
+        (rect.left - center.x)
+            .max(Length::ZERO)
+            .max(center.x - rect.right)
+            .units(),
+    );
+    let down = i128::from(
+        (rect.top - center.y)
+            .max(Length::ZERO)
+            .max(center.y - rect.bottom)
+            .units(),
+    );
+    let r = i128::from(radius.units());
+    across * across + down * down < r * r
+}
+
 impl Layout<'_> {
     /// The items of the leader line of `leader` to a moved data label whose text box is
     /// `label` ([`bar_leader_points`]), in the look of its leader lines, `default_width` wide
@@ -114,7 +241,17 @@ impl Layout<'_> {
         label: Edges<Length>,
         default_width: Length,
     ) -> Vec<Item> {
-        bar_leader_points(leader.start, label, leader.bar)
+        let bar = match leader.blocker {
+            LeaderBlocker::None => None,
+            LeaderBlocker::Box(bar) => Some(bar),
+            LeaderBlocker::Annulus(slice) => {
+                if label_meets_annulus(label, leader.start, slice) {
+                    return Vec::new();
+                }
+                None
+            }
+        };
+        bar_leader_points(leader.start, label, bar)
             .and_then(|points| self.leader_items(leader.lines, &points, default_width))
             .unwrap_or_default()
     }
@@ -294,6 +431,7 @@ mod tests {
             size: pt(10),
             line: pt(12),
             top: pt(9),
+            dot_top: pt(9),
             single_top: pt(11),
             single_line: pt(14),
             taller_line: pt(14),
@@ -314,5 +452,93 @@ mod tests {
                 bottom: pt(49),
             }
         );
+    }
+
+    #[test]
+    fn label_meets_annulus_blocks_corner_in_slice_and_start_disc_only() {
+        use super::{AnnularSlice, label_meets_annulus};
+        use f_office_units::scale::{DEGREE, QUARTER_TURN};
+
+        let center = Point {
+            x: pt(200),
+            y: pt(200),
+        };
+        // Quarter-ring slice from 0 deg (top) to 90 deg (right), r in [60, 100], half_band = 20.
+        let slice = AnnularSlice {
+            center,
+            inner: pt(60),
+            outer: pt(100),
+            start_angle: -QUARTER_TURN,
+            swing: QUARTER_TURN,
+        };
+        let start = Point {
+            x: pt(257),
+            y: pt(143),
+        };
+        // Label with bottom-left corner at (270, 150) -> r = sqrt(70^2 + 50^2) = 86 in [60, 100].
+        let inside_corner = Edges {
+            left: pt(270),
+            top: pt(130),
+            right: pt(310),
+            bottom: pt(150),
+        };
+        assert!(label_meets_annulus(inside_corner, start, slice));
+        // Label completely outside outer radius (min corner r = sqrt(80^2 + 70^2) = 106 > 100).
+        let outside = Edges {
+            left: pt(280),
+            top: pt(110),
+            right: pt(320),
+            bottom: pt(130),
+        };
+        assert!(!label_meets_annulus(outside, start, slice));
+        // Wide label straddling a thin ring right near `start` (within half_band = 20): blocked.
+        let near_start = Edges {
+            left: pt(220),
+            top: pt(115),
+            right: pt(320),
+            bottom: pt(135),
+        };
+        assert!(label_meets_annulus(near_start, start, slice));
+        // Wide label straddling the thin ring far from `start` with all 4 corners outside [60, 100]: clear.
+        let thin_slice = AnnularSlice {
+            center,
+            inner: pt(90),
+            outer: pt(110),
+            start_angle: -QUARTER_TURN,
+            swing: 120 * DEGREE,
+        };
+        let straddle_far = Edges {
+            left: pt(260),
+            top: pt(210),
+            right: pt(330),
+            bottom: pt(225),
+        };
+        let thin_start = Point {
+            x: pt(286),
+            y: pt(150),
+        };
+        assert!(!label_meets_annulus(straddle_far, thin_start, thin_slice));
+        // Reflex slice (> 180 deg) blocks a corner inside the reflex span and clears one outside.
+        let reflex = AnnularSlice {
+            center,
+            inner: pt(60),
+            outer: pt(100),
+            start_angle: 0,
+            swing: 240 * DEGREE,
+        };
+        let in_reflex = Edges {
+            left: pt(120),
+            top: pt(190),
+            right: pt(140),
+            bottom: pt(210),
+        };
+        assert!(label_meets_annulus(
+            in_reflex,
+            Point {
+                x: pt(200),
+                y: pt(280)
+            },
+            reflex
+        ));
     }
 }

@@ -13,9 +13,12 @@ import type {
   DocsEditorFileActionType,
   DocsEditorFormat,
   DocsEditorHostState,
+  DocsEditorLocalPresence,
   DocsEditorPageState,
   DocsEditorPlainActionType,
+  DocsEditorPresence,
   DocsEditorSavedFile,
+  DocsEditorSelection,
   DocsEditorUnit,
 } from "./types.js";
 
@@ -202,6 +205,100 @@ export function formatOf(value: unknown): DocsEditorFormat | null {
   };
 }
 
+/** A shared position of the editor's message: a whole number from 0, or null. */
+function positionOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** The most characters of a shared position's base64 text. */
+const SHARED_POSITION_BASE64_MOST = 256;
+
+/** A shared position of the editor's message: standard base64 of at most 256 characters, or
+ * undefined. */
+function sharedPositionOf(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= SHARED_POSITION_BASE64_MOST &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value)
+    ? value
+    : undefined;
+}
+
+/** The selection `{ anchor, focus, focusLineEnd }` of the editor's message, with the shared
+ * positions `anchorCursor` and `focusCursor` that it holds, or null. */
+function selectionOf(value: unknown): DocsEditorSelection | null {
+  if (!isRecord(value)) return null;
+  const anchor = positionOf(value["anchor"]);
+  const focus = positionOf(value["focus"]);
+  if (anchor === null || focus === null) return null;
+  const anchorCursor = sharedPositionOf(value["anchorCursor"]);
+  const focusCursor = sharedPositionOf(value["focusCursor"]);
+  return {
+    anchor,
+    focus,
+    focusLineEnd: value["focusLineEnd"] === true,
+    ...(anchorCursor === undefined ? {} : { anchorCursor }),
+    ...(focusCursor === undefined ? {} : { focusCursor }),
+  };
+}
+
+/** The reader's presence of the editor's `onPresenceChange` message or `local_presence`
+ * answer, with the shared position of its view's top when it holds one, or null where it does
+ * not read. */
+export function localPresenceOf(value: unknown): DocsEditorLocalPresence | null {
+  if (!isRecord(value)) return null;
+  const viewTop = positionOf(value["viewTop"]);
+  const viewTopCursor = viewTop === null ? undefined : sharedPositionOf(value["viewTopCursor"]);
+  return {
+    selection: selectionOf(value["selection"]),
+    viewTop,
+    ...(viewTopCursor === undefined ? {} : { viewTopCursor }),
+  };
+}
+
+/** The `actorId` of the editor's `onFollowChange` message: the followed person, null when
+ * follow mode ended, or undefined where the message does not read. */
+export function followOf(value: unknown): { readonly actorId: string | null } | undefined {
+  if (!isRecord(value)) return undefined;
+  const actorId = value["actorId"];
+  if (actorId === null || typeof actorId === "string") return { actorId };
+  return undefined;
+}
+
+/** The presence `presence` by the editor's names, with only the fields that it holds. */
+export function presenceFields(presence: DocsEditorPresence): Record<string, unknown> {
+  const fields: Record<string, unknown> = {
+    sessionId: presence.sessionId,
+    actorId: presence.actorId,
+    displayName: presence.displayName,
+    colorRgb: presence.colorRgb,
+    role: presence.role,
+    inactiveMs: presence.inactiveMs,
+  };
+  if (presence.email !== undefined) fields["email"] = presence.email;
+  if (presence.avatarUrl !== undefined) fields["avatarUrl"] = presence.avatarUrl;
+  if (presence.isAgent !== undefined) fields["isAgent"] = presence.isAgent;
+  if (presence.selection !== undefined) {
+    fields["selection"] =
+      presence.selection === null
+        ? null
+        : {
+            anchor: presence.selection.anchor,
+            focus: presence.selection.focus,
+            focusLineEnd: presence.selection.focusLineEnd === true,
+            ...(presence.selection.anchorCursor === undefined
+              ? {}
+              : { anchorCursor: presence.selection.anchorCursor }),
+            ...(presence.selection.focusCursor === undefined
+              ? {}
+              : { focusCursor: presence.selection.focusCursor }),
+          };
+  }
+  if (presence.viewTop !== undefined) fields["viewTop"] = presence.viewTop;
+  if (presence.viewTopCursor !== undefined) fields["viewTopCursor"] = presence.viewTopCursor;
+  return fields;
+}
+
 /** The page state of the editor's `page_state` answer, whose page counts from 0. */
 export function pageStateOf(value: unknown): DocsEditorPageState {
   if (isRecord(value)) {
@@ -231,6 +328,8 @@ export function stateFields(state: DocsEditorHostState): Record<string, unknown>
   if (state.capabilities !== undefined) fields["capabilities"] = { ...state.capabilities };
   if (state.theme !== undefined) fields["theme"] = state.theme;
   if (state.unit !== undefined) fields["unit"] = state.unit;
+  if (state.author !== undefined) fields["author"] = state.author;
+  if (state.role !== undefined) fields["role"] = state.role;
   return fields;
 }
 
@@ -264,6 +363,9 @@ export const CALLBACK_NAMES = [
   "onUnitChange",
   "onError",
   "onFontsNeeded",
+  "onPresenceChange",
+  "onFollowChange",
+  "onCollabChange",
 ] as const satisfies readonly (keyof DocsEditorCallbacks)[];
 
 /** The callbacks that `source` holds; the others are left out. */

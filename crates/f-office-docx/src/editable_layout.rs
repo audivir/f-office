@@ -60,12 +60,11 @@ struct DirtyBlocks {
 
 impl DirtyBlocks {
     /// The blocks of an edit that put `added` blocks in place from block `start`, of which the
-    /// last `same` are same-paragraph blocks, and moved the text buffer start marks of the blocks
-    /// through `moved`, if any.
+    /// last `same` are same-paragraph blocks, and changed the blocks `moved`, if any.
     fn of_splice(
         start: usize,
         (added, same): (usize, usize),
-        moved: Option<usize>,
+        moved: Option<MovedBlocks>,
         block_delta: isize,
     ) -> Self {
         let last_spliced = start.saturating_add(added.saturating_sub(1));
@@ -73,10 +72,25 @@ impl DirtyBlocks {
             same_paragraphs_from: FlowPlace::start(
                 start.saturating_add(added.saturating_sub(same)),
             ),
-            last_dirty: FlowPlace::through(moved.map_or(last_spliced, |m| m.max(last_spliced))),
+            last_dirty: FlowPlace::through(
+                moved.map_or(last_spliced, |m| m.last.max(last_spliced)),
+            ),
             block_delta,
         }
     }
+}
+
+/// The first and the last of the blocks that an edit changes without putting them in place: those
+/// whose text buffer start marks move, or whose text boxes start with other list counters.
+#[derive(Clone, Copy, Debug)]
+struct MovedBlocks {
+    first: usize,
+    last: usize,
+}
+
+/// Where a reflow of an edit from block `start` that changes the blocks `moved` starts.
+fn first_dirty(start: usize, moved: Option<MovedBlocks>) -> FlowPlace {
+    FlowPlace::start(moved.map_or(start, |moved| moved.first.min(start)))
 }
 
 /// How many of the last blocks of `new`, which take the place of `old`, are **same-paragraph
@@ -621,7 +635,7 @@ impl EditableLayoutEngine {
         // The paragraph keeps its ID, so it is a same-paragraph block.
         let dirty = DirtyBlocks::of_splice(block_idx, (1, 1), moved, 0);
         Ok(self
-            .reflow_dirty_range(FlowPlace::start(block_idx), dirty, (fonts, art))
+            .reflow_dirty_range(first_dirty(block_idx, moved), dirty, (fonts, art))
             .off_fast_path(bailout))
     }
 
@@ -742,7 +756,7 @@ impl EditableLayoutEngine {
             FastPathBailout::BlockCount
         };
         let dirty = DirtyBlocks::of_splice(start_block, (added, same), moved, block_delta);
-        self.reflow_dirty_range(FlowPlace::start(start_block), dirty, (fonts, art))
+        self.reflow_dirty_range(first_dirty(start_block, moved), dirty, (fonts, art))
             .off_fast_path(bailout)
     }
 
@@ -857,14 +871,14 @@ impl EditableLayoutEngine {
 
     /// Incrementally updates Word text-buffer start marks after replacing `removed` blocks at
     /// `start_block` with `added` new blocks. Stops as soon as the buffer fill converges back to
-    /// the cached pre-edit fill, and returns the last trailing block index (if any) whose
+    /// the cached pre-edit fill, and returns the other blocks (if any) whose
     /// layout-visible `starts_buffer` mark changed.
     fn mark_buffers_from(
         &mut self,
         start_block: usize,
         removed: usize,
         added: usize,
-    ) -> Option<usize> {
+    ) -> Option<MovedBlocks> {
         let splice_end = start_block + added;
         let new_has_boxes = self
             .parsed
@@ -881,7 +895,7 @@ impl EditableLayoutEngine {
                 .blocks
                 .iter()
                 .any(crate::buffers::block_has_text_boxes);
-            return self.mark_buffers_with_text_boxes(start_block, removed, added);
+            return self.mark_buffers_with_text_boxes(start_block, added);
         }
         let target = |id: &str| rel_target_len(&self.rel_target_lens, id);
         let counting = crate::buffers::Counting {
@@ -914,7 +928,7 @@ impl EditableLayoutEngine {
         self.buffer_fills.splice(start_block..old_end, new_fills);
 
         let mut prev_old_fill = old_after_removed;
-        let mut last_moved = None;
+        let mut moved = None;
         for idx in splice_end..self.parsed.body.blocks.len() {
             if filled == prev_old_fill {
                 break;
@@ -926,45 +940,48 @@ impl EditableLayoutEngine {
             if let Some(block) = self.parsed.body.blocks.get_mut(idx)
                 && crate::buffers::mark_block_from(block, &mut filled, &counting)
             {
-                last_moved = Some(idx);
+                let first = moved.map_or(idx, |moved: MovedBlocks| moved.first);
+                moved = Some(MovedBlocks { first, last: idx });
             }
             if let Some(slot) = self.buffer_fills.get_mut(idx) {
                 *slot = filled;
             }
         }
-        last_moved
+        moved
     }
 
+    /// [`Self::mark_buffers_from`] in a document with text boxes, whose lists it counts again. The
+    /// boxes of the older markup count first, so an edit can move the numbers of a block before it.
     fn mark_buffers_with_text_boxes(
         &mut self,
         start_block: usize,
-        _removed: usize,
         added: usize,
-    ) -> Option<usize> {
-        let splice_end = start_block + added;
-        let before: Vec<Vec<bool>> = self
-            .parsed
-            .body
-            .blocks
-            .get(splice_end..)
-            .unwrap_or_default()
-            .iter()
-            .map(crate::buffers::starts)
-            .collect();
+    ) -> Option<MovedBlocks> {
+        let starts = |blocks: &[Block]| -> Vec<_> {
+            let of = |block| {
+                (
+                    crate::buffers::starts(block),
+                    crate::box_lists::starts(block),
+                )
+            };
+            blocks.iter().map(of).collect()
+        };
+        let before = starts(&self.parsed.body.blocks);
+        crate::box_lists::BoxLists::of(&self.parsed.numbering)
+            .count(&mut self.parsed.body.blocks, &self.parsed.styles);
         self.buffer_fills = compute_buffer_fills(
             &mut self.parsed.body.blocks,
             self.parsed.reader,
             &self.rel_target_lens,
         );
-        self.parsed
-            .body
-            .blocks
-            .get(splice_end..)
-            .unwrap_or_default()
-            .iter()
-            .zip(&before)
-            .rposition(|(block, old)| crate::buffers::starts(block) != *old)
-            .map(|moved| splice_end + moved)
+        let after = starts(&self.parsed.body.blocks);
+        let spliced = start_block..start_block + added;
+        let mut moved = (before.iter().zip(&after).enumerate())
+            .filter(|&(index, (before, after))| !spliced.contains(&index) && before != after)
+            .map(|(index, _)| index);
+        let first = moved.next()?;
+        let last = moved.next_back().unwrap_or(first);
+        Some(MovedBlocks { first, last })
     }
 
     /// Replaces the engine's package from fresh DOCX bytes (used for structural changes such as

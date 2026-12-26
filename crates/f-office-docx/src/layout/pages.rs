@@ -13,7 +13,6 @@ use crate::body::{
 };
 use crate::grid::Device;
 use crate::lines::NoteNumber;
-use crate::note_setup::NoteLabel;
 use crate::numbering::ListCounters;
 use crate::props::{ArtStyle, Border, DashStyle, PieceStyle};
 
@@ -498,6 +497,7 @@ impl<'a> Layout<'a> {
         let story = Story {
             kind: StoryKind::EndnoteContinuation,
             numbers: StoryNumbers::PAGE_ONE,
+            list_start: None,
         };
         let mut layout = self.story_layout(&section, blocks, self.y, story);
         let after = layout
@@ -528,6 +528,7 @@ impl<'a> Layout<'a> {
         let story = Story {
             kind: StoryKind::FootnoteContinuationNotice,
             numbers: StoryNumbers::PAGE_ONE,
+            list_start: None,
         };
         let layout = self.story_from(inputs, blocks, (Length::ZERO, 0), story);
         let after = layout
@@ -547,7 +548,7 @@ impl<'a> Layout<'a> {
         top: Length,
         number: NoteNumber,
     ) -> (Vec<Item>, Length, Vec<PlacedLine>) {
-        let story = footnote(self.note_label(number), note.id);
+        let story = self.footnote_story(number, note.id);
         self.placed_story(section, note.blocks, top, story)
     }
 
@@ -563,7 +564,7 @@ impl<'a> Layout<'a> {
         number: NoteNumber,
         (from, to): (usize, Option<usize>),
     ) -> (Vec<Item>, Vec<PlacedLine>, Length) {
-        let story = footnote(self.note_label(number), note.id);
+        let story = self.footnote_story(number, note.id);
         let mut layout = self.story_layout(section, note.blocks, Length::ZERO, story);
         let placed = std::mem::take(&mut layout.output.placed);
         let to = to.unwrap_or(placed.len()).min(placed.len());
@@ -755,7 +756,12 @@ impl<'a> Layout<'a> {
         let kind = StoryKind::Header {
             part: Rc::clone(&header.part),
         };
-        self.story_layout(section, &header.blocks, top, Story { kind, numbers })
+        let story = Story {
+            kind,
+            numbers,
+            list_start: header.list_start.clone(),
+        };
+        self.story_layout(section, &header.blocks, top, story)
     }
 
     /// Lays out a footer as [`Self::story_layout_with_rest`] does, with the numbers `numbers`.
@@ -774,7 +780,12 @@ impl<'a> Layout<'a> {
             part: Rc::clone(&footer.part),
             height,
         };
-        self.story_layout_with_rest(section, &footer.blocks, top, Story { kind, numbers })
+        let story = Story {
+            kind,
+            numbers,
+            list_start: footer.list_start.clone(),
+        };
+        self.story_layout_with_rest(section, &footer.blocks, top, story)
     }
 
     /// Where a story laid out from `top` ends, below the space after its last paragraph unless
@@ -836,6 +847,20 @@ impl<'a> Layout<'a> {
         decisions::SmartArtSpacing::of(&self.context.quirks).text_end(last_kept, fallback)
     }
 
+    /// The story of the footnote `id` with the number `number`, whose mark shows its label and
+    /// whose lists count through the footnotes before it.
+    fn footnote_story(&self, number: NoteNumber, id: NoteId) -> Story {
+        Story {
+            kind: StoryKind::Footnote { id },
+            numbers: StoryNumbers::of_note(self.note_label(number)),
+            list_start: self
+                .output
+                .notes
+                .get(number)
+                .map(|note| Rc::clone(&note.list_start)),
+        }
+    }
+
     /// Where the footnote `number` ends when it starts at 0, without the space after its last
     /// paragraph, and that paragraph.
     pub(super) fn note_end(
@@ -844,7 +869,7 @@ impl<'a> Layout<'a> {
         number: NoteNumber,
     ) -> (Length, Option<super::Previous>) {
         let section = self.note_section();
-        let story = footnote(self.note_label(number), note.id);
+        let story = self.footnote_story(number, note.id);
         let layout = self.story_layout(&section, note.blocks, Length::ZERO, story);
         (layout.y, layout.previous.clone())
     }
@@ -1057,7 +1082,11 @@ impl<'a> Layout<'a> {
         section.top = top;
         section.height = ENDLESS_STORY_HEIGHT;
         section.bottom = Length::ZERO;
-        // A story goes on from the counters of the lists of the flow that holds it.
+        // A story without counters of its own goes on from the lists of the flow that holds it.
+        let counters = match &story.list_start {
+            Some(start) => counters.with_lists_of(start),
+            None => counters,
+        };
         let shaper = self.story_shaper(&story.kind);
         let mut layout = Layout::story(
             (self.stories, self.stories),
@@ -1525,10 +1554,12 @@ impl<'a> Layout<'a> {
 
     /// Applies vertical page alignment (`w:vAlign`) and places the current page's footnotes in the
     /// order required by the alignment and footnote position (`beneathText` vs `pageBottom`).
-    fn align_page(&mut self, notes: Length) {
+    /// Returns the uniform downward shift applied to the page (`Some(ZERO)` when unshifted,
+    /// `None` when `both` justification moved blocks by different distances).
+    fn align_page(&mut self, notes: Length) -> Option<Length> {
         if !self.tracks_page_align() || self.page_align == PageAlign::Top {
             self.place_notes();
-            return;
+            return Some(Length::ZERO);
         }
         let beneath_text = notes > Length::ZERO
             && self
@@ -1549,7 +1580,7 @@ impl<'a> Layout<'a> {
                 self.align_page_both(notes, !modern_notes && beneath_text);
             }
             self.place_notes();
-            return;
+            return suppressed.then_some(Length::ZERO);
         }
         let after = self.previous.as_ref().map_or(Length::ZERO, |p| p.after);
         let text_bottom = self
@@ -1581,17 +1612,29 @@ impl<'a> Layout<'a> {
             let room = self.page_bottom() - notes - content_bottom;
             decisions::aligned_room(&self.context.quirks, notes > Length::ZERO, room)
         };
-        if let Some(room) = room {
-            let dy = match self.page_align {
-                PageAlign::Center => room.div_toward_zero(2),
-                PageAlign::Bottom => room,
-                PageAlign::Top | PageAlign::Both => Length::ZERO,
-            };
-            self.shift_whole_page(dy);
-        }
+        let applied = self.apply_uniform_page_shift(room);
         if !beneath_text {
             self.place_notes();
         }
+        Some(applied)
+    }
+
+    /// Shifts the current page down by the uniform vertical alignment distance for `room`,
+    /// returning the shift applied (`Length::ZERO` when none).
+    fn apply_uniform_page_shift(&mut self, room: Option<Length>) -> Length {
+        let Some(room) = room else {
+            return Length::ZERO;
+        };
+        let dy = match self.page_align {
+            PageAlign::Center => room.div_toward_zero(2),
+            PageAlign::Bottom => room,
+            PageAlign::Top | PageAlign::Both => Length::ZERO,
+        };
+        if dy <= Length::ZERO {
+            return Length::ZERO;
+        }
+        self.shift_whole_page(dy);
+        dy
     }
 
     /// Whether nothing has been laid out on the page being filled yet, a floating drawing
@@ -1629,7 +1672,8 @@ impl<'a> Layout<'a> {
             end: self.body_bottom_of(index),
             notes,
         };
-        self.align_page(notes);
+        let vertical_shift = self.align_page(notes);
+        self.output.page_vertical_shifts.push(vertical_shift);
         self.page_notes.clear_page_section_state();
         self.align_blocks.clear();
         self.page_float_bottom = None;
@@ -1748,19 +1792,12 @@ fn story_lines(layout: &mut Layout<'_>, index: usize) -> Vec<PlacedLine> {
     lines
 }
 
-/// The story of the footnote `id`, whose mark shows `label`.
-fn footnote(label: NoteLabel, id: NoteId) -> Story {
-    Story {
-        kind: StoryKind::Footnote { id },
-        numbers: StoryNumbers::of_note(label),
-    }
-}
-
 /// The story of a footnote separator, whose fields show page 1 of 1.
 const fn note_separator(separator: Separator) -> Story {
     Story {
         kind: StoryKind::NoteSeparator(separator),
         numbers: StoryNumbers::PAGE_ONE,
+        list_start: None,
     }
 }
 

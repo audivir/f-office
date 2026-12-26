@@ -40,6 +40,8 @@ pub mod fonts;
 pub(crate) mod fonts;
 mod layer;
 mod overrides;
+#[cfg(any(test, feature = "development"))]
+mod raw;
 
 #[cfg(feature = "development")]
 pub use facts::{Entry, Facts, Section};
@@ -826,7 +828,8 @@ impl Profile {
             device: device.with_page_sides(written.page_sides()),
             writer: written,
             reader: crate::reader::settings::ReaderSettings::of(&quirks)
-                .with_number_separators(number_separators),
+                .with_number_separators(number_separators)
+                .with_region(own.configuration.region),
             quirks,
             environment,
             symbol_fonts,

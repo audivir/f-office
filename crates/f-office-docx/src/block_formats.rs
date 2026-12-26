@@ -424,7 +424,7 @@ pub fn read_block_formats(package: &Package, options: &Options) -> Result<BlockF
     let body = crate::text_blocks::text_blocks(&parsed.body.blocks, &[], (&parsed.styles, toc));
     let mut out = walk.story(&parsed.body.blocks, &body);
     let mut blocks = with_paths(package, &parsed.main, body, &mut out)?;
-    // A header's or a footer's list labels count on from the body on its page.
+    // A part's list labels depend on the section that names it, which can be more than one.
     walk.labels = false;
     let stories = [
         (

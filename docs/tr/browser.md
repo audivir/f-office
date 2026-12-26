@@ -6,7 +6,9 @@ section: "SDK'ler"
 order: 6
 ---
 
-F-Office, WebAssembly'ye derlenir; böylece web uygulamaları `.docx` dosyalarını sunucuya hiç yüklemeden tamamen istemci tarafında açabilir, arayabilir, işleyebilir ve dışa aktarabilir. [Word'den PDF'ye dönüştürücüde](https://f-office.org/tr/word-to-pdf) canlı olarak deneyin.
+F-Office'in tarayıcı paketleri, motorunu WebAssembly olarak kullanıcının tarayıcısında çalıştırır. Bir web uygulaması bu paketlerle Word (`.docx`) dosyalarını açabilir, sayfalarını çizebilir, içlerinde arama yapabilir ve onları PDF'ye aktarabilir, dosya da hiçbir zaman bir sunucuya yüklenmez. Bu sitedeki [Word'den PDF'ye dönüştürücü](https://f-office.org/tr/word-to-pdf) de böyle çalışır.
+
+Bu sayfa paketleri listeler ve tam React görüntüleyicisini ve başlıksız React bileşenini gösterir. Ardından düşük seviyeli motor `@f-office/core`'u gösterir ve Vite ile Content Security Policy ayarlarıyla ve F-Office'in ihtiyaç duyduğu tarayıcılarla biter.
 
 ## Paketler
 

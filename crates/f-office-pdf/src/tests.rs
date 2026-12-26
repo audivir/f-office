@@ -2917,3 +2917,5 @@ fn keeps_in_page_vertices_of_off_page_group_clips_at_their_half_emus() {
     assert!(reads_as(clip[0], left.units()), "{clip:?} vs {left:?}");
     assert!(reads_as(clip[1], top.units()), "{clip:?} vs {top:?}");
 }
+
+mod structure;

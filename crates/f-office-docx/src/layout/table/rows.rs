@@ -196,14 +196,15 @@ impl Layout<'_> {
         (top, height, below): (Length, Length, Length),
         carries: bool,
     ) -> bool {
-        !carries && top + height + below <= self.rows_end(merges, index)
+        let stays = index == 0 && merges.first_part.keeps_first_row();
+        !carries && (stays || top + height + below <= self.rows_end(merges))
     }
 
-    /// Where the room of row `index` ends on the current page: at the body's end, moved where
-    /// the table starts by `merges`'s start shift.
-    pub(super) fn rows_end(&self, merges: &Merges, index: usize) -> Length {
+    /// Where the room of the rows ends on the current page: at the body's end, moved where the
+    /// table starts by `merges`'s start shift.
+    pub(super) fn rows_end(&self, merges: &Merges) -> Length {
         let area = (self.output.pages.len(), self.column_index);
-        self.body_end() + merges.end_shift(area, index)
+        self.body_end() + merges.end_shift(area)
     }
 
     /// Lays out a row. A row that does not fit on the page moves to the next page, unless it
@@ -241,7 +242,17 @@ impl Layout<'_> {
         let lines_above = merges.lines.clone();
         // A row that ends a merged region whose content goes on on the next page splits, so
         // that its part there holds the rest of the content.
+        if paginate && !first && self.body_has_ended() {
+            merges.cut_turned();
+            self.row_to_next_page(shape, (index, top), merges, RowVia::Moved);
+            if self.row_starts.stopped() || merges.first_part.stopped() {
+                return;
+            }
+            return self.row_on_new_page(shape, index, paginate, merges);
+        }
         let carries = merges.ends_carried(shape.slots(index));
+        let notes_before = self.notes_height();
+        let body_end_before = self.rows_end(merges);
         let trial = self.output.start_trial();
         let height = self.row_at(shape, index, top, merges, false);
         // A row that ends the page needs room for the line of its outer edge below it.
@@ -250,6 +261,7 @@ impl Layout<'_> {
         let moved = self.row_move(shape, (top, height));
         let fits = moved.is_none()
             && (!paginate || self.row_fits(merges, index, (top, height, below), carries));
+        let added_notes = self.notes_height() > notes_before;
         self.output.end_trial(trial, fits);
         if fits {
             self.move_to(top + height);
@@ -259,18 +271,27 @@ impl Layout<'_> {
         // On a target that aligns a merged cell in its part on the page, the trial leaves the
         // content of the regions that the row ended where it stood before the row. Their
         // places are the trial's, which still holds the fills that the row put under them.
-        let aligned = std::mem::take(&mut merges.aligned);
-        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
-            for (items, shift) in aligned {
-                self.shift(items, -shift);
-            }
+        self.restore_row_trial((top, rest), (&mark, merges, &open, &lines_above));
+        if moved.is_none()
+            && paginate
+            && !carries
+            && added_notes
+            && top + height + below <= body_end_before
+            && self.may_split_page()
+            && self.try_whole_row_with_note_split(
+                shape,
+                index,
+                (
+                    top,
+                    rest,
+                    top + height + below,
+                    body_end_before + notes_before,
+                ),
+                (&mark, merges, &open, &lines_above),
+            )
+        {
+            return;
         }
-        self.back_to_row_mark(&mark);
-        self.move_to(top);
-        self.set_twips(rest);
-        merges.open = open;
-        merges.lines = lines_above;
-        self.unframe_regions(&merges.open);
         if let Some(moved) = moved {
             let below_row = index > 0 && self.page_edges(index, merges).above == Above::Row;
             self.move_row(shape, (index, top, below_row), &moved);
@@ -315,13 +336,78 @@ impl Layout<'_> {
         self.back_to_row_mark(&mark);
         if !first {
             self.row_to_next_page(shape, (index, top), merges, RowVia::Moved);
-            // The rows stopped at the start of the new page, from which the layout goes on.
-            if self.row_starts.stopped() {
+            // The rows stopped at the start of the new page, from which the layout goes on, or a
+            // trial of the table's first part ended with this page.
+            if self.row_starts.stopped() || merges.first_part.stopped() {
                 return;
             }
             return self.row_on_new_page(shape, index, paginate, merges);
         }
         self.row_here(shape, index, merges);
+    }
+
+    /// Rewinds a failed row layout trial back to `mark`, restoring cursor position, twips rest,
+    /// and open merge state.
+    fn restore_row_trial(
+        &mut self,
+        (top, rest): (Length, Option<i64>),
+        (mark, merges, open, lines_above): (
+            &crate::layout::columns::RowMark,
+            &mut Merges,
+            &[super::merges::Open],
+            &[f_office_paint::Point],
+        ),
+    ) {
+        let aligned = std::mem::take(&mut merges.aligned);
+        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
+            for (items, shift) in aligned {
+                self.shift(items, -shift);
+            }
+        }
+        self.back_to_row_mark(mark);
+        self.move_to(top);
+        self.set_twips(rest);
+        merges.open.clear();
+        merges.open.extend_from_slice(open);
+        merges.lines.clear();
+        merges.lines.extend_from_slice(lines_above);
+        self.unframe_regions(&merges.open);
+    }
+
+    /// Retries laying out a fitting whole row whose new footnotes overflowed the page, allowing
+    /// the overflowing footnote on its last fitting line to split or defer onto the next page
+    /// while keeping the entire row on this page.
+    fn try_whole_row_with_note_split(
+        &mut self,
+        shape: &mut Shape,
+        index: usize,
+        (top, rest, row_bottom, base_limit): (Length, Option<i64>, Length, Length),
+        (mark, merges, open, lines_above): (
+            &crate::layout::columns::RowMark,
+            &mut Merges,
+            &[super::merges::Open],
+            &[f_office_paint::Point],
+        ),
+    ) -> bool {
+        let trial = self.output.start_trial();
+        self.whole_row_notes = Some(crate::layout::WholeRowNotes::new(row_bottom, base_limit));
+        let height = self.row_at(shape, index, top, merges, false);
+        let state = self.whole_row_notes.take();
+        let below = shape.foot_border(index);
+        let moved = self.row_move(shape, (top, height));
+        let slack = self.page_notes.part.map_or(Length::ZERO, |p| p.slack);
+        let ok = moved.is_none()
+            && state.is_some_and(|s| !s.invalid)
+            && self.page_notes.part.is_some()
+            && top + height + below - slack <= base_limit - self.notes_height();
+        self.output.end_trial(trial, ok);
+        if ok {
+            self.move_to(top + height);
+            self.carry_row_twips();
+            return true;
+        }
+        self.restore_row_trial((top, rest), (mark, merges, open, lines_above));
+        false
     }
 
     /// Lays out row `index`, which did not fit at the foot of the page before and moved to the
@@ -431,7 +517,7 @@ impl Layout<'_> {
     /// the row that holds the table, which [`Self::end_row_twips`] puts back. The rows of a
     /// table carry the cursor's twips rest down from the table's top, and its height rest with
     /// it.
-    fn start_row_twips(
+    pub(super) fn start_row_twips(
         &mut self,
         top: Length,
         border: Length,
@@ -458,14 +544,15 @@ impl Layout<'_> {
 
     /// Puts back the cells' rests `outer` of the row that holds the table, and keeps the rests
     /// `end` at the row's end. A row with cell spacing has none: the spacing adds lengths that
-    /// the rests do not hold.
+    /// the rests do not hold. The row's closing line, if any, is drawn by then.
     fn end_row_twips(&mut self, outer: Option<RowRests>, end: Option<RowRests>) {
         self.table_twips.row = outer;
         self.table_twips.row_end = end;
+        self.table_twips.closing = None;
     }
 
     /// Gives the cursor, at the end of the row laid out last, the row's rests there.
-    fn carry_row_twips(&mut self) {
+    pub(super) fn carry_row_twips(&mut self) {
         if let Some(end) = self.table_twips.row_end.filter(|end| end.at == self.y) {
             self.set_twips(Some(end.twips));
             self.y_rest = end.height;
@@ -724,7 +811,7 @@ impl Layout<'_> {
     ) -> bool {
         let height = Self::minimum(shape, index);
         self.page_has_no_line()
-            || top + height + shape.bottom_border(index) <= self.rows_end(merges, index)
+            || top + height + shape.bottom_border(index) <= self.rows_end(merges)
     }
 
     /// The height that a row with a minimum height has without content: its top border, the
@@ -774,7 +861,7 @@ impl Layout<'_> {
         let below = shape.bottom_border(index);
         if merges.paginate && self.fragment.is_none() {
             return Some(RegionCut {
-                limit: self.rows_end(merges, index) - below,
+                limit: self.rows_end(merges) - below,
                 base: self.next_area_top(),
                 in_cell: false,
             });
@@ -1213,7 +1300,9 @@ impl Layout<'_> {
     /// Draws the borders of the cells of row `index` from `top` to `bottom`. A cell with no
     /// cell below it draws its bottom border where the next row starts, because no top border
     /// of that row lies there; so does each cell of a row without cell spacing above a row with
-    /// it, whose spacing holds that line (`TableGrid::spaced_below`).
+    /// it, whose spacing holds that line (`TableGrid::spaced_below`). Below a plain last row
+    /// (`plain_rows`) the line that closes the table, and the clips of the row's cells, start
+    /// that line's width rounded to the nearest dot above its end until the row ends.
     fn row_borders(
         &mut self,
         shape: &Shape,
@@ -1232,6 +1321,8 @@ impl Layout<'_> {
                     .map(|prev| shape.slots(prev))
             })
             .flatten();
+        self.table_twips.closing =
+            (last && self.plain_last_row(slots, above_slots)).then_some(bottom);
         self.row_cell_borders(slots, above_slots, (top, bottom), last);
         if !last {
             for slot in slots {
@@ -1303,11 +1394,9 @@ impl Layout<'_> {
         };
         let (mark, trial) = (self.row_mark(), self.output.start_trial());
         let (y, column, previous) = (self.y, self.column.clone(), self.previous.clone());
-        let table_twips = self.table_twips;
         self.table_twips.moved = aligned_top;
         let from = self.items.len();
         self.content(slot, start.top + shift, moved_on);
-        self.table_twips = table_twips;
         let laid: Vec<Option<Length>> = self
             .items
             .placed(from..self.items.len())
@@ -1727,13 +1816,14 @@ impl Layout<'_> {
             .is_some_and(super::split::Fragment::moved_on)
     }
 
-    /// Lays out `shown` in the current table cell, running a second pass when a wrapped
-    /// paragraph- or line-anchored drawing reaches above its anchor so earlier paragraphs in the
-    /// cell wrap around it. Gives the place among the page items where the cell's first
-    /// paragraph starts, if one is laid out.
+    /// Lays out `shown` in the current table cell, running a second pass when the wrap of a
+    /// drawing with an upward-wrap slot (`upward_wrap_slot`) reaches above its anchor, so that
+    /// earlier paragraphs in the cell wrap around it. Gives the place among the page items where
+    /// the cell's first paragraph starts, if one is laid out.
     fn cell_blocks(&mut self, shown: &[Block], page: usize) -> Option<usize> {
-        let cell_mark =
-            (self.fragment.is_none() && blocks_have_floating(shown)).then(|| self.mark());
+        let cell_mark = (self.fragment.is_none()
+            && blocks_have_floating(shown, &self.context.quirks))
+        .then(|| self.mark());
         let text = self.cell_pass(shown);
         let Some(mark) = cell_mark else {
             return text;
@@ -2022,14 +2112,18 @@ fn last_paragraph_style<'s>(blocks: &'s [Block], styles: &'s Styles) -> Option<&
 }
 
 /// Whether any paragraph or floating nested table directly in `blocks` can place a wrap above its
-/// text anchor, so the cell may need a second pass for earlier lines to wrap around it.
-fn blocks_have_floating(blocks: &[Block]) -> bool {
+/// text anchor, so the cell may need a second pass for earlier lines to wrap around it: a
+/// drawing that wraps text and takes the cell's second pass on the target (`quirks`), or a
+/// floating table that hangs on the text above its anchor.
+fn blocks_have_floating(blocks: &[Block], quirks: &Quirks) -> bool {
     blocks.iter().any(|block| match block {
         Block::Paragraph(p) => p.runs.iter().any(|r| {
             r.content.iter().any(|c| {
                 matches!(
                     c,
-                    crate::body::Content::Floating(f) if f.v.from.follows_text() && f.wrap.is_some()
+                    crate::body::Content::Floating(f)
+                        if f.wrap.is_some()
+                            && decisions::cell_upward_wrap(quirks, f.v.from.follows_text())
                 )
             })
         }),

@@ -40,6 +40,8 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
+use skrifa::raw::TableProvider;
+
 pub use compatifont::Description;
 pub use f_office_truetype::plain_device_width;
 use skrifa::font::{Font, Format};
@@ -310,6 +312,24 @@ impl FontDb {
     #[must_use]
     pub fn metrics(&self, id: FontId) -> Option<&FontMetrics> {
         self.face(id).map(|face| &face.metrics)
+    }
+
+    /// Returns whether the face's `post` table marks it fixed-pitch (`isFixedPitch != 0`).
+    #[must_use]
+    pub fn is_fixed_pitch(&self, id: FontId) -> bool {
+        self.face(id).is_some_and(|face| face.is_fixed_pitch)
+    }
+
+    /// Returns the 128 bits of `OS/2` `ulUnicodeRange1..4` (bits 0 to 127 in order), or `None`
+    /// when the face is unknown, unloaded, or has no `OS/2` table.
+    #[must_use]
+    pub fn unicode_ranges(&self, id: FontId) -> Option<u128> {
+        let os2 = self.face(id)?.font()?.tables().os2().ok()?;
+        let r1 = u128::from(os2.ul_unicode_range_1());
+        let r2 = u128::from(os2.ul_unicode_range_2()) << 32;
+        let r3 = u128::from(os2.ul_unicode_range_3()) << 64;
+        let r4 = u128::from(os2.ul_unicode_range_4()) << 96;
+        Some(r1 | r2 | r3 | r4)
     }
 
     /// Returns the bytes of the font file that holds a face, with the index of the face in it.

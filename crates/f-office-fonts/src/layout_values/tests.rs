@@ -308,8 +308,9 @@ fn equal_faces_have_no_difference() {
         .map(|kind| (kind.kind, kind.compared))
         .filter(|(kind, _)| *kind != ValueKind::LineValues && *kind != ValueKind::Selection)
         .collect();
-    // Four characters, the source of the kerning and the one pair, one ligature, and four
-    // characters at two sizes; the face has no `VDMX`, forms, math or shaped script.
+    // Four characters, the source of the kerning and the one pair, whether the face has a
+    // `kern` table and a small one, one ligature, and four characters at two sizes; the face has
+    // no `VDMX`, forms, math or shaped script.
     assert_eq!(
         compared,
         [
@@ -317,7 +318,7 @@ fn equal_faces_have_no_difference() {
             (ValueKind::Advance, 4),
             (ValueKind::Box, 4),
             (ValueKind::Kerning, 2),
-            (ValueKind::KernTable, 1),
+            (ValueKind::KernTable, 2),
             (ValueKind::PixelHeights, 0),
             (ValueKind::BiLevelAdvance, 8),
             (ValueKind::DeviceWidth, 8),
@@ -491,7 +492,11 @@ fn keeps_the_characters_of_a_range() {
 
 /// The public methods of the database that give no layout value of a face, each with the
 /// reason.
-const NOT_LAYOUT_VALUES: [(&str, &str); 24] = [
+const NOT_LAYOUT_VALUES: [(&str, &str); 27] = [
+    (
+        "persian_form",
+        "reads the Persian forms (locl) of the separators in the numbers of chart labels",
+    ),
     ("new", "makes an empty database"),
     (
         "add_description",
@@ -540,12 +545,20 @@ const NOT_LAYOUT_VALUES: [(&str, &str); 24] = [
         "answers from the character map that glyph_id reads, whose characters the reader takes",
     ),
     (
+        "unicode_ranges",
+        "reads OS/2 ulUnicodeRange1..4 bits to prefer script-matched glyph stand-ins",
+    ),
+    (
         "has_color_glyphs",
         "reports OpenType color paint tables without affecting layout metrics",
     ),
     (
         "color_glyph",
         "decodes OpenType color paint layers or bitmaps without affecting layout metrics",
+    ),
+    (
+        "vertical_advance",
+        "reads OpenType advance heights (vmtx) for upright East Asian letters of chart labels",
     ),
     (
         "vertical_origin_y",

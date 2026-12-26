@@ -26,13 +26,67 @@ const MAX_TEMP_ATTEMPTS: usize = 64;
 /// the temporary file fails, or renaming into place fails.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = resolve_write_target(path)?;
+    write_to_target(&target, bytes, Access::Keep)
+}
+
+/// Atomically writes `bytes` to `path` as a file that only its owner can read and write (`0600`
+/// on Unix from the moment the temporary file exists, so no other user can open it in between),
+/// for a secret such as a session token. A symlink at `path` is refused, so that the secret never
+/// lands where the link points.
+///
+/// # Errors
+///
+/// Returns an `io::Error` of kind `PermissionDenied` when `path` is a symlink, and otherwise the
+/// errors of [`write_atomic`].
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refusing to write a private file through a symlink",
+        ));
+    }
+    write_to_target(path, bytes, Access::OwnerOnly)
+}
+
+/// Creates `dir` and its parents, a new folder readable by its owner alone (`0700` on Unix).
+///
+/// # Errors
+///
+/// Returns the `io::Error` of the folder's creation.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// Who may read the file that an atomic write leaves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    /// The permissions of the file that the write replaces, or the default of a new file.
+    Keep,
+    /// The owner alone (`0600` on Unix).
+    OwnerOnly,
+}
+
+fn write_to_target(target: &Path, bytes: &[u8], access: Access) -> io::Result<()> {
     let parent = target
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let existing_permissions = fs::metadata(&target).ok().map(|meta| meta.permissions());
+    let existing_permissions = match access {
+        Access::Keep => fs::metadata(target).ok().map(|meta| meta.permissions()),
+        Access::OwnerOnly => None,
+    };
 
-    let (tmp_path, mut tmp_file) = create_sibling_temp(parent, &target)?;
+    let (tmp_path, mut tmp_file) = create_sibling_temp(parent, target, access)?;
 
     let result = (|| -> io::Result<()> {
         tmp_file.write_all(bytes)?;
@@ -43,7 +97,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             let _ = tmp_file.set_permissions(perms);
         }
         drop(tmp_file);
-        fs::rename(&tmp_path, &target)?;
+        fs::rename(&tmp_path, target)?;
         sync_parent_dir(parent);
         Ok(())
     })();
@@ -75,8 +129,13 @@ fn resolve_write_target(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Creates a new exclusive sibling temp file in `parent` named `.<file>.tmp.<pid>.<n>`.
-fn create_sibling_temp(parent: &Path, target: &Path) -> io::Result<(PathBuf, File)> {
+/// Creates a new exclusive sibling temp file in `parent` named `.<file>.tmp.<pid>.<n>`, readable
+/// by its owner alone from its creation when `access` asks for it.
+fn create_sibling_temp(
+    parent: &Path,
+    target: &Path,
+    access: Access,
+) -> io::Result<(PathBuf, File)> {
     let stem = target
         .file_name()
         .map_or_else(|| OsString::from("document"), OsString::from);
@@ -88,11 +147,16 @@ fn create_sibling_temp(parent: &Path, target: &Path) -> io::Result<(PathBuf, Fil
         name.push(&stem);
         name.push(format!(".tmp.{pid}.{seq}"));
         let candidate = parent.join(name);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if access == Access::OwnerOnly {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = access;
+        match options.open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(err),
@@ -121,7 +185,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::write_atomic;
+    use super::{write_atomic, write_atomic_private};
 
     static TEST_DIRS: AtomicU64 = AtomicU64::new(0);
 
@@ -211,6 +275,40 @@ mod tests {
             & 0o777;
         assert_eq!(mode, 0o600, "file permissions must be preserved");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_write_is_owner_only_from_creation_and_refuses_symlinks() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let dir = temp_dir("private");
+        let secret = dir.join("session-token");
+        write_atomic_private(&secret, b"one").expect("write private file");
+        let mode =
+            |path: &std::path::Path| fs::metadata(path).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode(&secret), 0o600);
+        // A file that was readable by others becomes the owner's alone on overwrite.
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o644)).expect("loosen");
+        write_atomic_private(&secret, b"two").expect("overwrite private file");
+        assert_eq!(mode(&secret), 0o600);
+        assert_eq!(fs::read(&secret).expect("read"), b"two");
+
+        let decoy = dir.join("decoy");
+        fs::write(&decoy, b"keep").expect("write decoy");
+        let link = dir.join("link");
+        symlink(&decoy, &link).expect("symlink");
+        let err = write_atomic_private(&link, b"secret").expect_err("symlink refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&decoy).expect("read decoy"), b"keep");
+
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .expect("list")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files left");
         let _ = fs::remove_dir_all(&dir);
     }
 }
