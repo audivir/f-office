@@ -5375,10 +5375,12 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    /// Adds the italic correction of a slanted glyph, from the `MATH` table of its font, when an
-    /// upright glyph follows it: one of the same font and size to which the table gives none, or
-    /// one of another font, such as the text after an equation. Two slanted glyphs keep their
-    /// advances, and so does a glyph before one of its own font at another size, a script's.
+    /// Adds the italic correction of a slanted glyph, from the `MATH` table of its font, when a
+    /// non-ordinary upright glyph follows it: one of the same font and size to which the table
+    /// gives none, or one of another font, such as the text after an equation. Two slanted glyphs
+    /// keep their advances, and so does a glyph before an ordinary glyph of its own font (whether
+    /// in the same run or an adjacent math run) or before one of its own font at another size, a
+    /// script's.
     pub fn correct_italic(&self, left: &mut Glyph, right: &Glyph) {
         if left.math_marks.trailing_italic() == face::TrailingItalic::Applied {
             return;
@@ -5402,7 +5404,7 @@ impl<'a> Shaper<'a> {
         };
         let same_lifted_border = l.math.outer == crate::props::EquationOuter::FirstBorder
             && r.math.outer == crate::props::EquationOuter::Following;
-        if (l.font == r.font && l.size != right_size)
+        if (l.font == r.font && (l.size != right_size || crate::math::ordinary(right.ch)))
             || right.part
             || r.math_symbol.is_some()
             || (l.border_spec != r.border_spec && !same_lifted_border)
@@ -5482,9 +5484,11 @@ impl<'a> Shaper<'a> {
     }
 
     /// Adds the italic correction that [`Self::correct_italics`] leaves out inside one run, when
-    /// `right` is the first glyph of a run measured in one text with the run of `left`.
+    /// `right` is the first glyph of a run measured in one text with the run of `left`. Since
+    /// Word drops the correction before ordinary glyphs of the same font across adjacent math
+    /// runs as well, this now delegates directly to [`Self::correct_italic`].
     pub fn correct_italic_at_join(&self, left: &mut Glyph, right: &Glyph) {
-        if crate::math::ordinary(right.ch) {
+        if crate::math::ordinary(right.ch) && !self.same_font(left, right) {
             self.correct_italic(left, right);
         }
     }

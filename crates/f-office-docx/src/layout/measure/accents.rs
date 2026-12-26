@@ -4,6 +4,7 @@
 use f_office_units::Length;
 
 use super::gap_minimums;
+use super::structures::close_italic_box;
 use crate::body::AccentMark;
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
@@ -33,11 +34,14 @@ pub(in crate::layout) fn mark(
     props: &RunProps,
 ) {
     match mark {
-        AccentMark::Start => open.push(OpenAccent {
-            lengths: shaper.accent_lengths(props),
-            base: pieces.len(),
-            character: None,
-        }),
+        AccentMark::Start => {
+            close_italic_box(shaper, pieces);
+            open.push(OpenAccent {
+                lengths: shaper.accent_lengths(props),
+                base: pieces.len(),
+                character: None,
+            });
+        }
         // A shift keeps the character's glyph apart from the base, which takes no italic
         // correction or kerning from it.
         AccentMark::Character => {

@@ -8,7 +8,7 @@ use f_office_units::Length;
 use f_office_units::scale::PERCENT;
 
 use super::gap_minimums::{self, Place, with_radical_boxes};
-use super::structures::last_italic_correction;
+use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{ROOT_SIGN, RadicalMark};
 use crate::grid::Device;
 use crate::layout::decisions;
@@ -44,6 +44,7 @@ pub(in crate::layout) fn mark(
 ) {
     match mark {
         RadicalMark::Start { degree, display } => {
+            close_italic_box(shaper, pieces);
             let lengths = shaper.radical_lengths(props, display);
             let degree = degree.then(|| {
                 let before = lengths.map_or(Length::ZERO, |l| l.kern_before_degree);
