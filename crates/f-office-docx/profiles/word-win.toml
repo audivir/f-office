@@ -2176,14 +2176,17 @@ value = "OneBox"
 [quirks.SpanLeastWidth]
 value = "Allowance"
 
-# Where every column of a cell over several columns asks for a percent, each column takes its
-# share of the cell's least width in proportion to its percent, rounded up to a whole twip; the
-# twips by which the shares pass the cell's least width are taken back one per column from the
-# last unless each column, at its widest as the rows before leave it, holds its share; and a
-# column whose own least width passes its share grows from it by that least width less its exact
-# share, rounded up.
+# A cell over several columns of a table of automatic layout that all ask for a percent changes
+# them only when it is wider than they are after the earlier such cells, in the order of the rows,
+# whatever width it asks for. Such a cell raises no least width before the fit, but the twips that
+# the rounding of its shares leaves raise the columns that take them: one each from its first
+# column where it is not narrower than the columns' largest widths, otherwise the columns that can
+# still grow to their largest widths, each the twips divided by their number, rounded up. Then
+# each column under it widens to its share of the cell's least width, rounded down with its
+# leftover twips, paid by the columns after it in order and then by the columns before it in
+# equal parts.
 [quirks.PercentSpanLeast]
-value = "PercentSharesKeptWhereEachWidestHolds"
+value = "SharesPaidRightThenLeft"
 
 # A cell over several columns of a table of automatic layout counts toward its columns' widest
 # widths as a cell of one column does: a cell that asks for a width in twips counts that width,
