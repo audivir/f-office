@@ -14,6 +14,10 @@
 //!
 //! The PDF holds no dates and no XMP metadata, so the same display list and fonts always produce
 //! identical bytes.
+//!
+//! [`write_pdf_with_structure_to`] also writes a [`PdfStructure`]: the language of the text, and
+//! a structure tree whose elements hold the marked content of the pages' items, which makes the
+//! PDF a tagged PDF. Without one, the PDF has no structure and no marked content.
 
 mod fonts;
 mod images;
@@ -21,6 +25,7 @@ mod navigation;
 mod outline_font;
 mod page;
 mod stream;
+mod structure;
 mod text;
 
 use std::collections::HashMap;
@@ -37,8 +42,13 @@ use crate::images::EmittedImages;
 pub use crate::navigation::{
     PdfDestination, PdfLink, PdfLinkTarget, PdfNavigation, PdfOutlineItem, PdfRect,
 };
-use crate::page::DocState;
-use crate::stream::StreamPdf;
+use crate::page::{DocState, PageMarks, PagePlace};
+use crate::stream::{CatalogEntries, StreamPdf};
+use crate::structure::Tagging;
+pub use crate::structure::{
+    PdfArtifactKind, PdfItemTag, PdfStructChild, PdfStructId, PdfStructNode, PdfStructRole,
+    PdfStructure, PdfStructureFault,
+};
 
 /// Why a display list could not be written as PDF.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +74,8 @@ pub enum Error {
     Clip,
     /// The PDF writer could not subset a font or write to the output sink.
     Write(String),
+    /// The structure does not fit the display list.
+    Structure(PdfStructureFault),
 }
 
 impl fmt::Display for Error {
@@ -79,11 +91,26 @@ impl fmt::Display for Error {
             Self::TextRange => f.write_str("a glyph's text range is not in its run's text"),
             Self::Clip => f.write_str("a group's clip is not a path that krilla can build"),
             Self::Write(message) => write!(f, "the PDF cannot be written: {message}"),
+            Self::Structure(_) => f.write_str("the structure does not fit the display list"),
         }
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Structure(fault) => Some(fault),
+            Self::NoPages
+            | Self::PageSize
+            | Self::UnknownFont(_)
+            | Self::UnreadableFont(_)
+            | Self::UnknownGlyph { .. }
+            | Self::TextRange
+            | Self::Clip
+            | Self::Write(_) => None,
+        }
+    }
+}
 
 /// What the PDF writer left out of a display list, and went on.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -190,10 +217,53 @@ pub fn write_pdf_with_navigation_to<W: Write>(
     navigation: &PdfNavigation,
     writer: &mut W,
 ) -> Result<Warned<()>, Error> {
+    write_pdf_with_structure_to(list, fonts, navigation, &PdfStructure::default(), writer)
+}
+
+/// Writes a display list as a tagged PDF file into a `Vec<u8>` together with its navigation and
+/// its logical structure, returning the bytes with any warnings.
+///
+/// # Errors
+///
+/// Returns the errors of [`write_pdf_with_navigation`], and [`Error::Structure`] when the
+/// structure does not fit the display list.
+pub fn write_pdf_with_structure(
+    list: &DisplayList,
+    fonts: &FontDb,
+    navigation: &PdfNavigation,
+    structure: &PdfStructure,
+) -> Result<Warned<Vec<u8>>, Error> {
+    let mut out = Vec::new();
+    let warned = write_pdf_with_structure_to(list, fonts, navigation, structure, &mut out)?;
+    Ok(Warned::new(out, warned.warnings))
+}
+
+/// Streams a display list directly as a PDF 1.7 document into `writer` together with its
+/// navigation and its logical structure: the language of the text (`/Lang`), and, when the
+/// structure has elements, the structure tree (`/StructTreeRoot` with its `/ParentTree`), the
+/// mark of a tagged PDF (`/MarkInfo`), and the marked content of each page's items, with the
+/// page's key in the parent tree (`/StructParents`) and its tab order along the structure.
+///
+/// A page with tags writes its drawing into its own content stream, so that its
+/// marked-content identifiers belong to the page; a page without tags writes it as
+/// [`write_pdf_with_navigation_to`] does.
+///
+/// # Errors
+///
+/// Returns the errors of [`write_pdf_with_navigation_to`], and [`Error::Structure`] when the
+/// structure does not fit the display list.
+pub fn write_pdf_with_structure_to<W: Write>(
+    list: &DisplayList,
+    fonts: &FontDb,
+    navigation: &PdfNavigation,
+    structure: &PdfStructure,
+    writer: &mut W,
+) -> Result<Warned<()>, Error> {
     let pages = list.pages();
     if pages.is_empty() {
         return Err(Error::NoPages);
     }
+    let tagging = Tagging::check(structure, pages)?;
     let mut pdf = StreamPdf::start(writer)?;
     let pages_ref = pdf.alloc();
     // Pre-allocate every page Ref up front so forward internal link annotations can reference
@@ -215,16 +285,20 @@ pub fn write_pdf_with_navigation_to<W: Write>(
         ext_gstates: HashMap::new(),
         warnings: Warnings::new(),
     };
-    for ((page, &leaf_ref), page_links) in pages.iter().zip(&page_refs).zip(links_by_page.iter()) {
-        page::write_page(
-            page,
-            leaf_ref,
-            pages_ref,
-            page_links,
-            &page_refs,
-            &page_heights,
-            &mut state,
-        )?;
+    for (index, ((page, &leaf), page_links)) in
+        pages.iter().zip(&page_refs).zip(&links_by_page).enumerate()
+    {
+        let place = PagePlace {
+            leaf,
+            tree: pages_ref,
+            page_refs: &page_refs,
+            page_heights: &page_heights,
+        };
+        let marks = PageMarks {
+            marks: tagging.page_marks(index),
+            struct_parents: tagging.struct_parents(index),
+        };
+        page::write_page(page, &place, page_links, &marks, &mut state)?;
     }
     state.fonts.emit_all(&mut state.pdf)?;
     let outlines_ref = navigation::emit_outlines(
@@ -233,12 +307,18 @@ pub fn write_pdf_with_navigation_to<W: Write>(
         &page_heights,
         &mut state.pdf,
     )?;
+    let struct_tree_root = tagging.emit_tree(&page_refs, &mut state.pdf)?;
     let mut pages_chunk = Chunk::new();
     let count = i32::try_from(page_refs.len())
         .map_err(|_| Error::Write("too many pages for PDF".into()))?;
     pages_chunk.pages(pages_ref).kids(page_refs).count(count);
     state.pdf.emit(pages_ref, &pages_chunk)?;
-    state.pdf.finish(pages_ref, outlines_ref)?;
+    state.pdf.finish(&CatalogEntries {
+        pages: pages_ref,
+        outlines: outlines_ref,
+        lang: tagging.lang(),
+        struct_tree_root,
+    })?;
     Ok(Warned::new((), state.warnings))
 }
 

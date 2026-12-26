@@ -862,11 +862,22 @@ fn lay_out_labeled(
     body: &str,
     (text, level, label_run): (&str, &str, &str),
     settings: &Settings,
+    styled: (&str, ListLevelReading),
+) -> DisplayList {
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="{text}"/>{level}<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr>{label_run}</w:rPr></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+    );
+    lay_out_with_numbering_settings(body, &numbering, settings, styled)
+}
+
+/// Lays out `body` with explicit `numbering` XML, `settings`, and `(styles, reading)`.
+fn lay_out_with_numbering_settings(
+    body: &str,
+    numbering_xml: &str,
+    settings: &Settings,
     (styles, reading): (&str, ListLevelReading),
 ) -> DisplayList {
-    let numbering = parse(&format!(
-        r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="{text}"/>{level}<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr>{label_run}</w:rPr></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
-    ));
+    let numbering = parse(numbering_xml);
     let body_doc = parse(&format!(r#"<w:body xmlns:w="{W}">{body}</w:body>"#));
     let body = Body::read(
         &mut PartReader::new(&body_doc)
@@ -1130,16 +1141,7 @@ fn section_end_step(
         spaced(0, line_after, "L"),
         spaced(next_before, 0, "N")
     );
-    let doc = parse(&format!(
-        r#"<w:numbering xmlns:w="{W}">{numbering}</w:numbering>"#
-    ));
-    let numbering = Numbering::read(
-        &mut PartReader::new(&doc),
-        doc.root().unwrap(),
-        crate::reader::settings::ReaderSettings::with_built_in_list(
-            crate::quirks::BuiltInList::WithoutPart,
-        ),
-    );
+    let numbering = read_test_numbering(numbering);
     let target = testing::on_base_with(|p| p.with_variant(ends));
     let list = testing::pass_with(&body, (NORMAL, mode), None, numbering, target).list;
     find(&list, 'N').2 - find(&list, 'L').2
@@ -1612,6 +1614,54 @@ fn a_line_below_single_spacing_stays_at_the_foot_when_its_box_fits_where_the_tar
 }
 
 #[test]
+fn a_short_inline_object_alone_on_a_grid_ends_at_its_baseline_without_font_descent() {
+    // A 10 pt (127,000 EMU) inline object alone in a 16 pt paragraph on a 15.6 pt (312 twip)
+    // grid centers at baseline = 10 + (15.6 - 10) / 2 = 12.8 pt (256 twips). With 13 pt (260
+    // twips) of room left on page 1, the object stays on page 1 (so the following marker "M" sits
+    // at the top of page 2), whereas with 12.5 pt (250 twips) it moves to page 2 and pushes "M"
+    // down by one grid step (65 dots at 300 dpi). Holds for both automatic and at-least spacing,
+    // while an underlined object keeps the paragraph mark's font descent.
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:docGrid w:type="lines" w:linePitch="312"/>"#;
+    let inline = r#"<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="457200" cy="127000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="R1"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="457200" cy="127000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>"#;
+    let marker_y = |spacing: &str, extra_rpr: &str, room: u32| {
+        let spacer = 12_960 - room;
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{spacer}" w:lineRule="exact"/></w:pPr><w:r><w:t>S</w:t></w:r></w:p><w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" {spacing}/><w:rPr><w:sz w:val="32"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="32"/>{extra_rpr}</w:rPr>{inline}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="700" w:lineRule="exact"/></w:pPr><w:r><w:t>M</w:t></w:r></w:p><w:sectPr>{page}</w:sectPr>"#
+        );
+        let list = testing::pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            testing::on_base_with(|p| {
+                p.with_variant(crate::quirks::UnderlinedObjectRoom::FontDescent)
+            }),
+        )
+        .list;
+        find(&list, 'M')
+    };
+    for spacing in [
+        r#"w:line="100" w:lineRule="atLeast""#,
+        r#"w:line="240" w:lineRule="auto""#,
+    ] {
+        let (p_fits, _, y_fits) = marker_y(spacing, "", 260);
+        let (p_moves, _, y_moves) = marker_y(spacing, "", 250);
+        assert_eq!((p_fits, p_moves), (1, 1), "{spacing}");
+        assert!(
+            y_moves > y_fits + 60,
+            "{spacing}: y_fits={y_fits} y_moves={y_moves}"
+        );
+        // With a single underline, the font descent pushes the same 260-twip room onto page 2.
+        let (p_ul, _, y_ul) = marker_y(spacing, r#"<w:u w:val="single"/>"#, 260);
+        assert_eq!(p_ul, 1, "{spacing} underlined");
+        assert!(
+            y_ul > y_fits + 60,
+            "{spacing} underlined: y_fits={y_fits} y_ul={y_ul}"
+        );
+    }
+}
+
+#[test]
 fn the_empty_paragraph_that_ends_a_section_takes_part_in_the_spacing_without_a_line() {
     use crate::quirks::ContinuousSectionEnd::{KeepsSpacesWithoutLine, OnlyBlockKeepsLine};
     let step = |ends, line_after, end: Option<(u32, &str)>, next_before| {
@@ -1647,24 +1697,41 @@ fn the_empty_paragraph_that_ends_a_section_takes_part_in_the_spacing_without_a_l
     assert!(step(base, 0, Some((0, bookmark)), 0) > step(base, 0, None, 0));
 }
 
+const SECTION_END_NUMBERING: &str = r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>"#;
+const SECTION_END_LABEL: &str = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>"#;
+const SECTION_END_BOOKMARK: &str =
+    r#"<w:bookmarkStart w:id="1" w:name="b"/><w:bookmarkEnd w:id="1"/>"#;
+
+fn single_cell_table() -> String {
+    table(
+        "",
+        &[2000],
+        &[("", &["<w:p><w:r><w:t>T</w:t></w:r></w:p>"])],
+    )
+}
+
 #[test]
 fn a_continuous_section_end_shows_nothing_with_a_label_or_a_border() {
     // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
     use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
     let joins = (KeepsSpacesWithoutLine, Some(15));
-    let numbering = r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>"#;
-    let label = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>"#;
     let border =
         r#"<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr>"#;
     let none = r#"<w:pBdr><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:pBdr>"#;
     let with = |before: &str, props: &str| {
-        section_end_step(joins, (before, 0), Some((0, props, "")), (0, numbering))
+        section_end_step(
+            joins,
+            (before, 0),
+            Some((0, props, "")),
+            (0, SECTION_END_NUMBERING),
+        )
     };
-    let without = |before: &str| section_end_step(joins, (before, 0), None, (0, numbering));
+    let without =
+        |before: &str| section_end_step(joins, (before, 0), None, (0, SECTION_END_NUMBERING));
     // After a paragraph, the empty paragraph has no line, with a list label or a border too.
     assert_eq!(with("", ""), without(""));
     assert_eq!(with("", none), without(""));
-    assert_eq!(with("", label), without(""));
+    assert_eq!(with("", SECTION_END_LABEL), without(""));
     assert_eq!(with("", border), without(""));
     // It is in no group of borders: a paragraph before it with the same border draws its
     // bottom line below itself, as without the empty paragraph.
@@ -1677,17 +1744,127 @@ fn a_continuous_section_end_shows_nothing_with_a_label_or_a_border() {
 fn a_continuous_section_end_after_a_table_keeps_its_line_in_mode_15_only() {
     // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
     use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
-    let cell = table(
-        "",
-        &[2000],
-        &[("", &["<w:p><w:r><w:t>T</w:t></w:r></w:p>"])],
-    );
+    let cell = single_cell_table();
     let step =
         |mode, end| section_end_step((KeepsSpacesWithoutLine, mode), (&cell, 0), end, (0, ""));
     let end = Some((0, "", ""));
+    let bookmarked = Some((0, "", SECTION_END_BOOKMARK));
     assert!(step(Some(15), end) > step(Some(15), None));
+    assert!(step(Some(15), bookmarked) > step(Some(15), None));
     assert_eq!(step(Some(14), end), step(Some(14), None));
+    assert_eq!(step(Some(14), bookmarked), step(Some(14), None));
     assert_eq!(step(None, end), step(None, None));
+    assert_eq!(step(None, bookmarked), step(None, None));
+}
+
+fn items_contain_color(items: &[f_office_paint::Item], color: f_office_paint::Rgb) -> bool {
+    items.iter().any(|item| match item {
+        f_office_paint::Item::Rect(r) => r.color == color,
+        f_office_paint::Item::Path(p) => p.color == color,
+        f_office_paint::Item::Group(g) => items_contain_color(&g.items, color),
+        _ => false,
+    })
+}
+
+#[test]
+fn floating_only_continuous_section_end_drops_line_below_mode_15_and_keeps_drawing() {
+    // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
+    use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
+    let float_run = r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="228600"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="S1"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="228600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#;
+    let border =
+        r#"<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="FF0000"/></w:pBdr>"#;
+    let run = |mode: Option<u32>, pre: &str, p2_after: i64, p2_ppr: &str, p2_inner: &str| {
+        let body = format!(
+            r#"{pre}<w:p><w:pPr><w:spacing w:after="{p2_after}"/>{p2_ppr}<w:sectPr/></w:pPr>{p2_inner}</w:p><w:p><w:pPr><w:spacing w:before="360"/></w:pPr><w:r><w:t>C</w:t></w:r></w:p><w:sectPr><w:type w:val="continuous"/></w:sectPr>"#
+        );
+        let target = testing::on_base_with(|p| p.with_variant(KeepsSpacesWithoutLine));
+        testing::pass_with(&body, (NORMAL, mode), None, Numbering::default(), target).list
+    };
+    let c_y = |list: &DisplayList| find(list, 'C').2;
+    let blue = f_office_paint::Rgb::from_hex("1F4E79").unwrap();
+    let has_blue_rect = |list: &DisplayList| items_contain_color(list.pages()[0].items(), blue);
+    let p1 = r#"<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#;
+    let empty_m14 = run(Some(14), p1, 200, "", "");
+    let float_m14 = run(Some(14), p1, 200, border, float_run);
+    let float_m11 = run(Some(11), p1, 200, "", float_run);
+    let float_m15 = run(Some(15), p1, 200, "", float_run);
+    let space_m11 = run(
+        Some(11),
+        p1,
+        200,
+        "",
+        &format!(r#"{float_run}<w:r><w:t xml:space="preserve"> </w:t></w:r>"#),
+    );
+    // Below mode 15, floating-only continuous end drops its line & border and matches empty
+    // continuous-end spacing while still drawing the anchored shape.
+    assert_eq!(
+        (c_y(&float_m14), c_y(&float_m11)),
+        (c_y(&empty_m14), c_y(&empty_m14))
+    );
+    assert!(has_blue_rect(&float_m14) && has_blue_rect(&float_m11));
+    // Mode 15 and space + floating both keep the paragraph's line height.
+    assert!(c_y(&float_m15) > c_y(&empty_m14) && c_y(&space_m11) > c_y(&empty_m14));
+    // Alone in its section keeps its line even in mode 11.
+    let alone_m11 = run(Some(11), "", 0, "", float_run);
+    let alone_empty_m11 = run(Some(11), "", 0, "", "");
+    assert_eq!(
+        (c_y(&alone_m11), has_blue_rect(&alone_m11)),
+        (c_y(&alone_empty_m11), true)
+    );
+}
+
+#[test]
+fn continuous_section_end_skips_numbering_and_borders_after_table_and_when_alone() {
+    // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
+    use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
+    use crate::quirks::SectionEndBorders::Dropped;
+    let border =
+        r#"<w:pBdr><w:bottom w:val="single" w:sz="24" w:space="4" w:color="FF0000"/></w:pBdr>"#;
+    let cell = single_cell_table();
+    let run = |mode: u32, pre: &str, end_ppr: &str, end_inner: &str| {
+        let body = format!(
+            r#"{pre}<w:p><w:pPr>{end_ppr}<w:sectPr/></w:pPr>{end_inner}</w:p><w:p><w:pPr>{SECTION_END_LABEL}</w:pPr><w:r><w:t>N</w:t></w:r></w:p><w:sectPr><w:type w:val="continuous"/></w:sectPr>"#
+        );
+        let num = read_test_numbering(SECTION_END_NUMBERING);
+        let target =
+            testing::on_base_with(|p| p.with_variant(KeepsSpacesWithoutLine).with_variant(Dropped));
+        testing::pass_with(&body, (NORMAL, Some(mode)), None, num, target).list
+    };
+    // Empty and bookmark-only after a table or alone skip list counting in both mode 11 and 15.
+    for (mode, pre, inner) in [
+        (11, cell.as_str(), ""),
+        (11, cell.as_str(), SECTION_END_BOOKMARK),
+        (15, cell.as_str(), ""),
+        (15, cell.as_str(), SECTION_END_BOOKMARK),
+        (11, "", ""),
+        (15, "", SECTION_END_BOOKMARK),
+    ] {
+        let list = run(mode, pre, SECTION_END_LABEL, inner);
+        assert_eq!(
+            (find_all(&list, '1').len(), find_all(&list, '2').len()),
+            (1, 0),
+            "mode={mode} pre_len={} inner={inner}: expected 1. only",
+            pre.len()
+        );
+    }
+    // Non-empty (single space) after a table draws 1. and counts the next item as 2.
+    for mode in [11, 15] {
+        let list = run(
+            mode,
+            &cell,
+            SECTION_END_LABEL,
+            r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+        );
+        assert_eq!(
+            (find_all(&list, '1').len(), find_all(&list, '2').len()),
+            (1, 1),
+            "mode={mode} space control: expected 1. and 2."
+        );
+    }
+    // Mode-15 kept empty section-end after a table drops its paragraph border.
+    let bordered = run(15, &cell, border, "");
+    let plain = run(15, &cell, "", "");
+    assert_eq!(find(&bordered, 'N'), find(&plain, 'N'));
 }
 
 #[test]
@@ -1918,6 +2095,159 @@ fn draws_a_picture_bullet_scaled_from_label_font_size_without_warning() {
     assert!(
         (image.width.units() - Length::from_points(10).unwrap().units()).abs()
             <= Length::UNITS_PER_DOT
+    );
+}
+
+fn picture_bullet_numbering(label_sz: u32, shape_pt: &str) -> Numbering {
+    // 14x14 GIF at 96 dpi -> natural height 10.50 pt (87.50 dots at 600 dpi).
+    let gif_14x14: Vec<u8> = b"GIF89a\x0e\x00\x0e\x00\x00\x00\x00;".to_vec();
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape style="width:{shape_pt};height:{shape_pt}"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:numPicBullet><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="o"/><w:lvlPicBulletId w:val="0"/><w:pPr><w:ind w:left="360" w:hanging="240"/></w:pPr><w:rPr><w:sz w:val="{label_sz}"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+    );
+    let doc = parse(&numbering);
+    let mut num = Numbering::read(
+        &mut PartReader::new(&doc),
+        doc.root().unwrap(),
+        crate::reader::settings::ReaderSettings::with_built_in_list(
+            crate::quirks::BuiltInList::WithoutPart,
+        ),
+    );
+    num.attach_images(&mut |_| Some(f_office_paint::Image::new(gif_14x14.clone())));
+    num
+}
+
+fn pass_text_baselines(pass: &crate::layout::Pass) -> Vec<i64> {
+    pass.list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Glyphs(g) => g.glyphs.first().map(|glyph| glyph.y.units()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pass_image_bottoms(pass: &crate::layout::Pass) -> Vec<i64> {
+    pass.list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Image(img) => Some((img.y + img.height).units()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn empty_picture_bullet_keeps_text_descent_and_scales_multiple_spacing() {
+    let styles = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault></w:docDefaults>"#;
+    let bullet_p = |text: &str, spacing: &str| {
+        let run = if text.is_empty() {
+            String::new()
+        } else {
+            format!("<w:r><w:t>{text}</w:t></w:r>")
+        };
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>{spacing}</w:pPr>{run}</w:p>"#
+        )
+    };
+    let plain_p = |text: &str, spacing: &str| {
+        format!("<w:p><w:pPr>{spacing}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+    };
+    let sp0 = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let sp_mult = r#"<w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/>"#;
+    let on_win = || testing::on_base_with(|p| p.with_variant(crate::quirks::ObjectAscent::Ascent));
+    let run_pair = |label_sz: u32, spacing: &str| {
+        let body_empty = format!(
+            "{}{}{}{}<w:sectPr/>",
+            plain_p("A", spacing),
+            bullet_p("B", spacing),
+            bullet_p("", spacing),
+            plain_p("C", spacing),
+        );
+        let body_full = format!(
+            "{}{}{}{}<w:sectPr/>",
+            plain_p("A", spacing),
+            bullet_p("B", spacing),
+            bullet_p("D", spacing),
+            plain_p("C", spacing),
+        );
+        let p_empty = testing::pass_with(
+            &body_empty,
+            (styles, None),
+            None,
+            picture_bullet_numbering(label_sz, "10.5pt"),
+            on_win(),
+        );
+        let p_full = testing::pass_with(
+            &body_full,
+            (styles, None),
+            None,
+            picture_bullet_numbering(label_sz, "10.5pt"),
+            on_win(),
+        );
+        (p_empty, p_full)
+    };
+
+    // Mid-height (9.50 pt, between Fake 10 pt ascent 8 pt and single line 10 pt), tall
+    // (16 pt > single), and short (6 pt < ascent) empty picture-bullet paragraphs match non-empty
+    // bulleted paragraphs in both bullet baseline and subsequent paragraph position.
+    for (sz, label) in [(23, "mid-9.5pt"), (36, "tall-16pt"), (16, "short-6pt")] {
+        let (p_empty, p_full) = run_pair(sz, sp0);
+        assert_eq!(
+            pass_image_bottoms(&p_empty),
+            pass_image_bottoms(&p_full),
+            "bullet baseline mismatch for {label}"
+        );
+        assert_eq!(
+            pass_text_baselines(&p_empty)[2],
+            pass_text_baselines(&p_full)[3],
+            "following paragraph y mismatch for {label}"
+        );
+    }
+
+    // Under 1.5x multiple spacing, an empty mid-height (9.50 pt) picture-bullet paragraph scales
+    // the full (bullet + descent) single line, so C sits +0.72 pt lower than after a non-empty
+    // bulleted line (which keeps the 1.50 pt bullet rise above text unscaled).
+    let (p_empty_mult, p_full_mult) = run_pair(23, sp_mult);
+    assert!(
+        pass_text_baselines(&p_empty_mult)[2] - pass_text_baselines(&p_full_mult)[3]
+            >= Length::from_points(7).unwrap().units() / 10,
+        "empty 1.5x picture bullet should scale full bullet+descent line"
+    );
+}
+
+#[test]
+fn picture_bullet_accumulates_unsnapped_height_across_paragraphs() {
+    use std::fmt::Write as _;
+    let styles = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault></w:docDefaults>"#;
+    let sp0 = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let mut body = format!("<w:p><w:pPr>{sp0}</w:pPr><w:r><w:t>S</w:t></w:r></w:p>");
+    for i in 0..20 {
+        let _ = write!(
+            body,
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>{sp0}</w:pPr><w:r><w:t>L{i}</w:t></w:r></w:p>"#
+        );
+    }
+    body.push_str("<w:sectPr/>");
+    let on_win = testing::on_base_with(|p| p.with_variant(crate::quirks::ObjectAscent::Ascent));
+    let pass = testing::pass_with(
+        &body,
+        (styles, None),
+        None,
+        picture_bullet_numbering(25, "10.5pt"),
+        on_win,
+    );
+    let ys = pass_text_baselines(&pass);
+    assert_eq!(ys.len(), 21);
+    let span_19 = ys[20] - ys[1];
+    // Fake 10 pt descent is 2 pt (200/1000 em), so exact step is 10.50 + 2.00 = 12.50 pt
+    // (19 * 12.50 = 237.50 pt), whereas dot-snapping 10.50 -> 10.56 would give 238.64 pt.
+    let expected = 19
+        * (Length::from_points(12).unwrap().units() + Length::from_points(1).unwrap().units() / 2);
+    assert!(
+        (span_19 - expected).abs() <= Length::from_points(1).unwrap().units() / 4,
+        "19-step span ({span_19}) should match unsnapped 237.50 pt ({expected})"
     );
 }
 
@@ -3219,21 +3549,40 @@ fn draws_a_list_label_without_pair_kerning() {
     assert!(kerned_body < plain_body, "{kerned_body} < {plain_body}");
 }
 
+fn empty_label_numbering(num_fmt: &str, level_pprs: &[&str]) -> String {
+    use std::fmt::Write as _;
+    let mut xml = format!(r#"<w:numbering xmlns:w="{W}">"#);
+    for (idx, ppr) in level_pprs.iter().enumerate() {
+        let ppr_xml = if ppr.is_empty() {
+            String::new()
+        } else {
+            format!("<w:pPr>{ppr}</w:pPr>")
+        };
+        let _ = write!(
+            xml,
+            r#"<w:abstractNum w:abstractNumId="{idx}"><w:lvl w:ilvl="0"><w:numFmt w:val="{num_fmt}"/><w:lvlText w:val=""/><w:suff w:val="tab"/>{ppr_xml}</w:lvl></w:abstractNum>"#
+        );
+    }
+    for idx in 0..level_pprs.len() {
+        let id = idx + 1;
+        let _ = write!(
+            xml,
+            r#"<w:num w:numId="{id}"><w:abstractNumId w:val="{idx}"/></w:num>"#
+        );
+    }
+    xml.push_str("</w:numbering>");
+    xml
+}
+
 #[test]
 fn empty_list_label_tab_requires_first_line_indent() {
-    use crate::ns::W;
-    let numbering = format!(
-        concat!(
-            r#"<w:numbering xmlns:w="{W}">"#,
-            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val=""/><w:suff w:val="tab"/></w:lvl></w:abstractNum>"#,
-            r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val=""/><w:suff w:val="tab"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>"#,
-            r#"<w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val=""/><w:suff w:val="tab"/><w:pPr><w:ind w:left="720"/></w:pPr></w:lvl></w:abstractNum>"#,
-            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
-            r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>"#,
-            r#"<w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>"#,
-            r#"</w:numbering>"#
-        ),
-        W = W,
+    let numbering = empty_label_numbering(
+        "decimal",
+        &[
+            "",
+            r#"<w:ind w:left="720" w:hanging="360"/>"#,
+            r#"<w:ind w:left="720"/>"#,
+        ],
     );
     let body = concat!(
         r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
@@ -3248,6 +3597,67 @@ fn empty_list_label_tab_requires_first_line_indent() {
     // C (left=720 hanging=0) stays at left=720 without jumping another 36 pt.
     assert_eq!(bx - ax, 720 * Length::UNITS_PER_TWIP);
     assert_eq!(cx, bx);
+}
+
+#[test]
+fn empty_list_label_tab_emits_below_mode_15_when_indent_numbering_tab_is_disabled() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::styles::CompatFlag;
+    use std::fmt::Write as _;
+
+    let numbering = empty_label_numbering(
+        "none",
+        &[
+            r#"<w:tabs><w:tab w:val="num" w:pos="360"/></w:tabs>"#,
+            "",
+            r#"<w:tabs><w:tab w:val="num" w:pos="0"/></w:tabs>"#,
+        ],
+    );
+    let body = [(1, 'A'), (2, 'B'), (3, 'C')].into_iter().fold(
+        String::from(r"<w:p><w:r><w:t>O</w:t></w:r></w:p>"),
+        |mut acc, (id, ch)| {
+            let _ = write!(
+                acc,
+                r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{id}"/></w:numPr></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+            );
+            acc
+        },
+    );
+    let offsets = |mode: CompatibilityMode, indent_tab: bool, no_hang: CompatFlag| {
+        let settings = Settings {
+            default_tab_stop: Length::from_twips(720).unwrap(),
+            mode_rules: ModeRules::of(mode),
+            indent_is_numbering_tab_stop: indent_tab,
+            no_tab_hang_ind: no_hang,
+            ..Settings::default()
+        };
+        let list = lay_out_with_numbering_settings(
+            &body,
+            &numbering,
+            &settings,
+            ("", ListLevelReading::AsWritten),
+        );
+        let origin = find(&list, 'O').1;
+        (
+            find(&list, 'A').1 - origin,
+            find(&list, 'B').1 - origin,
+            find(&list, 'C').1 - origin,
+        )
+    };
+    let u = Length::UNITS_PER_TWIP;
+    for mode in [CompatibilityMode::read(Some(11)), CompatibilityMode::Mode14] {
+        assert_eq!(offsets(mode, false, CompatFlag::Off), (360 * u, 720 * u, 0));
+        assert_eq!(offsets(mode, true, CompatFlag::On), (360 * u, 720 * u, 0));
+        assert_eq!(offsets(mode, true, CompatFlag::Off), (0, 0, 0));
+    }
+    assert_eq!(
+        offsets(CompatibilityMode::Mode15, false, CompatFlag::Off),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        offsets(CompatibilityMode::Mode15, true, CompatFlag::On),
+        (0, 0, 0)
+    );
 }
 
 #[test]
@@ -5459,6 +5869,54 @@ fn draws_a_root_sign_in_whole_dots_and_keeps_the_room_of_its_line() {
 }
 
 #[test]
+fn nested_radicals_propagate_exact_box_under_whole_dots() {
+    use crate::quirks::RootSignPlace;
+    // Under RootSignPlace::WholeDots, each inner radical passes its unrounded exact_box (derived
+    // from box_dots, not snapped rise or drawn_rise) to its enclosing radical. Here three nested
+    // radicals at 10 pt with FakeMath keep exact whole-dot places on both variants and keep the
+    // baseline unchanged between RootSignPlace::Nearest and RootSignPlace::WholeDots.
+    let inner = format!("<m:rad><m:e>{}</m:e></m:rad>", math_run("x"));
+    let middle = format!("<m:rad><m:e>{inner}</m:e></m:rad>");
+    let outer = format!("<m:rad><m:e>{middle}</m:e></m:rad>");
+    let body = format!(
+        r#"<w:p><m:oMathPara xmlns:m="{MATH}"><m:oMath>{outer}</m:oMath></m:oMathPara></w:p>"#
+    );
+    let run = |variant: RootSignPlace| {
+        let profile = crate::profile::Profile::base().with_variant(variant);
+        let target = (
+            profile.device(),
+            profile.quirks(),
+            crate::layout::EarlierPass::default(),
+        );
+        let fonts = (
+            &FakeMath as &dyn crate::Fonts,
+            ShaperSettings::base_with(|_| profile.clone()),
+        );
+        testing::pass_on(
+            &body,
+            ("", None),
+            None,
+            Numbering::default(),
+            target,
+            &fonts,
+        )
+        .list
+    };
+    let (nearest, whole) = (run(RootSignPlace::Nearest), run(RootSignPlace::WholeDots));
+    let rises = |list: &DisplayList| {
+        let signs = find_all(list, '\u{221A}');
+        let [(_, _, out_y), (_, _, mid_y), (_, _, in_y)] = signs[..] else {
+            panic!("{signs:?}");
+        };
+        let baseline = find(list, '\u{1D465}').2;
+        (baseline - out_y, baseline - mid_y, baseline - in_y)
+    };
+    assert_eq!(find(&nearest, '\u{1D465}').2, find(&whole, '\u{1D465}').2);
+    assert_eq!(rises(&nearest), (29, 8, 4));
+    assert_eq!(rises(&whole), (29, 8, 4));
+}
+
+#[test]
 fn measures_a_bar_structure_in_a_radical_by_the_box_of_the_structure_or_the_bar_ink() {
     use crate::quirks::RadicalBarStructures;
     use testing::FakeScripts;
@@ -6691,6 +7149,59 @@ fn wide_word_beside_wrap(
     );
     let (_, x, y) = find(&pass.list, 'W');
     (x, y * DOT)
+}
+
+/// The baseline of the line "E" below a box as wide as the column, 30.5 pt high, with a square
+/// wrap, placed 2 pt below the top of the paragraph that anchors it, an empty paragraph of 1 pt
+/// at the body's top, as a VML shape without an outline when `vml` holds and else as a
+/// DrawingML one, in the compatibility mode `compat`, on a target that steps a line beside a
+/// tight or through wrap.
+fn line_below_full_width_square(vml: bool, compat: u32) -> i64 {
+    use crate::quirks::BlockedLines;
+    let drawing = if vml {
+        concat!(
+            r#"<w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">"#,
+            r#"<v:rect style="position:absolute;margin-left:0;margin-top:2pt;width:500pt;height:30.5pt;"#,
+            r#"mso-position-horizontal-relative:text;mso-position-vertical-relative:text" filled="f" stroked="f">"#,
+            r#"<w10:wrap type="square"/></v:rect></w:pict>"#,
+        )
+        .to_owned()
+    } else {
+        AnchoredShape {
+            across: ("column", 0),
+            down: ("paragraph", 2 * 12_700),
+            size: (500 * 12_700, 30 * 12_700 + 6_350),
+            wrap: testing::SQUARE_WRAP,
+            outline: None,
+            text: None,
+        }
+        .drawing()
+    };
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r>{drawing}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>E</w:t></w:r></w:p>{LETTER_ONE_INCH_SECT}"#
+    );
+    let pass = testing::pass_with(
+        &body,
+        ("", Some(compat)),
+        None,
+        Numbering::default(),
+        testing::on_base_with(|p| p.with_variant(BlockedLines::LineSteps)),
+    );
+    let (_, _, y) = find(&pass.list, 'E');
+    y * DOT
+}
+
+#[test]
+fn puts_a_line_below_a_full_width_square_wrap_in_every_mode() {
+    let pt = |n: i64| Length::from_points(n).unwrap().units();
+    // The box reaches from 74 pt to 104.5 pt and blocks the line "E" at 73 pt. Beside a square
+    // wrap the line goes to the box's bottom, also on a target that steps a line beside a tight
+    // or through wrap: for a DrawingML and a VML shape, in modes 11 and 15.
+    let drawing_ml_11 = line_below_full_width_square(false, 11);
+    assert!(drawing_ml_11 > pt(104) && drawing_ml_11 < pt(118));
+    for (vml, compat) in [(false, 15), (true, 11), (true, 15)] {
+        assert_eq!(line_below_full_width_square(vml, compat), drawing_ml_11);
+    }
 }
 
 #[test]

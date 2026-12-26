@@ -1000,8 +1000,19 @@ impl<'t> TableGrid<'t> {
                     slot.margins.left
                 }
             };
+            // A floating table at its frame's start takes its indent there as a table placed
+            // at an offset does, where the target says so.
+            let start_indent = || {
+                floating
+                    .then(|| {
+                        self.table_rules
+                            .offset_indent(|| self.props.indent.unwrap_or(Length::ZERO))
+                    })
+                    .flatten()
+                    .unwrap_or(Length::ZERO)
+            };
             match align {
-                Align::Start | Align::Inside => -fixed(first, false),
+                Align::Start | Align::Inside => start_indent() - fixed(first, false),
                 Align::Center => Length::ZERO,
                 Align::End | Align::Outside => fixed(last, true),
             }
@@ -1156,10 +1167,11 @@ impl<'t> TableGrid<'t> {
     /// fraction of a twip, and not a nested table, whose column's edge is a cell's text edge.
     fn takes_edge_halves(&self, column: &Column) -> bool {
         column.cell.is_none()
-            && self
-                .props
-                .placement
-                .is_none_or(|place| place.x_align.is_none())
+            && self.props.placement.is_none_or(|place| {
+                self.table_rules
+                    .across_align(place.x_align, place.x)
+                    .is_none()
+            })
     }
 
     /// A centered table before mode 15 whose cells run from left to right takes its lines from
@@ -2042,6 +2054,7 @@ impl<'t> TableGrid<'t> {
         Diagonals {
             tl2br: self.side_border(diag.tl2br),
             tr2bl: self.side_border(diag.tr2bl),
+            named: diag.tl2br.is_some() || diag.tr2bl.is_some(),
         }
     }
 

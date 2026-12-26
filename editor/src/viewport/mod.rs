@@ -92,6 +92,14 @@ const LARGEST_WHEEL_DELTA: f64 = 25.0;
 /// caret, or before it, since every character is wider.
 const LINK_PROBE: f64 = 0.5;
 
+/// The step down the viewport between two probes for the first line on the screen, in CSS
+/// pixels, past a gap between pages or a line that starts above the viewport's top.
+const FIRST_LINE_STEP: f64 = 4.0;
+
+/// The most probes for the first line on the screen, enough for the gaps and margins of a
+/// viewport of several pages.
+const FIRST_LINE_PROBES: usize = 256;
+
 /// The share of the gap under a page that still counts as the page, for a point in the gap: the
 /// upper half goes to the page above and the lower half to the page below.
 const PAGE_GAP_SHARE: f64 = 0.5;
@@ -897,6 +905,42 @@ impl Viewport {
     pub fn caret_box(&self) -> Option<Rect> {
         let frame = self.frame.as_ref()?;
         frame.caret.map(|caret| self.in_viewport(frame, caret))
+    }
+
+    /// The caret box in the viewport of `place`, a box of no width as tall as its line, when its
+    /// page is near the viewport and the viewer has its text.
+    #[must_use]
+    pub fn caret_box_at(&self, place: TextPlace) -> Option<Rect> {
+        let frame = self.frame.as_ref()?;
+        (self.viewer.caret_box(place)).map(|caret| self.in_viewport(frame, caret))
+    }
+
+    /// The first line on the screen that `accept` takes a place of: the place under the
+    /// viewport's middle column on the first line whose top lies at or below the viewport's top,
+    /// with that top in the viewport. The **scroll anchor** and a session's shared view top are
+    /// that line.
+    #[must_use]
+    pub fn first_line(&self, accept: impl Fn(TextPlace) -> bool) -> Option<(TextPlace, f64)> {
+        let middle = self.size.0 / 2.0;
+        let mut y = 0.0;
+        for _ in 0..FIRST_LINE_PROBES {
+            if y > self.size.1 {
+                break;
+            }
+            let Some(place) = self.text_place_at((middle, y)) else {
+                y += FIRST_LINE_STEP;
+                continue;
+            };
+            let Some(caret) = self.caret_box_at(place) else {
+                y += FIRST_LINE_STEP;
+                continue;
+            };
+            if caret.top >= 0.0 && accept(place) {
+                return Some((place, caret.top));
+            }
+            y = (y + FIRST_LINE_STEP).max(caret.bottom() + 1.0);
+        }
+        None
     }
 
     /// The boxes in the viewport of the selected text on the pages near the viewport.

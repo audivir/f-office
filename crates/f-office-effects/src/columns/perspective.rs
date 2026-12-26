@@ -485,6 +485,14 @@ fn push_box(camera: &Camera, light_dir: Vector, column: &Column, out: &mut Vec<T
             continue;
         }
         push_lit_quad(camera, light_dir, corners, normal, column.fill, 0.0, out);
+        if let Some((width, color)) = column.outline {
+            let half = camera.center_scale() * pixels(width) / 2.0;
+            let bias = -camera.depth_scale() * LINE_DEPTH_BIAS;
+            let next = corners.into_iter().cycle().skip(1);
+            for ends in corners.into_iter().zip(next) {
+                push_line(camera, ends, half, color, bias, out);
+            }
+        }
     }
 }
 

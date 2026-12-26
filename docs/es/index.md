@@ -6,7 +6,9 @@ section: "Primeros pasos"
 order: 1
 ---
 
-F-Office abre, edita y renderiza documentos de Microsoft Word (`.docx`) en PDF, imágenes de página y lienzos en el navegador con la misma paginación y los mismos saltos de línea que Microsoft Word. Es gratuito y de código abierto bajo la licencia MIT, sin necesidad de licencia de Microsoft ni de instalar Windows.
+F-Office es un motor de maquetación gratuito y de código abierto para documentos de Microsoft Word (`.docx`). Edita archivos de Word y dibuja sus páginas con los mismos saltos de línea y de página que Word para Windows, en un equipo que no tiene ni Word ni Windows. Se ofrece como herramienta de línea de comandos, como servidor MCP para agentes de programación, como biblioteca de Rust y como paquetes para el navegador, todo bajo la licencia MIT.
+
+En esta página instalas la herramienta de línea de comandos, `foffice`, y luego la usas con un primer documento, lo que lleva alrededor de un minuto. Los comandos crean un archivo en blanco y listan sus párrafos y tablas. Después convierten el archivo a PDF y PNG y comprueban su estructura. Una tabla más abajo lleva a la guía de cada una de las demás formas de usar F-Office.
 
 ## Instala la CLI
 

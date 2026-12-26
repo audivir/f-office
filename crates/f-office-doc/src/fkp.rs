@@ -59,6 +59,23 @@ impl ChpxTable {
         (fc >= run.fc_start && fc < run.fc_end).then_some(run)
     }
 
+    /// Whether a character run starts at the byte offset `fc` and Word starts a text object
+    /// there: always, unless the run before it ends at `fc`, holds the same sprms byte for
+    /// byte, and those sprms come in strictly rising order of their numbers (`ispmd`, the low
+    /// 9 bits of each opcode).
+    pub(crate) fn starts_text_object(&self, fc: u32) -> bool {
+        let Ok(index) = self.runs.binary_search_by_key(&fc, |run| run.fc_start) else {
+            return false;
+        };
+        let Some(run) = self.runs.get(index) else {
+            return false;
+        };
+        let Some(before) = index.checked_sub(1).and_then(|i| self.runs.get(i)) else {
+            return true;
+        };
+        !(before.fc_end == fc && before.grpprl == run.grpprl && in_rising_order(&run.grpprl))
+    }
+
     /// Resolves [`CharProps`] at byte offset `fc`, optionally layering a piece `grpprl`.
     pub(crate) fn props_at(&self, fc: u32, piece_grpprl: Option<&[u8]>) -> CharProps {
         let mut props = CharProps::default();
@@ -70,6 +87,18 @@ impl ChpxTable {
         }
         props
     }
+}
+
+/// The low 9 bits of a sprm's opcode, its number (`ispmd`).
+const SPRM_NUMBER: u16 = 0x01FF;
+
+/// Whether the sprms of `grpprl` come in strictly rising order of their numbers.
+fn in_rising_order(grpprl: &[u8]) -> bool {
+    let numbers: Vec<u16> = iter_sprms(grpprl)
+        .iter()
+        .map(|sprm| sprm.opcode & SPRM_NUMBER)
+        .collect();
+    (numbers.iter().zip(numbers.iter().skip(1))).all(|(number, next)| number < next)
 }
 
 /// Indexed paragraph FKP runs sorted by `fc_start`.
@@ -267,4 +296,51 @@ pub(crate) fn parse_sections(word_doc: &[u8], plcf_sed: &[u8]) -> Result<Vec<Sec
         sections.push(SectionRange { cp_end, props });
     }
     Ok(sections)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChpxRun, ChpxTable, in_rising_order};
+
+    fn run(fc_start: u32, fc_end: u32, grpprl: &[u8]) -> ChpxRun {
+        ChpxRun {
+            fc_start,
+            fc_end,
+            grpprl: grpprl.to_vec(),
+        }
+    }
+
+    #[test]
+    fn starts_a_text_object_at_a_run_unless_it_repeats_the_sprms_before_in_rising_order() {
+        // sprmCFBold (number 0x35) before sprmCHps (0x43) rises; the other order falls.
+        let rising = [0x35, 0x08, 1, 0x43, 0x4A, 24, 0];
+        let falling = [0x43, 0x4A, 24, 0, 0x35, 0x08, 1];
+        let table = ChpxTable {
+            runs: vec![
+                run(0x600, 0x610, &rising),
+                run(0x610, 0x620, &rising),
+                run(0x620, 0x630, &falling),
+                run(0x630, 0x640, &falling),
+                run(0x640, 0x650, &[]),
+                run(0x650, 0x660, &[]),
+                run(0x670, 0x680, &[]),
+            ],
+        };
+        let starts: Vec<bool> = [0x600, 0x610, 0x618, 0x620, 0x630, 0x640, 0x650, 0x670]
+            .iter()
+            .map(|&fc| table.starts_text_object(fc))
+            .collect();
+        // The first run starts one, a run that repeats rising sprms starts none, a place inside
+        // a run starts none, other sprms and repeated falling sprms start one, a run with no
+        // sprms after another starts none, and a run that does not touch the one before starts
+        // one.
+        assert_eq!(starts, [true, false, false, true, true, true, false, true]);
+    }
+
+    #[test]
+    fn counts_two_sprms_of_one_number_as_out_of_order() {
+        assert!(in_rising_order(&[]));
+        assert!(in_rising_order(&[0x43, 0x4A, 24, 0]));
+        assert!(!in_rising_order(&[0x43, 0x4A, 24, 0, 0x43, 0x4A, 24, 0]));
+    }
 }

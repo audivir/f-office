@@ -10,6 +10,8 @@
 mod lower;
 mod text;
 
+pub use crate::text::{bold_weight, italic_style};
+
 use std::borrow::Cow;
 use std::fmt;
 use std::io::Read;

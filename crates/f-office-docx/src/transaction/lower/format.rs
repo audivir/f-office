@@ -372,7 +372,7 @@ impl Work<'_> {
     /// Calls `change` with the properties of each run of `range` and of each mark that it
     /// holds, made when missing, and whether they are a mark's, then removes those that it
     /// leaves empty.
-    fn each_run(
+    pub(super) fn each_run(
         &mut self,
         range: EditRange,
         mut change: impl FnMut(&mut Self, NodeKey, bool) -> Result<(), Refusal>,

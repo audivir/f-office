@@ -150,4 +150,12 @@ impl SourceHost for LayoutHost {
         let step = self.engine.end_composition((&self.fonts, &self.art))?;
         Ok(self.keep_step(step))
     }
+
+    fn set_revision_author(&mut self, author: Option<String>) {
+        self.engine.set_revision_author(author);
+    }
+
+    fn set_own_tracking(&mut self, on: bool) {
+        self.engine.set_own_tracking(on);
+    }
 }

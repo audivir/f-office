@@ -5,6 +5,7 @@ use f_office_units::Length;
 
 use crate::body::{Block, NoteId, NoteMark, Paragraph, ParagraphId};
 use crate::note_setup::{NoteLabel, NotePosition};
+use crate::numbering::ListCounters;
 
 use super::notes::NumberedNote;
 use super::output::PassOutput;
@@ -46,7 +47,8 @@ impl Layout<'_> {
             return note.label;
         }
         let setup = self.section_layout(self.section_index).notes.endnotes;
-        let note = self.numbered_note((id, mark), &self.output.endnotes, setup, None);
+        let before = (self.output.endnotes.as_slice(), &*self.context.endnotes);
+        let note = self.numbered_note((id, mark), before, setup, None);
         let label = note.label;
         self.output.endnotes.push(note);
         label
@@ -91,7 +93,7 @@ impl Layout<'_> {
             let Some(blocks) = self.context.endnotes.by_id.get(&note.id) else {
                 continue;
             };
-            layout.endnote = Some(note.label);
+            layout.start_endnote(note);
             layout.blocks(blocks);
             let is_last = offset + 1 == remaining.len();
             let end = if is_last && matches!(blocks.last(), Some(Block::Paragraph(_))) {
@@ -166,6 +168,7 @@ impl Layout<'_> {
         let story = Story {
             kind: StoryKind::EndnoteContinuationNotice,
             numbers: StoryNumbers::PAGE_ONE,
+            list_start: None,
         };
         let (items, _, lines) = self.placed_story(&section, &blocks, top, story);
         self.items.extend(items);
@@ -178,17 +181,13 @@ impl Layout<'_> {
     /// and otherwise always. An endnote that starts with a table is not checked.
     fn first_endnote_fits(&mut self, below: Length) -> bool {
         let context = self.context;
-        let Some(note) = self
-            .pending_endnotes()
-            .first()
-            .map(|note| (note.id, note.label))
-        else {
+        let Some(note) = self.pending_endnotes().first().cloned() else {
             return true;
         };
         let start = context
             .endnotes
             .by_id
-            .get(&note.0)
+            .get(&note.id)
             .and_then(|blocks| match blocks.first() {
                 Some(Block::Paragraph(paragraph)) => Some(paragraph),
                 _ => None,
@@ -199,7 +198,7 @@ impl Layout<'_> {
         };
         // The check resolves the paragraph once more, so the list counters go back after it.
         let numbering = self.numbering.clone();
-        self.endnote = Some(note.1);
+        self.start_endnote(&note);
         let resolved = self.resolve(paragraph);
         let fits = self.first_lines_fit(paragraph, &resolved, below);
         self.endnote = None;
@@ -317,11 +316,13 @@ impl Layout<'_> {
             ..EndnoteNotice::default()
         };
         let notes = self.pending_endnotes().to_vec();
+        let body_lists = self.numbering.counters().clone();
         if balance_columns {
             self.balanced_endnotes(&notes);
         } else {
             self.flow_endnotes_from(&notes, (0, super::columns::BlockStart::default()));
         }
+        self.count_lists_from(&body_lists);
         self.output.flushed_endnotes = self.output.endnotes.len();
         self.endnote = None;
         self.endnote_notice = EndnoteNotice::default();
@@ -374,6 +375,19 @@ impl Layout<'_> {
         }
     }
 
+    /// Starts the endnote `note`: its mark shows its label, and its lists count through the
+    /// endnotes before it, apart from the body.
+    fn start_endnote(&mut self, note: &NumberedNote) {
+        self.endnote = Some(note.label);
+        self.count_lists_from(&note.list_start);
+    }
+
+    /// Lets the lists of the text that comes now start with the counters of `start`.
+    fn count_lists_from(&mut self, start: &ListCounters) {
+        let counters = self.numbering.counters().with_lists_of(start);
+        self.numbering.restore_counters(&counters);
+    }
+
     /// Lays out `notes` starting at `(start_note, first_block)`.
     pub(super) fn flow_endnotes_from(
         &mut self,
@@ -393,12 +407,16 @@ impl Layout<'_> {
                 self.refresh_endnote_notice_room(index);
             }
             self.note_endnote_index(index);
-            self.endnote = Some(note.label);
             let block_start = if index == start_note {
                 first_block
             } else {
                 super::columns::BlockStart::default()
             };
+            if block_start == super::columns::BlockStart::default() {
+                self.start_endnote(note);
+            } else {
+                self.endnote = Some(note.label);
+            }
             self.blocks_from(&blocks, block_start);
         }
         self.endnote = None;

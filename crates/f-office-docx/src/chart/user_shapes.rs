@@ -182,7 +182,12 @@ fn read_object(
         let size = (place.width(), place.height());
         let picture = doc
             .child(object, CDR, "blipFill")
-            .and_then(|fill| Picture::from_fill(reader, fill, size));
+            .and_then(|fill| Picture::of_fill(reader, fill))
+            .and_then(|(picture, insets)| picture.stretched_in(size, insets))
+            .map(|picture| Picture {
+                tile: None,
+                ..picture
+            });
         parts.push((
             place.left,
             place.top,

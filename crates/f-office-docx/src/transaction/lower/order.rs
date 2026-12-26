@@ -197,6 +197,48 @@ pub(super) const ROW_PROPERTIES: &[&str] = &[
     "trPrChange",
 ];
 
+/// The children of a table (`w:tbl`) before its rows, in the order of `CT_Tbl`.
+pub(super) const TABLE_CHILDREN: &[&str] = &["tblPr", "tblGrid"];
+
+/// The children of a table's properties (`w:tblPr`), in the order of `CT_TblPr`: the
+/// properties, then the record of earlier properties.
+pub(super) const TABLE: &[&str] = &[
+    "tblStyle",
+    "tblpPr",
+    "tblOverlap",
+    "bidiVisual",
+    "tblStyleRowBandSize",
+    "tblStyleColBandSize",
+    "tblW",
+    "jc",
+    "tblCellSpacing",
+    "tblInd",
+    "tblBorders",
+    "shd",
+    "tblLayout",
+    "tblCellMar",
+    "tblLook",
+    "tblCaption",
+    "tblDescription",
+    "tblPrChange",
+];
+
+/// The children of a row's exceptions of the table's properties (`w:tblPrEx`), in the order of
+/// `CT_TblPrEx`: the properties, then the record of earlier
+/// properties.
+pub(super) const TABLE_EXCEPTIONS: &[&str] = &[
+    "tblW",
+    "jc",
+    "tblCellSpacing",
+    "tblInd",
+    "tblBorders",
+    "shd",
+    "tblLayout",
+    "tblCellMar",
+    "tblLook",
+    "tblPrExChange",
+];
+
 /// The elements that hold a story, at which the walk of a range's paragraphs stops.
 pub(super) const STORY_ROOTS: [&str; 7] = [
     "body",

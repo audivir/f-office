@@ -209,6 +209,60 @@ fn keeps_every_byte_of_a_package_with_no_change() {
     }
 }
 
+/// The package made by hand with bytes after its end record's comment, as a file written over
+/// a longer one holds the rest of the older file.
+fn with_trailing_bytes() -> Vec<u8> {
+    let mut bytes = hand_made();
+    bytes.extend_from_slice(b"the rest of an older, longer file");
+    bytes.extend_from_slice(&[0; 64]);
+    bytes
+}
+
+#[test]
+fn keeps_the_bytes_after_the_end_record_that_the_reader_skips() {
+    let original = with_trailing_bytes();
+    let trailing = original.get(hand_made().len()..).unwrap();
+    // The package's reader skips the bytes after the end record's comment.
+    assert_eq!(parts(&original), parts(&hand_made()));
+    let saved = write_package(&original, &[], &Limits::default()).unwrap();
+    assert_eq!(saved, original);
+    let changes = [PartChange::Replace {
+        name: "/word/document.xml",
+        data: b"<document changed='yes'/>",
+    }];
+    let saved = write_package(&original, &changes, &Limits::default()).unwrap();
+    let read = parts(&saved);
+    let document = read.iter().find(|(name, _)| name == "word/document.xml");
+    assert_eq!(
+        document.map(|(_, data)| data.as_slice()),
+        Some(b"<document changed='yes'/>".as_slice())
+    );
+    assert!(saved.ends_with(trailing));
+    assert_eq!(
+        write_package(&saved, &[], &Limits::default()).unwrap(),
+        saved
+    );
+}
+
+#[test]
+fn takes_the_last_end_record_whose_records_read() {
+    // After the end record, the rest of an older file holds an end record whose central
+    // directory does not read: one entry at the start of the file, where a local header lies.
+    let real = hand_made();
+    let mut original = real.clone();
+    original.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+    push16(&mut original, &[0, 0, 1, 1]);
+    push32(&mut original, &[46, 0]);
+    push16(&mut original, &[0]);
+    original.extend_from_slice(b"older");
+    let layout = super::layout::read(&original).unwrap();
+    let comment = b"package comment".len();
+    assert_eq!(layout.end, real.len() - 22 - comment..real.len());
+    assert_eq!(layout.trailing, real.len()..original.len());
+    let saved = write_package(&original, &[], &Limits::default()).unwrap();
+    assert_eq!(saved, original);
+}
+
 #[test]
 fn the_zip_writer_does_not_keep_the_bytes() {
     // A copy of each entry with the ZIP crate's raw copy gives the same parts in other bytes,
@@ -407,6 +461,11 @@ fn refuses_a_package_that_it_does_not_read() {
         Err(WriteError::Layout(LayoutFault::NoEndRecord))
     );
     let original = hand_made();
+    // The end record's comment runs past the end of the file.
+    assert_eq!(
+        write(original.get(..original.len() - 1).unwrap()),
+        Err(WriteError::Layout(LayoutFault::NoEndRecord))
+    );
     let mut moved = original.clone();
     // The end record names a central directory one byte later than it is.
     let end = moved.len() - 22 - 15;

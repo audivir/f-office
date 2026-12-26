@@ -209,6 +209,10 @@ pub(super) enum FirstPart {
     GoesOn,
     /// The rows stop where their column or page ends, which they have not reached yet.
     Measured,
+    /// The rows go on as in `GoesOn`, and the first stays on its page also where it has no room.
+    GoesOnKeepingFirst,
+    /// The rows stop as in `Measured`, below the first row at the earliest.
+    MeasuredKeepingFirst,
     /// Their column or page ended at this bottom of the table's part there, with the line that
     /// closes it.
     EndsAt(Length),
@@ -218,10 +222,15 @@ impl FirstPart {
     /// Ends the part at `bottom` where the rows stop at the end of their first column or page,
     /// and says whether they stop.
     pub(super) fn ends_at(&mut self, bottom: Length) -> bool {
-        if *self == Self::Measured {
+        if matches!(*self, Self::Measured | Self::MeasuredKeepingFirst) {
             *self = Self::EndsAt(bottom);
         }
         self.stopped()
+    }
+
+    /// Whether the first row stays on its page also where it has no room.
+    pub(super) const fn keeps_first_row(self) -> bool {
+        matches!(self, Self::GoesOnKeepingFirst | Self::MeasuredKeepingFirst)
     }
 
     /// Whether the rows stopped at the end of their first column or page.
@@ -241,12 +250,11 @@ impl Merges {
         self.first_part.ends_at(bottom)
     }
 
-    /// How far the end of the room of row `index` in `area`, a page and a column, lies below the
-    /// body's end: the start shift where the table starts, but for a first row that it would
-    /// raise, which fits as the first row of a part does.
-    pub(super) fn end_shift(&self, area: (usize, usize), index: usize) -> Length {
+    /// How far the end of the rows' room in `area`, a page and a column, lies below the body's
+    /// end: the start shift where the table starts.
+    pub(super) fn end_shift(&self, area: (usize, usize)) -> Length {
         match self.start_shift {
-            Some((start, shift)) if start == area && (index > 0 || shift > Length::ZERO) => shift,
+            Some((start, shift)) if start == area => shift,
             _ => Length::ZERO,
         }
     }

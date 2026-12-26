@@ -174,22 +174,7 @@ pub(crate) fn bullet_natural_size(image: &Image) -> Option<(Length, Length)> {
 /// rounded pixel size at `VML_PICTURE_PIXELS_PER_INCH`; and an EMF image's frame. Another format,
 /// a WMF image among them, has none.
 fn natural_size(image: &Image) -> Option<(Length, Length)> {
-    let header = match image.format {
-        ImageFormat::Png => parse_header(image, |bytes| {
-            let full = !image.data.is_lazy()
-                || f_office_paint::image_header::png_header_complete(bytes)
-                || bytes.len() < crate::params::IMAGE_HEADER_PREFIX_BYTES;
-            full.then(|| png_header(bytes)).flatten()
-        })?,
-        ImageFormat::Jpeg => parse_header(image, jpeg_header)?,
-        ImageFormat::Gif => ImageHeader {
-            pixels: parse_header(image, gif_pixels)?,
-            density: None,
-        },
-        ImageFormat::Bmp => ImageHeader {
-            pixels: parse_header(image, bmp_pixels)?,
-            density: None,
-        },
+    match image.format {
         ImageFormat::Svg => {
             let bytes = image.load_bytes()?;
             let (w_px, h_px) = f_office_svg::inspect(&bytes).ok()?.pixels_rounded();
@@ -205,28 +190,70 @@ fn natural_size(image: &Image) -> Option<(Length, Length)> {
                 down.nearest_whole(Length::UNITS_PER_TWIP),
             ));
         }
-        _ => return None,
-    };
+        _ => {}
+    }
     let ImageHeader {
         pixels: (across, down),
         density,
-    } = header;
+    } = pixel_header(image)?;
     Some((
         pixel_side(across, density.map(|(x, _, unit)| (x, unit)))?,
         pixel_side(down, density.map(|(_, y, unit)| (y, unit)))?,
     ))
 }
 
+/// The size of a tile of `image` in a picture fill, across and down: its pixels at the density
+/// of its header, or at `VML_PICTURE_PIXELS_PER_INCH` when it gives none, times the shares
+/// `scale`. An image without pixels, or a tile of no size, gives none.
+pub(crate) fn tile_size(image: &Image, scale: (i64, i64)) -> Option<(Length, Length)> {
+    let ImageHeader {
+        pixels: (across, down),
+        density,
+    } = pixel_header(image)?;
+    let side = |pixels: usize, density, scale: i64| {
+        let (count, unit) = density_ratio(density);
+        let length = div_round_i128(
+            i128::try_from(pixels).ok()?
+                * i128::from(unit)
+                * i128::from(Length::UNITS_PER_INCH)
+                * i128::from(scale),
+            i128::from(count) * i128::from(TENTHS_OF_MM_PER_INCH) * i128::from(DRAWING_WHOLE),
+        );
+        let units = i64::try_from(length).ok().filter(|units| *units > 0)?;
+        Some(Length::from_units(units))
+    };
+    Some((
+        side(across, density.map(|(x, _, unit)| (x, unit)), scale.0)?,
+        side(down, density.map(|(_, y, unit)| (y, unit)), scale.1)?,
+    ))
+}
+
+/// The pixels of a PNG, JPEG, GIF or BMP image, and the density that a PNG or JPEG file gives.
+fn pixel_header(image: &Image) -> Option<ImageHeader> {
+    Some(match image.format {
+        ImageFormat::Png => parse_header(image, |bytes| {
+            let full = !image.data.is_lazy()
+                || f_office_paint::image_header::png_header_complete(bytes)
+                || bytes.len() < crate::params::IMAGE_HEADER_PREFIX_BYTES;
+            full.then(|| png_header(bytes)).flatten()
+        })?,
+        ImageFormat::Jpeg => parse_header(image, jpeg_header)?,
+        ImageFormat::Gif => ImageHeader {
+            pixels: parse_header(image, gif_pixels)?,
+            density: None,
+        },
+        ImageFormat::Bmp => ImageHeader {
+            pixels: parse_header(image, bmp_pixels)?,
+            density: None,
+        },
+        _ => return None,
+    })
+}
+
 /// `pixels` at `density`, pixels in a unit, or at `VML_PICTURE_PIXELS_PER_INCH` when there is
 /// none, in the nearest twip, a half up. A side of no twip, or beyond the units, has none.
 fn pixel_side(pixels: usize, density: Option<(u32, DensityUnit)>) -> Option<Length> {
-    // The pixels in a unit, and the unit in tenths of a millimeter.
-    let (count, unit) = match density {
-        None => (VML_PICTURE_PIXELS_PER_INCH, TENTHS_OF_MM_PER_INCH),
-        Some((count, DensityUnit::Inch)) => (i64::from(count), TENTHS_OF_MM_PER_INCH),
-        Some((count, DensityUnit::Centimeter)) => (i64::from(count), TENTHS_OF_MM_PER_CM),
-        Some((count, DensityUnit::Meter)) => (i64::from(count), TENTHS_OF_MM_PER_M),
-    };
+    let (count, unit) = density_ratio(density);
     let twips = div_round_i128(
         i128::try_from(pixels).ok()? * i128::from(unit) * i128::from(TWIPS_PER_INCH),
         i128::from(count) * i128::from(TENTHS_OF_MM_PER_INCH),
@@ -235,6 +262,17 @@ fn pixel_side(pixels: usize, density: Option<(u32, DensityUnit)>) -> Option<Leng
         .ok()?
         .checked_mul(Length::UNITS_PER_TWIP)?;
     (units > 0).then(|| Length::from_units(units))
+}
+
+/// The pixels in a unit of `density`, and the unit in tenths of a millimeter; without a density,
+/// `VML_PICTURE_PIXELS_PER_INCH` in an inch.
+fn density_ratio(density: Option<(u32, DensityUnit)>) -> (i64, i64) {
+    match density {
+        None => (VML_PICTURE_PIXELS_PER_INCH, TENTHS_OF_MM_PER_INCH),
+        Some((count, DensityUnit::Inch)) => (i64::from(count), TENTHS_OF_MM_PER_INCH),
+        Some((count, DensityUnit::Centimeter)) => (i64::from(count), TENTHS_OF_MM_PER_CM),
+        Some((count, DensityUnit::Meter)) => (i64::from(count), TENTHS_OF_MM_PER_M),
+    }
 }
 
 /// `natural` times `size` in the nearest twip as a share of `natural` in whole `steps` of a

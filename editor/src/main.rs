@@ -3,20 +3,23 @@
 //! first page to draw, and quits with exit code 0; `f-office-editor --screenshot PATH.png` draws
 //! the window of the sample document headlessly on Mesa Lavapipe and saves the picture.
 //!
-//! On Linux/Unix, a second launch forwards its file paths over a user-scoped Unix domain socket
-//! to the already-running instance so new documents open immediately without cold-loading system
-//! fonts. On macOS, `on_open_urls` handles Finder double-clicks and Dock drops, and `on_reopen`
-//! opens a fresh window when the Dock icon is clicked with no windows open.
+//! On Linux/Unix, a second launch forwards its file paths and `f-office://` links over a
+//! user-scoped Unix domain socket to the already-running instance so new documents open
+//! immediately without cold-loading system fonts. On macOS, `on_open_urls` handles Finder
+//! double-clicks, Dock drops and `f-office://` links, and `on_reopen` opens a fresh window when
+//! the Dock icon is clicked with no windows open. The links carry the browser's sign-in back to
+//! the app and open Drive files ([`f_office_editor::host::desktop::account`]).
 
 #[cfg(not(target_family = "wasm"))]
 fn main() -> anyhow::Result<()> {
-    use std::path::PathBuf;
+    use std::sync::Arc;
 
+    use f_office_editor::host::desktop::account::{self, CloudOpener};
     #[cfg(unix)]
     use f_office_editor::host::desktop::agent_ipc;
     use f_office_editor::host::desktop::config::DesktopConfigStore;
     use f_office_editor::host::desktop::ipc;
-    #[cfg(unix)]
+    use f_office_editor::host::desktop::platform::{DesktopPlatform, SystemDesktopPlatform};
     use futures::StreamExt as _;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,14 +46,13 @@ fn main() -> anyhow::Result<()> {
     let _ = f_office_editor::host::desktop::updater::recover_current_install_on_startup();
 
     let cwd = std::env::current_dir().unwrap_or_default();
-    let cli_paths = ipc::resolve_cli_paths(&args, &cwd);
+    let launch = ipc::LaunchRequest::from_args(&args, &cwd);
 
     // On Linux/BSD, forward to an already-running instance before loading system fonts.
     #[cfg(all(unix, not(target_os = "macos")))]
     let ipc_server = {
         let sock = ipc::default_socket_path();
-        if ipc::try_forward_to_running_instance(&sock, &cli_paths) == ipc::ForwardResult::Forwarded
-        {
+        if ipc::try_forward_to_running_instance(&sock, &launch) == ipc::ForwardResult::Forwarded {
             return Ok(());
         }
         match ipc::SingleInstanceServer::bind(sock) {
@@ -77,17 +79,14 @@ fn main() -> anyhow::Result<()> {
     let (fonts, face_count) = f_office_editor::doc::load_native_system_fonts();
     let config = DesktopConfigStore::open_default();
 
-    let (url_tx, mut url_rx) = futures::channel::mpsc::unbounded::<Vec<PathBuf>>();
+    let (url_tx, mut url_rx) = futures::channel::mpsc::unbounded::<ipc::LaunchRequest>();
 
     let app = gpui_platform::application().with_assets(f_office_editor::chrome::icons::IconAssets);
 
     app.on_open_urls(move |urls| {
-        let paths: Vec<PathBuf> = urls
-            .iter()
-            .filter_map(|url| ipc::parse_open_url(url))
-            .collect();
-        if !paths.is_empty() {
-            let _ = url_tx.unbounded_send(paths);
+        let request = ipc::LaunchRequest::from_urls(&urls);
+        if !request.is_empty() {
+            let _ = url_tx.unbounded_send(request);
         }
     });
 
@@ -107,39 +106,38 @@ fn main() -> anyhow::Result<()> {
 
     app.run(move |cx| {
         f_office_editor::host::desktop::init_desktop_app(cx);
+        let platform: Arc<dyn DesktopPlatform> = Arc::new(SystemDesktopPlatform);
         f_office_editor::host::desktop::update_controller::start_background_update_scheduler(
             config.clone(),
-            std::sync::Arc::new(f_office_editor::host::desktop::platform::SystemDesktopPlatform),
+            Arc::clone(&platform),
+            cx,
+        );
+        account::init_account(
+            CloudOpener {
+                fonts: fonts.clone(),
+                face_count,
+                config: config.clone(),
+                platform,
+            },
             cx,
         );
 
-        // Drain any files delivered by macOS `on_open_urls` during cold launch before deciding
-        // whether to open a default blank Document1.
-        let mut initial_paths = cli_paths;
+        // Drain any files and links delivered by macOS `on_open_urls` during cold launch before
+        // deciding whether to open a default blank Document1, which Word opens when it starts
+        // with no file.
+        let mut initial = launch;
         while let Ok(batch) = url_rx.try_recv() {
-            initial_paths.extend(batch);
+            initial.extend(batch);
         }
+        f_office_editor::host::desktop::carry_out_launch(
+            &fonts,
+            face_count,
+            initial,
+            config.clone(),
+            cx,
+        );
 
-        if initial_paths.is_empty() {
-            // Word opens a new document when it starts with no file.
-            f_office_editor::host::desktop::open_window_with_config(
-                &fonts,
-                face_count,
-                None,
-                config.clone(),
-                cx,
-            );
-        } else {
-            f_office_editor::host::desktop::open_paths_with_config(
-                &fonts,
-                face_count,
-                initial_paths,
-                config.clone(),
-                cx,
-            );
-        }
-
-        // Listen for subsequent OS open-URL events (Finder double-click / Dock drop).
+        // Listen for subsequent OS open-URL events (Finder double-click, Dock drop, links).
         let url_fonts = fonts.clone();
         let url_config = config.clone();
         cx.spawn(async move |cx| {
@@ -147,7 +145,7 @@ fn main() -> anyhow::Result<()> {
                 let fonts = url_fonts.clone();
                 let config = url_config.clone();
                 cx.update(|cx| {
-                    f_office_editor::host::desktop::open_paths_with_config(
+                    f_office_editor::host::desktop::carry_out_launch(
                         &fonts, face_count, batch, config, cx,
                     );
                 });
@@ -167,15 +165,9 @@ fn main() -> anyhow::Result<()> {
                     let fonts = ipc_fonts.clone();
                     let config = ipc_config.clone();
                     cx.update(|cx| {
-                        if batch.is_empty() {
-                            f_office_editor::host::desktop::open_window_with_config(
-                                &fonts, face_count, None, config, cx,
-                            );
-                        } else {
-                            f_office_editor::host::desktop::open_paths_with_config(
-                                &fonts, face_count, batch, config, cx,
-                            );
-                        }
+                        f_office_editor::host::desktop::carry_out_launch(
+                            &fonts, face_count, batch, config, cx,
+                        );
                     });
                 }
             })

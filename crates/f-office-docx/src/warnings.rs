@@ -378,10 +378,10 @@ pub enum Feature {
     /// header or a footer once whatever the number of its pages. Outside frames Word lays the
     /// paragraph out upright too, and it gives none.
     ParagraphTextDirection,
-    /// A text box whose text is turned (`vert` of `wps:bodyPr` other than `horz`, `layout-flow`
-    /// of the style of `v:textbox` other than `horizontal`, or a VML or DrawingML shape turned
-    /// by whole quarter turns other than none, unless `upright` of `wps:bodyPr` keeps the text
-    /// upright): its text is laid out upright. One warning for each such box.
+    /// A text box whose text is turned (`vert` of `wps:bodyPr` other than `horz`, `vert`,
+    /// `vert270`, and `eaVert`, or a VML or DrawingML shape turned by whole quarter turns other
+    /// than none, unless `upright` of `wps:bodyPr` keeps the text upright): its text is laid out
+    /// upright. One warning for each such box.
     TurnedTextBox,
     /// Mirrored indents (`w:mirrorIndents` on) of a paragraph whose left and right indents
     /// differ, which make them the inside and outside indents of mirrored pages: the left

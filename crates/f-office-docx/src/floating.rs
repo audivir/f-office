@@ -1,15 +1,18 @@
 //! Floating drawings (`wp:anchor`) that hold a text box (`wps:txbx`), a picture, or a drawing
 //! group (`wpg:wgp`) of them.
 
+use std::rc::Rc;
+
 use f_office_units::scale::{FULL_TURN, QUARTER_TURN};
 use f_office_units::{Edges, Length, lowest_terms};
-use f_office_vml::shape_type::TextRect;
+use f_office_vml::shape_type::{COORDINATES, TextRect};
 use f_office_warnings::Name;
 use f_office_xml::enumeration::{Values, another, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::body::{Block, read_story};
 use crate::ns::{self, A, C, CX, DGM, MC, PIC, W14, WP, WP14, WPC, WPG, WPS};
+use crate::numbering::ListCounters;
 use crate::picture::{BLIP_IMAGE, Picture, embedded_image};
 use crate::props::Align;
 use crate::reader::PartReader;
@@ -293,6 +296,9 @@ pub struct Floating {
     pub relative_height: Option<(PageArea, i64)>,
     /// The content of a text box.
     pub blocks: Vec<Block>,
+    /// The list counters with which the text box starts (`crate::box_lists`), or `None` in a
+    /// story whose boxes go on from the counters of their flow.
+    pub(crate) list_start: Option<Rc<ListCounters>>,
     /// The color of the text box's text whose own color is automatic or missing: the font
     /// color of the shape's style (`a:fontRef`), `None` when it gives none.
     pub text_color: Option<[u8; 3]>,
@@ -389,21 +395,104 @@ impl CellLayout {
     }
 }
 
-/// A line of text that a VML shape draws to fill its box (a `v:textpath` in a shape of the type
-/// 136, plain text), as a watermark is drawn.
+/// The text of a VML shape whose shape type has a text path (`v:textpath`), the text of
+/// `WordArt` or of a watermark: its rows fill the shape's box, or the band between the two rails
+/// of the shape type's path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextPath {
-    /// The text.
+    /// The text, with its rows split by line feeds.
     pub string: String,
     /// The family of the face.
     pub face: f_office_fonts::FamilyName,
+    /// The style of the family's face that the letters take (`font-weight` and `font-style`).
+    pub style: f_office_fonts::FaceStyle,
+    /// Whether the letters move by the kerning of the pairs of the face's `kern` table
+    /// (`v-text-kern`).
+    pub kern: bool,
+    /// How each row lies across the block of rows (`v-text-align`).
+    pub align: TextPathAlign,
+    /// What of the rows fills the band between the rails.
+    pub fit: TextPathFit,
+    /// The rails between which the block of rows lies.
+    pub rails: TextPathRails,
+    /// Whether the letters are filled.
+    pub filled: bool,
     /// The color of the letters' fill.
     pub color: f_office_paint::Rgb,
     /// The opacity of the letters' fill, in Word's steps of it.
     pub opacity: f_office_paint::Opacity,
+    /// The color and width of the line that strokes the letters, or `None` for no line.
+    pub line: Option<(f_office_paint::Rgb, Length)>,
     /// How far the line is turned clockwise about the center of the box, in DrawingML's unit,
     /// 60,000ths of a degree.
     pub rotation: i64,
+    /// Font size when `fitshape` is off (the text keeps its own size centered along the rail
+    /// instead of stretching to fill the rails), or `None` when the text stretches to fill the
+    /// band between the rails.
+    pub font_size: Option<Length>,
+}
+
+/// How each row of a text path lies across the block of its rows, the width of its widest row
+/// (`v-text-align` of the text path's style).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextPathAlign {
+    /// In the middle (`center`, the default).
+    #[default]
+    Center,
+    /// At the left (`left`).
+    Left,
+    /// At the right (`right`).
+    Right,
+    /// Stretched across the whole width (`stretch-justify`).
+    Stretch,
+    /// Across the whole width, with an equal share of the missing width between each two
+    /// letters (`letter-justify`).
+    LetterJustify,
+    /// Across the whole width, with an equal share of the missing width at each space
+    /// (`justify`).
+    WordJustify,
+}
+
+/// What of the rows of a text path fills the band between its rails (`trim` of the text path).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextPathFit {
+    /// The letters' advances fill the width and the em the height, as a watermark fills its
+    /// box (no `trim`).
+    #[default]
+    Em,
+    /// The box of the letters' ink fills the band (`trim`).
+    Ink,
+}
+
+/// The two rails of a text path: the lines of its shape type's path between which the block of
+/// its rows lies, each from its left end to its right end, in the units of the shape's
+/// coordinate space, which spans `size` across and down.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextPathRails {
+    /// The top rail.
+    pub top: [[i64; 2]; 2],
+    /// The bottom rail.
+    pub bottom: [[i64; 2]; 2],
+    /// The coordinate space's width and height.
+    pub size: [i64; 2],
+}
+
+impl TextPathRails {
+    /// The rails of a shape's whole box: its top edge and its bottom edge, in the default
+    /// coordinate space of a VML shape.
+    pub const BOX: Self = Self {
+        top: [[0, 0], [COORDINATES, 0]],
+        bottom: [[0, COORDINATES], [COORDINATES, COORDINATES]],
+        size: [COORDINATES, COORDINATES],
+    };
+
+    /// The rails `top` and `bottom` in a coordinate space of `size`.
+    pub(crate) const fn new(top: [[i64; 2]; 2], bottom: [[i64; 2]; 2], size: [i64; 2]) -> Self {
+        Self { top, bottom, size }
+    }
 }
 
 impl Floating {
@@ -427,6 +516,7 @@ impl Floating {
             relative_width: None,
             relative_height: None,
             blocks: Vec::new(),
+            list_start: None,
             text_color: None,
             picture: None,
             wrap: None,

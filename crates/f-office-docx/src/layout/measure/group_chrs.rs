@@ -72,6 +72,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, group: 
     let base_ic = last_italic_correction(shaper, base_span);
     let base_width = base_adv + base_ic;
     let base_ink = gap_minimums::ink(shaper, &device, base_span);
+    let exact_base_ink = gap_minimums::exact_ink(shaper, base_span);
 
     let Some((drawn, chr_width)) = shaper.stretched_glyph(
         &glyph,
@@ -92,16 +93,16 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, group: 
     }
     let chr_ink = gap_minimums::ink(shaper, &device, &chr_pieces);
 
-    if let (Some((base_low, base_high)), Some((chr_low, chr_high))) = (base_ink, chr_ink) {
+    if let (Some(base), Some(chr)) = (base_ink, chr_ink) {
         let p = group.placement;
         if p.position == p.vertical_align {
             let by = match p.position {
                 BarSide::Bottom => lengths
                     .top_shift_up
-                    .max((chr_high + lengths.gap_above_min) - base_low),
+                    .max((chr.1 + lengths.gap_above_min) - base.0),
                 BarSide::Top => -lengths
                     .bottom_shift_down
-                    .max((base_high + lengths.gap_below_min) - chr_low),
+                    .max((base.1 + lengths.gap_below_min) - chr.0),
             };
             if let Some(base_mut) = pieces.get_mut(base_range) {
                 gap_minimums::lift_part_with_leading(
@@ -112,17 +113,12 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, group: 
                 );
             }
         } else {
-            let by = match p.position {
-                BarSide::Bottom => {
-                    -((chr_high - base_low) + lengths.gap_above_min).max(Length::ZERO)
-                }
-                BarSide::Top => ((base_high - chr_low) + lengths.gap_below_min).max(Length::ZERO),
-            };
-            gap_minimums::lift_part_with_leading(
+            shift_chr(
                 (shaper, device),
                 &mut chr_pieces,
-                by,
-                lengths.leading,
+                (p.position, lengths),
+                (base, exact_base_ink),
+                chr,
             );
         }
     }
@@ -138,6 +134,44 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, group: 
     pieces.push(Piece::Shift(chr_x - base_x - base_adv));
     pieces.extend(chr_pieces);
     pieces.push(Piece::Shift(wide - chr_x - pen));
+}
+
+/// Shifts a non-baseline grouping character (`m:pos != m:vertJc`) away from its base's ink.
+/// Each term rounds with `math_drawn_step` (`WholeDotsUp` on Windows, identity on exact targets),
+/// while `chr` uses `bar_base` (`GlyphBoxes` on Windows, exact ink otherwise) and `shift_rest`
+/// keeps `exact_by - drawn_by` under `InkRoomShift::Exact`.
+fn shift_chr(
+    (shaper, device): (&mut Shaper, Device),
+    chr_pieces: &mut [Piece],
+    (side, lengths): (BarSide, StretchStackLengths),
+    ((base_low, base_high), exact_base_ink): ((Length, Length), Option<(Length, Length)>),
+    (chr_low, chr_high): (Length, Length),
+) {
+    let settings = shaper.settings();
+    let step = |value| settings.math_drawn_step(value);
+    let (exact_base_low, exact_base_high) = exact_base_ink.unwrap_or((base_low, base_high));
+    let (exact_chr_low, exact_chr_high) =
+        gap_minimums::exact_ink(shaper, chr_pieces).unwrap_or((chr_low, chr_high));
+    let (box_chr_low, box_chr_high) =
+        gap_minimums::bar_base(shaper, &device, chr_pieces).unwrap_or((chr_low, chr_high));
+    let (drawn_by, exact_by) = match side {
+        BarSide::Bottom => (
+            -((step(box_chr_high) - step(exact_base_low)) + step(lengths.drawn_gap_above_min))
+                .max(Length::ZERO),
+            -((exact_chr_high - exact_base_low) + lengths.gap_above_min).max(Length::ZERO),
+        ),
+        BarSide::Top => (
+            ((step(exact_base_high) - step(box_chr_low)) + step(lengths.drawn_gap_below_min))
+                .max(Length::ZERO),
+            ((exact_base_high - exact_chr_low) + lengths.gap_below_min).max(Length::ZERO),
+        ),
+    };
+    gap_minimums::lift_part_with_leading_exact(
+        (shaper, device),
+        chr_pieces,
+        (drawn_by, exact_by),
+        lengths.leading,
+    );
 }
 
 #[cfg(test)]
@@ -197,5 +231,45 @@ mod tests {
             r#"<m:groupChrPr><m:chr m:val="→"/><m:pos m:val="top"/><m:vertJc m:val="top"/></m:groupChrPr>"#,
             -1,
         );
+    }
+
+    #[test]
+    fn whole_dot_group_chr_keeps_exact_shift_rest_under_ink_room_shift_exact() {
+        use crate::quirks::{BarStructureDots, InkRoomShift, MathShiftSize};
+
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:groupChr><m:groupChrPr><m:chr m:val="&#x23DE;"/><m:pos m:val="top"/><m:vertJc m:val="bot"/><m:ctrlPr><w:rPr><w:sz w:val="20"/></w:rPr></m:ctrlPr></m:groupChrPr><m:e><m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath></w:p></w:hdr>"#
+        );
+        let run = |whole: bool| {
+            super::super::tests::measured(
+                &xml,
+                &FakeMath,
+                move |p| {
+                    if whole {
+                        p.with_variant(MathShiftSize::WholeDotsUp)
+                            .with_variant(BarStructureDots::GlyphBoxes)
+                            .with_variant(InkRoomShift::Exact)
+                    } else {
+                        p.with_variant(MathShiftSize::Exact)
+                            .with_variant(BarStructureDots::Exact)
+                            .with_variant(InkRoomShift::Drawn)
+                    }
+                },
+                |layout, pieces| {
+                    pieces.iter().find_map(|piece| match piece {
+                        Piece::Glyph(glyph) if glyph.ch == '\u{23DE}' => {
+                            let face = layout.shaper.faces().get(glyph.face)?;
+                            Some((face.rise, face.math.shift_rest))
+                        }
+                        _ => None,
+                    })
+                },
+            )
+        };
+        let (exact_rise, exact_rest) = run(false).expect("exact overbrace");
+        let (win_rise, win_rest) = run(true).expect("windows overbrace");
+        assert_eq!(exact_rest, f_office_units::Length::ZERO);
+        assert_eq!(win_rise, exact_rise);
+        assert_ne!(win_rest, f_office_units::Length::ZERO);
     }
 }

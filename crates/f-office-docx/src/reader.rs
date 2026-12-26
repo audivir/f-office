@@ -166,6 +166,10 @@ pub(crate) struct PartReader<'d> {
     /// for a part of a document ([`crate::parts::read_with`]), and at F-Office's fixed places,
     /// without the content of hidden limits, for other readers.
     nary_limits: NaryLimits,
+    /// What holds the document's text: the markup for a part of a document of a package, and
+    /// the pages of a binary Word file for a part of its conversion for the layout, whose runs
+    /// carry the marks of the text objects ([`crate::parts::read_with`]).
+    text_store: crate::TextStore,
     /// The date and time picture of a `SAVEDATE` or `PRINTDATE` field without its own: as the
     /// document's target gives it, for a part of a document ([`crate::parts::read_with`]), and
     /// none, so that such a field keeps its stored result, for other readers.
@@ -265,6 +269,7 @@ impl<'d> PartReader<'d> {
             line_kinds: LineKinds::default(),
             turned_pictures: TurnedPictures::default(),
             nary_limits: NaryLimits::default(),
+            text_store: crate::TextStore::PackageMarkup,
             saved_date_picture: None,
             missing_chart_flags: MissingFlags::Unknown,
             text_columns: Vec::new(),
@@ -466,6 +471,7 @@ impl<'d> PartReader<'d> {
             .with_line_kinds(self.line_kinds)
             .with_turned_pictures(self.turned_pictures)
             .with_nary_limits(self.nary_limits)
+            .with_text_store(self.text_store)
             .with_saved_date_picture(self.saved_date_picture)
             .with_missing_chart_flags(self.missing_chart_flags)
     }
@@ -685,6 +691,18 @@ impl<'d> PartReader<'d> {
     pub(crate) const fn with_nary_limits(mut self, limits: NaryLimits) -> Self {
         self.nary_limits = limits;
         self
+    }
+
+    /// The reader of a part of a document whose text `store` holds.
+    #[must_use]
+    pub(crate) const fn with_text_store(mut self, store: crate::TextStore) -> Self {
+        self.text_store = store;
+        self
+    }
+
+    /// What holds the text of the part's document.
+    pub(crate) const fn text_store(&self) -> crate::TextStore {
+        self.text_store
     }
 
     /// Where the part places the limits of an n-ary operator.

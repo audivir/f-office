@@ -72,9 +72,10 @@ impl ContentKind {
             }
             Content::ClearingBreak | Content::ColumnBreak => Some(Self::Break),
             Content::PositionTab { .. } | Content::Advance(_) => Some(Self::PositionTab),
-            Content::RemovedEdge | Content::CommentAnchor(_) | Content::CommentMark => {
-                Some(Self::Mark)
-            }
+            Content::RemovedEdge
+            | Content::CommentAnchor(_)
+            | Content::CommentMark
+            | Content::Bidi(_) => Some(Self::Mark),
             Content::Ruby(_) => Some(Self::Ruby),
             Content::FootnoteMark
             | Content::EndnoteMark

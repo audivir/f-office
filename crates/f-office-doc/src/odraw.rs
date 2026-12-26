@@ -86,15 +86,99 @@ pub(crate) struct CropRect {
     pub(crate) b: i32,
 }
 
+/// Picture color adjustments decoded from `[MS-ODRAW]` `FOPT` properties (`0x0108`
+/// `pictureContrast`, `0x0109` `pictureBrightness`, `0x013F` `fPictureGray`/`fPictureBiLevel`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BlipEffects {
+    /// Raw 16.16 fixed-point `pictureContrast` (`0x0108`, `[MS-ODRAW]` section 2.3.23.6).
+    pub(crate) contrast_fixed: Option<i32>,
+    /// Raw 16.16 fixed-point `pictureBrightness` (`0x0109`, `[MS-ODRAW]` section 2.3.23.7).
+    pub(crate) brightness_fixed: Option<i32>,
+    /// `[MS-ODRAW]` section 2.3.23.16 `fPictureGray` -> `<a:grayscl/>`.
+    pub(crate) grayscale: bool,
+    /// `[MS-ODRAW]` section 2.3.23.16 `fPictureBiLevel` -> `<a:biLevel thresh="50000"/>`.
+    pub(crate) bi_level: bool,
+}
+
+impl BlipEffects {
+    /// Returns `(bright, contrast)` in OOXML thousandths of a percent (`-100_000..=100_000`)
+    /// when non-zero, matching Word's VML/DrawingML luminance mapping.
+    pub(crate) fn ooxml_lum(self) -> Option<(i32, i32)> {
+        let bright = self.brightness_fixed.map_or(0, |raw| {
+            let level = div_round_i128(i128::from(raw) * 100_000, 65_536);
+            i32::try_from((level * 2).clamp(-100_000, 100_000)).unwrap_or(0)
+        });
+        let contrast = self.contrast_fixed.map_or(0, |raw| {
+            let gain = div_round_i128(i128::from(raw) * 100_000, 65_536);
+            if gain <= 0 {
+                -100_000
+            } else if gain <= 100_000 {
+                i32::try_from(gain - 100_000).unwrap_or(-100_000)
+            } else if gain >= 10_000_000 {
+                100_000
+            } else {
+                let inv = div_round_i128(100_000 * 100_000, gain);
+                i32::try_from((100_000 - inv).clamp(0, 100_000)).unwrap_or(100_000)
+            }
+        });
+        (bright != 0 || contrast != 0).then_some((bright, contrast))
+    }
+
+    pub(crate) fn is_empty(self) -> bool {
+        !self.grayscale && !self.bi_level && self.ooxml_lum().is_none()
+    }
+}
+
+const fn div_round_i128(num: i128, den: i128) -> i128 {
+    if num >= 0 {
+        (num + den / 2) / den
+    } else {
+        (num - den / 2) / den
+    }
+}
+
 /// Decoded inline picture (`PICF` + `OfficeArtInlineSpContainer` in the `Data` stream).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InlinePicture {
     pub(crate) cx_emu: u64,
     pub(crate) cy_emu: u64,
     pub(crate) src_rect: Option<CropRect>,
+    pub(crate) effects: BlipEffects,
     pub(crate) rot_60k: Option<i32>,
     pub(crate) flip_flags: u8,
     pub(crate) blip: BlipData,
+}
+
+/// The horizontal rule of an inline shape that names no picture (`PICF` +
+/// `OfficeArtInlineSpContainer` in the `Data` stream): the size that the rule's own properties
+/// give and the shape's properties.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InlineRule {
+    pub(crate) cx_emu: u64,
+    pub(crate) cy_emu: u64,
+    pub(crate) shape: ShapeProps,
+}
+
+/// The properties of a horizontal rule (group shape properties), each `None` where
+/// the shape leaves it out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RuleProps {
+    /// Whether the shape is a horizontal rule (`fHorizRule` of the group booleans,
+    /// `OPID 0x03BF`).
+    pub(crate) on: Option<bool>,
+    /// Whether a standard rule leaves out its engraved edge (`fNoshadeHR`).
+    pub(crate) no_shade: Option<bool>,
+    /// Whether the rule is a standard rule, with an engraved edge (`fStandardHR`).
+    pub(crate) standard: Option<bool>,
+    /// The rule's width in tenths of a percent of its room (`pctHR`, `OPID 0x0393`), 0 for
+    /// the width of `width`.
+    pub(crate) share: Option<u32>,
+    /// The rule's place in its room (`alignHR`, `OPID 0x0394`): 0 left, 1 center, 2 right.
+    pub(crate) align: Option<u32>,
+    /// The rule's height in twips (`dxHeightHR`, `OPID 0x0395`).
+    pub(crate) height: Option<u32>,
+    /// The rule's width in twips where `share` is 0 (`dxWidthHR`, `OPID 0x0396`).
+    pub(crate) width: Option<u32>,
 }
 
 /// Textbox body properties parsed from `OfficeArtFOPT` (`0x0081..=0x0088`, `0x00BF`).
@@ -127,6 +211,115 @@ pub(crate) struct AnchorOverrides {
     pub(crate) pseudo_inline: bool,
 }
 
+/// The shadow properties of a shape, each `None` where the shape
+/// leaves it out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ShadowProps {
+    /// The kind of shadow (`shadowType`, `OPID 0x0200`).
+    pub(crate) kind: Option<u32>,
+    /// The shadow's `OfficeArtCOLORREF` (`shadowColor`, `OPID 0x0201`).
+    pub(crate) color: Option<u32>,
+    /// The shadow's opacity in 16.16 fixed point (`shadowOpacity`, `OPID 0x0204`).
+    pub(crate) opacity_fixed: Option<u32>,
+    /// How far the shadow lies right of the shape, in EMUs (`shadowOffsetX`, `OPID 0x0205`).
+    pub(crate) offset_x_emu: Option<i32>,
+    /// How far the shadow lies below the shape, in EMUs (`shadowOffsetY`, `OPID 0x0206`).
+    pub(crate) offset_y_emu: Option<i32>,
+    /// Whether the shape casts its shadow (`fShadow` of the shadow booleans, `OPID 0x023F`).
+    pub(crate) on: Option<bool>,
+}
+
+/// The kind of shadow that lies at an offset from its shape (`msoshadowOffset`).
+const OFFSET_SHADOW: u32 = 0;
+/// The offset of a shadow across and down where the shape sets none: 2 pt.
+const DEFAULT_SHADOW_OFFSET_EMU: i32 = 25_400;
+/// The color of a shadow where the shape sets none, or sets one that names no color.
+const DEFAULT_SHADOW_RGB: [u8; 3] = [0x80, 0x80, 0x80];
+/// The full opacity in 16.16 fixed point.
+const FULL_OPACITY: u32 = 65_536;
+/// The flag of an `OfficeArtCOLORREF` whose low 16 bits name a color of the shape (`fSysIndex`).
+const COLOR_SYS_INDEX: u32 = 0x1000_0000;
+
+/// The shadow that a shape casts: a copy of the shape's fill and line, moved by its offsets, in
+/// its color at its opacity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CastShadow {
+    pub(crate) offset_x_emu: i32,
+    pub(crate) offset_y_emu: i32,
+    pub(crate) rgb: String,
+    pub(crate) opacity_fixed: u32,
+}
+
+impl ShapeProps {
+    /// The shadow that the shape casts: none unless it sets `fShadow` and its shadow lies at an
+    /// offset, the default kind, and otherwise the offsets, color and opacity that it sets, each
+    /// with its default.
+    pub(crate) fn cast_shadow(&self) -> Option<CastShadow> {
+        let shadow = self.shadow;
+        if shadow.on != Some(true) || shadow.kind.is_some_and(|kind| kind != OFFSET_SHADOW) {
+            return None;
+        }
+        let [r, g, b] = shadow
+            .color
+            .and_then(|color| self.shadow_rgb(color))
+            .unwrap_or(DEFAULT_SHADOW_RGB);
+        Some(CastShadow {
+            offset_x_emu: shadow.offset_x_emu.unwrap_or(DEFAULT_SHADOW_OFFSET_EMU),
+            offset_y_emu: shadow.offset_y_emu.unwrap_or(DEFAULT_SHADOW_OFFSET_EMU),
+            rgb: format!("{r:02X}{g:02X}{b:02X}"),
+            opacity_fixed: shadow
+                .opacity_fixed
+                .unwrap_or(FULL_OPACITY)
+                .min(FULL_OPACITY),
+        })
+    }
+
+    /// The color of the `OfficeArtCOLORREF` `color` of the shape's shadow: a direct color as
+    /// it is, or, with `fSysIndex`, the shape's fill color (index
+    /// `0xF0`), its line color (`0xF2`), its line color when it draws a line and else its fill
+    /// color (`0xF1`), or its fill color when it fills and else its line color (`0xF7`), with
+    /// the operation of bits 8 to 15 and the amount `p` of bits 16 to 23: none (0), darkening
+    /// (1), each channel `c` to `c * p / 255`, or lightening (2), to `255 - (255 - c) * p / 255`.
+    /// `None` for any other color or operation.
+    fn shadow_rgb(&self, color: u32) -> Option<[u8; 3]> {
+        if color & COLOR_SYS_INDEX == 0 {
+            return decode_odraw_color(color).and_then(|hex| hex_rgb(&hex));
+        }
+        let of_line = match color & 0xFF {
+            0xF0 => false,
+            0xF1 => self.stroked != Some(false),
+            0xF2 => true,
+            0xF7 => self.filled == Some(false),
+            _ => return None,
+        };
+        let base = if of_line {
+            hex_rgb(self.line_rgb.as_deref().unwrap_or("000000"))
+        } else {
+            hex_rgb(self.fill_rgb.as_deref().unwrap_or("FFFFFF"))
+        }?;
+        let amount = u16::from(color.to_le_bytes()[2]);
+        let change = |channel: u8| -> Option<u8> {
+            let channel = u16::from(channel);
+            match (color >> 8) & 0xFF {
+                0 => u8::try_from(channel).ok(),
+                1 => u8::try_from(channel * amount / 255).ok(),
+                2 => u8::try_from(255 - (255 - channel) * amount / 255).ok(),
+                _ => None,
+            }
+        };
+        Some([change(base[0])?, change(base[1])?, change(base[2])?])
+    }
+}
+
+/// The channels of the color `hex`, written `RRGGBB`.
+fn hex_rgb(hex: &str) -> Option<[u8; 3]> {
+    let channel = |at: usize| {
+        hex.get(at..at + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+    };
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
 /// Decoded floating shape properties from `OfficeArtSpContainer`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ShapeProps {
@@ -142,6 +335,8 @@ pub(crate) struct ShapeProps {
     pub(crate) txid: Option<u32>,
     /// Image crop fractions from `OPID 0x0100..=0x0103` (fixed 16.16).
     pub(crate) src_rect: Option<CropRect>,
+    /// Picture luminance/grayscale/bi-level adjustments (`0x0108`, `0x0109`, `0x013F`).
+    pub(crate) effects: BlipEffects,
     pub(crate) fill_rgb: Option<String>,
     /// Fill opacity in 16.16 fixed-point (`0..=65_536`, from `OPID 0x0182`).
     pub(crate) fill_opacity_fixed: Option<u32>,
@@ -149,11 +344,18 @@ pub(crate) struct ShapeProps {
     pub(crate) line_rgb: Option<String>,
     pub(crate) line_width_emu: Option<u32>,
     pub(crate) line_cmpd: Option<&'static str>,
+    /// The preset dash of the line (`lineDashing`, `OPID 0x01CE`).
     pub(crate) line_dash: Option<&'static str>,
+    /// The ends of the line and of its dashes (`lineEndCapStyle`, `OPID 0x01D7`).
+    pub(crate) line_cap: Option<&'static str>,
     pub(crate) stroked: Option<bool>,
+    pub(crate) shadow: ShadowProps,
+    pub(crate) rule: RuleProps,
     /// `WordArt` text (`gtextUNICODE`, complex `OPID 0x00C0`) and font (`gtextFont`, `OPID 0x00C5`).
     pub(crate) gtext_unicode: Option<String>,
     pub(crate) gtext_font: Option<String>,
+    /// The other `WordArt` properties of the shape.
+    pub(crate) gtext: GtextProps,
     pub(crate) body: TextboxBodyProps,
     pub(crate) anchor: AnchorOverrides,
     /// Tight/through wrap polygon vertices from `pWrapPolygonVertices` (complex `OPID 0x0383`),
@@ -163,7 +365,64 @@ pub(crate) struct ShapeProps {
     pub(crate) child_anchor: Option<[i32; 4]>,
     /// Blip embedded directly inside this shape container (rare fallback).
     pub(crate) embedded_blip: Option<BlipData>,
+    /// The adjust values of the shape's geometry (`adjustValue` to `adjust10Value`,
+    /// `OPID 0x0147..=0x0150`), signed, on the grid of 21,600 units across the shape.
+    pub(crate) adjusts: [Option<i32>; ADJUST_COUNT],
 }
+
+/// The `WordArt` properties of a shape besides its text and font:
+/// the alignment of its rows (`gtextAlign`, `OPID 0x00C2`), its size (`gtextSize`, `OPID 0x00C3`,
+/// in 16.16 fixed points) and its booleans (`OPID 0x00FF`), each with the bit that says that the
+/// shape sets it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GtextProps {
+    pub(crate) align: Option<u32>,
+    pub(crate) size: Option<u32>,
+    /// The values of the booleans, in their bits of the low 16 bits of `OPID 0x00FF`.
+    pub(crate) flags: u16,
+    /// The booleans that the shape sets: the fUse bits of `OPID 0x00FF`, 16 bits above their
+    /// booleans.
+    pub(crate) set: u16,
+}
+
+impl GtextProps {
+    /// `gtextFItalic`.
+    pub(crate) const ITALIC: u16 = 0x0010;
+    /// `gtextFBold`.
+    pub(crate) const BOLD: u16 = 0x0020;
+    /// `gtextFBestFit`.
+    pub(crate) const BEST_FIT: u16 = 0x0100;
+    /// `gtextFShrinkFit`.
+    pub(crate) const SHRINK_FIT: u16 = 0x0200;
+    /// `gtextFStretch`.
+    pub(crate) const STRETCH: u16 = 0x0400;
+    /// `gtextFKern`.
+    pub(crate) const KERN: u16 = 0x1000;
+    /// `fGtext`.
+    pub(crate) const ON: u16 = 0x4000;
+
+    /// The value of the boolean `bit`, or `None` when the shape does not set it.
+    pub(crate) const fn flag(&self, bit: u16) -> Option<bool> {
+        if self.set & bit == 0 {
+            None
+        } else {
+            Some(self.flags & bit != 0)
+        }
+    }
+
+    /// Takes the booleans of the value `val` of `OPID 0x00FF` that its fUse bits set.
+    fn take_flags(&mut self, val: u32) {
+        let set = u16::try_from(val >> 16).unwrap_or(0);
+        let flags = u16::try_from(val & 0xFFFF).unwrap_or(0);
+        self.flags = (self.flags & !set) | (flags & set);
+        self.set |= set;
+    }
+}
+
+/// The number of adjust values that a shape can set.
+pub(crate) const ADJUST_COUNT: usize = 10;
+/// The property ID of the first adjust value (`adjustValue`).
+const FIRST_ADJUST: u16 = 0x0147;
 
 /// Decoded `[MS-ODRAW]` shape group (`OfficeArtSpgrContainer` `0xF003`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +471,9 @@ pub(crate) struct DrawingStore {
     pub(crate) blips: Vec<Option<BlipData>>,
     pub(crate) shapes: Vec<ShapeProps>,
     pub(crate) groups: Vec<ShapeGroup>,
+    /// The shape IDs of the shapes and groups at the top of each drawing, in the order of the
+    /// drawing's records: a later one lies above an earlier one of its layer.
+    pub(crate) stack: Vec<u32>,
 }
 
 impl DrawingStore {
@@ -255,6 +517,12 @@ impl DrawingStore {
         self.groups.iter().find(|g| g.head.spid == spid)
     }
 
+    /// The place of the shape or group `spid` in the order of the drawings ([`Self::stack`]),
+    /// or `None` when no drawing holds it at its top.
+    pub(crate) fn stack_place(&self, spid: u32) -> Option<usize> {
+        self.stack.iter().position(|&s| s == spid)
+    }
+
     pub(crate) fn blip_by_pib(&self, pib: u32) -> Option<&BlipData> {
         let idx = usize::try_from(pib.checked_sub(1)?).ok()?;
         self.blips.get(idx)?.as_ref()
@@ -275,12 +543,14 @@ pub(crate) fn parse_inline_picture(
     let blip = extract_picf_blip(payload, word_doc, mm)?;
     let mut rot_60k = None;
     let mut flip_flags = 0u8;
+    let mut effects = BlipEffects::default();
     if (mm == 0x0064 || mm == 0x0066)
         && let Some((sp, _, _)) = extract_inline_sp(payload)
     {
         if src_rect.is_none() && sp.pib.is_some() {
             src_rect = sp.src_rect;
         }
+        effects = sp.effects;
         rot_60k = sp.rot_60k;
         flip_flags = sp.flip_flags;
     }
@@ -289,9 +559,33 @@ pub(crate) fn parse_inline_picture(
         cx_emu: width_emu,
         cy_emu: height_emu,
         src_rect,
+        effects,
         rot_60k,
         flip_flags,
         blip,
+    })
+}
+
+/// Parses the horizontal rule of an inline `PICF` + `OfficeArtInlineSpContainer` at `pic_loc`
+/// in the `Data` stream: `None` unless the `PICF` holds a shape whose group booleans set
+/// `fHorizRule`. The rule's size is its `dxWidthHR` by its `dxHeightHR`, each 0 where the shape
+/// leaves it out, whatever size the `PICF` gives.
+pub(crate) fn parse_inline_rule(data_stream: &[u8], pic_loc: u32) -> Option<InlineRule> {
+    let rec = slice_picf_record(data_stream, pic_loc)?;
+    let cb_header = usize::from(read_u16(rec, 4, "PICF cbHeader").ok()?);
+    let mm = read_i16(rec, 6, "PICF mm").ok()?;
+    if mm != 0x0064 && mm != 0x0066 {
+        return None;
+    }
+    let (shape, _, _) = extract_inline_sp(picf_payload(rec, cb_header, mm)?)?;
+    if shape.rule.on != Some(true) {
+        return None;
+    }
+    let emu = |twips: Option<u32>| u64::from(twips.unwrap_or(0)) * EMU_PER_TWIP;
+    Some(InlineRule {
+        cx_emu: emu(shape.rule.width),
+        cy_emu: emu(shape.rule.height),
+        shape,
     })
 }
 
@@ -409,8 +703,10 @@ fn decode_fspa(cp: u32, rec: &[u8]) -> Option<FloatAnchor> {
     let wrk = (flags >> 9) & 0x0F;
     let behind_doc = (flags & 0x4000) != 0;
 
-    let w_twips = right.saturating_sub(left).max(20);
-    let h_twips = bottom.saturating_sub(top).max(20);
+    // The box keeps the size that the file gives, also when a side is zero: a straight line
+    // across the page has a box of no height, and a box made taller would draw it slanted.
+    let w_twips = right.saturating_sub(left).max(0);
+    let h_twips = bottom.saturating_sub(top).max(0);
     Some(FloatAnchor {
         cp,
         spid,
@@ -474,23 +770,6 @@ pub(crate) fn parse_plc_txbx(data: &[u8], story_base: u32) -> Vec<TextboxStory> 
         }
     }
     out
-}
-
-/// Maps `[MS-ODRAW]` `MSOSPT` shape type to an OOXML `a:prstGeom/@prst` preset name.
-pub(crate) const fn msospt_to_prst(shape_type: u16) -> &'static str {
-    match shape_type {
-        2 => "roundRect",
-        3 => "ellipse",
-        4 => "diamond",
-        5 => "triangle",
-        6 => "rtTriangle",
-        7 => "parallelogram",
-        8 => "trapezoid",
-        13 => "rightArrow",
-        14 => "downArrow",
-        20 | 32 => "line",
-        _ => "rect",
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -599,6 +878,7 @@ fn walk_shapes(store: &mut DrawingStore, data: &[u8], depth: usize, budget: &mut
         match hdr.rec_type {
             REC_SP_CONTAINER => {
                 if let Some((shape, _, _)) = parse_sp_container(payload, budget) {
+                    store.stack.push(shape.spid);
                     store.shapes.push(shape);
                 }
             }
@@ -634,12 +914,14 @@ fn walk_spgr_container(store: &mut DrawingStore, data: &[u8], depth: usize, budg
         return;
     }
     let Some(rcg_bounds) = spgr_bounds.filter(|_| (grf & 0x01) != 0) else {
+        store.stack.push(head.spid);
         store.shapes.push(head);
         if let Some(rest) = data.get(after_first..) {
             walk_shapes(store, rest, depth, budget);
         }
         return;
     };
+    store.stack.push(head.spid);
     store.groups.push(build_shape_group(
         head,
         rcg_bounds,
@@ -842,14 +1124,26 @@ fn parse_wrap_polygon_vertices(raw: &[u8]) -> Vec<(i32, i32)> {
 }
 
 fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
+    apply_rule_prop(&mut shape.rule, pid, val);
     if apply_fopt_text_prop(&mut shape.body, pid, val)
         || apply_fopt_anchor_prop(&mut shape.anchor, pid, val)
         || apply_fopt_crop_prop(&mut shape.src_rect, pid, val)
+        || apply_fopt_blip_effect(&mut shape.effects, pid, val)
     {
+        return;
+    }
+    if let Some(adjust) = pid
+        .checked_sub(FIRST_ADJUST)
+        .and_then(|place| shape.adjusts.get_mut(usize::from(place)))
+    {
+        *adjust = Some(i32::from_ne_bytes(val.to_ne_bytes()));
         return;
     }
     match pid {
         0x0004 => shape.rot_60k = Some(fixed16_to_rot60k(val)),
+        0x00C2 => shape.gtext.align = Some(val),
+        0x00C3 => shape.gtext.size = Some(val),
+        0x00FF => shape.gtext.take_flags(val),
         0x0080 => shape.txid = Some(val),
         0x0104 => shape.pib = Some(val),
         0x0181 => shape.fill_rgb = decode_odraw_color(val),
@@ -867,7 +1161,9 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
                 _ => None,
             };
         }
-        0x01D6 => {
+        // `lineDashing`. The join style of the line's corners (`lineJoinStyle`, `0x01D6`)
+        // leaves the line unbroken.
+        0x01CE => {
             shape.line_dash = match val {
                 0 => Some("solid"),
                 1 => Some("sysDash"),
@@ -883,9 +1179,69 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
                 _ => None,
             };
         }
+        // `lineEndCapStyle`: round, square or flat ends of the line and of each of its dashes.
+        0x01D7 => {
+            shape.line_cap = match val {
+                0 => Some("rnd"),
+                1 => Some("sq"),
+                2 => Some("flat"),
+                _ => None,
+            };
+        }
         0x01FF if (val & 0x0008_0000) != 0 => shape.stroked = Some((val & 0x0008) != 0),
+        0x0200..=0x023F => apply_shadow_prop(&mut shape.shadow, pid, val),
         _ => {}
     }
+}
+
+/// Reads the horizontal rule property `pid` of the value `val` into `rule`: `pctHR`, `alignHR`,
+/// `dxHeightHR` and `dxWidthHR`, and from the group booleans `fHorizRule`, `fNoshadeHR` and
+/// `fStandardHR`, each where its fUse bit, 16 bits above it, sets it.
+fn apply_rule_prop(rule: &mut RuleProps, pid: u16, val: u32) {
+    let bit = |flag: u32| ((val >> 16) & flag != 0).then_some(val & flag != 0);
+    match pid {
+        0x0393 => rule.share = Some(val),
+        0x0394 => rule.align = Some(val),
+        0x0395 => rule.height = Some(val),
+        0x0396 => rule.width = Some(val),
+        0x03BF => {
+            rule.on = bit(0x0800).or(rule.on);
+            rule.no_shade = bit(0x1000).or(rule.no_shade);
+            rule.standard = bit(0x2000).or(rule.standard);
+        }
+        _ => {}
+    }
+}
+
+/// Reads the shadow property `pid` of the value `val` into
+/// `shadow`: the kind, color, opacity and offsets, and `fShadow` where `fUsefShadow` sets it.
+fn apply_shadow_prop(shadow: &mut ShadowProps, pid: u16, val: u32) {
+    match pid {
+        0x0200 => shadow.kind = Some(val),
+        0x0201 => shadow.color = Some(val),
+        0x0204 => shadow.opacity_fixed = Some(val),
+        0x0205 => shadow.offset_x_emu = Some(val.cast_signed()),
+        0x0206 => shadow.offset_y_emu = Some(val.cast_signed()),
+        0x023F if (val & 0x0002_0000) != 0 => shadow.on = Some((val & 0x0002) != 0),
+        _ => {}
+    }
+}
+
+fn apply_fopt_blip_effect(effects: &mut BlipEffects, pid: u16, val: u32) -> bool {
+    match pid {
+        0x0108 => effects.contrast_fixed = Some(i32::from_ne_bytes(val.to_ne_bytes())),
+        0x0109 => effects.brightness_fixed = Some(i32::from_ne_bytes(val.to_ne_bytes())),
+        0x013F => {
+            if (val & 0x0002_0000) != 0 {
+                effects.grayscale = (val & 0x0002) != 0;
+            }
+            if (val & 0x0001_0000) != 0 {
+                effects.bi_level = (val & 0x0001) != 0;
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn apply_fopt_text_prop(body: &mut TextboxBodyProps, pid: u16, val: u32) -> bool {

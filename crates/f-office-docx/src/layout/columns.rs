@@ -120,7 +120,9 @@ pub(super) struct Mark {
 /// previous section and the keep chain of the table before, which the first paragraph after
 /// the mark takes, the comments' record, the wraps found of drawings placed from a page, the later anchors found,
 /// the bookmark records of page number texts and number contexts, the current page's footnotes,
-/// and the endnotes and footnote numbers allocated during the trial. So a trial leaves none of
+/// the endnotes and footnote numbers allocated during the trial, and the twips rests of the
+/// table's rows, among them the rests at the end of the row above a row that goes to the next
+/// page, where the line that ends the table's part on the page lies. So a trial leaves none of
 /// them as it found them, and the layout after the rewind writes them as a layout without the
 /// trial would. It is the first part of every
 /// [`Mark`] too. Of the other fields that a mark keeps, a row's trial changes none that the
@@ -182,6 +184,8 @@ pub(super) struct RowMark {
     /// The count of the wraps of the drawings outside their cells that the rows of the table
     /// being laid out anchor ([`super::table::RowFlow`]).
     row_wraps: Option<usize>,
+    /// The twips rests of the table's rows ([`super::TableTwips`]).
+    table_twips: super::TableTwips,
 }
 
 /// The part of a [`Mark`] that the layout's output gives, but for its part in the
@@ -221,6 +225,7 @@ impl OutputMark {
             // layout ends.
             page_infos: _,
             page_body_places: _,
+            page_vertical_shifts: _,
             page_numbers: _,
             body_areas: _,
             // A record that the end of the pass compares with the footnotes of each page; an
@@ -1058,7 +1063,6 @@ impl Layout<'_> {
             // page footnotes among them.
             items: _,
             page_notes: _,
-            // Each row sets them and its caller reads them at once (`Layout::row_at`).
             table_twips: _,
             numbering: _,
             section_previous: _,
@@ -1202,6 +1206,9 @@ impl Layout<'_> {
             east_asian_text: _,
             // Transient per-`measure_with_off_grid` scratch state, saved and restored on exit.
             last_kern_run: _,
+            math_border: _,
+            // Transient whole-row footnote-split retry state, cleared on exit.
+            whole_row_notes: _,
         } = self;
         Mark {
             row: self.row_mark(),
@@ -1329,6 +1336,7 @@ impl Layout<'_> {
             flushed_endnotes: self.output.flushed_endnotes,
             note_numbers: self.output.notes.count(),
             row_wraps: self.row_flow.as_ref().map(super::table::RowFlow::wraps),
+            table_twips: self.table_twips,
         }
     }
 
@@ -1360,6 +1368,7 @@ impl Layout<'_> {
             flushed_endnotes,
             note_numbers,
             row_wraps,
+            table_twips,
         } = mark;
         // A fill that went under an earlier row's content after the mark lies before the
         // mark: the fills come out first, the last first.
@@ -1389,6 +1398,7 @@ impl Layout<'_> {
         if let (Some(flow), Some(count)) = (self.row_flow.as_mut(), row_wraps) {
             flow.back_to(*count);
         }
+        self.table_twips = *table_twips;
     }
 }
 

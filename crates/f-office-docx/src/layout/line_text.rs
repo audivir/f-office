@@ -293,6 +293,7 @@ fn piece_char(piece: &Piece) -> Option<char> {
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
         | Piece::Strut(_)
+        | Piece::Bidi(_)
         | Piece::Clear
         | Piece::Rule { .. }
         | Piece::BorderPad(_)

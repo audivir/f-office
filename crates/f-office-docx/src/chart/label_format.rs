@@ -2,12 +2,15 @@
 //! its number format code (`formatCode` of a `c:numFmt`, or the `c:formatCode` of a series'
 //! cache), as a spreadsheet's number format code says (ECMA-376 Part 1, 18.8.31).
 
+mod language;
+
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use f_office_paint::Rgb;
 use f_office_units::scale::TENTHS;
 
+pub(crate) use self::language::{DigitShape, SectionDigits, without_languages};
 use super::Decimal;
 use crate::configuration::NumberSeparators;
 use crate::params::{
@@ -18,7 +21,12 @@ use crate::params::{
 
 /// How a chart's labels write their values.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LabelFormat(Form);
+pub struct LabelFormat {
+    /// Its kind.
+    form: Form,
+    /// The digits in which each of its sections writes a number.
+    digits: SectionDigits,
+}
 
 /// The kinds of [`LabelFormat`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,10 +93,27 @@ pub enum LabelPiece {
 }
 
 impl LabelFormat {
+    /// The format of the kind `form` in the digits `0` to `9`.
+    const fn plain(form: Form) -> Self {
+        Self {
+            form,
+            digits: [DigitShape::PLAIN; CHART_NUMBER_SECTIONS],
+        }
+    }
+
+    /// The format with its numbers in `digits`, or `None` for a time in digits of a script, which
+    /// F-Office does not write.
+    #[must_use]
+    pub(crate) fn in_digits(self, digits: SectionDigits) -> Option<Self> {
+        let plain = digits.iter().all(|section| section.is_plain());
+        let written = plain || !matches!(self.form, Form::Time(_));
+        written.then_some(Self { digits, ..self })
+    }
+
     /// General with every digit of the value.
     #[must_use]
     pub(crate) const fn all_digits() -> Self {
-        Self(Form::AllDigits)
+        Self::plain(Form::AllDigits)
     }
 
     /// General as a target that writes number formats writes it at `place`: the value,
@@ -98,13 +123,24 @@ impl LabelFormat {
     /// show as many, without trailing zeros, with the decimal separator `separators` gives.
     #[must_use]
     pub(crate) const fn general(separators: NumberSeparators, place: LabelPlace) -> Self {
-        Self(Form::General(separators, place))
+        Self::plain(Form::General(separators, place))
+    }
+
+    /// The format whose text sets the room that a horizontal axis leaves at its end: General in
+    /// the characters of a data label, where a value label may write fewer, and any other format
+    /// as it is.
+    #[must_use]
+    pub(crate) fn of_end_room(&self) -> Self {
+        match &self.form {
+            Form::General(separators, _) => Self::general(*separators, LabelPlace::Data),
+            Form::AllDigits | Form::Code(_) | Form::Time(_) => self.clone(),
+        }
     }
 
     /// The format of the code `code` with the machine's separators `separators`, or `None`
     /// when the code holds a part that F-Office does not write: more than four sections, a
     /// condition, a bracket other than `[Red]`, elapsed-hour `[h]`/`[hh]`, or a currency-locale
-    /// `[$<sym>-<lcid>]`, a fraction, a date, a text placeholder (`@`), an engineering exponent,
+    /// `[$<sym>-<lcid>]` (a language alone is taken out before, [`without_languages`]), a fraction, a date, a text placeholder (`@`), an engineering exponent,
     /// a character that the code does not quote, or no code at all. A fourth section, for text,
     /// is left out.
     #[must_use]
@@ -113,7 +149,7 @@ impl LabelFormat {
             return None;
         }
         if let Some(time) = TimeFormat::parse(code) {
-            return Some(Self(Form::Time(time)));
+            return Some(Self::plain(Form::Time(time)));
         }
         let texts = sections(code)?;
         let sections = texts
@@ -121,7 +157,7 @@ impl LabelFormat {
             .take(CHART_NUMBER_SECTIONS)
             .map(Section::read)
             .collect::<Option<Vec<_>>>()?;
-        Some(Self(Form::Code(Arc::new(Code {
+        Some(Self::plain(Form::Code(Arc::new(Code {
             sections,
             separators,
         }))))
@@ -132,14 +168,15 @@ impl LabelFormat {
     /// whose digits it rounds away, or a section that writes nothing.
     #[must_use]
     pub fn write(&self, value: Decimal) -> Option<WrittenLabel> {
-        let text = match &self.0 {
+        let [shape, ..] = self.digits;
+        let text = match &self.form {
             Form::AllDigits => all_digits(value),
             Form::General(separators, place) => general(value, (*separators, *place))?,
-            Form::Code(code) => return code.write(value),
+            Form::Code(code) => return code.write(value, self.digits),
             Form::Time(time) => return time.write(value),
         };
         Some(WrittenLabel {
-            pieces: vec![LabelPiece::Text(text)],
+            pieces: vec![LabelPiece::Text(shape.shaped(text))],
             color: None,
         })
     }
@@ -159,14 +196,15 @@ impl Code {
     /// The label of `value`: rounded to [`CHART_SIGNIFICANT_DIGITS`] significant digits, in
     /// the section of its sign, a value below zero with a minus sign before a single section's
     /// text unless its number rounds to zero, and without one in its own section.
-    fn write(&self, value: Decimal) -> Option<WrittenLabel> {
+    /// The number stands in the digits of its section in `digits`, and the section's own text as it is.
+    fn write(&self, value: Decimal, [first, second, third]: SectionDigits) -> Option<WrittenLabel> {
         let value = significant(value, CHART_SIGNIFICANT_DIGITS)?;
         let sign = value.digits.cmp(&0);
-        let (section, minus) = match (self.sections.as_slice(), sign) {
-            ([only], _) => (only, sign == Ordering::Less),
-            ([_, below, ..], Ordering::Less) => (below, false),
-            ([_, _, zero], Ordering::Equal) => (zero, false),
-            ([above, ..], _) => (above, false),
+        let (section, minus, shape) = match (self.sections.as_slice(), sign) {
+            ([only], _) => (only, sign == Ordering::Less, first),
+            ([_, below, ..], Ordering::Less) => (below, false, second),
+            ([_, _, zero], Ordering::Equal) => (zero, false, third),
+            ([above, ..], _) => (above, false, first),
             ([], _) => return None,
         };
         let number = match section.number.as_ref() {
@@ -187,7 +225,10 @@ impl Code {
             pieces.push(LabelPiece::Text("-".to_owned()));
         }
         pieces.extend(section.before.iter().cloned());
-        pieces.extend(number.into_iter().flatten());
+        pieces.extend(number.into_iter().flatten().map(|piece| match piece {
+            LabelPiece::Text(text) => LabelPiece::Text(shape.shaped(text)),
+            LabelPiece::Blank(_) => piece,
+        }));
         pieces.extend(section.after.iter().cloned());
         let pieces = joined(pieces);
         (!pieces.is_empty()).then_some(WrittenLabel {

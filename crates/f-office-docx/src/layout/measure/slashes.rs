@@ -122,16 +122,12 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut [Piece], fraction: 
     } else {
         let num_ink = gap_minimums::ink(shaper, &device, pieces.get(num_range).unwrap_or(&[]));
         let den_ink = gap_minimums::ink(shaper, &device, pieces.get(den_range).unwrap_or(&[]));
-        let combined = match (num_ink, den_ink) {
-            (Some((l1, h1)), Some((l2, h2))) => Some((l1.min(l2), h1.max(h2))),
-            (one, None) | (None, one) => one,
+        let span = match (num_ink, den_ink) {
+            (Some((_, num_high)), Some((den_low, _))) => (num_high - den_low).max(Length::ZERO),
+            (Some((low, high)), None) | (None, Some((low, high))) => (high - low).max(Length::ZERO),
+            (None, None) => Length::ZERO,
         };
-        combined.map_or((Length::ZERO, Length::ZERO), |(low, high)| {
-            (
-                (high - axis).max(Length::ZERO),
-                (axis - low).max(Length::ZERO),
-            )
-        })
+        (span, Length::ZERO)
     };
     let slash_adv = if let Some(Piece::Glyph(glyph)) = pieces.get_mut(slash_at) {
         shaper.place_fraction_slash(
@@ -167,9 +163,9 @@ mod tests {
     use crate::ns::{M, W};
     use crate::text::MathRoom;
 
-    fn fraction_glyphs(kind: &str) -> Vec<(char, u32, i64, MathRoom)> {
+    fn fraction_glyphs_inner(kind: &str, num: &str, den: &str) -> Vec<(char, u32, i64, MathRoom)> {
         let xml = format!(
-            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:f><m:fPr><m:type m:val="{kind}"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath></w:p></w:hdr>"#
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:f><m:fPr><m:type m:val="{kind}"/></m:fPr><m:num>{num}</m:num><m:den>{den}</m:den></m:f></m:oMath></w:p></w:hdr>"#
         );
         super::super::tests::measured(&xml, &FakeMath, Clone::clone, |layout, pieces| {
             pieces
@@ -185,9 +181,14 @@ mod tests {
         })
     }
 
+    fn run_at(text: &str, hp: u16) -> String {
+        format!(r#"<m:r><w:rPr><w:sz w:val="{hp}"/></w:rPr><m:t>{text}</m:t></m:r>"#)
+    }
+
     #[test]
     fn linear_fraction_centers_slash_on_axis_and_keeps_parts_on_baseline() {
-        let glyphs = fraction_glyphs("lin");
+        let glyphs =
+            fraction_glyphs_inner("lin", "<m:r><m:t>a</m:t></m:r>", "<m:r><m:t>b</m:t></m:r>");
         assert_eq!(glyphs.len(), 3, "{glyphs:?}");
         assert_eq!(glyphs[0].2, 0);
         assert_eq!(glyphs[2].2, 0);
@@ -201,15 +202,40 @@ mod tests {
     }
 
     #[test]
-    fn skewed_fraction_lifts_numerator_drops_denominator_and_grows_slash() {
-        let glyphs = fraction_glyphs("skw");
-        let rises: Vec<i64> = glyphs.iter().map(|g| g.2).collect();
-        assert_eq!(glyphs.len(), 3, "{glyphs:?}");
-        assert!(rises[0] > 0 && rises[2] < 0, "{glyphs:?}");
-        assert_eq!((glyphs[1].0, glyphs[1].1), ('\u{2044}', 8000));
+    fn skewed_fraction_picks_largest_variant_not_exceeding_span() {
+        // FakeMath variants for U+2044: base 900, 8000 at 1600, 8001 at 2400; glyph ink is 0..700,
+        // skewed vgap is 100.
+        // 1. Short a/b: span = 700 + 700 + 100 = 1500 < 1600 -> keeps base glyph (0x2044).
+        let short =
+            fraction_glyphs_inner("skw", "<m:r><m:t>a</m:t></m:r>", "<m:r><m:t>b</m:t></m:r>");
+        assert_eq!(short.len(), 3, "{short:?}");
+        assert!(short[0].2 > 0 && short[2].2 < 0, "{short:?}");
+        assert_eq!((short[1].0, short[1].1), ('\u{2044}', 0x2044));
         assert!(
-            glyphs.iter().all(|g| matches!(g.3, MathRoom::Ink { .. })),
-            "{glyphs:?}"
+            short.iter().all(|g| matches!(g.3, MathRoom::Ink { .. })),
+            "{short:?}"
         );
+
+        // 2. Medium (30 hp num + 20 hp den at default 20 hp): span = 1050 + 700 + 100 = 1850
+        //    -> largest variant <= 1850 is 8000 (1600).
+        let med = fraction_glyphs_inner("skw", &run_at("a", 30), &run_at("b", 20));
+        assert_eq!((med[1].0, med[1].1), ('\u{2044}', 8000));
+
+        // 3. Tall (40 hp num + 40 hp den): span = 1400 + 1400 + 100 = 2900 -> 8001 (2400).
+        let tall = fraction_glyphs_inner("skw", &run_at("a", 40), &run_at("b", 40));
+        assert_eq!((tall[1].0, tall[1].1), ('\u{2044}', 8001));
+    }
+
+    #[test]
+    fn linear_fraction_measures_numerator_top_to_denominator_bottom() {
+        // At default 20 hp (10 pt), a 50 hp 'a' has ink 0..1750 and a 20 hp 'b' has ink 0..700.
+        // Tall numerator / short denominator: num_high - den_low = 1750 - 0 = 1750 >= 1600 -> 8000.
+        let tall_num = fraction_glyphs_inner("lin", &run_at("a", 50), &run_at("b", 20));
+        assert_eq!((tall_num[1].0, tall_num[1].1), ('\u{2044}', 8000));
+
+        // Short numerator / tall ascender-only denominator: num_high - den_low = 700 - 0 = 700
+        // < 1600 -> keeps base glyph (0x2044).
+        let tall_den = fraction_glyphs_inner("lin", &run_at("b", 20), &run_at("a", 50));
+        assert_eq!((tall_den[1].0, tall_den[1].1), ('\u{2044}', 0x2044));
     }
 }

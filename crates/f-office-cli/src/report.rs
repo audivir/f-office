@@ -428,7 +428,7 @@ fn build_submission_form(
             .unwrap_or("reference.pdf");
         form.file("reference_pdf", pdf_name, "application/pdf", pdf);
     }
-    form.text("f_office_version", env!("CARGO_PKG_VERSION"));
+    form.text("f_office_version", crate::channel::BUILD_VERSION);
     if let Some(count) = inspect.page_count {
         form.text("page_count", &count.to_string());
     }

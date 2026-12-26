@@ -6,7 +6,9 @@ section: "Guias"
 order: 4
 ---
 
-Dois renderizadores só conseguem quebrar linhas e páginas exatamente nos mesmos pontos quando medem exatamente as mesmas larguras de glifo. Como as fontes principais do Microsoft Word (Calibri, Cambria, Aptos, Arial, Times New Roman e outras) vêm apenas com o Windows e o Office, o F-Office atua em conjunto com a [Compatifont](https://compatifont.com) — uma família gratuita de fontes abertas com métricas compatíveis sob a licença SIL Open Font License.
+O F-Office quebra linhas e páginas nos mesmos pontos que o Word somente quando mede cada caractere com a mesma largura que o Word. As fontes do próprio Word, como Calibri, Cambria, Aptos, Arial e Times New Roman, vêm apenas com o Windows e o Office. Quando um documento pede uma delas e o computador não a tem, o F-Office usa no lugar uma fonte da [Compatifont](https://compatifont.com). A Compatifont é um conjunto gratuito de fontes abertas sob a licença SIL Open Font License, e cada uma dessas fontes dá a cada caractere a mesma largura que a fonte do Word que ela substitui.
+
+Esta página explica em que ordem a ferramenta de linha de comando procura fontes e lista as fontes da Compatifont com as fontes do Word que elas substituem. Ela também descreve o aviso que o F-Office dá quando usa uma fonte diferente da que o documento pede, e como passar fontes para a biblioteca Rust e para os pacotes do navegador.
 
 ## Ordem de carregamento de fontes na CLI
 

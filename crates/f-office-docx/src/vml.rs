@@ -10,7 +10,6 @@ use f_office_drawingml::custom::{CustomGeometry, LiteralPath, LiteralStep};
 use f_office_drawingml::effect::{ShadowColor, ShadowOffset};
 use f_office_drawingml::shape::{Geometry, ShapeLook, quarter_turns};
 use f_office_drawingml::theme::ShapeTheme;
-use f_office_fonts::FamilyName;
 use f_office_paint::{ColorEffect, ImageColor, Opacity, Rgb};
 use f_office_units::fixed;
 use f_office_units::scale::{DRAWING_WHOLE, FULL_TURN, PERCENT, QUARTER_TURN};
@@ -301,10 +300,13 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         drawn: (drawn_width, drawn_height),
         room: (width, height),
     } = reader.vml_sizes().inline((width, height), size_kind);
+    let (look, text_path) = inline_drawn(reader, shape, style, rule, (drawn_width, drawn_height));
     let mut floating = Floating {
         width: drawn_width,
         height: drawn_height,
-        look: Some(look(reader, shape, (drawn_width, drawn_height))),
+        look,
+        text_path,
+        written_in: DrawingMarkup::Vml,
         ..Floating::in_part(reader.part())
     };
     let flip = reader
@@ -313,7 +315,11 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     if flip != [false; 2] {
         floating.look = floating.look.take().map(|look| look.flipped(flip));
     }
-    let rotation = rotation_of(reader, shape, style);
+    let rotation = if floating.text_path.is_some() {
+        0
+    } else {
+        rotation_of(reader, shape, style)
+    };
     let rotate_fill = attach_frame_fill(reader, shape, &mut floating);
     if rotate_fill.is_some() {
         apply_frame_fill_rotation(
@@ -469,15 +475,15 @@ pub(super) fn cell_layout(
     crate::floating::CellLayout::of(allowed)
 }
 
-/// The values of `layout-flow` in the style of a VML text box (`v:textbox`, ECMA-376 Part 4,
-/// 19.1.2.22): `horizontal` and `horizontal-ideographic` run across the box, and `vertical` and
-/// `vertical-ideographic` turn the text, which F-Office lays out across the box with the warning
-/// `turned-text-box-not-supported`. A missing value is `horizontal`.
+/// The values of `layout-flow` in the style of a VML text box (`v:textbox`): `horizontal` and
+/// `horizontal-ideographic` run across the box, `vertical` runs down it (or up it when
+/// `mso-layout-flow-alt` is `bottom-to-top`), and `vertical-ideographic` runs down it with East
+/// Asian glyphs upright. A missing value is `horizontal`.
 const LAYOUT_FLOW: &Values<TextFlow> = &Values::new(&[
     own("horizontal", TextFlow::Across),
     own("horizontal-ideographic", TextFlow::Across),
-    own("vertical", TextFlow::Turned),
-    own("vertical-ideographic", TextFlow::Turned),
+    own("vertical", TextFlow::Down),
+    own("vertical-ideographic", TextFlow::EastAsianDown),
 ]);
 
 /// Vertical text anchor of a VML text box (`v-text-anchor` on `<v:textbox>` or its shape).
@@ -524,9 +530,21 @@ fn text_box(reader: &mut PartReader, shape: NodeId, floating: &mut Floating, rot
         // Page numbers in a text box count like those around it.
         if let Some(content) = ns::text_box_content(doc, text_box) {
             floating.blocks = read_story(reader, content);
-            // A turned text box is laid out across its box.
             let flow = reader.style_keyword(text_box, &tb_style, "layout-flow", LAYOUT_FLOW);
-            if flow == Some(TextFlow::Turned) || rotated {
+            let bottom_to_top = tb_style
+                .get("mso-layout-flow-alt")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("bottom-to-top"));
+            floating.text_turn = match flow {
+                Some(TextFlow::Down) if bottom_to_top => {
+                    crate::floating::TextTurn::Up { with_shape: false }
+                }
+                Some(TextFlow::Down) => crate::floating::TextTurn::Down { with_shape: false },
+                Some(TextFlow::EastAsianDown) => {
+                    crate::floating::TextTurn::EastAsianDown { with_shape: false }
+                }
+                _ => crate::floating::TextTurn::Upright,
+            };
+            if rotated {
                 reader.feature_not_supported(Feature::TurnedTextBox);
             }
         }
@@ -792,8 +810,22 @@ fn apply_floating_rotation(
     }
 }
 
-/// What a shape `shape` without a picture draws: its line of text ([`text_path`]) in place of
-/// a shape where the target reads text paths, or else its shape's look.
+/// What a shape `shape` without a picture draws: its text ([`text_path::text_path`]) in place
+/// of a shape where the target reads text paths, or else its shape's look.
+fn inline_drawn(
+    reader: &mut PartReader,
+    shape: NodeId,
+    style: &Style,
+    rule: bool,
+    box_size: (Length, Length),
+) -> (Option<ShapeLook>, Option<TextPath>) {
+    if rule {
+        (Some(look(reader, shape, box_size)), None)
+    } else {
+        drawn(reader, shape, style, box_size)
+    }
+}
+
 fn drawn(
     reader: &mut PartReader,
     shape: NodeId,
@@ -802,7 +834,7 @@ fn drawn(
 ) -> (Option<ShapeLook>, Option<TextPath>) {
     // quirk: VmlTextPath::InkAligned (src/quirks.rs)
     let path = if reader.vml_sizes().reads_text_paths() {
-        text_path(reader, shape, style)
+        text_path::text_path(reader, shape, style)
     } else {
         None
     };
@@ -810,45 +842,6 @@ fn drawn(
         Some(path) => (None, Some(path)),
         None => (Some(look(reader, shape, box_size)), None),
     }
-}
-
-/// The line of text of a shape `shape` of the type 136 (plain text that fills the shape, as
-/// Word writes a watermark) with a `v:textpath` that gives its `string` and the
-/// `font-family` of its CSS style: the shape's `fillcolor` (white by default) mixed with white
-/// by the `opacity` of its `v:fill` ([`fill_opacity`]), and the `rotation` of the shape's CSS
-/// `style`. The text
-/// path's own size, bold and italic, and the shape's line, are not read. Another shape gives
-/// `None`.
-fn text_path(reader: &mut PartReader, shape: NodeId, style: &Style) -> Option<TextPath> {
-    let doc = reader.doc;
-    let kind = doc.attribute(shape, None, "type")?.trim_start_matches('#');
-    if kind != "_x0000_t136" {
-        return None;
-    }
-    let path = doc.child(shape, V, "textpath")?;
-    let string = doc.attribute(path, None, "string")?;
-    let path_style = Style::new(doc.attribute(path, None, "style").unwrap_or(""));
-    let face = path_style
-        .get("font-family")?
-        .trim()
-        .trim_matches(['"', '\'']);
-    let color = reader
-        .or_missing_in(shape, (None, "fillcolor"), css::color)
-        .unwrap_or(Rgb::WHITE);
-    let opacity = doc
-        .child(shape, V, "fill")
-        .and_then(|fill| reader.or_missing_in(fill, (None, "opacity"), css::fixed_fraction))
-        .map_or(Opacity::FULL, fill_opacity);
-    let rotation = reader
-        .style_value(shape, style, "rotation", css::angle)
-        .unwrap_or(0);
-    Some(TextPath {
-        string: string.to_owned(),
-        face: FamilyName::new(face),
-        color,
-        opacity,
-        rotation,
-    })
 }
 
 /// The opacity with which a text path fills its letters for the `opacity` of its fill, `fixed`
@@ -2169,6 +2162,8 @@ fn outlined(doc: &Document, shape: NodeId) -> bool {
         .and_then(|stroke| doc.attribute(stroke, None, "on"));
     on_unless_off(doc.attribute(shape, None, "stroked")) && on_unless_off(stroke_on)
 }
+
+mod text_path;
 
 #[cfg(test)]
 mod tests;

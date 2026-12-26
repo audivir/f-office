@@ -6,6 +6,7 @@
 
 use f_office_drawingml::color::DrawColor;
 use f_office_drawingml::shape::ShapeLook;
+use f_office_units::Length;
 use f_office_units::scale::{DEGREE, FULL_TURN, PERCENT, QUARTER_TURN};
 use f_office_warnings::Warnings;
 use f_office_xml::enumeration::{Values, own};
@@ -125,8 +126,8 @@ pub(crate) struct Scene3DGroup {
 pub(crate) struct SeriesAxis {
     /// Whether `<c:serAx>` is deleted or sets `<c:tickLblPos val="none"/>`.
     pub(crate) hidden: bool,
-    /// Font size of depth-axis labels, in half-points.
-    pub(crate) label_size: i64,
+    /// Font size of depth-axis labels.
+    pub(crate) label_size: Length,
     /// Font of depth-axis labels.
     pub(crate) font: FontRef,
     /// Bold, italic, and capitalization of depth-axis labels.

@@ -6,7 +6,9 @@ section: "가이드"
 order: 4
 ---
 
-두 렌더러가 정확히 같은 위치에서 줄바꿈과 페이지 나누기를 수행하려면 정확히 같은 글리프 너비를 측정해야 합니다. Microsoft Word의 핵심 폰트(Calibri, Cambria, Aptos, Arial, Times New Roman 등)는 Windows 및 Office에만 포함되므로, F-Office는 SIL Open Font License로 제공되는 무료 메트릭 호환 오픈 폰트 패밀리인 [Compatifont](https://compatifont.com)와 함께 동작합니다.
+F-Office는 각 문자의 너비를 Word와 똑같이 잴 때에만 Word와 같은 위치에서 줄과 페이지를 나눕니다. Calibri, Cambria, Aptos, Arial, Times New Roman 같은 Word의 폰트는 Windows와 Office에만 들어 있습니다. 문서가 이런 폰트를 요구하는데 컴퓨터에 없으면, F-Office는 그 대신 [Compatifont](https://compatifont.com)의 폰트를 씁니다. Compatifont는 SIL Open Font License로 배포되는 무료 오픈 폰트 모음이며, 각 폰트는 대신하는 Word 폰트와 같은 너비로 모든 문자를 그립니다.
+
+이 페이지에서는 커맨드라인 도구가 폰트를 찾는 순서를 설명하고, Compatifont 폰트와 그 폰트가 대신하는 Word 폰트를 나열합니다. 또한 문서가 요구한 것과 다른 폰트를 쓸 때 F-Office가 내는 경고와, Rust 라이브러리와 브라우저 패키지에 폰트를 넘기는 방법도 설명합니다.
 
 ## CLI의 폰트 로드 순서
 

@@ -6,7 +6,9 @@ section: "Getting Started"
 order: 2
 ---
 
-Choose the package that matches your stack, copy the matching recipe below, and check the production list before shipping.
+This guide shows how to add F-Office to a web app or a Node.js program, so that the program can show Word documents or convert them to PDF with the same pages as Microsoft Word. Each recipe is code that you can copy. The recipes cover React with Vite, the Next.js App Router, plain JavaScript with the web component and the batch converter from Word to PDF, the low-level engine in a browser or in Node.js 20 and later, and the Word editor in a page.
+
+The table below helps you choose a package first. The checklist at the end lists what to set up before you ship, such as fonts, the Content Security Policy, limits for phones and large files, and the language of the interface.
 
 ## Pick your package
 

@@ -28,7 +28,7 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DismissEvent, DispatchPhase,
     ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
     InteractiveElement, IntoElement, ModifiersChangedEvent, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Styled, Subscription,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Styled, Subscription, Task,
     WeakEntity, Window, anchored, canvas, deferred, div, point, px,
 };
 use gpui_component::{
@@ -40,15 +40,17 @@ use crate::chrome::browser_keys::KeyHost;
 use crate::clipboard;
 #[cfg(target_family = "wasm")]
 use crate::clipboard::PasteKind;
+use crate::collab::SessionHost;
 use crate::contract::{
-    Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditorCommand, EditorSession,
-    HostAction, LayoutHost, Selection, SelectionFormat, ZoomLevel,
+    Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditingAccess, EditorCommand,
+    EditorSession, HostAction, Selection, SelectionFormat, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
-use crate::flat_text::FlatText;
+use crate::flat_text::{FlatText, FlatTextChange};
 use crate::latency::{self, CommandEffect, HANDLER_SOURCE, InputLedger, LedgerReport, OPEN_SOURCE};
 use crate::overlays::{MarkKind, OverlayColors, Overlays};
 use crate::perf::{PerfStats, RasterStart};
+use crate::presence::Presences;
 use crate::raster_worker::RasterWorker;
 #[cfg(target_family = "wasm")]
 use crate::raster_worker::Reply;
@@ -167,6 +169,19 @@ pub struct EditorView {
     /// The listener of the browser's drops of picture files.
     #[cfg(target_family = "wasm")]
     pub(crate) drop_listener: Option<crate::clipboard::web::DropListener>,
+    /// The other sessions in the document.
+    pub(crate) presences: Presences,
+    /// The body's text whose byte offsets the places of the other sessions are, which follows
+    /// the text that the view shows at each edit.
+    pub(crate) presence_text: Arc<FlatText>,
+    /// Whether follow mode changed since the host last heard of it.
+    pub(crate) following_changed: bool,
+    /// When the reader last typed or edited, on the input ledger's clock.
+    pub(crate) reader_typed_at: Option<f64>,
+    /// The repaint at the next change of the presences' drawing, and its time.
+    pub(crate) presence_wake: Option<Task<()>>,
+    /// The time of that repaint, on the input ledger's clock.
+    pub(crate) presence_wake_at: Option<f64>,
 }
 
 /// The view hands its host the host actions of the canvas, such as Ctrl+click on a link
@@ -200,6 +215,7 @@ impl EditorView {
         let ledger = Rc::new(RefCell::new(InputLedger::default()));
         #[cfg(feature = "bench")]
         latency::bench::keep_ledger(&ledger);
+        let presence_text = Arc::clone(doc.flat_text());
         let mut view = Self {
             doc,
             viewport,
@@ -227,6 +243,12 @@ impl EditorView {
             paste_listener: None,
             #[cfg(target_family = "wasm")]
             drop_listener: None,
+            presences: Presences::new(),
+            presence_text,
+            following_changed: false,
+            reader_typed_at: None,
+            presence_wake: None,
+            presence_wake_at: None,
         };
         view.viewport.restart_raster(view.raster.place());
         view.selection_to_core();
@@ -353,11 +375,18 @@ impl EditorView {
 
     /// Gives the input ledger the source's version after an edit of the open input, when the
     /// source's version was `before` and the edit changed it, and the layout that the viewport
-    /// took at `laid_at` after it, when one ran.
+    /// took at `laid_at` after it, when one ran. The other people's carets keep their text
+    /// through the edit, so that the reader's typing before one does not move it off its
+    /// character.
     pub(crate) fn note_edit(&mut self, before: VersionId, laid_at: Option<f64>) {
+        self.follow_presences(None);
         let version = self.doc.source().version();
         if version != before {
             self.ledger.borrow_mut().changed(version);
+            self.reader_typed_at = Some(latency::now_ms());
+            if self.presences.follow(None) {
+                self.following_changed = true;
+            }
         }
         self.note_layout(laid_at);
     }
@@ -558,14 +587,68 @@ impl EditorView {
     }
 
     /// Underlying pure-Rust [`EditorSession`] backing this view.
-    pub fn session(&self) -> &EditorSession<LayoutHost> {
+    pub fn session(&self) -> &EditorSession<SessionHost> {
         self.doc.session()
+    }
+
+    /// Takes the update `update` of another copy of the live room into the document
+    /// ([`DocSession::apply_room_update`]), and shows the pages that it changed: the reader's
+    /// selection, the other people's carets and the line at the top of the view stay at their
+    /// text. Gives whether the document changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSession::apply_room_update`]; the view then stays as it was.
+    pub fn apply_room_update(
+        &mut self,
+        update: &[u8],
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
+        let earlier = Arc::clone(self.doc.flat_text());
+        let scroll_anchor = self.scroll_anchor();
+        if !self.doc.apply_room_update(update)? {
+            return Ok(false);
+        }
+        let laid_at = self.take_layouts(cx);
+        self.note_layout(laid_at);
+        self.selection_to_core();
+        let change = FlatTextChange::between(&earlier, self.doc.flat_text());
+        self.keep_places_through(&earlier, change, scroll_anchor);
+        cx.notify();
+        Ok(true)
+    }
+
+    /// The session's operations in the live room since the last take, as one update for the
+    /// room ([`DocSession::take_room_update`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSession::take_room_update`].
+    pub fn take_room_update(&mut self) -> anyhow::Result<Option<Vec<u8>>> {
+        self.doc.take_room_update()
     }
 
     /// The edit session with the layout of its display document, which the pages show.
     #[must_use]
     pub const fn doc(&self) -> &DocSession {
         &self.doc
+    }
+
+    /// Sets what the person may do in the document, as their role in the document's room gives
+    /// it: a viewer views and a commenter suggests, and the mode moves into that limit.
+    pub fn set_editing_access(&mut self, access: EditingAccess, cx: &mut Context<Self>) {
+        if self.session().editing_access() != access {
+            self.doc.set_editing_access(access);
+            cx.notify();
+        }
+    }
+
+    /// Sets the name that the person's comments and suggestions carry, none for no name.
+    pub fn set_revision_author(&mut self, author: Option<String>, cx: &mut Context<Self>) {
+        if self.session().source().revision_author() != author.as_deref() {
+            self.doc.set_revision_author(author);
+            cx.notify();
+        }
     }
 
     /// Resolved [`SelectionFormat`] at the current caret or selection.
@@ -1188,13 +1271,16 @@ impl Render for EditorView {
             })
             .unwrap_or_default();
         let caret_shown = self.caret_visible && self.focus_handle.is_focused(window);
-        let found = self.found_ranges();
+        let mut ranges = self.found_ranges();
+        let remote = self.remote_drawing(window, cx);
+        ranges.extend(remote.marks);
         let mut overlays = Overlays::collect(
             &mut self.viewport,
-            &found,
+            &ranges,
             self.doc.ime_text_range(),
             caret_shown,
         );
+        overlays.remote_carets = remote.carets;
         overlays.table_guide = self.table_guide();
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 
@@ -1222,6 +1308,8 @@ impl Render for EditorView {
             .child(
                 div()
                     .id("editor-viewport")
+                    .relative()
+                    .overflow_hidden()
                     .flex_1()
                     .size_full()
                     .on_mouse_down(
@@ -1294,6 +1382,7 @@ impl Render for EditorView {
                         )
                         .size_full(),
                     )
+                    .children(remote.flags)
                     // The secondary press above places the caret first; the menu then opens at
                     // the pointer with the items of the selection that it left.
                     .context_menu(move |menu, _window, cx| {
