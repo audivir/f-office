@@ -180,7 +180,8 @@ impl Layout<'_> {
             let shift = self.device.count(at - exact, crate::grid::Rounding::HalfUp);
             edge_steps.run = EquationRun::After(self.device.dots(shift));
         }
-        let in_equation = self.drawn_kind(glyph) == DrawnBefore::Equation;
+        let kind = self.drawn_kind(glyph);
+        let in_equation = matches!(kind, DrawnBefore::Equation | DrawnBefore::NormalMath);
         let cur_delimiter = if in_equation {
             self.shaper
                 .faces()
@@ -201,7 +202,11 @@ impl Layout<'_> {
             },
         );
         edge_steps.run = match (in_equation, edge_steps.before, edge_steps.run) {
-            (true, DrawnBefore::Equation, EquationRun::After(shift)) => {
+            (
+                true,
+                DrawnBefore::Equation | DrawnBefore::NormalMath,
+                EquationRun::After(shift),
+            ) => {
                 let clamp_forward = cur_delimiter == crate::props::MathDelimiter::Open
                     || prev_delimiter == crate::props::MathDelimiter::Close;
                 self.device.in_equation_run(
@@ -236,12 +241,12 @@ impl Layout<'_> {
         let drawn = self.drawn_kind(glyph);
         let edge = &mut edge_steps.edge;
         match (std::mem::replace(&mut edge_steps.before, drawn), drawn) {
-            (DrawnBefore::EquationSpace, DrawnBefore::Equation) => {
+            (DrawnBefore::EquationSpace, DrawnBefore::Equation | DrawnBefore::NormalMath) => {
                 self.device.after_equation_spaces(edge);
             }
             (
                 DrawnBefore::Text | DrawnBefore::Nothing,
-                DrawnBefore::Equation | DrawnBefore::EquationSpace,
+                DrawnBefore::Equation | DrawnBefore::EquationSpace | DrawnBefore::NormalMath,
             ) => {
                 edge_steps.equation = self.device.after_text(edge).map(|before| EquationSteps {
                     before,

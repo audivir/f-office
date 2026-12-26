@@ -2378,6 +2378,9 @@ impl<'a> Shaper<'a> {
         (size, per_em): (i64, i64),
     ) -> Option<(i64, i64)> {
         let face = self.faces().get(face)?;
+        if face.math.outer != crate::props::EquationOuter::Outside {
+            return None;
+        }
         self.settings
             .kerned_device_width(self.kerned_run(face), ch, Some(()))?;
         let width = self.own_device_width(face, glyph, per_em)?;
