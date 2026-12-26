@@ -2020,7 +2020,9 @@ impl Layout<'_> {
                 }
                 return;
             }
-            Piece::Shift(_) | Piece::Diagonal { .. } | Piece::Strut(_) => return,
+            Piece::Shift(_) | Piece::ScriptPart(_) | Piece::Diagonal { .. } | Piece::Strut(_) => {
+                return;
+            }
             _ => {
                 self.flush_outer_equation_mark(active, band, marks);
                 return;

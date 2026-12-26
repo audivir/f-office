@@ -1052,12 +1052,18 @@ fn ea_gap_island(line: &Line, index: usize) -> bool {
     )
 }
 
-/// Index of the last piece before `index` that is not a zero-width transparent marker.
+/// Whether `piece` is transparent when finding the pieces adjacent to an East Asian gap-spread
+/// island: zero-width metadata markers and internal math shifts (`Piece::Shift`).
+const fn is_island_transparent(piece: &Piece) -> bool {
+    crate::layout::measure::is_space_transparent(piece) || matches!(piece, Piece::Shift(_))
+}
+
+/// Index of the last piece before `index` that is not transparent to gap-spread islands.
 fn prev_non_transparent_index(line: &Line, index: usize) -> Option<usize> {
     (0..index).rev().find(|&i| {
         line.placed
             .get(i)
-            .is_some_and(|p| !crate::layout::measure::is_space_transparent(&p.piece))
+            .is_some_and(|p| !is_island_transparent(&p.piece))
     })
 }
 
@@ -1099,7 +1105,7 @@ fn island_gap_before(line: &Line, index: usize, include_spaces: bool) -> bool {
         && let Some(next) = (index..line.placed.len()).find(|&i| {
             line.placed
                 .get(i)
-                .is_some_and(|p| !crate::layout::measure::is_space_transparent(&p.piece))
+                .is_some_and(|p| !is_island_transparent(&p.piece))
         })
         && line.last_visible().is_some_and(|v| next <= v)
         && !labeled_glyph(line, next)
@@ -2098,5 +2104,55 @@ mod tests {
                 "ch={ch:?} side={side:?}"
             );
         }
+    }
+
+    #[test]
+    fn equation_script_shift_does_not_split_gap_island() {
+        use crate::lines::{Line, Piece, Placed, ScriptPart};
+        use crate::text::{FaceIndex, GapIsland, Glyph, SpaceKind};
+
+        let mut base = Glyph::plain(FaceIndex::nth(0), ' ');
+        base.space = SpaceKind::Equation;
+        base.gap_island = GapIsland::Equation;
+        let mut sup = Glyph::plain(FaceIndex::nth(0), '2');
+        sup.gap_island = GapIsland::Equation;
+        let placed = [
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ' ')),
+            Piece::Glyph(base),
+            Piece::ScriptPart(ScriptPart::Lead(Length::ZERO)),
+            Piece::Shift(Length::ZERO),
+            Piece::Glyph(sup),
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), 'M')),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, piece)| Placed {
+            x: Length::from_units(i64::try_from(i).unwrap_or(0) * 10),
+            advance: Length::from_units(10),
+            piece,
+            leader: None,
+            tab: None,
+        })
+        .collect();
+        let line = Line {
+            placed,
+            ..Line::default()
+        };
+        assert!(
+            !super::spread_gap(&line, 2, false),
+            "ScriptPart + Shift inside an equation must not open a gap-spread slot"
+        );
+        assert!(
+            !super::spread_gap(&line, 3, false),
+            "Shift inside an equation must not open a gap-spread slot"
+        );
+        assert!(
+            !super::spread_gap(&line, 4, false),
+            "first script glyph after Shift must not open a gap-spread slot"
+        );
+        assert!(
+            super::spread_gap(&line, 5, false),
+            "gap leaving the equation to regular text stays active"
+        );
     }
 }
