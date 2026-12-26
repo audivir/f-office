@@ -3099,13 +3099,19 @@ impl<'a> Shaper<'a> {
     }
 
     /// As [`Self::lifted_with_leading`], for a run of a row of a matrix: a run in a font without
-    /// a `MATH` table, such as normal text, takes the room of its ink there too.
+    /// a `MATH` table, such as normal text, takes the room of its ink there too, and a root sign
+    /// keeps its larger room above its bar.
     pub(crate) fn lifted_in_row(
         &mut self,
         face: FaceIndex,
         by: Length,
         leading: Length,
     ) -> FaceIndex {
+        let own = match self.faces().get(face).map(|face| face.math.room) {
+            Some(MathRoom::Ink { leading }) => leading,
+            _ => Length::ZERO,
+        };
+        let leading = leading.max(own);
         let lifted = self.lifted_with_leading(face, by, leading);
         let Some(mut moved) = self.faces().get(lifted).copied() else {
             return lifted;
@@ -6478,6 +6484,12 @@ impl<'a> Shaper<'a> {
             .math_script
             .and_then(|script| script.steps_with_control_sizes().next())
             .and_then(|(_, size)| size)
+            .or_else(|| {
+                props
+                    .math_space_size
+                    .as_deref()
+                    .and_then(crate::props::MathSpaceSize::half_points)
+            })
             .filter(|half_points| *half_points > 0)
             .and_then(Length::from_half_points)
             .unwrap_or_else(|| full_size(props));

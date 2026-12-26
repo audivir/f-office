@@ -4934,6 +4934,15 @@ fn spaces_a_number_after_its_hash_as_after_a_letter_in_the_cell_of_the_equation(
     assert!(spaces_before(&fraction) > spaces_before(&run("1")));
     assert!(spaces_before(&run("=1")) > spaces_before(&run("1")));
     assert_eq!(spaces_before(&run(",1")), spaces_before(&run("1")));
+    // a base with scripts holds the space of the fraction that starts it.
+    let raised = format!(
+        "<m:sSup><m:e>{fraction}</m:e><m:sup>{}</m:sup></m:sSup>",
+        run("2")
+    );
+    assert_eq!(spaces_before(&raised), spaces_before(&fraction));
+    // the space after a second hash belongs to the number.
+    let doubled = format!("{}{fraction}", run("#"));
+    assert_eq!(spaces_before(&doubled), spaces_before(&run("1")));
     // a typed space belongs to the number.
     assert_eq!(
         spaces_before(&format!("{}{fraction}", run(" "))),
@@ -4954,6 +4963,62 @@ fn hides_a_lone_hash_or_ampersand_of_normal_text_in_an_equation_array() {
     assert!(array(&normal("a#")).contains("a#"));
     assert!(array(&[normal("a"), normal("#")].concat()).contains('#'));
     assert!(text(&runs(&normal("#"))).contains('#'));
+}
+
+#[test]
+fn hash_takes_no_place_between_an_equation_and_its_number() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let fraction = format!("<m:f><m:num>{0}</m:num><m:den>{0}</m:den></m:f>", run("a"));
+    let spaces = |row: &str| {
+        let runs = runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>"));
+        let text = text(&runs);
+        text.chars()
+            .filter(|ch| ('\u{2000}'..='\u{205f}').contains(ch))
+            .count()
+    };
+    // the space after an operator or a fraction is the only one before a fraction.
+    let after = |equation: &str| spaces(&format!("{equation}{}{fraction}", run("#")));
+    assert_eq!(after(&run("x+")), spaces(&run("x+#1")));
+    assert_eq!(after(&fraction), after(&run("x")));
+    let tall = format!("<m:d><m:e>{fraction}</m:e></m:d>");
+    assert_eq!(
+        spaces(&format!("{tall}{}{tall}", run("#"))),
+        spaces(&format!("{tall}{tall}"))
+    );
+    // a comma or a period that starts a number is a decimal mark.
+    assert_eq!(spaces(&run("x#,1")), spaces(&run("x#1")));
+    assert_eq!(spaces(&run("x#.1")), spaces(&run("x#1")));
+}
+
+#[test]
+fn widens_the_bar_only_around_a_barred_fraction_alone_in_a_part() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let of = |kind: &str, num: &str, den: &str| {
+        format!("<m:f>{kind}<m:num>{num}</m:num><m:den>{den}</m:den></m:f>")
+    };
+    let no_bar = r#"<m:fPr><m:type m:val="noBar"/></m:fPr>"#;
+    let (a, b) = (run("a"), run("b"));
+    let inner = of("", &a, &b);
+    let widened = |math: &str| {
+        let runs = runs(math);
+        let mut marks = runs.iter().flat_map(|run| &run.content);
+        marks.any(|c| matches!(c, Content::Stack(StackMark::StartAroundFraction(_))))
+    };
+    assert!(widened(&of("", &inner, &b)));
+    assert!(widened(&of("", &a, &inner)));
+    assert!(!widened(&of("", &format!("{}{inner}", run("1+")), &b)));
+    assert!(!widened(&of(no_bar, &inner, &b)));
+    assert!(!widened(&of("", &of(no_bar, &a, &b), &b)));
+}
+
+#[test]
+fn steps_only_a_fraction_without_a_bar_down_inside_a_display_fraction() {
+    use crate::props::{MathScript, MathStep, MathStyle};
+    let display = MathScript::display();
+    let text = |step| display.step_style(MathStyle::Text, step);
+    assert_eq!(text(MathStep::Numerator), MathStyle::Text);
+    assert_eq!(text(MathStep::StackTop), MathStyle::Script);
+    assert_eq!(text(MathStep::StackBottom), MathStyle::Script);
 }
 
 fn break_keeps_in(inner: &str, script: MathScript) -> Vec<crate::text::OperatorBreakKeep> {

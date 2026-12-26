@@ -100,8 +100,8 @@ mod snap_cells;
 mod structures;
 mod warichu;
 
-use gap_minimums::Stacked;
 pub(super) use gap_minimums::bar_edges;
+use gap_minimums::{Between, Stacked};
 use grown_delimiters::Grown;
 use horizontal_rules::RuleRoom;
 pub(super) use hyphen_points::HyphenRun;
@@ -737,6 +737,27 @@ pub(super) struct OpenStack {
     second: Option<usize>,
     align: StackAlign,
     lead: Length,
+    /// How far the bar runs past the wider part on each side.
+    beyond: Length,
+    /// The face and the gap minimum of a fraction without a bar.
+    barless: Option<(FaceIndex, GapMinimum)>,
+}
+
+impl OpenStack {
+    /// A stack without a bar whose first part starts at the end of `pieces`, after a shift.
+    fn without_bar(pieces: &mut Vec<Piece>, align: StackAlign, lead: Length) -> Self {
+        let first = pieces.len();
+        pieces.push(Piece::Shift(Length::ZERO));
+        Self {
+            bar: None,
+            first,
+            second: None,
+            align,
+            lead,
+            beyond: Length::ZERO,
+            barless: None,
+        }
+    }
 }
 
 /// Places the mark of a stack of two parts in `pieces`, such as a stacked fraction or the
@@ -760,7 +781,26 @@ pub(super) fn stack(
     mark: StackMark,
     (face, lead, correction): (Option<FaceIndex>, Length, &SpanCorrection<'_>),
 ) -> Option<Stacked> {
+    let (mark, beyond) = match mark {
+        StackMark::StartAroundFraction(minimum) => (
+            StackMark::Start {
+                bar: Some(minimum),
+                centered: true,
+            },
+            lead,
+        ),
+        mark => (mark, Length::ZERO),
+    };
     match mark {
+        StackMark::StartAroundFraction(_) => None,
+        StackMark::StartWithoutBar(minimum) => {
+            let stack = OpenStack::without_bar(pieces, StackAlign::Center, Length::ZERO);
+            open.push(OpenStack {
+                barless: face.map(|face| (face, minimum)),
+                ..stack
+            });
+            None
+        }
         StackMark::Start { bar, centered } => {
             let bar = bar.zip(face).map(|(minimum, face)| {
                 pieces.push(Piece::Bar {
@@ -779,30 +819,22 @@ pub(super) fn stack(
                     StackAlign::Left
                 },
                 lead: Length::ZERO,
+                beyond,
+                barless: None,
             });
             pieces.push(Piece::Shift(Length::ZERO));
             None
         }
         StackMark::StartBeside(_) => {
-            open.push(OpenStack {
-                bar: None,
-                first: pieces.len(),
-                second: None,
-                align: StackAlign::Left,
-                lead,
-            });
-            pieces.push(Piece::Shift(Length::ZERO));
+            open.push(OpenStack::without_bar(pieces, StackAlign::Left, lead));
             None
         }
         StackMark::StartRight => {
-            open.push(OpenStack {
-                bar: None,
-                first: pieces.len(),
-                second: None,
-                align: StackAlign::Right,
-                lead: Length::ZERO,
-            });
-            pieces.push(Piece::Shift(Length::ZERO));
+            open.push(OpenStack::without_bar(
+                pieces,
+                StackAlign::Right,
+                Length::ZERO,
+            ));
             None
         }
         StackMark::Middle => {
@@ -812,53 +844,65 @@ pub(super) fn stack(
             pieces.push(Piece::Shift(Length::ZERO));
             None
         }
-        StackMark::End => {
-            let stack = open.pop()?;
-            let end = pieces.len();
-            let middle = stack.second.unwrap_or(end);
-            let parts = end;
-            // Each part's advance and the correction past it.
-            let width = |range: std::ops::Range<usize>| -> (Length, Length) {
-                let span = pieces.get(range).unwrap_or(&[]);
-                let past = stack.bar.map_or(Length::ZERO, |_| correction(span));
-                (span.iter().map(advance).sum(), past)
-            };
-            let (first, first_past) = width(stack.first + 1..middle);
-            let (second, second_past) = width((middle + 1).min(end)..end);
-            let wide = (first + first_past).max(second + second_past);
-            let before = |part: Length| match stack.align {
-                StackAlign::Left => Length::ZERO,
-                StackAlign::Center => (wide - part).div_toward_zero(2),
-                StackAlign::Right => wide - part,
-            };
-            let (before_first, before_second) = (
-                before(first + first_past) - stack.lead,
-                before(second + second_past),
-            );
-            // The wider part ends at `wide` unless the first part starts to the left.
-            let end = (before_first + first + first_past).max(before_second + second + second_past);
-            let shift = |at: usize, by: Length, pieces: &mut Vec<Piece>| {
-                if let Some(piece) = pieces.get_mut(at) {
-                    *piece = Piece::Shift(by);
-                }
-            };
-            shift(stack.first, before_first, pieces);
-            if let Some(middle) = stack.second {
-                shift(middle, before_second - before_first - first, pieces);
-            }
-            pieces.push(Piece::Shift(end - before_second - second));
-            if let Some(Piece::Bar { width, .. }) = stack.bar.and_then(|(at, _)| pieces.get_mut(at))
-            {
-                *width = end;
-            }
-            stack.bar.map(|(bar, minimum)| Stacked {
-                bar,
-                minimum,
-                numerator: stack.first + 1..middle,
-                denominator: (middle + 1).min(parts)..parts,
-            })
-        }
+        StackMark::End => close_stack(&open.pop()?, pieces, correction),
     }
+}
+
+/// Places the parts of `stack`, which ends at the end of `pieces`, with the `correction` past
+/// each part of a stack with a bar.
+fn close_stack(
+    stack: &OpenStack,
+    pieces: &mut Vec<Piece>,
+    correction: &SpanCorrection<'_>,
+) -> Option<Stacked> {
+    let end = pieces.len();
+    let middle = stack.second.unwrap_or(end);
+    let parts = end;
+    // Each part's advance and the correction past it.
+    let width = |range: std::ops::Range<usize>| -> (Length, Length) {
+        let span = pieces.get(range).unwrap_or(&[]);
+        let past = stack.bar.map_or(Length::ZERO, |_| correction(span));
+        (span.iter().map(advance).sum(), past)
+    };
+    let (first, first_past) = width(stack.first + 1..middle);
+    let (second, second_past) = width((middle + 1).min(end)..end);
+    let wide = (first + first_past).max(second + second_past) + stack.beyond * 2;
+    let before = |part: Length| match stack.align {
+        StackAlign::Left => Length::ZERO,
+        StackAlign::Center => (wide - part).div_toward_zero(2),
+        StackAlign::Right => wide - part,
+    };
+    let (before_first, before_second) = (
+        before(first + first_past) - stack.lead,
+        before(second + second_past),
+    );
+    // The wider part ends at `wide` unless the first part starts to the left.
+    let end = (before_first + first + first_past).max(before_second + second + second_past)
+        + stack.beyond;
+    let shift = |at: usize, by: Length, pieces: &mut Vec<Piece>| {
+        if let Some(piece) = pieces.get_mut(at) {
+            *piece = Piece::Shift(by);
+        }
+    };
+    shift(stack.first, before_first, pieces);
+    if let Some(middle) = stack.second {
+        shift(middle, before_second - before_first - first, pieces);
+    }
+    pieces.push(Piece::Shift(end - before_second - second));
+    if let Some(Piece::Bar { width, .. }) = stack.bar.and_then(|(at, _)| pieces.get_mut(at)) {
+        *width = end;
+    }
+    let between = match (stack.bar, stack.barless) {
+        (Some((bar, minimum)), _) => Some((Between::Bar(bar), minimum)),
+        (None, Some((face, minimum))) => Some((Between::Gap(face), minimum)),
+        (None, None) => None,
+    };
+    between.map(|(between, minimum)| Stacked {
+        between,
+        minimum,
+        numerator: stack.first + 1..middle,
+        denominator: (middle + 1).min(parts)..parts,
+    })
 }
 
 /// Returns the `(first, end)` glyph spans of all auto-numbered footnote and endnote references
@@ -3308,6 +3352,11 @@ impl Layout<'_> {
                     _ => None,
                 })
                 .unwrap_or_else(|| self.shaper.italic_correction(face, operator)),
+            (StackMark::StartAroundFraction(_), Some(face)) => {
+                self.shaper.faces().get(face).map_or(Length::ZERO, |face| {
+                    (face.size * crate::params::FRACTION_AROUND_FRACTION_PERCENT).div_round(100)
+                })
+            }
             _ => Length::ZERO,
         };
         let correction = |part: &[Piece]| last_italic_correction(&self.shaper, part);
