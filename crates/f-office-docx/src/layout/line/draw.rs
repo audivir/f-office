@@ -8932,40 +8932,20 @@ mod tests {
             ..MathFace::default()
         };
 
-        assert_eq!(DrawnBefore::of(None, false, false), DrawnBefore::Text);
-        assert_eq!(
-            DrawnBefore::of(Some(outside), false, false),
-            DrawnBefore::Text
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(outside), true, true),
-            DrawnBefore::Text
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(normal_math), false, false),
-            DrawnBefore::NormalMath
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(normal_math), true, true),
-            DrawnBefore::NormalMath
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(equation), false, false),
-            DrawnBefore::Equation
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(equation), true, false),
-            DrawnBefore::EquationAutoSpace
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(equation), true, true),
-            DrawnBefore::EquationTypedSpace
-        );
         // Sentinels for typed Unicode math spaces (other than U+00A0) have `whitespace = false`
         // under `char::is_whitespace` yet still classify as `EquationTypedSpace`.
-        assert_eq!(
-            DrawnBefore::of(Some(equation), false, true),
-            DrawnBefore::EquationTypedSpace
-        );
+        for (math, whitespace, typed, expected) in [
+            (None, false, false, DrawnBefore::Text),
+            (Some(outside), false, false, DrawnBefore::Text),
+            (Some(outside), true, true, DrawnBefore::Text),
+            (Some(normal_math), false, false, DrawnBefore::NormalMath),
+            (Some(normal_math), true, true, DrawnBefore::NormalMath),
+            (Some(equation), false, false, DrawnBefore::Equation),
+            (Some(equation), true, false, DrawnBefore::EquationAutoSpace),
+            (Some(equation), true, true, DrawnBefore::EquationTypedSpace),
+            (Some(equation), false, true, DrawnBefore::EquationTypedSpace),
+        ] {
+            assert_eq!(DrawnBefore::of(math, whitespace, typed), expected);
+        }
     }
 }
