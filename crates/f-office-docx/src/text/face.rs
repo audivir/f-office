@@ -1815,7 +1815,7 @@ pub(crate) enum PhantomEdge {
 
 impl PhantomEdge {
     pub(crate) const fn in_phantom(self) -> bool {
-        !matches!(self, Self::None)
+        matches!(self, Self::Inside | Self::Enter | Self::Exit | Self::Both)
     }
 
     pub(crate) const fn is_enter(self) -> bool {
