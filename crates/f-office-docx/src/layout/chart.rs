@@ -867,8 +867,12 @@ pub(super) const fn vertical_value_label_side(chart: &Columns) -> ValueLabelSide
 /// Whether the category labels of `chart`, when its category axis crosses inside the plot area,
 /// hang from that axis: those of a flat chart of vertical values with an automatic plot area.
 fn hangs_inside(chart: &Columns) -> bool {
-    chart.plot_place == PlotPlace::Automatic
-        && !chart.axis_forms.category_hidden
+    chart.plot_place == PlotPlace::Automatic && hangs_in_flat_chart(chart)
+}
+
+/// Whether `chart` is flat, with vertical values and category labels that no data table holds.
+fn hangs_in_flat_chart(chart: &Columns) -> bool {
+    !chart.axis_forms.category_hidden
         && chart.category_names.is_some()
         && chart.data_table.is_none()
         && !chart.group.is_3d()
@@ -3649,8 +3653,72 @@ impl Layout<'_> {
             let lines = self.label_lines(chart)?;
             let edge = self.plot_side_lines(chart, lines)?.untitled_edge();
             plot.bottom = bottom_for_inner_labels(axis, plot, (full.bottom, edge), frame)?;
+        } else if below == BelowLines::Drawn && !labels_below {
+            return self.moved_manual_plot(chart, axis, plot, frame);
         }
         Some(plot)
+    }
+
+    /// The plot area `plot` of an `inner` manual layout in `frame`, moved for category labels turned
+    /// 45 degrees that hang from the category axis inside it, on a target that moves it
+    /// ([`decisions::chart_manual_plot_moves`]). With the part `r` of the plot area below the
+    /// axis and `h` its height, the labels as they are cut for the plot area
+    /// ([`Self::below_form_at`]) hang `o = room - r × h` below it, and its bottom lies at least
+    /// `o / (1 - r)` above the frame's bottom. Where the file puts it lower, the plot area moves up
+    /// with its height, but its top at most to half a line of the value labels below the frame's.
+    /// Its new top stays, and the bottom goes where the whole labels
+    /// ([`Self::whole_diagonal_form`]) end at the frame's bottom ([`bottom_for_inner_labels`], with
+    /// half a line of the value labels as the pad), but at most to that half line above it.
+    /// Reversed categories, for which Word moves the left and the right edge too, keep the written
+    /// place.
+    fn moved_manual_plot(
+        &mut self,
+        chart: &Columns,
+        axis: &ValueAxis,
+        plot: Edges<Length>,
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
+        let manual = matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner);
+        if !manual
+            || !hangs_in_flat_chart(chart)
+            || chart.axis_forms.is_reversed()
+            || !decisions::chart_manual_plot_moves(&self.context.quirks)
+        {
+            return Some(plot);
+        }
+        let (height, span) = (plot.bottom - plot.top, plot.right - plot.left);
+        let anchor = axis.along((plot.bottom, plot.top), axis.crossing)?;
+        let (depth, above) = (plot.bottom - anchor, anchor - plot.top);
+        let cut = self.below_form_at(chart, span, frame, Some(anchor));
+        let Some(cut) = cut.and_then(|cut| self.diagonal_room(chart, &cut)) else {
+            return Some(plot);
+        };
+        if above <= Length::ZERO || depth <= Length::ZERO {
+            return Some(plot);
+        }
+        let beyond = (cut - depth)
+            .checked_mul(height.units())?
+            .checked_div_round(above.units())?;
+        let up = plot.bottom - (frame.bottom - beyond);
+        if up <= Length::ZERO {
+            return Some(plot);
+        }
+        let lines = self.label_lines(chart)?;
+        let half_line = self.plot_side_lines(chart, lines)?.left_half_line();
+        let edge = CHART_LINES_UNTITLED_LABEL_TOP + half_line;
+        let top = (plot.top - up).max(frame.top + half_line);
+        let Some((whole, _)) = self.whole_diagonal_form(chart, (top, span), frame) else {
+            return Some(plot);
+        };
+        let whole = frame.bottom - self.diagonal_room(chart, &whole)?;
+        let lowest = Edges {
+            top,
+            bottom: frame.bottom - half_line,
+            ..plot
+        };
+        let bottom = bottom_for_inner_labels(axis, lowest, (whole, edge), frame)?;
+        let moved = Edges { bottom, ..lowest };
+        Some(moved)
     }
 
     fn side_label_rooms(

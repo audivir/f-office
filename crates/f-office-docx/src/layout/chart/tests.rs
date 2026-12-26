@@ -6619,6 +6619,94 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
     assert_eq!(tiny_long, None);
 }
 
+/// The manual plot area of a chart whose last label has `letters` letters, its axis at a quarter of
+/// its height, and whether that label is drawn whole.
+fn manual_place(
+    letters: usize,
+    moves: crate::quirks::ChartManualPlotMoves,
+) -> (Edges<Length>, Length, bool) {
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let edges = LayoutBox::edge(
+        decimal("0.12"),
+        decimal("0.10"),
+        decimal("0.80"),
+        decimal("0.76"),
+    );
+    let chart = Columns {
+        plot_place: PlotPlace::Manual(PlotLayout { inner: true, edges }),
+        scale: SetScale {
+            min: Some(decimal("-10")),
+            max: Some(decimal("30")),
+            major_unit: Some(decimal("10")),
+            ..SetScale::default()
+        },
+        ..long_last_columns(letters, 'e', false)
+    };
+    let mut placed = None;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines).with_variant(moves),
+        |layout| {
+            let axis = ValueAxis::of(&chart).unwrap();
+            let plot = layout.font_line_plot(&chart, &axis, frame).unwrap();
+            let anchor = axis.along((plot.bottom, plot.top), axis.crossing).unwrap();
+            let names = chart.category_names.as_ref().unwrap();
+            let lines = layout.label_lines(&chart).unwrap();
+            let across = (plot.top, plot.right - plot.left);
+            let (form, _) = layout
+                .drawn_form(&chart, names, (across, frame, anchor), lines)
+                .unwrap();
+            let cut = form.turned_cuts.last().cloned().flatten();
+            placed = Some((plot, anchor, cut.is_none()));
+        },
+    );
+    placed.unwrap()
+}
+
+#[test]
+fn moves_a_manual_plot_area_up_for_turned_labels_that_hang_inside_it() {
+    use crate::quirks::ChartManualPlotMoves;
+    let kept = manual_place(24, ChartManualPlotMoves::Never);
+    let moved = manual_place(24, ChartManualPlotMoves::ForTurnedLabels);
+    // The plot area as the file writes it cuts the label, and the moved one shows it whole.
+    assert!(!kept.2 && moved.2, "{kept:?} {moved:?}");
+    assert!(
+        moved.0.top < kept.0.top && moved.1 < kept.1,
+        "{kept:?} {moved:?}"
+    );
+    assert_eq!((moved.0.left, moved.0.right), (kept.0.left, kept.0.right));
+}
+
+#[test]
+fn draws_a_turned_label_whole_only_where_the_manual_plot_area_moved() {
+    use crate::quirks::ChartManualPlotMoves;
+    // Where the plot area stays, a label is cut as without the rule, also when it lacks less than
+    // half a line of room.
+    let pairs = (10..=30).map(|letters| {
+        let kept = manual_place(letters, ChartManualPlotMoves::Never);
+        (
+            letters,
+            kept,
+            manual_place(letters, ChartManualPlotMoves::ForTurnedLabels),
+        )
+    });
+    let (stays, moves): (Vec<_>, Vec<_>) = pairs.partition(|(_, kept, now)| kept.0 == now.0);
+    assert!(stays.iter().all(|(_, kept, now)| kept == now), "{stays:?}");
+    assert!(
+        (moves.iter()).all(|(_, kept, now)| now.0.top < kept.0.top && now.2),
+        "{moves:?}"
+    );
+    // Both occur, and among the plot areas that stay some cut the label.
+    assert!(
+        !moves.is_empty() && stays.iter().any(|(_, kept, _)| kept.2),
+        "{stays:?}"
+    );
+}
+
 #[test]
 fn puts_the_ascent_of_a_label_on_dots_and_keeps_the_start_of_its_line() {
     let lines = |top| super::LabelLines {

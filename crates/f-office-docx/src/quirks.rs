@@ -9084,6 +9084,28 @@ pub enum ChartRectangles {
 }
 quirk!(ChartRectangles: AsPage, InPlace);
 
+/// The **manual plot area of a chart whose turned labels hang inside it**: what happens to an
+/// `inner` manual plot area whose category axis crosses the value axis inside it, when the labels
+/// turned 45 degrees below that axis take more room than the plot area leaves them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChartManualPlotMoves {
+    /// F-Office's earlier reading: the plot area stays, and the labels are cut short.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Never,
+    /// Where the labels, cut for the plot area as the file writes it, would hang too far below
+    /// it, the plot area moves up with its height kept, then the axis goes where the whole labels
+    /// end at the frame's bottom while the new top stays. Else it stays, and the labels are cut
+    /// short.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ForTurnedLabels,
+}
+quirk!(ChartManualPlotMoves: Never, ForTurnedLabels);
+
 /// The **clip of an inline chart**: what of a chart in a line shows where the chart, or the
 /// line of its area, reaches past its line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12746,6 +12768,8 @@ pub struct Quirks {
     pub(crate) inline_picture_clip: InlinePictureClip,
     /// See [`ChartAreaLine`].
     pub(crate) chart_area_line: ChartAreaLine,
+    /// See [`ChartManualPlotMoves`].
+    pub(crate) chart_manual_plot_moves: ChartManualPlotMoves,
     /// See [`ChartRectangles`].
     pub(crate) chart_rectangles: ChartRectangles,
     /// See [`InlineChartClip`].
@@ -13342,6 +13366,7 @@ pub const NAMES: &[&str] = &[
     PictureTurns::NAME,
     InlinePictureClip::NAME,
     ChartAreaLine::NAME,
+    ChartManualPlotMoves::NAME,
     ChartRectangles::NAME,
     InlineChartClip::NAME,
     ChartLineStrokes::NAME,
@@ -13884,6 +13909,7 @@ impl Quirks {
             picture_turns: one(variant)?,
             inline_picture_clip: one(variant)?,
             chart_area_line: one(variant)?,
+            chart_manual_plot_moves: one(variant)?,
             chart_rectangles: one(variant)?,
             inline_chart_clip: one(variant)?,
             chart_line_strokes: one(variant)?,
@@ -14394,6 +14420,7 @@ impl Quirks {
             |quirks| chosen(quirks.picture_turns),
             |quirks| chosen(quirks.inline_picture_clip),
             |quirks| chosen(quirks.chart_area_line),
+            |quirks| chosen(quirks.chart_manual_plot_moves),
             |quirks| chosen(quirks.chart_rectangles),
             |quirks| chosen(quirks.inline_chart_clip),
             |quirks| chosen(quirks.chart_line_strokes),

@@ -1887,6 +1887,11 @@ value = "LineBox"
 [quirks.ChartAreaLine]
 value = "Last"
 
+# A manual plot area moves up for labels turned 45 degrees that hang from an axis inside it, and
+# shows them whole.
+[quirks.ChartManualPlotMoves]
+value = "ForTurnedLabels"
+
 # The PDF writer leaves the lines, the bars and the other rectangles of a chart where the chart's
 # layout puts them.
 [quirks.ChartRectangles]

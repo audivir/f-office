@@ -462,7 +462,8 @@ impl Layout<'_> {
         let (run_units, rise_units, lowest) = perspective_bottom_slope(picture, width)?;
         let span = Length::from_units(run_units);
         let color = self.label_color(chart.category_label_fill.as_ref());
-        let (layout, lines) = self.drawn_form(chart, names, (span, frame, lowest), lines)?;
+        let (layout, lines) =
+            self.drawn_form(chart, names, ((frame.top, span), frame, lowest), lines)?;
         let props = super::category_props(chart, chart.label_size);
         let mut items = Vec::new();
         for (idx, name) in layout.shown(names) {

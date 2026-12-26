@@ -1707,6 +1707,10 @@ value = "Unknown"
 [quirks.ChartAreaLine]
 value = "WithFill"
 
+# A manual plot area stays where the file writes it, and labels turned inside it are cut short.
+[quirks.ChartManualPlotMoves]
+value = "Never"
+
 # The PDF writer moves the rectangles of a chart as those of the page.
 [quirks.ChartRectangles]
 value = "AsPage"

@@ -63,7 +63,6 @@ use crate::quirks::AlignedObjectEnd;
 use crate::quirks::CellBoxLines;
 use crate::quirks::CellClipStart;
 use crate::quirks::ChartAreaLine;
-use crate::quirks::ChartRectangles;
 use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
@@ -146,6 +145,7 @@ use crate::quirks::{
     UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
     VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
+use crate::quirks::{ChartManualPlotMoves, ChartRectangles};
 use crate::quirks::{CombineLayout, HorizontalRuns};
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -3854,6 +3854,16 @@ pub(in crate::layout) fn joined_underline<T>(
 pub(in crate::layout) fn chart_plot_rule(quirks: &Quirks, chart: &Columns) -> Option<PlotRule> {
     // quirk: ChartPlotArea (src/quirks.rs)
     PlotRules::of(quirks).rule(chart).ok()
+}
+
+/// Whether a manual plot area moves up for labels turned 45 degrees that hang from an axis inside it
+/// (`ChartManualPlotMoves::ForTurnedLabels`); else it stays where the file writes it.
+pub(in crate::layout) fn chart_manual_plot_moves(quirks: &Quirks) -> bool {
+    match quirks.chart_manual_plot_moves {
+        ChartManualPlotMoves::Never => false,
+        // quirk: ChartManualPlotMoves::ForTurnedLabels (src/quirks.rs)
+        ChartManualPlotMoves::ForTurnedLabels => true,
+    }
 }
 
 /// The value axis and the plot area of a chart whose plot area comes from its labels' lines,
