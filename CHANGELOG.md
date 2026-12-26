@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-26
+
+### Added
+
+- **Tagged PDF output by default (`f-office-docx`, `f-office-pdf`, `f-office`)**: emitted document `/Lang` from the document's `w:lang`, structure trees (`Document`, `H1`–`H6`, `P`, `L`/`LI`/`Lbl`/`LBody`, `/Span`), and header/footer pagination artifacts by default, with an `untagged-page` warning when a page cannot be marked (progress toward #10).
+
+### Fixed
+
+- **npm release WASM smoke budget (`packages/scripts/vite-smoke.mjs`)**: raised the optimized WASM size check ceiling from 12.5 MiB to 15.5 MiB to account for collaborative editing (`f-office-docs-collab`) so all `@f-office/*` npm packages publish cleanly.
+- **DrawingML gradients and compound dashes (`f-office-drawingml`)**: rendered mirrored tiled linear gradients (`a:tileRect` / `flip`) and fixed the clockwise start corner and dash phase for round-capped compound dashed outlines.
+- **Equation normal text and typed spaces (`f-office-docx`)**: stepped normal-text (`m:nor`) runs and typed breakable spaces inside `m:oMath` under equation stepping rules with forward clamps.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added
@@ -569,7 +581,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/f-hq/f-office/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/f-hq/f-office/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/f-hq/f-office/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/f-hq/f-office/compare/v0.13.1...v0.13.2
