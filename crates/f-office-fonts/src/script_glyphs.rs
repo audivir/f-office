@@ -11,7 +11,7 @@ use skrifa::raw::tables::gsub::{
 use skrifa::raw::types::{BigEndian, Tag};
 use skrifa::raw::{ReadError, TableProvider};
 
-use crate::ligature::{DEFAULT, LATIN, feature_lookups};
+use crate::ligature::{DEFAULT, LATIN, feature_lookups, lookups_of};
 use crate::{FontDb, FontId};
 
 const MATH: Tag = Tag::new(b"math");
@@ -19,6 +19,9 @@ const SSTY: Tag = Tag::new(b"ssty");
 const FLAC: Tag = Tag::new(b"flac");
 const DTLS: Tag = Tag::new(b"dtls");
 const VERT: Tag = Tag::new(b"vert");
+const LOCL: Tag = Tag::new(b"locl");
+const ARAB: Tag = Tag::new(b"arab");
+const FARSI: Tag = Tag::new(b"FAR ");
 const PNUM: Tag = Tag::new(b"pnum");
 const TNUM: Tag = Tag::new(b"tnum");
 const LNUM: Tag = Tag::new(b"lnum");
@@ -212,6 +215,24 @@ fn feature(gsub: &Gsub<'_>, tag: Tag) -> Result<ScriptGlyphs, ReadError> {
     lookups_at(gsub, indices)
 }
 
+/// The lookups of the feature `locl` in the Persian language of the Arabic script, none in a font
+/// without that language.
+fn persian(gsub: &Gsub<'_>) -> Result<ScriptGlyphs, ReadError> {
+    let scripts = gsub.script_list()?;
+    let mut records = scripts.script_records().iter();
+    let Some(record) = records.find(|record| record.script_tag() == ARAB) else {
+        return Ok(ScriptGlyphs::default());
+    };
+    let script = record.script(scripts.offset_data())?;
+    let mut languages = script.lang_sys_records().iter();
+    let Some(language) = languages.find(|record| record.lang_sys_tag() == FARSI) else {
+        return Ok(ScriptGlyphs::default());
+    };
+    let language = language.lang_sys(script.offset_data())?;
+    let indices = lookups_of(&language, &gsub.feature_list()?, LOCL)?;
+    lookups_at(gsub, indices)
+}
+
 fn every_record(gsub: &Gsub<'_>, tag: Tag) -> Result<ScriptGlyphs, ReadError> {
     let features = gsub.feature_list()?;
     let mut indices: Vec<u16> = Vec::new();
@@ -368,6 +389,23 @@ impl FontDb {
         let font = face.font()?;
         face.dotless_forms
             .get_or_init(|| ScriptGlyphs::read_feature(font.tables().gsub(), DTLS))
+            .apply(glyph, ScriptLevel::Script)
+    }
+
+    /// Returns the Persian form of a glyph: the glyph that the font's `locl` feature puts in its
+    /// place for the Persian language of the Arabic script.
+    ///
+    /// Returns `None` for an unknown face, a font without the feature, and a glyph that the
+    /// feature does not change.
+    #[must_use]
+    pub fn persian_form(&self, id: FontId, glyph: u32) -> Option<u32> {
+        let face = self.face(id)?;
+        let font = face.font()?;
+        face.persian_forms
+            .get_or_init(|| {
+                let gsub = font.tables().gsub();
+                gsub.and_then(|gsub| persian(&gsub)).unwrap_or_default()
+            })
             .apply(glyph, ScriptLevel::Script)
     }
 

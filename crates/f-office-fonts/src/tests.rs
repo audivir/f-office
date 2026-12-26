@@ -1031,6 +1031,25 @@ fn a_face_without_the_kern_feature_of_gpos_takes_its_kerning_from_the_kern_table
     assert_eq!(kerned.kerning_source(unknown), KerningSource::KernTable);
 }
 
+#[test]
+fn gives_the_size_of_the_kern_table_from_the_table_directory() {
+    let id = FontId::from_index(0);
+    // Two subtables of one pair each: a header of 4 bytes and 20 bytes for each subtable.
+    let kerned = database(&[with_kern(&[(1, 2, -120)])]);
+    assert_eq!(kerned.kern_table_bytes(id), Some(44));
+    assert_eq!(kerned.kern_table_bytes(FontId::from_index(7)), None);
+    let plain = database(&[renamed_table(
+        &with_kern(&[(1, 2, -120)]),
+        *b"kern",
+        *b"kerx",
+    )]);
+    assert_eq!(plain.kern_table_bytes(id), None);
+    // The pairs of two subtables of 6,000 pairs take more bytes than 16 bits count.
+    let pairs: Vec<(u16, u16, i16)> = (0..6000).map(|k| (k / 100, k % 100, -1)).collect();
+    let large = database(&[with_kern(&pairs)]);
+    assert_eq!(large.kern_table_bytes(id), Some(4 + 2 * (14 + 6 * 6000)));
+}
+
 /// Carlito's glyphs of `A` and `V`, and three databases of Carlito: with its `GPOS` only, with
 /// its `GPOS` and a `kern` table that kerns the pair by -120, and with that `kern` table only.
 fn kerning_sources() -> ((u32, u32), [FontDb; 3]) {

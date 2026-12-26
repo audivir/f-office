@@ -8,7 +8,7 @@ use f_office_units::{Edges, Length};
 use super::shape::ExtraDot;
 use super::{ClosingStart, Gaps, Shape, Sides, Slot, TopPart, width};
 use crate::body::PieceSide;
-use crate::grid::{Device, Rounding};
+use crate::grid::{Device, LineRounding, Rounding};
 use crate::layout::dashes::{Direction, along, drawn_piece, span};
 use crate::layout::line::height::{BoxTop, SpaceBefore, row_line_dot};
 use crate::layout::page_items::{LineMark, PageItems, painted};
@@ -22,6 +22,7 @@ use crate::props::{Border, Color, DashStyle, PieceStyle, ShadingFill};
 
 mod diagonals;
 mod joints;
+mod plain_rows;
 
 /// Where the table's own outline ends below a row of a table with cell spacing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -858,9 +859,10 @@ impl Layout<'_> {
     /// place plus its exact width, and starts its width in whole dots above that end. An end
     /// that lies exactly half a dot past a whole dot takes the dot on the side of the twips
     /// rest of the row that ends at `y`, as a row's line does ([`row_line_dot`]), and without
-    /// one the dot below. A border that the device places as one line
-    /// ([`Device::whole_table_border`]) ends so as one line of all its parts, and its lines lie
-    /// in it one after the other.
+    /// one the dot below. Below a plain last row (`plain_rows`) the line starts its width
+    /// rounded to the nearest dot, a half up, above its end, and keeps its drawn width. A
+    /// border that the device places as one line ([`Device::whole_table_border`]) ends so as one
+    /// line of all its parts, and its lines lie in it one after the other.
     pub(super) fn bottom_parts(&self, border: Border, y: Length) -> Vec<LinePart> {
         let device = self.device;
         let rest = self
@@ -868,6 +870,7 @@ impl Layout<'_> {
             .row_end
             .filter(|end| end.at == y)
             .map(|end| end.twips);
+        let plain = self.table_twips.closing == Some(y);
         if has_shadow_or_space(border) {
             let parts = device
                 .whole_table_border(&border)
@@ -896,10 +899,15 @@ impl Layout<'_> {
             .into_iter()
             .map(|(offset, thickness)| {
                 let thick = device.table_line_thickness(thickness);
+                let above = if plain {
+                    device.line_thickness(thickness, LineRounding::Nearest)
+                } else {
+                    thick
+                };
                 let start = device
                     .centered_table_line(|| {
                         let end = y + offset + thickness;
-                        row_line_dot(&device, end, rest, BoxTop::Lower) - thick
+                        row_line_dot(&device, end, rest, BoxTop::Lower) - above
                     })
                     .unwrap_or_else(|| device.snap(y + offset));
                 LinePart { start, thick }

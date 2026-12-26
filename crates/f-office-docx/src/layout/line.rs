@@ -20,7 +20,7 @@ use super::notes::Foot;
 mod aligned;
 mod aligned_tabs;
 pub(super) mod centered;
-mod color_emoji;
+pub(super) mod color_emoji;
 pub(super) mod draw;
 pub(super) mod height;
 mod kashida;
@@ -34,8 +34,8 @@ use height::{FromBottom, LineBox, REST_PARTS, SpaceBefore, twips_rest};
 
 use super::TwipsRest;
 use shift::{
-    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShrink, MarkSides, Shift,
-    centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
+    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShares, MarkShrink, MarkSides,
+    Shift, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
     east_asian_gap_spread, end_mark_blank, end_mark_share, has_centered_end_mark, has_thai_glyph,
     inner_shrink_capacity, thai_distribute_gap_spread, widen_end_mark_room,
 };
@@ -187,6 +187,9 @@ struct Origin {
     /// How far right of `x` the line starts before its left edge lands on the device grid,
     /// which inline pictures and inline drawings keep.
     grid_shift: Length,
+    /// How far right of its exact start the device moved a centered or right-aligned line
+    /// ([`Layout::aligned_start`]); zero for every other line.
+    aligned_move: Length,
     /// On a justified line, what each space that it stretches or shrinks adds to its width.
     space_extra: Length,
     /// On a justified line, the part of the free space that those equal shares leave: how far
@@ -205,8 +208,9 @@ struct Origin {
     /// On a justified line of East Asian text with compressed punctuation, how each inner blank
     /// half of a punctuation mark shrinks.
     mark_shrink: MarkShrink,
-    /// Which sides of the compressed marks give up their share.
-    mark_sides: MarkSides,
+    /// Which sides of the compressed marks give up their share, also where a mark starts the
+    /// line.
+    mark_shares: MarkShares,
     /// What the mark that ends the line gives where the line's marks share its overrun with it.
     end_share: EndMarkShare,
     /// On a justified East Asian line, how much of its room or overrun its `w:autoSpaceDE` /
@@ -266,6 +270,11 @@ struct Origin {
     /// The exact right edge of the line's room: its column's left edge, the line's start past it
     /// and its width, so that the right indent and a drawing's wrap on its right stay outside.
     room_right: Length,
+    /// Where the fills and lines of the line's runs start at the earliest, where they follow the
+    /// steps of the line's glyphs: on a line that starts before its place by the lead of an
+    /// opening mark ([`Line::lead`]), the line's start without the lead, where the device lands
+    /// it; `None` on every other line.
+    lead_end: Option<Length>,
 }
 
 /// The top of a line of `height` at `y` in the horizontal column span `(column_left, column_right)`
@@ -582,6 +591,16 @@ impl Layout<'_> {
             _ => MarkSides::BlankHalf,
         }
     }
+
+    /// Which sides of the line's compressed marks give up their share: those of
+    /// [`Self::mark_sides`], and for a mark that starts the line those of
+    /// [`decisions::start_mark_share`].
+    fn mark_shares(&self) -> MarkShares {
+        MarkShares {
+            sides: self.mark_sides(),
+            start: decisions::start_mark_share(&self.context.quirks, self.settings.mode_rules),
+        }
+    }
 }
 
 /// The East Asian punctuation compression and gap-spread shares computed for a line.
@@ -629,7 +648,8 @@ impl Layout<'_> {
     /// Whether the last visible glyph of `line` is a punctuation mark that hangs past the right
     /// margin in `props` (`OverflowPunct::Hang` and matched by its script's hanging set).
     fn end_mark_hangs(&self, line: &Line, props: &ParaProps) -> bool {
-        if self.overflow_punct(props) != crate::lines::OverflowPunct::Hang {
+        let overflow = self.overflow_punct(props);
+        if !overflow.is_active() {
             return false;
         }
         let Some(Piece::Glyph(mark)) = line
@@ -642,11 +662,11 @@ impl Layout<'_> {
         match mark.east_asian_language {
             Some(crate::props::EastAsianLanguage::NonEastAsian) => false,
             Some(crate::props::EastAsianLanguage::Script(script)) => {
-                crate::kinsoku::Kinsoku::of(script).hangs(mark.ch)
+                overflow.hangs_script(script, mark.ch)
             }
             None => self
                 .east_asian_punctuation_script()
-                .is_some_and(|script| crate::kinsoku::Kinsoku::of(script).hangs(mark.ch)),
+                .is_some_and(|script| overflow.hangs_script(script, mark.ch)),
         }
     }
 
@@ -1097,7 +1117,8 @@ impl Layout<'_> {
         let size = self.line_box_of(line, (mark, last), props);
         let (numbers, room) = self.new_notes(line);
         let after = self.kept_after(props, last);
-        self.foot((&numbers, room), (&size, after), index) == Foot::Leaves
+        let defer_first = self.may_defer_first_note(index, last, props.flags().widow_control);
+        self.foot((&numbers, room), (&size, after), index, defer_first) == Foot::Leaves
     }
 
     /// Whether a line at `y` of the box `size` with the space `after` below it ends below the
@@ -1132,13 +1153,13 @@ impl Layout<'_> {
         &mut self,
         line: &Line,
         (size, after): (&height::LineBox, Length),
-        (index, moves): (usize, bool),
+        (index, moves, defer_first): (usize, bool, bool),
         before: Length,
     ) -> Length {
         let (mut notes, mut room) = self.new_notes(line);
         let mut before = before;
         let mut slack = Length::ZERO;
-        match self.foot((&notes, room), (size, after), index) {
+        match self.foot((&notes, room), (size, after), index, defer_first) {
             Foot::Leaves if moves => {
                 before = self.leave_column(before);
                 (notes, room) = self.new_notes(line);
@@ -1293,17 +1314,23 @@ impl Layout<'_> {
         // stays in the first column.
         let moves = !self.page_has_no_line() && !self.first_balanced_line() && paginate && !stays;
         let after = self.kept_after(props, place.last);
+        let defer_first =
+            self.may_defer_first_note(place.index, place.last, props.flags().widow_control);
         if !paginate && self.fragment.is_some() {
             // In a row that splits, the last line of a paragraph stays on the page only with
             // the space after that the paragraph keeps, and its footnotes belong to the part
             // where the line lands.
-            self.carry_line_with_notes(line, size, after);
+            self.carry_line_with_notes(line, size, after, defer_first);
+            return (false, self.own_space_before);
+        }
+        if !paginate && self.whole_row_notes.is_some() {
+            self.whole_row_line_notes(line, size, after, defer_first);
             return (false, self.own_space_before);
         }
         let before = self.find_page(
             line,
             (size, after),
-            (place.index, moves),
+            (place.index, moves, defer_first),
             self.own_space_before,
         );
         let suppressed = self.suppressed_top_spacing(props, before);
@@ -1311,6 +1338,78 @@ impl Layout<'_> {
             self.advance_space(-suppressed);
         }
         (paginate, before)
+    }
+
+    /// Handles footnotes on a cell line during a whole-row note-split retry (`row_in_place`):
+    /// keeps fitting footnotes on the page, splits or defers the first overflowing footnote when
+    /// allowed, and invalidates the whole-row retry if another line follows the split line in the
+    /// same cell or extends below it in another cell.
+    fn whole_row_line_notes(
+        &mut self,
+        line: &Line,
+        size: &height::LineBox,
+        after: Length,
+        defer_first: bool,
+    ) {
+        let Some(state) = self.whole_row_notes else {
+            return;
+        };
+        let line_bottom = self.y + size.height + after;
+        let (notes, mut room) = self.new_notes(line);
+        let mut slack = self.note_trailing_slack(&notes);
+        let conflict = state.split_line_bottom.is_some_and(|split_bottom| {
+            self.column.left == state.split_cell_left
+                || line_bottom > split_bottom
+                || !notes.is_empty()
+        });
+        if conflict {
+            self.invalidate_whole_row_notes();
+        } else if !notes.is_empty() {
+            (room, slack) =
+                self.whole_row_note_room(state, (&notes, room, slack), (line_bottom, defer_first));
+        }
+        if let Some(s) = self.whole_row_notes.as_mut() {
+            s.max_line_bottom = s.max_line_bottom.max(line_bottom);
+        }
+        self.add_notes(notes, room);
+        self.record_note_slack(self.y + size.height, slack);
+    }
+
+    /// Marks the active whole-row footnote-split retry invalid so the caller falls back to
+    /// splitting or moving the row.
+    fn invalidate_whole_row_notes(&mut self) {
+        if let Some(s) = self.whole_row_notes.as_mut() {
+            s.invalid = true;
+        }
+    }
+
+    /// Resolves `(room, slack)` for a cell line's footnotes during a whole-row note-split retry,
+    /// splitting or deferring the overflowing footnote when allowed.
+    fn whole_row_note_room(
+        &mut self,
+        state: super::WholeRowNotes,
+        (notes, room, slack): (&[crate::lines::NoteNumber], Length, Length),
+        (line_bottom, defer_first): (Length, bool),
+    ) -> (Length, Length) {
+        let cur_limit = state.base_limit - self.notes_height();
+        if state.row_bottom + room - slack <= cur_limit {
+            return (room, slack);
+        }
+        let Some((with_part, part)) =
+            self.split_part_for_limit(notes, state.row_bottom, cur_limit, defer_first)
+        else {
+            self.invalidate_whole_row_notes();
+            return (room, slack);
+        };
+        self.keep_part(part);
+        if let Some(s) = self.whole_row_notes.as_mut() {
+            s.split_line_bottom = Some(line_bottom);
+            s.split_cell_left = self.column.left;
+            if state.max_line_bottom > line_bottom {
+                s.invalid = true;
+            }
+        }
+        (with_part, part.slack)
     }
 
     /// `line` with the spaces at its end that count as its written text in a paragraph of the
@@ -1362,13 +1461,17 @@ impl Layout<'_> {
         } else {
             0
         };
+        let wraps_into_rtl_en = line.wrapped.is_some()
+            && super::bidi::ends_with_rtl_en_separator(line)
+            && next.is_some_and(super::bidi::starts_with_rtl_en);
         let kept = word_wrap_kept.max(bidi_kept).max(wrapped_rtl_kept);
-        if kept == 0 && !wraps_into_rtl_letter {
+        if kept == 0 && !wraps_into_rtl_letter && !wraps_into_rtl_en {
             Cow::Borrowed(line)
         } else {
             Cow::Owned(Line {
                 written_end_spaces: kept,
                 wraps_into_rtl_letter,
+                wraps_into_rtl_en,
                 ..line.clone()
             })
         }
@@ -1556,6 +1659,22 @@ impl Layout<'_> {
             && self.y - before <= self.column_top
     }
 
+    /// Where the fills and lines of `line`'s runs start at the earliest, where they follow the
+    /// steps of the line's glyphs ([`decisions::run_marks_follow_steps`]) and the line has a
+    /// lead ([`Line::lead`]): its start without the lead, as the device lands it from the edge
+    /// `left` and the start `from` past it with the first line's own indent `own`, moved by the
+    /// alignment's `offset`.
+    fn lead_end(
+        &self,
+        line: &Line,
+        (left, from, own): (Length, Length, Length),
+        offset: Length,
+    ) -> Option<Length> {
+        let follows = decisions::run_marks_follow_steps(&self.context.quirks, false);
+        (follows && line.lead > Length::ZERO)
+            .then(|| left + self.device.first_line_start(from + line.lead, own) + offset)
+    }
+
     pub(super) fn line(
         &mut self,
         line: &Line,
@@ -1589,12 +1708,13 @@ impl Layout<'_> {
             baseline: base,
             unrounded_baseline: self.y + unrounded_offset,
             grid_shift: self.column.left + place.start - from - left,
+            aligned_move: Length::ZERO,
             space_extra: shares.per_space,
             space_rest: shares.rest,
             right_edge_rounding: self.right_edge_rounding(&place, (from, own)),
             counted_shares,
             mark_shrink: ea.mark_shrink,
-            mark_sides: self.mark_sides(),
+            mark_shares: self.mark_shares(),
             end_share: ea.end_share,
             auto_space: ea.auto_space,
             gap_extra: ea.gap_extra,
@@ -1615,11 +1735,11 @@ impl Layout<'_> {
             rtl_far_edge: None,
             rtl_tab_anchor: None,
             room_right: self.column.left + place.start + place.width,
+            lead_end: self.lead_end(line, (left, from, own), shift.offset),
         };
         let (free_space, free_rounding_thousandths) =
             self.free_space_and_rounding(line, &shift, origin.space_extra);
-        let item = self.record_item();
-        let entry_start = self.items.len();
+        let (item, entry_start) = (self.record_item(), self.items.len());
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
@@ -1664,8 +1784,7 @@ impl Layout<'_> {
             text: self.placed_text(line, (origin.x, &drawn.edges), &drawn.order, place.last),
         });
         self.line_number(props, line, base);
-        let bar_args = ((mark, place.last), (before, size.height));
-        self.line_change_bar(line, props, bar_args.0, bar_args.1, paginate);
+        self.line_change_bar(line, props, (mark, before), (&size, &place, paginate));
         self.move_past_line(line, &size, &place, paginate);
     }
 
@@ -1803,7 +1922,11 @@ impl Layout<'_> {
     ///   baseline `base` as `(base - (snap(single) - snap(descent)), base + snap(descent))`, so
     ///   extra spacing above (`atLeast`) or below (`auto > 1` / `after`) stays outside the band
     ///   while inheriting the baseline's exact box-top rounding.
-    /// - On a document line grid, keeps the text band around the drawn baseline `base`.
+    /// - On a document line grid, fills the exact line box under `Exact` spacing as above. Under
+    ///   every other spacing, takes the band that the target gives ([`decisions::grid_band_edges`]):
+    ///   the text band around the drawn baseline `base`, or one from the nearest dot of the top of
+    ///   the line's single text centered in its grid steps, to below the text band's bottom by
+    ///   what the line's rounded box adds to its steps' whole dots.
     fn highlight_band(
         &self,
         line: &Line,
@@ -1812,11 +1935,22 @@ impl Layout<'_> {
         last: bool,
         base: Length,
     ) -> (Length, Length) {
-        if self.grid_pitch.is_some() {
-            return self.line_text_band(line, size, base);
-        }
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
-        let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
+        if self.grid_pitch.is_some() && !matches!(rule, LineSpacing::Exact(_)) {
+            let (top, bottom) = self.line_text_band(line, size, base);
+            let rests = (self.y_rest, self.twips_here());
+            let (box_top, box_bottom) =
+                height::line_box_dots(&self.device, self.y, size, self.ties(), rests);
+            let (above, below) = decisions::grid_band_edges(
+                &self.context.quirks,
+                (base - top, bottom - base),
+                size.steps_band,
+                box_bottom - box_top,
+            );
+            return (base - above, base + below);
+        }
+        let descent = size.descent + size.band_drop;
+        let single = size.ascent.max(self.line_object_ascent(line)) + descent;
         let spaced =
             last && self.kept_after(props, true) + self.held_space_after(true) > Length::ZERO;
         let around_base = match rule {
@@ -1825,7 +1959,7 @@ impl Layout<'_> {
             LineSpacing::AtLeast(h) => h > single || spaced,
         };
         if around_base {
-            let below = self.device.snap(size.descent);
+            let below = self.device.snap(descent);
             let above = (self.device.snap(single) - below).max(Length::ZERO);
             (base - above, base + below)
         } else {
@@ -1834,18 +1968,18 @@ impl Layout<'_> {
         }
     }
 
-    /// The change bar beside a line whose box is `height` high below the paragraph's own space
-    /// `before` on its first line, with its space after on its `last` line, whose paragraph
-    /// mark is `mark`; the bar of a paragraph's last line is kept as the last bar in a story
-    /// that the page breaks (`paginate`).
+    /// The change bar beside a line of the box `size` at `place`, below the paragraph's own space
+    /// `before` on its first line, with its space after on its last line, whose paragraph mark
+    /// is `mark`; the bar of a paragraph's last line is kept as the last bar in a story that the
+    /// page breaks (`paginate`).
     fn line_change_bar(
         &mut self,
         line: &Line,
         props: &ParaProps,
-        (mark, last): (Option<FaceIndex>, bool),
-        (before, height): (Length, Length),
-        paginate: bool,
+        (mark, before): (Option<FaceIndex>, Length),
+        (size, place, paginate): (&LineBox, &LinePlace, bool),
     ) {
+        let (last, height) = (place.last, size.height);
         let after = if last {
             props.space_after()
         } else {
@@ -1929,6 +2063,7 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         | Piece::Comment(_)
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
+        | Piece::Bidi(_)
         | Piece::Clear => None,
     }
 }

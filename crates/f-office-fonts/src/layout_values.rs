@@ -30,7 +30,8 @@ pub enum ValueKind {
     /// source that [`FontDb::kerning_source`] chooses.
     Kerning,
     /// The kerning of each pair from the `kern` table ([`FontDb::kerning_from`] with
-    /// [`KerningSource::KernTable`]), and [`FontDb::has_kern_table`].
+    /// [`KerningSource::KernTable`]), [`FontDb::has_kern_table`], and whether that table is
+    /// small, its size by [`FontDb::kern_table_bytes`] fitting in 16 bits.
     KernTable,
     /// The face's metrics ([`FontDb::metrics`]): units per em and the values of `hhea`, `OS/2`
     /// and `post` that it holds.
@@ -375,6 +376,14 @@ impl Reader<'_> {
             Place::Face("has a kern table"),
             vec![flag(table)],
         );
+        let small = table
+            && (self.db.kern_table_bytes(self.id))
+                .is_some_and(|bytes| u16::try_from(bytes).is_ok());
+        self.put(
+            ValueKind::KernTable,
+            Place::Face("has a small kern table"),
+            vec![flag(small)],
+        );
         let glyphs: BTreeSet<u32> = self.glyphs.values().copied().collect();
         let by_glyph = self.characters_of();
         for (left, right) in self.db.listed_kerning_pairs(self.id, &glyphs) {
@@ -430,6 +439,7 @@ impl Reader<'_> {
             ("italic", flag(info.italic)),
             ("PANOSE weight", number(info.panose_weight)),
             ("East Asian code pages", flag(classification.east_asian)),
+            ("post fixed pitch", flag(self.db.is_fixed_pitch(self.id))),
         ];
         let panose = PANOSE_NAMES.iter().zip(classification.panose);
         fields.extend(panose.map(|(&name, value)| (name, number(value))));

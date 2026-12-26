@@ -2,16 +2,17 @@
 
 use super::{
     AskedCell, ChartUnits, ColumnAsk, GridTies, SingleUnderline, SliceStroke, SolidPaint,
-    TableRules, TwipShares, aligned_check_box_end, area_share, box_top_inset, chart_unit_label,
-    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
-    compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
-    grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
-    kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
-    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
-    unhung_mark_lead, upright_across, upright_along, upright_form, vinculum_rounding,
-    vml_metafile_shift, wraps_upward,
+    TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, aligned_object_end,
+    aligned_picture_shift, area_share, box_top_inset, chart_unit_label, chart_units,
+    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
+    end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark,
+    lone_mark_start, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
+    own_size_share, play_emf, play_wmf, property_date, run_marks_follow_steps, screen_form_share,
+    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
+    unhung_mark_lead, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
+    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -26,22 +27,29 @@ use crate::lines::{
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AlignedCheckBoxEnd, AreaShare, AutoSpaceShrink, BoxTextTop, CellTopBand, ChartDisplayUnits,
-    ChartSliceOutline, ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
-    EastAsianDefaultUse, EastAsianUnderline, EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan,
-    ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
-    GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
-    MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
-    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TopLinePunct,
-    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UprightAcross,
-    UprightAlong, UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
-    WrapEdgeMove,
+    AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
+    BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
+    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, EastAsianDefaultUse, EastAsianUnderline,
+    EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
+    FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
+    InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
+    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
+    RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct, TranslucentPaint,
+    TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UnnamedEastAsianBreaks,
+    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
+    WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
+use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_units::Length;
+
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
 
 /// A red outline of one point's width with the join `join`, dashed or not.
 fn red_outline(join: LineJoin, dashed: bool) -> SliceOutline {
@@ -394,6 +402,84 @@ fn ends_a_line_of_check_boxes_at_the_whole_dot_step_of_its_last_box_where_the_ta
 }
 
 #[test]
+fn ends_a_line_of_text_at_the_whole_dot_width_of_its_last_object_where_the_target_does() {
+    let base = Profile::base();
+    let stepped = base.with_variant(AlignedObjectEnd::ObjectStep).quirks();
+    let unended = base.with_variant(AlignedObjectEnd::Unended).quirks();
+    let device = Device::per_inch(600).unwrap();
+    let dot = device.dots(1);
+    // The text before the object ends on dot 800. A VML picture of 393 twips, 163.75 dots,
+    // counts 164 dots, its width on the nearest dot.
+    let before = dot * 800;
+    let width = Length::from_units(Length::UNITS_PER_TWIP * 393);
+    assert_eq!(
+        aligned_object_end(&stepped, &device, (before, width, None)),
+        Some(dot * 964)
+    );
+    // A DrawingML picture counts the step that the device's steps take across it.
+    assert_eq!(
+        aligned_object_end(&stepped, &device, (before, width, Some(dot * 163))),
+        Some(dot * 963)
+    );
+    // A target that keeps the line's exact start gives it no end.
+    assert_eq!(
+        aligned_object_end(&unended, &device, (before, width, None)),
+        None
+    );
+}
+
+#[test]
+fn steps_across_a_vml_object_by_its_width_on_the_nearest_dot_where_the_target_does() {
+    use crate::grid::Advances;
+    use crate::quirks::GlyphSegments;
+    let stepping = |steps: VmlObjectSteps, segments: GlyphSegments| {
+        let profile = Profile::base().with_variant(steps).with_variant(segments);
+        let device =
+            Device::of(600, &profile.quirks())
+                .unwrap()
+                .with_advances(Advances::RightEdge {
+                    bias: Length::from_units(127),
+                    limit: Length::from_units(4_572),
+                    segment: Length::from_units(3_121_152),
+                    point_steps: std::num::NonZeroU32::new(1_024),
+                    start: f_office_paint::WriterOffset::NONE,
+                });
+        (profile.quirks(), device)
+    };
+    // A VML picture of 391 twips, 162.92 dots, takes 163 dots, its width on the nearest dot; the
+    // step across a DrawingML picture of that width would take 162.
+    let width = Length::from_units(Length::UNITS_PER_TWIP * 391);
+    let (nearest, device) = stepping(VmlObjectSteps::NearestDotStep, GlyphSegments::FromRestart);
+    assert_eq!(
+        vml_object_step(&nearest, &device, width),
+        Some(device.dots(163))
+    );
+    // A target whose steps start again after the object takes no step across it.
+    let (restarted, device) = stepping(VmlObjectSteps::Restarted, GlyphSegments::FromRestart);
+    assert_eq!(vml_object_step(&restarted, &device, width), None);
+    // So does a device whose steps start again after every inline object.
+    let (nearest, device) = stepping(VmlObjectSteps::NearestDotStep, GlyphSegments::FromLineStart);
+    assert_eq!(vml_object_step(&nearest, &device, width), None);
+}
+
+#[test]
+fn keeps_a_drawing_picture_of_a_moved_aligned_line_at_its_exact_place_where_the_target_does() {
+    let base = Profile::base();
+    let exact = base
+        .with_variant(AlignedDrawingPicture::ExactPlace)
+        .quirks();
+    let with_line = base.with_variant(AlignedDrawingPicture::WithLine).quirks();
+    let moved = Length::from_units(Length::UNITS_PER_POINT * 7 / 100);
+    // A DrawingML picture goes back by the line's move; a VML picture moves with the line.
+    assert_eq!(aligned_picture_shift(&exact, (moved, false)), -moved);
+    assert_eq!(aligned_picture_shift(&exact, (moved, true)), Length::ZERO);
+    assert_eq!(
+        aligned_picture_shift(&with_line, (moved, false)),
+        Length::ZERO
+    );
+}
+
+#[test]
 fn stands_an_upright_glyph_whole_dots_across_its_line_where_the_target_does() {
     let base = Profile::base();
     let drawn = base.with_variant(UprightAcross::DrawnDots).quirks();
@@ -683,6 +769,39 @@ fn an_unused_east_asian_default_justifies_as_western_text_only_under_in_document
     }
 }
 
+/// The answers of `unnamed_east_asian_breaks` under `variant`, for each mode from the oldest,
+/// then without and with an East Asian font of the document defaults, then without and with
+/// `w:useFELayout`.
+fn unnamed_breaks_of(variant: UnnamedEastAsianBreaks) -> Vec<UnnamedBreaks> {
+    let quirks = Profile::base().with_variant(variant).quirks();
+    let mut answers = Vec::new();
+    for default in [false, true] {
+        for layout in [UnnamedLeastWidth::Whole, UnnamedLeastWidth::Breaks] {
+            answers.push(unnamed_east_asian_breaks(&quirks, default, layout));
+        }
+    }
+    answers
+}
+
+#[test]
+fn unnamed_east_asian_text_stays_whole_under_whole() {
+    assert_eq!(
+        unnamed_breaks_of(UnnamedEastAsianBreaks::Whole),
+        vec![UnnamedBreaks::Nowhere; 4]
+    );
+}
+
+#[test]
+fn unnamed_east_asian_text_breaks_by_document_defaults_and_east_asian_layout() {
+    use UnnamedBreaks::{Everywhere, LeastWidth, Nowhere};
+    // An East Asian font of the document's run defaults makes the text break everywhere, and
+    // `w:useFELayout` alone in the least width only.
+    assert_eq!(
+        unnamed_breaks_of(UnnamedEastAsianBreaks::ByDefaults),
+        vec![Nowhere, LeastWidth, Everywhere, Everywhere]
+    );
+}
+
 #[test]
 fn shrinks_the_marks_of_every_line_before_mode_15_only_under_every_line() {
     let base = Profile::base();
@@ -734,6 +853,38 @@ fn automatic_spaces_shrink_without_the_marks_from_mode_15_only_under_any_spacing
     }
 }
 
+#[test]
+fn run_marks_follow_the_steps_only_under_steps_on_a_line_without_right_to_left_text() {
+    let base = Profile::base();
+    let steps = base.with_variant(RunLineSpan::Steps).quirks();
+    let advances = base.with_variant(RunLineSpan::Advances).quirks();
+    assert!(run_marks_follow_steps(&steps, false));
+    assert!(!run_marks_follow_steps(&steps, true));
+    assert!(!run_marks_follow_steps(&advances, false));
+    assert!(!run_marks_follow_steps(&advances, true));
+}
+
+#[test]
+fn a_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_before_mode_15() {
+    use crate::layout::line::shift::StartShare;
+    let base = Profile::base();
+    let half = base.with_variant(StartMarkShare::HalfBefore).quirks();
+    let all = base.with_variant(StartMarkShare::AllAfter).quirks();
+    let rules = ModeRules::of;
+    for mode in [CompatibilityMode::Below14, CompatibilityMode::Mode14] {
+        assert_eq!(start_mark_share(&half, rules(mode)), StartShare::HalfBefore);
+        assert_eq!(start_mark_share(&all, rules(mode)), StartShare::AllAfter);
+    }
+    assert_eq!(
+        start_mark_share(&half, rules(CompatibilityMode::Mode15)),
+        StartShare::AllAfter
+    );
+    assert_eq!(
+        start_mark_share(&all, rules(CompatibilityMode::Mode15)),
+        StartShare::AllAfter
+    );
+}
+
 /// A clustered column chart of one series of the value 2,000,000, whose value axis writes the
 /// display units `units`.
 fn chart_with_units(units: Option<DisplayUnits>) -> Columns {
@@ -776,7 +927,7 @@ fn shows_a_chart_in_its_display_units_only_where_the_target_divides_them() {
 /// A unit label in the theme's minor face at 10 pt, bold, that stands at the top of the axis.
 fn unit_label() -> Box<crate::chart::AxisTitle> {
     Box::new(crate::chart::AxisTitle {
-        size: 20,
+        size: half_points(20),
         text: crate::chart::TitleText {
             kern: 0,
             lines: vec!["Millions".to_owned()],
@@ -789,6 +940,7 @@ fn unit_label() -> Box<crate::chart::AxisTitle> {
             styled_lines: None,
         },
         corner: None,
+        turn: None,
         along: crate::chart::TitleAlong::BelowTop,
         overlay: false,
     })

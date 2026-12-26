@@ -177,6 +177,9 @@ impl EditorShell {
         if self.documents_panel.popover().is_open() {
             self.close_documents_panel(window, cx);
         }
+        if self.account_popover_open() {
+            self.close_account_popover(window, cx);
+        }
         self.connect_agent_popover.copied = false;
         self.connect_agent_popover.popover.open = true;
         self.connect_agent_popover.popover.focus.focus(window, cx);

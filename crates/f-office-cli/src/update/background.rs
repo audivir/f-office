@@ -104,7 +104,10 @@ fn command_allows_auto_update(command: &args::Command) -> bool {
 /// Returns whether background auto-updates are enabled in the current build and environment.
 #[must_use]
 pub(crate) fn is_auto_update_enabled() -> bool {
-    if is_truthy_env("FOFFICE_NO_AUTO_UPDATE") || is_truthy_env("CI") {
+    if crate::channel::Channel::CURRENT != crate::channel::Channel::Stable
+        || is_truthy_env("FOFFICE_NO_AUTO_UPDATE")
+        || is_truthy_env("CI")
+    {
         return false;
     }
     option_env!("FOFFICE_RELEASE_BUILD").is_some()

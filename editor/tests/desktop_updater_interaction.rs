@@ -40,7 +40,8 @@ use f_office_editor::host::desktop::update_controller::{
     DesktopUpdateGlobal, ensure_update_global,
 };
 use f_office_editor::host::desktop::updater::{
-    CHECK_FOR_UPDATES_ITEM_ID, InstallKind, WHATS_NEW_ITEM_ID, current_platform_target,
+    CHECK_FOR_UPDATES_ITEM_ID, InstallKind, ShadowedInstall, WHATS_NEW_ITEM_ID,
+    current_platform_target,
 };
 use f_office_fonts::FontDb;
 use gpui::{
@@ -372,4 +373,66 @@ fn linux_dnf_package_manager_verifies_signed_manifest_without_linux_artifact(
     cx: &mut TestAppContext,
 ) {
     verify_linux_package_manager_flow("dnf", "sudo dnf upgrade f-office", cx);
+}
+
+#[gpui::test]
+fn desktop_about_dialog_surfaces_shadowed_install_notice_with_unclipped_bounds(
+    cx: &mut TestAppContext,
+) {
+    let root = temp_dir("interaction-shadowed-bounds");
+    let config = DesktopConfigStore::open_at(root.join("config.json"));
+    let platform = Arc::new(TempDesktopPlatform::new(root.clone()));
+    platform.set_shadowed_install(Some(ShadowedInstall {
+        running_executable: PathBuf::from("/home/alice/.local/bin/f-office-desktop"),
+        system_executable: PathBuf::from("/usr/libexec/f-office-desktop"),
+    }));
+
+    let handles = open_desktop_windows(1, &platform, &config, cx);
+    let primary = handles[0];
+    let mut vcx = VisualTestContext::from_window(primary.into(), cx);
+
+    vcx.update_window(primary.into(), |root_view, window, cx| {
+        let shell = root_view
+            .downcast::<EditorShell>()
+            .expect("root is EditorShell");
+        shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Host(f_office_editor::contract::HostAction::About),
+                window,
+                cx,
+            );
+        });
+    })
+    .expect("open About dialog");
+    vcx.run_until_parked();
+    vcx.refresh().expect("render About dialog");
+
+    let dialog = vcx
+        .debug_bounds("about-updates-dialog")
+        .expect("about-updates-dialog rendered");
+    for selector in [
+        "about-app-name",
+        "about-app-version",
+        "about-shadowed-install-notice",
+        "about-update-status",
+        "about-app-tagline",
+        "about-dialog-close",
+    ] {
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("expected `{selector}` to be rendered"));
+        assert!(
+            f32::from(bounds.size.width) > 0.0 && f32::from(bounds.size.height) > 0.0,
+            "`{selector}` has zero area: {bounds:?}"
+        );
+        assert!(
+            bounds.left() >= dialog.left() - gpui::px(1.0)
+                && bounds.right() <= dialog.right() + gpui::px(1.0)
+                && bounds.top() >= dialog.top() - gpui::px(1.0)
+                && bounds.bottom() <= dialog.bottom() + gpui::px(1.0),
+            "`{selector}` ({bounds:?}) escaped dialog ({dialog:?})"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&root);
 }

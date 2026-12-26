@@ -31,6 +31,7 @@ use crate::chart::{
     PointLabelOverride, PointLabelSize, RichLabelParagraph, RichLabelPart, SecondaryValueAxis,
     SeriesLabels,
 };
+use crate::grid::Device;
 use crate::layout::{Layout, decisions};
 use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_DATA_LABEL_GAP, CHART_LABEL_KEY_GAP, CHART_LABEL_KEY_LEAD,
@@ -80,10 +81,11 @@ impl Layout<'_> {
         };
         if let Across::Values(x_axis, _) = across {
             let general = LabelFormat::all_digits();
+            let format = chart.x_format.as_ref().unwrap_or(&general);
             let props = category_props(chart, chart.label_size);
             let color = self.label_color(chart.category_label_fill.as_ref());
             let x_labels = self.x_labels(
-                (&x_axis, &general, &props, color),
+                (&x_axis, format, &props, color),
                 (plot, anchor, above),
                 lines,
             );
@@ -272,6 +274,18 @@ impl Layout<'_> {
         (labels, point): (&DataLabelText, &LabelPoint<'_>),
         (frame, key_fill): (Edges<Length>, Option<KeyFill<'a>>),
     ) -> Option<ShapedLabel<'a>> {
+        self.shaped_label_wrapped((labels, point), (frame, key_fill), None)
+    }
+
+    /// Like [`Self::shaped_label`], optionally overriding the automatic line-wrap width with
+    /// `wrap_override` (used by pie `bestFit` slice-interior re-wrapping when a multi-word label
+    /// does not fit inside its slice at the default fifth-of-frame width).
+    pub(super) fn shaped_label_wrapped<'a>(
+        &mut self,
+        (labels, point): (&DataLabelText, &LabelPoint<'_>),
+        (frame, key_fill): (Edges<Length>, Option<KeyFill<'a>>),
+        wrap_override: Option<Length>,
+    ) -> Option<ShapedLabel<'a>> {
         let props = data_label_props(labels);
         let lines = self.lines_of(&props)?;
         let color = self.label_color(labels.fill.as_ref());
@@ -283,6 +297,7 @@ impl Layout<'_> {
             labels,
             point,
             (frame.right - frame.left, manual_box, lines),
+            wrap_override,
         )?;
         let max_width = shaped.iter().flatten().map(|(t, _)| t.width()).max()?;
         Some(ShapedLabel {
@@ -346,11 +361,7 @@ impl Layout<'_> {
                         (&spans, value),
                         ((first, last), (start, half)),
                     )
-                    .map(|(start, bar)| LabelLeader {
-                        lines,
-                        start,
-                        bar: Some(bar),
-                    })
+                    .map(|(start, bar)| LabelLeader::bar(lines, start, bar))
                 });
                 let key_fill = KeyFill::of_point(&one.fill, cat_idx);
                 let point = LabelPoint {
@@ -431,11 +442,7 @@ impl Layout<'_> {
                 let leader = series_labels
                     .leader_lines
                     .as_ref()
-                    .map(|lines| LabelLeader {
-                        lines,
-                        start: Point { x, y },
-                        bar: None,
-                    });
+                    .map(|lines| LabelLeader::point(lines, Point { x, y }));
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, None),
@@ -461,7 +468,7 @@ impl Layout<'_> {
         &mut self,
         chart: &Columns,
         looks: &[LineLook],
-        (axis, x_axis, x_values): (&ValueAxis, &ValueAxis, &[Vec<Decimal>]),
+        (axis, x_axis, x_values): (&ValueAxis, &ValueAxis, &[Vec<Option<Decimal>>]),
         (plot, frame): (Edges<Length>, Edges<Length>),
     ) -> Option<Vec<Item>> {
         let mut items = Vec::new();
@@ -473,8 +480,8 @@ impl Layout<'_> {
                 continue;
             };
             let clearance = line_label_clearance(look, &self.shaper.theme().shapes);
-            for (pt_idx, (&x_val, &y_opt)) in xs.iter().zip(&one.values).enumerate() {
-                let Some(value) = y_opt else {
+            for (pt_idx, point) in xs.iter().zip(&one.values).enumerate() {
+                let (&Some(x_val), &Some(value)) = point else {
                     continue;
                 };
                 let Some((labels, rich_lines, layout)) = resolve_point_label(series_labels, pt_idx)
@@ -496,11 +503,7 @@ impl Layout<'_> {
                 let leader = series_labels
                     .leader_lines
                     .as_ref()
-                    .map(|lines| LabelLeader {
-                        lines,
-                        start: Point { x, y },
-                        bar: None,
-                    });
+                    .map(|lines| LabelLeader::point(lines, Point { x, y }));
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, None),
@@ -531,11 +534,13 @@ impl Layout<'_> {
         labels: &DataLabelText,
         point: &LabelPoint<'_>,
         (frame_width, manual_box, lines): (Length, Option<(Length, Length)>, LabelLines),
+        wrap_override: Option<Length>,
     ) -> Option<Vec<LabelLine>> {
         let sides = labels.insets.left + labels.insets.right;
-        let wrap = match manual_box {
-            Some((box_w, _)) => Some((box_w - sides).max(Length::ZERO)),
-            None => decisions::chart_label_wrap(&self.context.quirks, frame_width, sides),
+        let wrap = match (manual_box, wrap_override) {
+            (Some((box_w, _)), _) => Some((box_w - sides).max(Length::ZERO)),
+            (None, Some(limit)) => Some(limit),
+            (None, None) => decisions::chart_label_wrap(&self.context.quirks, frame_width, sides),
         };
         let overflow = manual_box.map(|(box_w, box_h)| {
             let inner_w = (box_w - sides).max(Length::ZERO);
@@ -690,20 +695,18 @@ impl Layout<'_> {
     /// [`Self::chart_label`] for an upright category label below the plot area, which stands its
     /// own top below the top of its row: a label of Arabic or Hebrew letters, whose top comes
     /// from the faces that draw it ([`ChartText::heights`]), stands lower than `place` gives by
-    /// the amount by which that top passes `top`, the top of the category axis' face, or higher
-    /// where it falls short.
+    /// the amount by which that top passes that of `lines`, the category axis' face, or higher
+    /// where it falls short ([`ChartText::category_lower`]).
     pub(super) fn category_label(
         &mut self,
         chart: &Columns,
-        (text, top): (&str, Length),
+        (text, lines): (&str, super::LabelLines),
         color: Rgb,
         place: impl FnOnce(Length) -> Option<(Length, Length)>,
     ) -> Option<Vec<Item>> {
         let shaped = self.chart_text(&category_props(chart, chart.label_size), text)?;
         let (x, baseline) = place(shaped.width())?;
-        let lower = shaped
-            .heights
-            .map_or(Length::ZERO, |heights| heights.top - top);
+        let lower = shaped.category_lower(lines, &self.device);
         shaped.into_items(x, baseline + lower, color)
     }
 
@@ -740,7 +743,7 @@ impl Layout<'_> {
                 // The target leaves the room of a space for the blank of any character.
                 LabelPiece::Blank(_) => blank += self.chart_text(props, " ")?.width(),
                 LabelPiece::Text(own) => {
-                    let mut next = self.chart_text(props, own)?;
+                    let mut next = self.number_text(props, own)?;
                     next.lead = blank;
                     blank = Length::ZERO;
                     text = Some(match text {
@@ -753,6 +756,33 @@ impl Layout<'_> {
         let mut text = text?;
         text.trail = blank;
         Some((text, written.color))
+    }
+
+    /// The text `text` that a number format writes, in the look `props`. A number in Persian digits
+    /// stands in its own order with what is beside it on the other side
+    /// ([`order::beside_persian_numbers`]), and its separators and its percent sign take the glyphs
+    /// of the Persian ones, in the face's forms for that language.
+    pub(super) fn number_text(&mut self, props: &RunProps, text: &str) -> Option<ChartText> {
+        if !text.chars().any(order::is_persian_digit) || order::holds_right_to_left(text) {
+            return self.chart_text(props, text);
+        }
+        let shown = order::beside_persian_numbers(text);
+        let mut shaped = self.chart_text(props, &shown)?;
+        let signs = order::persian_signs(&shown);
+        let fonts = self.shaper.fonts();
+        let mut at = 0;
+        for run in &mut shaped.runs {
+            for ((id, own), advance) in run.glyphs.iter_mut().zip(&mut run.advances) {
+                let sign = signs.get(at).copied().flatten();
+                at += own.chars().count();
+                if let Some(taken) =
+                    sign.and_then(|sign| persian_glyph(fonts, (run.font, *id, *advance), sign))
+                {
+                    (*id, *advance) = taken;
+                }
+            }
+        }
+        Some(shaped)
     }
 
     /// A chart text in the look `props`, as [`Self::measured_text`] measures it. A text that
@@ -796,9 +826,13 @@ impl Layout<'_> {
         }
         let mut runs: Vec<ChartTextRun> = Vec::with_capacity(1);
         let mut heights: Option<TextHeights> = None;
+        let mut roomy: Option<TextHeights> = None;
+        let mut east_asian = false;
         for glyph in &measured {
             let face = *self.shaper.faces().get(glyph.face)?;
             heights = Some(TextHeights::of(&face).joined(heights));
+            roomy = Some(TextHeights::with_east_asian_room(&face).joined(roomy));
+            east_asian |= face.east_asian_side().is_some();
             let size = self.device.snap(face.size);
             if glyph.part
                 && let Some(run) = runs
@@ -823,6 +857,10 @@ impl Layout<'_> {
                 runs.push(ChartTextRun {
                     font: face.font,
                     size,
+                    cell: TextHeights {
+                        top: face.win_top(),
+                        descent: face.win_descent(),
+                    },
                     glyphs: Vec::new(),
                     advances: Vec::new(),
                 });
@@ -836,8 +874,26 @@ impl Layout<'_> {
             lead: Length::ZERO,
             trail: Length::ZERO,
             heights,
+            east_asian: roomy.filter(|_| east_asian),
         })
     }
+}
+
+/// The glyph of the Persian sign `sign` in the face's form for that language, in the place of the
+/// glyph `usual` of `font`, whose advance is `advance`, and its own advance. `None` when the face
+/// has no such glyph.
+fn persian_glyph(
+    fonts: &dyn crate::Fonts,
+    (font, usual, advance): (FontId, u32, Length),
+    sign: char,
+) -> Option<(u32, Length)> {
+    let glyph = fonts.glyph(font, sign)?;
+    let glyph = fonts.persian_form(font, glyph).unwrap_or(glyph);
+    let width = |id| fonts.advance(font, id).filter(|width| *width > 0);
+    let advance = advance
+        .checked_mul(i64::from(width(glyph)?))?
+        .div_toward_zero(i64::from(width(usual)?));
+    Some((glyph, advance))
 }
 
 /// Clearance from a line point's center to its data label's text box: half of the marker size
@@ -1246,6 +1302,11 @@ impl ShapedLabel<'_> {
     /// The width of the label's slot: its key's plus its inner text-area width.
     pub(super) fn width(&self) -> Length {
         self.key.width() + self.inner_width()
+    }
+
+    /// The widest shaped text line (excluding legend key and insets).
+    pub(super) const fn text_width(&self) -> Length {
+        self.max_width
     }
 
     /// The explicit manual height of an upright resized box, if any.
@@ -2001,6 +2062,8 @@ pub(super) struct ChartTextRun {
     pub(super) font: FontId,
     /// The size that the run is drawn at, on the device.
     pub(super) size: Length,
+    /// The face's win top and win descent at the size in the markup.
+    pub(super) cell: TextHeights,
     /// Each glyph and the characters it draws: its own, and those of the parts of a ligature
     /// after it.
     pub(super) glyphs: Vec<(u32, String)>,
@@ -2029,8 +2092,18 @@ impl TextHeights {
         }
     }
 
+    /// The heights of one face at its size, with the win top, and with the room that a font made
+    /// for East Asian text gets above its text and below it.
+    fn with_east_asian_room(face: &crate::text::Face) -> Self {
+        let side = face.east_asian_side().unwrap_or(Length::ZERO);
+        Self {
+            top: face.win_top() + side,
+            descent: face.win_descent() + side,
+        }
+    }
+
     /// The larger top and the larger descent of these heights and `other`.
-    fn joined(self, other: Option<Self>) -> Self {
+    pub(super) fn joined(self, other: Option<Self>) -> Self {
         other.map_or(self, |other| Self {
             top: self.top.max(other.top),
             descent: self.descent.max(other.descent),
@@ -2046,6 +2119,18 @@ impl TextHeights {
         }));
         (joined.top, joined.top + joined.descent)
     }
+
+    /// The lines of a row of category labels that faces of these heights draw, on an axis whose
+    /// face has the lines `lines`: a line as tall as the larger top and the larger descent, by
+    /// which wrapped labels step too, or by the axis face's single line where that is taller.
+    pub(super) fn row(self, lines: LabelLines) -> LabelLines {
+        let (_, line) = self.with_lines((lines.top, lines.line));
+        LabelLines {
+            line,
+            single_line: line.max(lines.single_line),
+            ..lines
+        }
+    }
 }
 
 /// A chart text shaped in one or more font faces ([`Layout::chart_text`]).
@@ -2060,9 +2145,37 @@ pub(super) struct ChartText {
     /// The heights of a text that holds Arabic or Hebrew letters, from the faces that draw it,
     /// or `None` for a text on the lines of its run's face.
     pub(super) heights: Option<TextHeights>,
+    /// The heights of a text of which a font made for East Asian text draws a part, from the
+    /// faces that draw it with that font's room, or `None` for another text.
+    pub(super) east_asian: Option<TextHeights>,
 }
 
 impl ChartText {
+    /// How far the baseline of an upright category label lies below that of a label in the face
+    /// of `lines`, by the faces that draw it: for a text in East Asian letters, the dots by which
+    /// its top passes that of `lines`.
+    pub(super) fn category_lower(&self, lines: super::LabelLines, device: &Device) -> Length {
+        if let Some(own) = self.east_asian.filter(|_| self.heights.is_none()) {
+            return device.snap(own.top.max(lines.top)) - lines.dot_top;
+        }
+        self.heights
+            .map_or(Length::ZERO, |heights| heights.top - lines.top)
+    }
+
+    /// The same for a legend entry, whose line is centered on its key: a text in East Asian
+    /// letters centers the line of the faces that draw it.
+    pub(super) fn legend_lower(&self, lines: super::LabelLines, device: &Device) -> Length {
+        if let Some(own) = self.east_asian.filter(|_| self.heights.is_none()) {
+            let (top, line) = own.with_lines((lines.top, lines.line));
+            let center = |top: Length, line: Length| (top + top - line).div_toward_zero(2);
+            return center(top, line) - center(lines.top, lines.line) + device.snap(top)
+                - top
+                - (lines.dot_top - lines.top);
+        }
+        self.heights
+            .map_or(Length::ZERO, |heights| heights.top - lines.top)
+    }
+
     /// The blank before the first glyph and the sum of the advances: the width by which a
     /// data label is placed, without its trail.
     pub(super) fn width(&self) -> Length {
@@ -2128,8 +2241,13 @@ impl ChartText {
             (Some(one), other) => Some(one.joined(other)),
             (None, other) => other,
         };
+        let east_asian = match (self.east_asian, next.east_asian) {
+            (Some(one), other) => Some(one.joined(other)),
+            (None, other) => other,
+        };
         let mut joined = self.with_blank_after(next.lead);
         joined.heights = heights;
+        joined.east_asian = east_asian;
         for run in next.runs {
             if let Some(last) = joined
                 .runs
@@ -2239,12 +2357,11 @@ pub(super) fn data_label_props(labels: &DataLabelText) -> RunProps {
     RunProps {
         font_ascii: Some(labels.font.clone()),
         font_hansi: Some(labels.font.clone()),
-        size: Some(labels.size),
         bold: labels.bold.then_some(true),
         italic: labels.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
-        ..RunProps::default()
+        ..RunProps::of_size(labels.size)
     }
 }

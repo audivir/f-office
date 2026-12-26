@@ -1,7 +1,7 @@
 //! The overlays of the viewport, painted over the pages in the frame that paints them: the marks
-//! of the edit session's search matches and of the selection, the underline of the input
-//! method's composition, the caret, and the dotted table guide of a table line drag, as Word
-//! draws it.
+//! of the edit session's search matches, of the other people's selections and of the selection,
+//! the underline of the input method's composition, the other people's carets, the caret, and
+//! the dotted table guide of a table line drag, as Word draws it.
 //!
 //! A mark lies under the text, as Google Docs's selection does: the mark's color, and over it
 //! the page ink of the pixels of its page's drawing under the mark, clipped to the mark. Black
@@ -11,15 +11,19 @@
 //! the page.
 //!
 //! Every box comes from the viewer core: the selection's and the caret's from its frame, the
-//! matches' from its boxes of their text ranges, and the composition's from its boxes of the
-//! composed text in the display document, the document with the composition in it that the pages
-//! show while the input method composes.
+//! matches' and the other people's selections' from its boxes of their text ranges, the other
+//! people's carets from its caret boxes of their places, and the composition's from its boxes of
+//! the composed text in the display document, the document with the composition in it that the
+//! pages show while the input method composes. A remote caret does not blink, so that the reader
+//! always tells their own caret apart, and while its name flag is hidden it has a small square
+//! at its top, as Google Docs draws it.
 
 use std::sync::Arc;
 
 use f_office_docs::{Rect, TextRange};
-use gpui::{Corners, Hsla, Pixels, Point, RenderImage, Window, fill, rgb};
+use gpui::{Corners, Hsla, Pixels, Point, RenderImage, Window, fill, px, rgb};
 
+use crate::presence::{SELECTION_TINT, SQUARE_CORNER, square_of};
 use crate::viewport::Viewport;
 use crate::viewport::paint::window_bounds;
 
@@ -72,8 +76,51 @@ pub enum MarkKind {
     Found,
     /// The current match of the search.
     CurrentFound,
+    /// Another person's selection, in their color as `0xRRGGBB`, tinted to
+    /// [`SELECTION_TINT`] over the page.
+    Remote {
+        /// The person's color.
+        color_rgb: u32,
+    },
     /// The selection.
     Selection,
+}
+
+/// Another person's caret: its box in the viewport, its square while its name flag is hidden,
+/// and the person's color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RemoteCaret {
+    /// The caret's box relative to the viewport's top left corner, [`CARET_WIDTH`] wide, in CSS
+    /// pixels.
+    pub bar: Rect,
+    /// The square at its top while its flag is hidden.
+    pub square: Option<Rect>,
+    /// The person's color as `0xRRGGBB`.
+    pub color_rgb: u32,
+}
+
+impl RemoteCaret {
+    /// The caret of the caret box `caret`, a box of no width in the viewport, with its square
+    /// when `flag_hidden`.
+    #[must_use]
+    pub fn of(caret: Rect, color_rgb: u32, flag_hidden: bool) -> Self {
+        Self {
+            bar: Rect {
+                width: CARET_WIDTH,
+                ..caret
+            },
+            square: flag_hidden.then(|| {
+                let (left, top, size) = square_of(caret.left, caret.top);
+                Rect {
+                    left,
+                    top,
+                    width: size,
+                    height: size,
+                }
+            }),
+            color_rgb,
+        }
+    }
 }
 
 /// One mark: its box in the viewport, its kind, and the page ink of the pixels under it with
@@ -90,10 +137,13 @@ pub struct Mark {
 /// The overlays of one frame, in the viewport's CSS pixels.
 #[derive(Clone, Default)]
 pub struct Overlays {
-    /// The marks, in the order of their paint: the matches, then the selection.
+    /// The marks, in the order of their paint: the matches, the other people's selections, then
+    /// the selection.
     pub marks: Vec<Mark>,
     /// The underlines of the composition.
     pub composition: Vec<Rect>,
+    /// The other people's carets, in the order of their paint: the most recently active last.
+    pub remote_carets: Vec<RemoteCaret>,
     /// The caret, while it shows.
     pub caret: Option<Rect>,
     /// The table guide, while a table line drag lasts: a line across the viewport, painted
@@ -102,13 +152,14 @@ pub struct Overlays {
 }
 
 impl Overlays {
-    /// The overlays of the pages near the viewport: the marks of the `found` text ranges, each
-    /// with its kind ([`MarkKind::Found`] or [`MarkKind::CurrentFound`]), and of the selection,
-    /// the underline of `composition`, the composed text in the display document, and the caret
-    /// when `caret_shown`. The page ink that no mark of the frame uses goes.
+    /// The overlays of the pages near the viewport: the marks of the text ranges of `ranges`,
+    /// each with its kind, in their order (the matches, then the other people's selections), and
+    /// of the selection, the underline of `composition`, the composed text in the display
+    /// document, and the caret when `caret_shown`. The page ink that no mark of the frame uses
+    /// goes.
     pub fn collect(
         viewport: &mut Viewport,
-        found: &[(TextRange, MarkKind)],
+        ranges: &[(TextRange, MarkKind)],
         composition: Option<TextRange>,
         caret_shown: bool,
     ) -> Self {
@@ -117,7 +168,7 @@ impl Overlays {
             .map(|frame| frame.pages.iter().map(|shown| shown.index).collect())
             .unwrap_or_default();
         let mut marks: Vec<(usize, Rect, MarkKind)> = Vec::new();
-        for &(range, kind) in found {
+        for &(range, kind) in ranges {
             for place in viewport.range_boxes(range) {
                 if let Some(page) = page_under(viewport, &near, place) {
                     marks.push((page, place, kind));
@@ -161,6 +212,7 @@ impl Overlays {
         Self {
             marks,
             composition,
+            remote_carets: Vec::new(),
             caret,
             table_guide: None,
         }
@@ -172,6 +224,9 @@ impl Overlays {
             let color = match mark.kind {
                 MarkKind::Found => colors.found,
                 MarkKind::CurrentFound => colors.current_found,
+                MarkKind::Remote { color_rgb } => {
+                    Hsla::from(rgb(color_rgb)).opacity(SELECTION_TINT)
+                }
                 MarkKind::Selection => colors.selection,
             };
             let bounds = window_bounds(origin, mark.place);
@@ -189,11 +244,30 @@ impl Overlays {
                         false,
                     );
                 }
+                // A remote tint lets the text through already.
+                None if matches!(mark.kind, MarkKind::Remote { .. }) => {
+                    window.paint_quad(fill(bounds, color));
+                }
                 None => window.paint_quad(fill(bounds, color.opacity(MARK_WITHOUT_INK_OPACITY))),
             }
         }
         for &line in &self.composition {
             window.paint_quad(fill(window_bounds(origin, line), colors.caret));
+        }
+        for caret in &self.remote_carets {
+            let color = Hsla::from(rgb(caret.color_rgb));
+            window.paint_quad(fill(window_bounds(origin, caret.bar), color));
+            if let Some(square) = caret.square {
+                let corner = px(SQUARE_CORNER as f32);
+                window.paint_quad(fill(window_bounds(origin, square), color).corner_radii(
+                    Corners {
+                        top_left: px(0.0),
+                        top_right: corner,
+                        bottom_right: corner,
+                        bottom_left: px(0.0),
+                    },
+                ));
+            }
         }
         if let Some(caret) = self.caret {
             window.paint_quad(fill(window_bounds(origin, caret), colors.caret));

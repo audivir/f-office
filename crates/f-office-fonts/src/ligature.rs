@@ -144,6 +144,15 @@ pub(crate) fn feature_lookups(
     let Some(lang_sys) = default_lang_sys(scripts, order)? else {
         return Ok(Vec::new());
     };
+    lookups_of(&lang_sys, features, tag)
+}
+
+/// The indices of the lookups of the feature `tag` in the language `lang_sys`, in lookup order.
+pub(crate) fn lookups_of(
+    lang_sys: &LangSys<'_>,
+    features: &FeatureList<'_>,
+    tag: Tag,
+) -> Result<Vec<u16>, ReadError> {
     let mut indices: Vec<u16> = Vec::new();
     for index in lang_sys.feature_indices() {
         let Some(record) = features.feature_records().get(usize::from(index.get())) else {

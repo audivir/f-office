@@ -1,12 +1,14 @@
 //! What an editor reads of a document's source without changing it (**Source query**): the
 //! plain text of the body or of a range, its word count, the ranges that a search finds, the
-//! page setup of a section, the stories that the source holds, and in `format` the formatting
-//! of a caret or a selection, the tab stops of a paragraph and the theme's fonts and colors.
+//! page setup of a section, the stories that the source holds, in `format` the formatting of a
+//! caret or a selection, the tab stops of a paragraph and the theme's fonts and colors, and in
+//! `review` the comment threads and the tracked changes.
 
 use f_office_units::Length;
 use f_office_xml::{NodeKey, XmlPart};
 
 pub(super) mod format;
+pub(super) mod review;
 
 use super::{EditPosition, EditRange, PageOrientation, SourceDocument};
 use crate::character_class::CharacterClass;

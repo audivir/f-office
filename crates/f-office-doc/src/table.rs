@@ -170,16 +170,37 @@ impl FloatingTableProps {
 const TBL_FLAG_HEADER: u8 = 1 << 0;
 const TBL_FLAG_CANT_SPLIT: u8 = 1 << 1;
 const TBL_FLAG_BIDI: u8 = 1 << 2;
-/// Effective `nFib` for Word 2000 (9.0): the last version where `sprmTFCantSplit90` (`0x3403`)
-/// takes effect. Word 2002 (`0x0101`) and later ignore `0x3403` and honor only `0x3466`.
+/// Effective `nFib` for Word 2000 (9.0), the last version of the rules of [`TableSprmRules::Word2000`].
 const NFIB_WORD2000: u16 = 0x00D9;
+
+/// How the file's Word version reads the table sprms whose meaning changed in Word 2002.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TableSprmRules {
+    /// Word 2000 and older: `sprmTFCantSplit90` (`0x3403`) takes effect, and `sprmTJc90`
+    /// (`0x5400`) and `sprmTJc` (`0x548A`) both give the side of the page, the last one winning.
+    Word2000,
+    /// Word 2002 (`0x0101`) and later: `0x3403` and `0x5400` have no effect, and `0x548A` counts
+    /// from the table's leading edge, as `w:jc` does.
+    Word2002,
+}
+
+impl TableSprmRules {
+    const fn of(fib_version: u16) -> Self {
+        if fib_version <= NFIB_WORD2000 {
+            Self::Word2000
+        } else {
+            Self::Word2002
+        }
+    }
+}
 
 /// Decoded table row properties (`TAPX`) attached to a row-ending paragraph mark.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TableRowProps {
     /// Table style index (`sprmTIstd`, `0x563A`).
     pub(crate) istd: Option<u16>,
-    /// Table horizontal alignment (`0=left`, `1=center`, `2=right`).
+    /// Table horizontal alignment counted from the table's leading edge, as `w:jc`
+    /// (`0=left`, `1=center`, `2=right`).
     pub(crate) jc: Option<u8>,
     /// Preferred table width (`sprmTTableWidth`, `0xF614`).
     pub(crate) width: Option<TableWidth>,
@@ -270,16 +291,15 @@ impl TableRowProps {
         let mut props = Self::default();
         let mut cell_paddings = Vec::new();
         let mut cell_borders = Vec::new();
-        let honor_cant_split_90 = fib_version <= NFIB_WORD2000;
+        let rules = TableSprmRules::of(fib_version);
         for sprm in iter_sprms(grpprl) {
-            props.apply_sprm(
-                sprm,
-                honor_cant_split_90,
-                &mut cell_paddings,
-                &mut cell_borders,
-            );
+            props.apply_sprm(sprm, rules, &mut cell_paddings, &mut cell_borders);
         }
         props.apply_deferred_cell_ops(&cell_paddings, &cell_borders);
+        if rules == TableSprmRules::Word2000 && props.bidi() {
+            // The side of the page of a right-to-left table, counted from its leading edge.
+            props.jc = props.jc.map(mirrored_jc);
+        }
         props
     }
 
@@ -303,11 +323,11 @@ impl TableRowProps {
     fn apply_sprm(
         &mut self,
         sprm: Sprm<'_>,
-        honor_cant_split_90: bool,
+        rules: TableSprmRules,
         paddings: &mut Vec<CellPaddingOp>,
         borders: &mut Vec<CellBorderOp>,
     ) {
-        if self.apply_layout_sprm(sprm, honor_cant_split_90) || self.apply_floating_sprm(sprm) {
+        if self.apply_layout_sprm(sprm, rules) || self.apply_floating_sprm(sprm) {
             return;
         }
         let op = sprm.operand;
@@ -407,15 +427,13 @@ impl TableRowProps {
         }
     }
 
-    fn apply_layout_sprm(&mut self, sprm: Sprm<'_>, honor_cant_split_90: bool) -> bool {
+    fn apply_layout_sprm(&mut self, sprm: Sprm<'_>, rules: TableSprmRules) -> bool {
         let op = sprm.operand;
+        let word2000 = rules == TableSprmRules::Word2000;
         match sprm.opcode {
             0x563A => self.istd = read_u16(op, 0, "sprmTIstd").ok(),
-            0x5400 | 0x548A => {
-                self.jc = read_u16(op, 0, "sprmTJc")
-                    .ok()
-                    .and_then(|v| u8::try_from(v).ok());
-            }
+            0x5400 if word2000 => self.jc = read_jc(op, "sprmTJc90"),
+            0x548A => self.jc = read_jc(op, "sprmTJc"),
             0x9407 => self.dya_row_height = read_i16(op, 0, "sprmTDyaRowHeight").ok(),
             0x9601 => self.dxa_left = read_i16(op, 0, "sprmTDxaLeft").ok(),
             0x9602 => self.dxa_gap_half = read_i16(op, 0, "sprmTDxaGapHalf").ok(),
@@ -434,7 +452,7 @@ impl TableRowProps {
                 TBL_FLAG_CANT_SPLIT,
                 read_u8(op, 0, "sprmTFCantSplit").is_ok_and(|b| b != 0),
             ),
-            0x3403 if honor_cant_split_90 => set_bit_flag(
+            0x3403 if word2000 => set_bit_flag(
                 &mut self.flags,
                 TBL_FLAG_CANT_SPLIT,
                 read_u8(op, 0, "sprmTFCantSplit90").is_ok_and(|b| b != 0),
@@ -550,7 +568,7 @@ fn parse_tc80(op: &[u8], off: usize, width: i16) -> CellDef {
         _ => VertMerge::None,
     };
     cell.vert_align = u8::try_from((grf >> 7) & 0x0003).unwrap_or(0);
-    // [MS-DOC] section 2.9.298 TCGRF bits 9..11 (`ftsWidth`): record explicit `auto` (`1`) cells
+    // TCGRF bits 9..11 (`ftsWidth`): record explicit `auto` (`1`) cells
     // so autofit auto-width tables let layout size columns from content rather than freezing
     // `rgdxaCenter` as fixed `dxa` preferred widths.
     let fts_width = (grf >> 9) & 0x0007;
@@ -861,6 +879,21 @@ pub(crate) const fn ooxml_valign(va: u8) -> Option<&'static str> {
         1 => Some("center"),
         2 => Some("bottom"),
         _ => None,
+    }
+}
+
+fn read_jc(op: &[u8], name: &'static str) -> Option<u8> {
+    read_u16(op, 0, name)
+        .ok()
+        .and_then(|v| u8::try_from(v).ok())
+}
+
+/// The table `jc` of the other side: `left` and `right` swap, and `center` stays.
+const fn mirrored_jc(jc: u8) -> u8 {
+    match jc {
+        0 => 2,
+        2 => 0,
+        other => other,
     }
 }
 

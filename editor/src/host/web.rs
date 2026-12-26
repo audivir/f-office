@@ -6,7 +6,8 @@
 //! editor draws its own controls, `title`, `sync` and `syncDetail`, `agents`, `capabilities`
 //! with `share`, `connectAgent`, `openDocumentList`, `print` and `moveToTrash`, `theme`, `unit`,
 //! `onAction`, and the callbacks `onDocumentChange`, `onSave`, `onFirstFrame`, `onFormatChange`,
-//! `onChromeChange`, `onUnitChange`, `onError` and `onFontsNeeded`, which it may leave out) and
+//! `onChromeChange`, `onUnitChange`, `onError`, `onFontsNeeded`, `onPresenceChange` and
+//! `onFollowChange`, which it may leave out) and
 //! changes it later with the same names. The action callback gets each action as an object with
 //! its `type` and its text fields, as [`super::message`] names them; Download, the four exports
 //! (PDF, Word, plain text and Markdown) and Print also carry the file's `fileName` and its
@@ -21,8 +22,12 @@
 //! has drawn a page of the document; `onFormatChange` gets the selection's formatting
 //! ([`super::message::format_fields`]) each time it changes; and `onChromeChange` gets
 //! `{ compact }` ([`super::message::chrome_fields`]) each time the person hides or shows the
-//! menus, so that the page's own header hides and shows with them. `theme` (`system`, `light` or
-//! `dark`) sets the editor's theme, as the page's own theme button does.
+//! menus, so that the page's own header hides and shows with them. `onPresenceChange` gets the
+//! reader's presence for the live room ([`super::web_presence::local_presence_object`]) each
+//! time its selection or the first line of its view changes, at most once every
+//! [`super::PRESENCE_SEND_MS`], and `onFollowChange` gets `{ actorId }`
+//! ([`super::web_presence::following_object`]) each time follow mode starts or ends. `theme`
+//! (`system`, `light` or `dark`) sets the editor's theme, as the page's own theme button does.
 //!
 //! The unit of the rulers and of the dialogs' lengths ([`MeasurementUnit`]) is the page's `unit`
 //! (`in`, `cm` or `mm`) when it gives one. Without it, the editor starts in the unit of the
@@ -56,16 +61,19 @@ use super::message::{
     CUSTOM_TYPE, FormatValue, RENAME_TYPE, action_message, chrome_fields, format_fields,
     strip_docx_extension, sync_of_name_with_modified, unit_fields,
 };
+use super::web_presence::{following_object, local_presence_object};
 use super::{AppHost, HostedView, log_error};
 use crate::chrome::command::theme_of_name;
 use crate::chrome::command_table::TopMenu;
 use crate::chrome::measure::unit_of_name;
 use crate::chrome::{ChromeConfig, CustomItem};
 use crate::contract::{
-    DocHost, HostAction, HostCapabilities, MeasurementUnit, SelectionFormat, SyncStatus, ThemeMode,
+    DocHost, EditingAccess, HostAction, HostCapabilities, MeasurementUnit, SelectionFormat,
+    SyncStatus, ThemeMode,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob, PdfExportJob};
+use crate::presence::{LocalPresence, Presence, Role};
 use crate::view::EditorView;
 
 /// The host of the editor in a web page.
@@ -77,6 +85,10 @@ pub struct WebHost {
     chrome: ChromeConfig,
     on_action: Function,
     callbacks: PageCallbacks,
+    /// The person's name, which their suggestions and comments record.
+    author: Option<String>,
+    /// What the person may do with the document, from their role in the file's room.
+    access: EditingAccess,
 }
 
 /// The page's callbacks besides `onAction`, each of which it may leave out.
@@ -90,6 +102,9 @@ struct PageCallbacks {
     unit_change: Option<Function>,
     error: Option<Function>,
     fonts_needed: Option<Function>,
+    presence_change: Option<Function>,
+    follow_change: Option<Function>,
+    collab_change: Option<Function>,
 }
 
 impl PageCallbacks {
@@ -104,6 +119,9 @@ impl PageCallbacks {
             ("onUnitChange", &mut self.unit_change),
             ("onError", &mut self.error),
             ("onFontsNeeded", &mut self.fonts_needed),
+            ("onPresenceChange", &mut self.presence_change),
+            ("onFollowChange", &mut self.follow_change),
+            ("onCollabChange", &mut self.collab_change),
         ] {
             if let Ok(callback) = field(state, name).dyn_into::<Function>() {
                 *slot = Some(callback);
@@ -147,6 +165,8 @@ impl WebHost {
             chrome,
             on_action,
             callbacks: PageCallbacks::default(),
+            author: None,
+            access: EditingAccess::Edit,
         };
         host.apply(options);
         Ok(host)
@@ -166,6 +186,16 @@ impl WebHost {
             ) {
                 Some(sync) => self.sync = sync,
                 None => log_error(&format!("the host gave the unknown save state {name}")),
+            }
+        }
+        if let Some(author) = field(state, "author").as_string() {
+            let author = author.trim();
+            self.author = (!author.is_empty()).then(|| author.to_owned());
+        }
+        if let Some(name) = field(state, "role").as_string() {
+            match Role::parse(&name) {
+                Some(role) => self.access = role.access(),
+                None => log_error(&format!("the host gave the unknown role {name}")),
             }
         }
         if let Some(agents) = field(state, "agents").as_f64() {
@@ -292,6 +322,7 @@ pub fn chrome_config(options: &JsValue) -> Result<ChromeConfig, String> {
         config.add_item(CustomItem {
             id: id.into(),
             menu,
+            top_group: None,
             label: label.into(),
             key: text("shortcut").map(SharedString::from),
         })?;
@@ -526,12 +557,12 @@ pub fn ui_font(options: &JsValue) -> Result<SharedString, JsValue> {
 }
 
 /// The field `name` of the page's object `object`; undefined when it has none.
-fn field(object: &JsValue, name: &str) -> JsValue {
+pub(super) fn field(object: &JsValue, name: &str) -> JsValue {
     Reflect::get(object, &name.into()).unwrap_or(JsValue::UNDEFINED)
 }
 
 /// Sets the field `name` of `object`, which a plain object always takes.
-fn set(object: &Object, name: &str, value: &JsValue) {
+pub(super) fn set(object: &Object, name: &str, value: &JsValue) {
     if Reflect::set(object, &name.into(), value).is_err() {
         log_error(&format!("cannot set the field {name}"));
     }
@@ -597,6 +628,14 @@ impl WebHost {
 }
 
 impl AppHost for WebHost {
+    fn editing_access(&self) -> EditingAccess {
+        self.access
+    }
+
+    fn revision_author(&self, _: &App) -> Option<String> {
+        self.author.clone()
+    }
+
     fn carry_out(
         &mut self,
         action: &HostAction,
@@ -750,6 +789,38 @@ impl AppHost for WebHost {
             log_error(&error);
         }
     }
+
+    fn hears_presence(&self) -> bool {
+        self.callbacks.presence_change.is_some()
+    }
+
+    fn presence_changed(&mut self, presence: &LocalPresence) {
+        if let Some(callback) = &self.callbacks.presence_change
+            && let Err(error) = call(
+                callback,
+                "onPresenceChange",
+                &local_presence_object(presence),
+            )
+        {
+            log_error(&error);
+        }
+    }
+
+    fn following_changed(&mut self, actor_id: Option<&str>) {
+        if let Some(callback) = &self.callbacks.follow_change
+            && let Err(error) = call(callback, "onFollowChange", &following_object(actor_id))
+        {
+            log_error(&error);
+        }
+    }
+
+    fn collab_changed(&mut self) {
+        if let Some(callback) = &self.callbacks.collab_change
+            && let Err(error) = call(callback, "onCollabChange", &JsValue::UNDEFINED)
+        {
+            log_error(&error);
+        }
+    }
 }
 
 /// Live browser `<input type="file">` picker holding its event listeners until resolved.
@@ -851,6 +922,7 @@ pub fn update_host(state: &JsValue, cx: &mut App) {
     });
     hosted.update(cx, |hosted, cx| {
         hosted.host_mut().apply(state);
+        hosted.take_person(cx);
         if let Some(theme) = theme {
             hosted.set_theme(theme, cx);
         }
@@ -891,6 +963,51 @@ pub fn replace_hosted_document(
     Ok(())
 }
 
+/// What the page editor's document holds of the live room's shared document, as a state vector
+/// ([`DocSession::room_state_vector`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn hosted_room_state_vector(cx: &mut App) -> Result<Vec<u8>, String> {
+    let view = hosted()?.read(cx).view().clone();
+    Ok(view.read(cx).doc().room_state_vector())
+}
+
+/// Whether the page editor's document is in a live room ([`DocSession::in_room`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn hosted_in_room(cx: &mut App) -> Result<bool, String> {
+    let view = hosted()?.read(cx).view().clone();
+    Ok(view.read(cx).doc().in_room())
+}
+
+/// Takes the update `update` of another copy of the live room into the page editor's document
+/// ([`EditorView::apply_room_update`]), and gives whether the document changed.
+///
+/// # Errors
+///
+/// The editor has not started, or the document cannot take the update.
+pub fn hosted_apply_room_update(update: &[u8], cx: &mut App) -> Result<bool, String> {
+    let view = hosted()?.read(cx).view().clone();
+    view.update(cx, |view, cx| view.apply_room_update(update, cx))
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// The person's operations in the live room since the last take, as one update
+/// ([`EditorView::take_room_update`]).
+///
+/// # Errors
+///
+/// The editor has not started, or the document cannot write the update.
+pub fn hosted_take_room_update(cx: &mut App) -> Result<Option<Vec<u8>>, String> {
+    let view = hosted()?.read(cx).view().clone();
+    view.update(cx, |view, _| view.take_room_update())
+        .map_err(|error| format!("{error:#}"))
+}
+
 /// Adds dynamically loaded font files to the page editor's open document and re-lays out its
 /// pages ([`HostedView::add_fonts`]).
 ///
@@ -902,4 +1019,48 @@ pub fn add_hosted_fonts(font_files: &[Vec<u8>], cx: &mut App) -> Result<usize, S
     hosted
         .update(cx, |hosted, cx| hosted.add_fonts(font_files, cx))
         .map_err(|error| format!("{error:#}"))
+}
+
+/// Gives the page editor's view the other sessions of the document, in place of the last list
+/// ([`EditorView::set_remote_presences`]); `fades` off shows and hides their flags at once.
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn set_hosted_presences(list: Vec<Presence>, fades: bool, cx: &mut App) -> Result<(), String> {
+    let view = hosted()?.read(cx).view().clone();
+    view.update(cx, |view, cx| view.set_remote_presences(list, fades, cx));
+    Ok(())
+}
+
+/// What the reader's session of the page's editor shares now ([`EditorView::local_presence`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn hosted_local_presence(cx: &mut App) -> Result<LocalPresence, String> {
+    let view = hosted()?.read(cx).view().clone();
+    Ok(view.read(cx).local_presence())
+}
+
+/// Jumps the page editor's view to the person `actor_id`
+/// ([`EditorView::jump_to_collaborator`]), and returns whether it had a place to go to.
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn hosted_jump(actor_id: &str, cx: &mut App) -> Result<bool, String> {
+    let view = hosted()?.read(cx).view().clone();
+    Ok(view.update(cx, |view, cx| view.jump_to_collaborator(actor_id, cx)))
+}
+
+/// Follows the person `actor_id` in the page editor's view, or stops following with none
+/// ([`EditorView::set_following`]), and returns whether follow mode changed.
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn hosted_follow(actor_id: Option<&str>, cx: &mut App) -> Result<bool, String> {
+    let view = hosted()?.read(cx).view().clone();
+    Ok(view.update(cx, |view, cx| view.set_following(actor_id, cx)))
 }

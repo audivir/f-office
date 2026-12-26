@@ -9,7 +9,7 @@ use js_sys::Function;
 use wasm_bindgen::prelude::*;
 
 use crate::bindings::js_byte_length;
-use crate::session::{Drawing, Session, SessionError, down, handled_json};
+use crate::session::{Drawing, Session, down, handled_json};
 use crate::source::{ChunkCallbackWriter, JsRandomAccessSource};
 
 /// The viewer's session for JavaScript, as [`Session`] says.
@@ -747,11 +747,8 @@ impl JsDrawing {
     }
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "map_err passes the error by value"
-)]
-fn js(error: SessionError) -> JsError {
+/// The error `error` as a JavaScript error, with its message.
+pub(crate) fn js(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
 }
 

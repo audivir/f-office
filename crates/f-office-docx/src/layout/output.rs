@@ -37,6 +37,10 @@ pub(super) struct PassOutput {
     /// its header and footer are stamped: after the drawings behind the text and the page's
     /// own fills, at the places that the groups of its cells leave them.
     pub(super) page_body_places: Vec<super::page_items::BodyPlaces>,
+    /// The uniform vertical alignment shift applied to each finished page's body items and lines
+    /// (`Some(ZERO)` when unshifted, `Some(dy)` for `center`/`bottom`, `None` for non-uniform
+    /// `both` justification).
+    pub(super) page_vertical_shifts: Vec<Option<Length>>,
     /// The section and number of each finished page.
     pub(super) page_infos: Vec<PageInfo>,
     /// The formatted page number text of each finished page (respecting section restarts,

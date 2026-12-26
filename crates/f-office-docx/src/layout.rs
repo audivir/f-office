@@ -309,6 +309,8 @@ pub struct PartStory {
     pub part: Rc<str>,
     /// Its blocks.
     pub blocks: Rc<[Block]>,
+    /// The counters with which its lists start, in the section that names it.
+    pub(crate) list_start: Option<Rc<crate::numbering::ListCounters>>,
 }
 
 /// Which header and footer a page uses.
@@ -401,14 +403,20 @@ enum UpwardShape {
     Square(floating::Square),
 }
 
-/// A paragraph- or line-anchored wrapped drawing whose wrap top reached above its anchor on an
-/// earlier pass: its page, its floating-drawing ordinal, its pinned vertical position `y`, and
-/// its wrap shape.
+/// A paragraph- or line-anchored wrapped drawing pinned from an earlier pass: its page, its
+/// floating-drawing ordinal, its optional `(paragraph_id, drawing_index)` anchor identity for
+/// body/cell paragraph drawings, its pinned position `(x, y)`, whether its wrap top itself reached
+/// above its anchor (`reaches_above`, false for non-upward pre-mode-15 candidates pinned by
+/// another wrap's reflow), and its wrap shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct UpwardWrap {
     page: usize,
     ordinal: usize,
+    anchor: Option<(ParagraphId, usize)>,
+    page_start: Option<ParagraphId>,
+    x: Length,
     y: Length,
+    reaches_above: bool,
     wrap: UpwardShape,
 }
 
@@ -420,6 +428,8 @@ pub(super) struct WrapCounts {
     upward: usize,
     legacy_candidates: usize,
     legacy_reflow_para: usize,
+    page_reflow_para: usize,
+    page_first_para: usize,
     legacy_para_seq: usize,
 }
 
@@ -440,6 +450,12 @@ pub struct PageWraps {
     /// Pages and paragraph orders that triggered a page reflow in the current pass in
     /// compatibility modes below 15. Cleared between passes.
     legacy_reflow_para: Vec<(usize, usize)>,
+    /// Pages and paragraph orders where a new (not-yet-pinned) early or upward wrap triggered a
+    /// page reflow in the current pass (all compatibility modes). Cleared between passes.
+    page_reflow_para: Vec<(usize, usize)>,
+    /// First body paragraph laid out on an empty page `(page, paragraph_id)` in the current pass.
+    /// Cleared between passes.
+    page_first_para: Vec<(usize, ParagraphId)>,
     /// Monotonic paragraph order counter within the current pass. Cleared between passes.
     legacy_para_seq: usize,
     /// The pages that the anchor paragraphs of the drawings of the bands and the squares do
@@ -467,6 +483,8 @@ impl PageWraps {
             upward: self.upward.len(),
             legacy_candidates: self.legacy_candidates.len(),
             legacy_reflow_para: self.legacy_reflow_para.len(),
+            page_reflow_para: self.page_reflow_para.len(),
+            page_first_para: self.page_first_para.len(),
             legacy_para_seq: self.legacy_para_seq,
         }
     }
@@ -478,7 +496,45 @@ impl PageWraps {
         self.upward.truncate(counts.upward);
         self.legacy_candidates.truncate(counts.legacy_candidates);
         self.legacy_reflow_para.truncate(counts.legacy_reflow_para);
+        self.page_reflow_para.truncate(counts.page_reflow_para);
+        self.page_first_para.truncate(counts.page_first_para);
         self.legacy_para_seq = counts.legacy_para_seq;
+    }
+
+    /// Records the first body paragraph laid out on an empty `page` in this pass.
+    pub(super) fn note_page_first_para(&mut self, page: usize, paragraph: ParagraphId) {
+        if !self.page_first_para.iter().any(|&(p, _)| p == page) {
+            self.page_first_para.push((page, paragraph));
+        }
+    }
+
+    /// Returns the first body paragraph recorded on `page` in this pass, if any.
+    pub(super) fn page_first_para(&self, page: usize) -> Option<ParagraphId> {
+        self.page_first_para
+            .iter()
+            .find_map(|&(p, id)| (p == page).then_some(id))
+    }
+
+    /// Records that a new (not-yet-pinned) wrap on `page` at `para_order` triggers a page reflow.
+    pub(super) fn note_page_reflow(&mut self, page: usize, para_order: usize) {
+        self.page_reflow_para.push((page, para_order));
+    }
+
+    /// Records a new early-wrap page reflow on `page` at `para_order`, also promoting pre-mode-15
+    /// legacy candidates when `legacy_body` is true.
+    pub(super) fn note_early_reflow(&mut self, page: usize, para_order: usize, legacy_body: bool) {
+        self.note_page_reflow(page, para_order);
+        if legacy_body {
+            self.note_legacy_reflow(page, para_order);
+        }
+    }
+
+    /// Whether an earlier paragraph (`< para_order`) on `page` already triggered a new page reflow
+    /// during the current pass.
+    pub(super) fn has_earlier_page_reflow(&self, page: usize, para_order: usize) -> bool {
+        self.page_reflow_para
+            .iter()
+            .any(|&(p, o)| p == page && o < para_order)
     }
 
     /// Allocates the next body paragraph order for tracking same-pass reflow pinning in
@@ -560,6 +616,8 @@ impl PageWraps {
         let mut next = found.clone();
         next.legacy_candidates.clear();
         next.legacy_reflow_para.clear();
+        next.page_reflow_para.clear();
+        next.page_first_para.clear();
         next.legacy_para_seq = 0;
         if early_moved {
             let (bands, squares) = pages.split_at(self.bands.len());
@@ -752,7 +810,8 @@ pub struct CellEdgeParts {
     pub table: Length,
     /// The x of the grid line on the cell's left.
     pub grid: Length,
-    /// The part of the text edge inside the cell's edge: the cell's left margin.
+    /// The part of the text edge inside the cell's edge that the device sums as a part of its
+    /// own: the cell's left margin, or none where the text edge is one length.
     pub inner: Length,
     /// The outer edge of a centered table that a target keeps in fixed-point points
     /// (`CenteredTablePlace::FixedPointHalf`), from which the text edge then counts its parts.
@@ -1251,12 +1310,14 @@ impl StoryKind {
     }
 
     /// The part of its story that a layout of the story gives the lines that it places: a
-    /// frame and a text box are each a part of their own, numbered by what `number` gives;
-    /// `None` for the kinds whose lines keep their own part.
+    /// frame and a text box are each a part of their own, numbered by what `number` gives, and
+    /// the continuation notice at the foot of an endnote page is a part of the endnotes, as
+    /// their separator is; `None` for the kinds whose lines keep their own part.
     fn part(&self, number: impl FnOnce() -> u32) -> Option<StoryPart> {
         match self {
             Self::Frame { .. } => Some(StoryPart::Frame(number())),
             Self::TextBox { .. } => Some(StoryPart::TextBox(number())),
+            Self::EndnoteContinuationNotice => Some(StoryPart::Endnotes),
             _ => None,
         }
     }
@@ -1344,6 +1405,9 @@ impl StoryNumbers {
 struct Story {
     kind: StoryKind,
     numbers: StoryNumbers,
+    /// The counters with which its lists start, or `None` for a story whose lists go on from
+    /// the flow that holds it.
+    list_start: Option<Rc<crate::numbering::ListCounters>>,
 }
 
 /// The twips rest of the cursor: the part of a half-EMU, in 1/512 of one, by which the lengths
@@ -1414,7 +1478,9 @@ struct MovedTop {
 /// (`cell`), and the row's end, with their height rests; the rests that the cell being laid out takes at a text top
 /// that its vertical alignment moved (`moved`); and whether the cell being laid out carries
 /// its text top's rest from its row (`carried`), where a cell that starts its rest anew leaves
-/// it `false`.
+/// it `false`. While a table's plain last row draws its lines and its cells' clips, `closing`
+/// holds that row's bottom, below which the line that closes the table starts its width rounded
+/// to the nearest dot above its end (`PlainRowClosing::NearestWidth`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct TableTwips {
     row: Option<RowRests>,
@@ -1422,6 +1488,7 @@ struct TableTwips {
     row_end: Option<RowRests>,
     moved: Option<MovedTop>,
     carried: bool,
+    closing: Option<Length>,
 }
 
 impl Layout<'_> {
@@ -1560,6 +1627,38 @@ enum TableChain {
     GoesOn,
 }
 
+/// State for retrying a whole table row whose new footnotes overflowed the page while the
+/// row itself still fits above earlier footnotes (`table::rows::Layout::try_whole_row_with_note_split`).
+#[derive(Clone, Copy, Debug)]
+struct WholeRowNotes {
+    /// Bottom of the whole row including its outer bottom border.
+    row_bottom: Length,
+    /// Available bottom before any footnotes on the page (`rows_end + notes_height` at row start).
+    base_limit: Length,
+    /// Deepest line bottom seen so far across cells of this row.
+    max_line_bottom: Length,
+    /// Line bottom of the line that split or deferred a footnote during the retry, if any.
+    split_line_bottom: Option<Length>,
+    /// Left edge of the cell that split or deferred a footnote during the retry.
+    split_cell_left: Length,
+    /// Set if another line follows the split line in the same cell, another cell extends below
+    /// it, or an overflowing footnote cannot be split/deferred.
+    invalid: bool,
+}
+
+impl WholeRowNotes {
+    const fn new(row_bottom: Length, base_limit: Length) -> Self {
+        Self {
+            row_bottom,
+            base_limit,
+            max_line_bottom: Length::ZERO,
+            split_line_bottom: None,
+            split_cell_left: Length::ZERO,
+            invalid: false,
+        }
+    }
+}
+
 /// Lays out a body into pages.
 pub struct Layout<'a> {
     /// The context of the pass, which this layout reads.
@@ -1599,6 +1698,9 @@ pub struct Layout<'a> {
     /// Cross-run kerning boundary key of the last measured non-part glyph in the active
     /// `measure_with_off_grid` `pieces` vector, keyed by its index.
     last_kern_run: Option<(usize, crate::text::KernRun)>,
+    /// Active inline character border inside an equation while measuring paragraph pieces:
+    /// `(border_index, pad, lifted_to_whole_equation)`.
+    math_border: Option<(crate::text::RunBorderIndex, Length, bool)>,
     previous: Option<Previous>,
     /// Where the body starts on a page of each kind (first, even, default), and the twips rest
     /// that the cursor takes there.
@@ -1723,6 +1825,8 @@ pub struct Layout<'a> {
     /// after it. A floating table in the cell keeps it, so that its cells' lines stop against
     /// the cell's limit; another table in the cell takes it for its rows.
     fragment: Option<table::Fragment>,
+    /// Active whole-row footnote-split retry state during `table::rows`, if any.
+    whole_row_notes: Option<WholeRowNotes>,
     /// Whether a cell that holds the cell being laid out, in a row that splits, has moved on
     /// to a later part, so that the lines of this cell are carried lines: part of the state
     /// that a table cell starts afresh, which its table passes down to the cell's content.
@@ -2162,6 +2266,7 @@ impl<'a> Layout<'a> {
             y_twips: None,
             table_twips: TableTwips::default(),
             last_kern_run: None,
+            math_border: None,
             previous: None,
             tops: [BodyTop::Margin(section.top); 3],
             bottoms: [section.height - section.bottom; 3],
@@ -2209,6 +2314,7 @@ impl<'a> Layout<'a> {
             section_top: columns::SectionTop::Placed,
             page_marks: None,
             fragment: None,
+            whole_row_notes: None,
             cell_carried: false,
             cell_floor: None,
             cell_top: None,

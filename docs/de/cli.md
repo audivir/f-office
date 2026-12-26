@@ -6,7 +6,9 @@ section: "Referenz"
 order: 2
 ---
 
-Das Kommandozeilenprogramm `foffice` bietet deterministische Dokumentkonvertierung, Inspektion, Bearbeitung, visuelle Diffs, Validierung und einen lokalen MCP-Server.
+`foffice` ist das Kommandozeilenprogramm von F-Office. Es legt neue Word-Dateien (`.docx`) an, liest und bearbeitet bestehende, wandelt sie in PDF oder PNG um und vergleicht zwei Dateien Seite für Seite. Außerdem prüft es die Struktur einer Datei und zeigt eine lokale Vorschau im Browser, und `foffice mcp` startet es als MCP-Server für Coding-Agenten. Dieselbe Eingabe ergibt immer dieselbe Ausgabe, daher können Sie es in Skripten und in CI verwenden.
+
+Diese Seite listet jeden Befehl mit Beispielen auf. Danach erklärt sie Blockadressen und die Ausgabeformate und endet mit den Exit-Codes. Eine Blockadresse wie `p12` oder `t2/r4/c1` benennt einen Absatz, eine Tabelle, eine Zeile oder eine Zelle eines Dokuments.
 
 ## Befehle
 

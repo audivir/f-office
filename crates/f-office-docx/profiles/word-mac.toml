@@ -302,6 +302,10 @@ value = "SumRounded"
 [quirks.TableLines]
 value = "RoundsStarts"
 
+# The line that closes a table starts its drawn width above its end below every last row.
+[quirks.PlainRowClosing]
+value = "DrawnWidth"
+
 # Each line of a table border of two or three lines lies at its own place.
 [quirks.CompoundTableLines]
 value = "EachLine"
@@ -358,6 +362,11 @@ value = "CharacterMap"
 # Latin text.
 [quirks.HorizontalRuns]
 value = "Turned"
+
+# Two-in-one combined text (w:eastAsianLayout w:combine="1") lays out flat without brackets on
+# this target.
+[quirks.CombineLayout]
+value = "Flat"
 
 # A phonetic guide's base text narrower than its guide text spreads as distributeSpace, whatever
 # the guide's alignment.
@@ -549,6 +558,11 @@ value = "Middle"
 [quirks.GridMultipleLine]
 value = "Middle"
 
+# The band of run highlights and run shading on a line of a line grid is its text band, from its
+# rounded ascent to its rounded descent around its baseline.
+[quirks.GridBand]
+value = "TextBand"
+
 # The top of a line's steps on a line grid takes the nearest dot of its exact place, a half down
 # the page where fixed-point points hold the pitch exactly, else up.
 [quirks.GridStepsTop]
@@ -602,6 +616,9 @@ value = "AtOffset"
 [quirks.FloatingTableLeft]
 value = "AtOffset"
 
+[quirks.FloatingOffsetCodes]
+value = "Offsets"
+
 # Before mode 15, a set indent starts the first cell's text of a floating table placed at an
 # offset across at its place, and without one its first grid line lies there.
 [quirks.FloatingOffsetText]
@@ -625,6 +642,9 @@ value = "WithinHeight"
 
 [quirks.FrameLeft]
 value = "AtOffset"
+
+[quirks.FrameOffsetCodes]
+value = "Offsets"
 
 [quirks.FrameLastBox]
 value = "ToLastLine"
@@ -722,6 +742,11 @@ value = "Unbounded"
 [quirks.OutsideCellDrawings]
 value = "CellFlow"
 
+# A floating drawing that a later paragraph of a table cell anchors keeps the cell's earlier
+# paragraphs out of its wrap only when its place down follows the text.
+[quirks.CellUpwardWraps]
+value = "FollowingText"
+
 # Only a wrap that covers an inline table's top moves the table; a wrap that starts below its
 # top lies over it.
 [quirks.InlineTableWraps]
@@ -756,6 +781,11 @@ value = "BelowMargin"
 [quirks.SpacedCellText]
 value = "LineMiddles"
 
+# In a row with cell spacing, the cell's left margin is a part of the sum of its text edge of its
+# own, as in a cell without spacing.
+[quirks.SpacedCellEdge]
+value = "MarginPart"
+
 # The columns of a table with cell spacing are its grid columns.
 [quirks.SpacedColumns]
 value = "Grid"
@@ -772,6 +802,26 @@ value = "Ignored"
 # each row.
 [quirks.SpacedMergeBox]
 value = "EachRow"
+
+# The least width of a cell over several columns of a table of automatic layout grows its
+# columns' least widths wherever it passes what they ask for together.
+[quirks.SpanLeastWidth]
+value = "Spread"
+
+# The widest line of the text of a cell over several columns of a table of automatic layout grows
+# its columns where it passes what they ask for together, the columns that only such cells fill
+# in what they ask for.
+[quirks.SpanWidest]
+value = "Text"
+
+# A first-line indent counts in the least width of a paragraph in a cell in every mode.
+[quirks.FirstLineLeastWidth]
+value = "Counted"
+
+# A run of East Asian characters stays one word in the lines and the least width in a cell of a
+# paragraph where neither the paragraph nor the settings name an East Asian language.
+[quirks.UnnamedEastAsianBreaks]
+value = "Whole"
 
 # A table with cell spacing draws its own outline around the whole table only, also where it
 # goes on to a later page.
@@ -1079,7 +1129,8 @@ value = "Across"
 
 # The theme of Word for Mac's default template is the Office theme since 2023, with Aptos and
 # Aptos Display: a document without default run properties and without a theme part draws its
-# text in Aptos, and its theme colors take the colors of that theme.
+# text in Aptos, and its theme colors take the colors of that theme. Word for Windows, which
+# inherits this value, does the same.
 [quirks.TemplateTheme]
 value = "Office2023"
 
@@ -1712,6 +1763,10 @@ value = "Unknown"
 [quirks.ChartAreaLine]
 value = "WithFill"
 
+# The PDF writer moves the rectangles of a chart as those of the page.
+[quirks.ChartRectangles]
+value = "AsPage"
+
 # An inline chart shows whole, also where it reaches past its line.
 [quirks.InlineChartClip]
 value = "Whole"
@@ -1945,6 +2000,21 @@ value = "Side"
 [quirks.AlignedCheckBoxEnd]
 value = "Unended"
 
+# A centered or right-aligned line whose written text ends with an inline object keeps its exact
+# start, as F-Office laid it out before the rule.
+[quirks.AlignedObjectEnd]
+value = "Unended"
+
+# A DrawingML picture moves with its centered or right-aligned line, as F-Office drew it before
+# the rule.
+[quirks.AlignedDrawingPicture]
+value = "WithLine"
+
+# After an inline VML picture or OLE object, the device's steps of the glyphs start again, as
+# F-Office laid them out before the rule.
+[quirks.VmlObjectSteps]
+value = "Restarted"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"
@@ -2057,9 +2127,10 @@ value = "Crossed"
 [quirks.TableJunctionSquares]
 value = "Crossing"
 
-# Of two lines of one width where two cells meet, the cell that lays out the line keeps its own.
-[quirks.CellLineTies]
-value = "OwnSide"
+# Where two cells meet, the wider line, and of two of one width the cell that lays out the line
+# keeps its own.
+[quirks.CellLineConflicts]
+value = "Wider"
 
 # The endnotes' separator stays alone at the foot of a page whenever it fits.
 [quirks.EndnoteSeparatorKeep]
@@ -2319,6 +2390,16 @@ value = "WithEastAsianLayout"
 # shrink so that the line takes one more word only where its punctuation marks shrink too.
 [quirks.AutoSpaceShrink]
 value = "WithMarks"
+
+# The fills and lines of a run (its underline, strike lines, highlight and shading) span its
+# glyphs' places and advances: what the line puts after its last glyph lies outside them.
+[quirks.RunLineSpan]
+value = "Advances"
+
+# A compressed mark that starts its line, and whose script splits a mark's share between its two
+# sides inside the line, gives up its whole share after it and stays at the line's start.
+[quirks.StartMarkShare]
+value = "AllAfter"
 
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of

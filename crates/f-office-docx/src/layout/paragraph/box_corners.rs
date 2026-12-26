@@ -723,3 +723,16 @@ pub(in crate::layout) fn run_border_pad(device: &Device, border: Border) -> Leng
     let drawn = if border.shadow { band * 2 } else { band };
     drawn + device.floor(border.space)
 }
+
+/// Exact per-side horizontal layout padding of a character border (`w:rPr/w:bdr`) inside an
+/// `m:oMath` equation: `border.total_width() + border.space`, or `border.space` for
+/// `val="none"`, or zero for `sz="0"` with zero `space`.
+pub(in crate::layout) fn math_run_border_pad(border: Border) -> Length {
+    if border.is_none() {
+        return border.space;
+    }
+    if border.width == Length::ZERO && border.space == Length::ZERO {
+        return Length::ZERO;
+    }
+    border.total_width() + border.space
+}

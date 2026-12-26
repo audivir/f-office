@@ -612,18 +612,23 @@ mod tests {
     #[test]
     fn bundled_changelog_parses_real_releases_cleanly() {
         let sections = parse_changelog(BUNDLED_CHANGELOG);
+        // What's New shows the notes of the running build, so the newest release of the bundled
+        // changelog is the version of this build.
+        let latest = sections
+            .first()
+            .expect("bundled CHANGELOG.md must parse at least one release");
+        assert_eq!(latest.version.as_ref(), env!("CARGO_PKG_VERSION"));
+        // A release of the past keeps its notes, which hold both kinds of items.
+        let release = sections
+            .iter()
+            .find(|section| section.version.as_ref() == "0.13.0")
+            .expect("the notes of 0.13.0");
         assert!(
-            !sections.is_empty(),
-            "bundled CHANGELOG.md must parse at least one release"
-        );
-        let latest = &sections[0];
-        assert_eq!(latest.version.as_ref(), "0.13.0");
-        assert!(
-            !latest.highlights.is_empty(),
+            !release.highlights.is_empty(),
             "0.13.0 must contain highlight items"
         );
         assert!(
-            !latest.also_fixed.is_empty(),
+            !release.also_fixed.is_empty(),
             "0.13.0 must contain Fixed / Also fixed bullets"
         );
         // Bottom reference links must never leak into the oldest release.

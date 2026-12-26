@@ -96,56 +96,96 @@ fn end(
     let Some(op_at) = nary.operator else {
         return;
     };
-    let grew = grow_operator((shaper, device), pieces, nary, op_at, props);
+    let grown_sup = grow_operator((shaper, device), pieces, nary, op_at, props);
     if nary.over_and_under {
+        if let Some(sup) = nary.sup.clone() {
+            let exact_baseline = grown_sup.or_else(|| {
+                let Piece::Glyph(op_glyph) = pieces.get(op_at).copied()? else {
+                    return None;
+                };
+                shaper.display_upper_limit_baseline(&op_glyph, props)
+            });
+            if let Some(exact_baseline) = exact_baseline {
+                clear_upper_limit_descender((shaper, device), pieces, sup, exact_baseline);
+            }
+        }
         let ic = match pieces.get(op_at) {
             Some(Piece::Glyph(glyph)) => shaper
                 .glyph_italic_correction(glyph)
                 .unwrap_or(Length::ZERO),
             _ => Length::ZERO,
         };
-        if grew || ic != Length::ZERO {
+        if grown_sup.is_some() || ic != Length::ZERO {
             recenter_over_and_under(pieces, nary, op_at, ic);
         }
     }
 }
 
+/// Raises an `undOvr` upper limit whose ink hangs below its own baseline target `exact_baseline`
+/// so that its lowest ink stands at least at `exact_baseline` (matching `m:limUpp`).
+fn clear_upper_limit_descender(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut [Piece],
+    range: Range<usize>,
+    exact_baseline: Length,
+) {
+    let Some(part) = pieces.get_mut(range) else {
+        return;
+    };
+    let Some((exact_low, _)) = gap_minimums::exact_ink(shaper, part) else {
+        return;
+    };
+    if exact_low >= exact_baseline {
+        return;
+    }
+    let exact_lift = exact_baseline - exact_low;
+    let drawn_lift = shaper.settings().math_drawn_step(exact_lift);
+    let by = device.snap(drawn_lift);
+    gap_minimums::move_part_exactly(shaper, part, (by, exact_lift, drawn_lift - by));
+}
+
 /// Grows the n-ary operator at `op_at` when `m:grow` is on and shifts its limits to match.
+/// Returns the grown `undOvr` upper-limit baseline target when the operator grew.
 fn grow_operator(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     nary: &OpenNary,
     op_at: usize,
     props: &RunProps,
-) -> bool {
+) -> Option<Length> {
     let (true, Some(elem_start)) = (nary.grows, nary.element) else {
-        return false;
+        return None;
     };
-    let Some(ink) = gap_minimums::ink(shaper, &device, pieces.get(elem_start..).unwrap_or(&[]))
-    else {
-        return false;
+    let ink = gap_minimums::ink(shaper, &device, pieces.get(elem_start..).unwrap_or(&[]))?;
+    let Piece::Glyph(glyph) = pieces.get_mut(op_at)? else {
+        return None;
     };
-    let Some(Piece::Glyph(glyph)) = pieces.get_mut(op_at) else {
-        return false;
-    };
-    let Some(grown) = shaper.grow_nary_operator(glyph, props, ink, nary.display) else {
-        return false;
-    };
+    let grown = shaper.grow_nary_operator(glyph, props, ink, nary.display)?;
     let (sup_target, sub_target) = if nary.over_and_under {
         (grown.high + grown.upper_rise, grown.low - grown.lower_drop)
     } else {
         (grown.high - grown.sup_drop, grown.low - grown.sub_drop)
     };
     if let Some(sup) = nary.sup.clone() {
-        move_limit((shaper, device), pieces, sup, sup_target);
+        move_limit(
+            (shaper, device),
+            pieces,
+            sup,
+            (sup_target, grown.exact_axis),
+        );
     }
     if let Some(sub) = nary.sub.clone() {
-        move_limit((shaper, device), pieces, sub, sub_target);
+        move_limit(
+            (shaper, device),
+            pieces,
+            sub,
+            (sub_target, grown.exact_axis),
+        );
     }
     if !nary.over_and_under {
         reshift_beside(pieces, nary, &grown);
     }
-    true
+    nary.over_and_under.then_some(sup_target + grown.exact_axis)
 }
 
 /// Moves the pieces in `range` vertically so their first glyph's baseline stands at `target`,
@@ -154,26 +194,29 @@ fn move_limit(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     range: Range<usize>,
-    target: Length,
+    (target, exact_axis): (Length, Length),
 ) {
     let Some(part) = pieces.get_mut(range) else {
         return;
     };
-    let Some((current, rest)) = part.iter().find_map(|piece| match piece {
-        Piece::Glyph(glyph) if !glyph.part => shaper
-            .faces()
-            .get(glyph.face)
-            .map(|face| (device.shift_dots(face.rise), face.math.shift_rest)),
+    let Some((current, rest, lift)) = part.iter().find_map(|piece| match piece {
+        Piece::Glyph(glyph) if !glyph.part => shaper.faces().get(glyph.face).map(|face| {
+            (
+                device.shift_dots(face.rise),
+                face.math.shift_rest,
+                face.math.drawn_lift,
+            )
+        }),
         _ => None,
     }) else {
         return;
     };
     // The glyphs move by whole dots; the limit's exact place goes to the target or keeps its
-    // rest as the device says.
+    // rest as the device says. Reset any ungrown drawn_lift computed before the operator grew.
     let by = device.shift_dots(target) - current;
-    let exact = target - (current + rest);
+    let exact = target + exact_axis - (current + rest);
     let kept = device.grown_limit_rest(rest, (by, exact));
-    gap_minimums::move_part_exactly(shaper, part, (by, by + kept - rest, Length::ZERO));
+    gap_minimums::move_part_exactly(shaper, part, (by, by + kept - rest, -lift));
 }
 
 /// Recomputes the horizontal shifts of stacked limits beside a grown operator using its italic
@@ -398,5 +441,43 @@ mod tests {
         assert_eq!(pos[0], (2, pt(2))); // sup at 2
         assert_eq!(pos[1], (4, pt(0))); // op at 0
         assert_eq!(pos[2], (8, pt(10))); // total width 10
+    }
+
+    #[test]
+    fn clear_upper_limit_descender_lifts_limit_to_its_own_baseline_target() {
+        use crate::layout::testing::FakeMath;
+        use crate::ns::{M, W};
+
+        // In FakeMath, a fraction numerator sits above the limit baseline while the denominator
+        // drops below it. Anchoring descender clearing to the limit's own baseline lifts the
+        // limit so the denominator's bottom clears the target, not the raised numerator's baseline.
+        let xml_num = format!(
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/><m:grow m:val="1"/><m:subHide m:val="1"/><m:supHide m:val="0"/></m:naryPr><m:sub/><m:sup><m:r><m:t>i</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></m:oMathPara></w:p></w:hdr>"#
+        );
+        let xml_frac = format!(
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/><m:grow m:val="1"/><m:subHide m:val="1"/><m:supHide m:val="0"/></m:naryPr><m:sub/><m:sup><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></m:oMathPara></w:p></w:hdr>"#
+        );
+        let glyph_rise = |xml: &str, target: char| {
+            super::super::tests::measured(xml, &FakeMath, Clone::clone, |layout, pieces| {
+                pieces
+                    .iter()
+                    .find_map(|piece| match piece {
+                        Piece::Glyph(g) if g.ch == target => {
+                            let f = layout.shaper.faces().get(g.face)?;
+                            Some(f.rise)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {target:?} in {pieces:?}"))
+            })
+        };
+        let plain_sup = glyph_rise(&xml_num, '𝑖');
+        let frac_den = glyph_rise(&xml_frac, '𝑏');
+        let frac_num = glyph_rise(&xml_frac, '𝑎');
+        assert_eq!(
+            frac_den, plain_sup,
+            "denominator bottom clears limit target"
+        );
+        assert!(frac_num > frac_den, "numerator remains above denominator");
     }
 }

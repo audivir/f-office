@@ -338,6 +338,8 @@ The keys:
                           words' language decides
   deletion_balloons       true to show deleted text in balloons, as Word does with \"Show
                           Revisions in Balloons\"
+  region                  the region that Windows is set to on the machine, en-US or en-SG, for
+                          the month names and the short date of charts
   fonts.installed.FAMILY  true when Word's machine has the family, as Word has the family of a
                           face that a document carries; false when it lacks the family
   fonts.use.FAMILY        the family that draws FAMILY where this computer has no face of

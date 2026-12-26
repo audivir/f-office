@@ -10,6 +10,7 @@ mod authors;
 pub mod blank;
 mod block_formats;
 mod body;
+mod box_lists;
 mod buffers;
 mod cascade;
 mod character_class;
@@ -66,6 +67,7 @@ mod smartart;
 mod source_span;
 mod source_tree;
 mod sources;
+mod story_lists;
 mod styles;
 mod table;
 mod tabs;
@@ -114,7 +116,7 @@ pub use f_office_hyphenate::{
     HyphenationPatterns, Language as HyphenationLanguage, LoadError as HyphenationLoadError,
 };
 
-use crate::body::{Block, Body, ParagraphIds, References, Sections, read_header_story};
+use crate::body::{Block, Body, ParagraphIds, Reference, References, Sections, read_header_story};
 use crate::layout::{Context, EarlierPass, Layout, PartStory, Pass, SectionLayout, Stories};
 use crate::note_setup::NotePosition;
 use crate::numbering::Numbering;
@@ -227,6 +229,9 @@ pub enum KerningTable {
     FaceSource,
     /// The face's `kern` table alone: no pair of a face without one.
     KernTable,
+    /// The face's `kern` table alone while it is small, its size in bytes fitting in 16 bits,
+    /// and no pair from a larger one: the kerning of a VML text path.
+    SmallKernTable,
     /// The `kern` feature of `GPOS` alone: no pair of a face without one, whatever its `kern`
     /// table holds.
     KernFeature,
@@ -322,6 +327,18 @@ pub trait Fonts {
     /// baseline (`VORG` or `glyf` `yMax + vmtx` `topSideBearing`), when the font carries vertical
     /// metrics; else nothing.
     fn vertical_origin_y(&self, font: FontId, glyph: u32) -> Option<i16> {
+        let _ = (font, glyph);
+        None
+    }
+    /// Returns the advance height of a glyph in font units (`vmtx`), when the font carries
+    /// vertical metrics; else nothing.
+    fn vertical_advance(&self, font: FontId, glyph: u32) -> Option<u16> {
+        let _ = (font, glyph);
+        None
+    }
+    /// Returns the Persian form of a glyph, the glyph that the font's `locl` feature puts in its
+    /// place in Persian text, when the font gives one; else nothing.
+    fn persian_form(&self, font: FontId, glyph: u32) -> Option<u32> {
         let _ = (font, glyph);
         None
     }
@@ -430,6 +447,12 @@ pub trait Fonts {
     fn classification(&self, font: FontId) -> Option<f_office_fonts::FaceClassification> {
         let _ = font;
         None
+    }
+    /// Returns whether `font` is fixed-pitch (`post.isFixedPitch != 0` or PANOSE proportion
+    /// monospaced). Defaults to checking PANOSE proportion from [`Self::classification`].
+    fn fixed_pitch(&self, font: FontId) -> bool {
+        self.classification(font)
+            .is_some_and(|c| c.panose[3] == crate::params::PANOSE_MONOSPACED)
     }
     /// Returns the PostScript name and the version string of a font when it is the target's
     /// own face, as the target's font environment says; else nothing. The measured device
@@ -670,7 +693,7 @@ pub use body::links::LinkTarget;
 pub use comments::CommentInfo;
 pub use configuration::{
     Configuration, NumberSeparators, NumberSeparatorsError, PageOffset, PageOffsetError, Printer,
-    Target,
+    Region, Target,
 };
 pub use dates::DateTime;
 pub(crate) use font_choice::FontChoice;
@@ -737,6 +760,38 @@ pub struct Options {
     /// (`f_office::Options::hyphenation_patterns`). The default holds the languages that the
     /// build embeds.
     pub hyphenation_patterns: HyphenationPatterns,
+    /// What holds the package's text: its markup, the default, or the pages of the binary Word
+    /// file that the package converts for the layout, which `f_office::Document::open` sets for
+    /// such a file.
+    pub text_store: TextStore,
+}
+
+/// What holds a document's text, which decides where Word starts the text objects of its runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextStore {
+    /// The package's markup. Word gathers the text of the runs in text buffers of 512
+    /// characters, and joins two runs into one text object where neither starts a buffer and
+    /// their properties, revision IDs and run records are equal.
+    #[default]
+    PackageMarkup,
+    /// The pages of a binary Word file (`.doc`) that the package converts for the layout:
+    /// each run that starts a text object carries the mark `start="1"` in the namespace
+    /// `urn:f-office:text-object`, and a run without it continues the text object of the run
+    /// before it. Word gathers the file's text in text buffers of its page parts
+    /// ([`page_part_buffers`]), and no run starts a buffer of the markup.
+    BinaryPages,
+}
+
+/// Which of the page parts of a story of a binary Word file, given by their lengths in
+/// characters in their order, start a text buffer: Word gathers the parts in buffers of 512
+/// characters, and a part that does not fit in the rest of a buffer starts a new one, and with
+/// it a text object. A page part is the text of one piece that lies in one 512-byte page of the
+/// file's `WordDocument` stream, so none is longer than a buffer; the first part of a story
+/// starts with an empty buffer.
+#[must_use]
+pub fn page_part_buffers(parts: &[usize]) -> Vec<bool> {
+    buffers::page_part_buffers(parts)
 }
 
 /// Lays out a DOCX package into pages with the fonts `fonts` and the pictures of the art page
@@ -977,7 +1032,9 @@ impl ParsedDocx {
         // The one source of paragraph IDs of the document, which every part reader takes.
         let paragraph_ids = ParagraphIds::default();
         let (quirks, device, reader, zone_minutes) = quirks_and_device(profile)?;
-        let reader = reader.with_markup_mode(options.markup_mode);
+        let reader = reader
+            .with_markup_mode(options.markup_mode)
+            .with_text_store(options.text_store);
         let device = device.with_device_places(options.device_places);
         let main = package.main_document().map_err(Error::Package)?;
         let relationships = parts::relationships(package, &main, &mut warnings)?;
@@ -1015,15 +1072,13 @@ impl ParsedDocx {
             .body
             .place_pages(reader, loaded.settings.gutter_at_top);
         warn_of_upright_sections(upright_sections, &main, reading.warnings);
-        attach_parts(
-            package,
-            &image_loader,
+        finish_body(
+            (package, &image_loader, &loaded.theme),
             (&main, relationships),
-            &loaded.theme,
-            &mut [&mut loaded.body.blocks],
+            (&loaded.numbering, &loaded.styles),
+            &mut loaded.body.blocks,
             &mut reading,
         );
-        mark_buffers(&mut loaded.body.blocks, reader, relationships);
         let sections = build_story_sections(
             package,
             &image_loader,
@@ -1109,12 +1164,18 @@ fn build_story_sections(
     .with_authors(authors)
     .with_trees(std::mem::take(&mut reading.trees))
     .with_metafiles(metafiles);
-    build_sections(
+    let mut sections = build_sections(
         &loaded.body.sections,
         &mut stories,
         &loaded.settings,
         reading.warnings,
-    )
+    )?;
+    story_lists::count_headers_and_footers(
+        &mut sections,
+        &loaded.body.sections,
+        (&loaded.numbering, &loaded.styles),
+    );
+    Ok(sections)
 }
 
 /// Lays out an already-parsed DOCX package with `fonts` for `profile`.
@@ -1279,6 +1340,7 @@ impl Default for Options {
             device_places: false,
             markup_mode: MarkupMode::NoMarkup,
             hyphenation_patterns: HyphenationPatterns::embedded(),
+            text_store: TextStore::PackageMarkup,
         }
     }
 }
@@ -1802,6 +1864,28 @@ fn with_buffer_counting(
     });
 }
 
+/// Gives the drawings of the body's `blocks` their parts ([`attach_parts`]), marks its text buffers
+/// ([`mark_buffers`]) and counts the lists of `numbering` through its text boxes ([`box_lists`]).
+fn finish_body(
+    (package, image_loader, theme): (&Package, &Arc<PackageImageLoader>, &Theme),
+    (main, relationships): (&str, &[Relationship]),
+    (numbering, styles): (&Numbering, &Styles),
+    blocks: &mut [Block],
+    reading: &mut Reading<'_>,
+) {
+    let settings = reading.settings;
+    attach_parts(
+        package,
+        image_loader,
+        (main, relationships),
+        theme,
+        &mut [blocks],
+        reading,
+    );
+    mark_buffers(blocks, settings, relationships);
+    box_lists::BoxLists::of(numbering).count(blocks, styles);
+}
+
 /// Marks the runs of the body's `blocks` (and its text boxes) that start a text buffer, counting
 /// the fields and hyperlinks, and the comments' references, as the reader's `settings` say, with
 /// the addresses of the body part's `relationships`: a hyperlink's address is the URI of an
@@ -2026,10 +2110,12 @@ fn charts<'a>(
             let saved_colors = override_theme
                 .as_ref()
                 .map(|ovr| std::mem::replace(&mut reading.colors, ovr.shapes.colors));
+            let mut fills = (None, None);
             let chart = parts::read_with(&doc, (&name, root), reading, |reader, space| {
+                fills = chart::picture_fill::read(reader, space);
                 chart::read(reader, space, rules)
             });
-            let part = chart
+            let mut part = chart
                 .inspect_err(|&reason| {
                     reading.warnings.push(warnings::skipped(
                         Drawing::Chart,
@@ -2038,6 +2124,9 @@ fn charts<'a>(
                     ));
                 })
                 .ok();
+            if let Some(part) = &mut part {
+                give_picture_fills(package, image_loader, &name, (fills, part), reading);
+            }
             let shape_theme = override_theme
                 .as_ref()
                 .map_or(&theme.shapes, |ovr| &ovr.shapes);
@@ -2070,6 +2159,39 @@ fn charts<'a>(
             chart::Found::default()
         }
     }
+}
+
+/// Gives the chart `part` of the chart part `chart` the picture fills `fills` of its plot area and
+/// its frame, with the images that the chart part's relationships name.
+fn give_picture_fills(
+    package: &Package,
+    image_loader: &Arc<PackageImageLoader>,
+    chart: &str,
+    ((mut plot, mut area), part): (chart::picture_fill::Fills, &mut chart::Part),
+    reading: &mut Reading<'_>,
+) {
+    if plot.is_none() && area.is_none() {
+        return;
+    }
+    let Ok(relationships) = parts::relationships(package, chart, reading.warnings) else {
+        return;
+    };
+    let inks = reading.settings.ink_conversion();
+    let part_images = (chart, relationships);
+    let mut find = images(
+        package,
+        image_loader,
+        part_images,
+        inks,
+        reading.metafiles,
+        reading.warnings,
+    );
+    for fill in [&mut plot, &mut area].into_iter().flatten() {
+        let image = find(fill.embed());
+        fill.give_image(image);
+    }
+    part.columns.plot_area_picture = plot;
+    part.columns.area_picture = area;
 }
 
 /// Reads a chart part's `themeOverride` relationship (`word/theme/themeOverride*.xml`,
@@ -2362,9 +2484,9 @@ impl<'p> StoryParts<'p> {
     #[cfg(test)]
     fn stories(&mut self, refs: &References, warnings: &mut Warnings) -> Result<Stories, Error> {
         Ok(Stories {
-            default: self.story(refs.default.as_deref(), warnings)?,
-            first: self.story(refs.first.as_deref(), warnings)?,
-            even: self.story(refs.even.as_deref(), warnings)?,
+            default: self.story(refs.default.as_ref(), warnings)?,
+            first: self.story(refs.first.as_ref(), warnings)?,
+            even: self.story(refs.even.as_ref(), warnings)?,
         })
     }
 
@@ -2377,12 +2499,12 @@ impl<'p> StoryParts<'p> {
         footer_refs: &References,
         warnings: &mut Warnings,
     ) -> Result<(Stories, Stories), Error> {
-        let even_header = self.story(header_refs.even.as_deref(), warnings)?;
-        let default_header = self.story(header_refs.default.as_deref(), warnings)?;
-        let even_footer = self.story(footer_refs.even.as_deref(), warnings)?;
-        let default_footer = self.story(footer_refs.default.as_deref(), warnings)?;
-        let first_header = self.story(header_refs.first.as_deref(), warnings)?;
-        let first_footer = self.story(footer_refs.first.as_deref(), warnings)?;
+        let even_header = self.story(header_refs.even.as_ref(), warnings)?;
+        let default_header = self.story(header_refs.default.as_ref(), warnings)?;
+        let even_footer = self.story(footer_refs.even.as_ref(), warnings)?;
+        let default_footer = self.story(footer_refs.default.as_ref(), warnings)?;
+        let first_header = self.story(header_refs.first.as_ref(), warnings)?;
+        let first_footer = self.story(footer_refs.first.as_ref(), warnings)?;
         Ok((
             Stories {
                 default: default_header,
@@ -2397,14 +2519,14 @@ impl<'p> StoryParts<'p> {
         ))
     }
 
-    /// The story of the part that a relationship ID names, read on its first use.
+    /// The story of the part that `reference` names, read on its first use.
     fn story(
         &mut self,
-        id: Option<&str>,
+        reference: Option<&Reference>,
         warnings: &mut Warnings,
     ) -> Result<Option<PartStory>, Error> {
-        let Some(target) = id.and_then(|id| {
-            Relationship::by_id(self.relationships, id).map(|rel| rel.target.clone())
+        let Some(target) = reference.and_then(|reference| {
+            Relationship::by_id(self.relationships, &reference.id).map(|rel| rel.target.clone())
         }) else {
             return Ok(None);
         };
@@ -2414,6 +2536,7 @@ impl<'p> StoryParts<'p> {
         let story = self.read_story(&target, warnings)?.map(|blocks| PartStory {
             part: Rc::from(target.as_str()),
             blocks: Rc::from(blocks),
+            list_start: None,
         });
         self.read.insert(target, story.clone());
         Ok(story)

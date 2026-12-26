@@ -273,7 +273,7 @@ impl Layout<'_> {
         let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
         {
             let legend_lines = self.legend_lines(chart)?;
-            self.side_legend(chart, legend_lines)?
+            self.side_legend(chart, legend_lines, frame)?
         } else {
             Length::ZERO
         };
@@ -648,12 +648,11 @@ fn data_table_props(table: &DataTable) -> RunProps {
     RunProps {
         font_ascii: Some(table.text_font.clone()),
         font_hansi: Some(table.text_font.clone()),
-        size: Some(table.text_size),
         bold: table.bold.then_some(true),
         italic: table.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
-        ..RunProps::default()
+        ..RunProps::of_size(table.text_size)
     }
 }

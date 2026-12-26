@@ -83,6 +83,8 @@ pub struct Palette {
     pub paper_match: Token,
     /// The mark of the current find match on the page.
     pub paper_match_current: Token,
+    /// The fill of the mode button while Suggesting is on.
+    pub suggesting: Token,
 }
 
 /// The light theme.
@@ -108,6 +110,7 @@ pub const LIGHT: Palette = Palette {
     paper_edit: Token::translucent(0x4137c8, 0.14),
     paper_match: Token::translucent(0xfde293, 0.75),
     paper_match_current: Token::translucent(0xf9ab00, 0.55),
+    suggesting: Token::solid(0xd3e3fd),
 };
 
 /// The dark theme.
@@ -133,6 +136,7 @@ pub const DARK: Palette = Palette {
     paper_edit: Token::translucent(0x4137c8, 0.14),
     paper_match: Token::translucent(0xfde293, 0.75),
     paper_match_current: Token::translucent(0xf9ab00, 0.55),
+    suggesting: Token::translucent(0xa8c7fa, 0.24),
 };
 
 /// Family name of the embedded 19-glyph Mac keycap symbol fallback font

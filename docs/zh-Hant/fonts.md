@@ -6,7 +6,9 @@ section: "指南"
 order: 4
 ---
 
-兩個渲染器唯有在量測出完全相同的字形寬度時，才能在完全相同的位置換行與分頁。由於 Microsoft Word 的核心字型（Calibri、Cambria、Aptos、Arial、Times New Roman 等）僅隨 Windows 與 Office 附帶，F-Office 搭配了 [Compatifont](https://compatifont.com)——一套免費、採 SIL Open Font License 授權且度量相容的開源字型家族。
+只有當 F-Office 量測出的每個字元寬度都與 Word 相同時，它才能在與 Word 相同的位置換行與分頁。Word 自己的字型，例如 Calibri、Cambria、Aptos、Arial 與 Times New Roman，只隨 Windows 與 Office 提供。當文件要求使用其中某種字型而電腦上沒有時，F-Office 會改用 [Compatifont](https://compatifont.com) 的字型。Compatifont 是一套採 SIL Open Font License 授權的免費開源字型，其中每種字型都讓每個字元的寬度與它所取代的 Word 字型一致。
+
+本頁說明命令列工具尋找字型的順序，並列出 Compatifont 字型及其取代的 Word 字型。本頁也介紹 F-Office 在使用了與文件要求不同的字型時發出的警告，以及如何把字型提供給 Rust 函式庫與瀏覽器套件。
 
 ## CLI 中的字型載入順序
 

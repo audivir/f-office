@@ -16,6 +16,10 @@ use f_office_units::div_round;
 
 /// One font face at one size with the run settings that painting needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each boolean is one independent property of the face that layout or painting reads"
+)]
 pub struct Face {
     /// The font in the database.
     pub font: FontId,
@@ -95,6 +99,11 @@ pub struct Face {
     pub(crate) border_spec: Option<RunBorderIndex>,
     /// Which unit balanced spaces and East Asian auto-space use for this face.
     pub(crate) balance_width: BalanceWidth,
+    /// Whether the face's font gives some hiragana an advance other than its em, as the
+    /// proportional faces such as `MS PGothic` do, so that a character grid gives its kana half
+    /// of its pitch and balanced character spacing gives them the spacing once
+    /// ([`super::Shaper::kana_grid_half`]).
+    pub(crate) proportional_kana: bool,
     /// Layout units per em of the synthetic bold face (own face if synthetic bold, else the run's
     /// East Asian face if synthetic bold) whose half font unit widens half-em balanced spaces
     /// under `w:balanceSingleByteDoubleByteWidth`, or `None` when neither is synthetic bold.
@@ -167,7 +176,8 @@ pub(crate) struct DrawnEmphasis {
     pub(crate) expands_below: bool,
 }
 
-/// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`).
+/// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`) or a stacked
+/// warichu row (`w:eastAsianLayout w:combine="1"`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum RubyGuide {
     /// Ordinary text or the base text of a phonetic guide.
@@ -175,19 +185,40 @@ pub(crate) enum RubyGuide {
     None,
     /// Guide text (`w:rt`) placed over a phonetic guide's base text.
     Guide,
+    /// Half-size row of a stacked two-in-one warichu block.
+    Warichu,
 }
 
 impl RubyGuide {
-    /// `Guide` when `guide` is true, else `None`.
+    /// `Guide` when `guide` is true, `Warichu` when `warichu` is true, else `None`.
     #[must_use]
-    pub(crate) const fn of(guide: bool) -> Self {
-        if guide { Self::Guide } else { Self::None }
+    pub(crate) const fn of_run(guide: bool, warichu: bool) -> Self {
+        if guide {
+            Self::Guide
+        } else if warichu {
+            Self::Warichu
+        } else {
+            Self::None
+        }
     }
 
     /// Whether this face is phonetic guide text (`w:ruby/w:rt`).
     #[must_use]
     pub(crate) const fn is_guide(self) -> bool {
         matches!(self, Self::Guide)
+    }
+
+    /// Whether this face is a stacked warichu row (`w:eastAsianLayout w:combine="1"`).
+    #[must_use]
+    pub(crate) const fn is_warichu(self) -> bool {
+        matches!(self, Self::Warichu)
+    }
+
+    /// Whether the face's raise is part of its stacked line extent rather than a shift added by
+    /// `shift_room` under multiple spacing.
+    #[must_use]
+    pub(crate) const fn is_stacked(self) -> bool {
+        matches!(self, Self::Guide | Self::Warichu)
     }
 }
 
@@ -384,6 +415,9 @@ pub enum MathRole {
 pub struct MathFace {
     /// Whether the run is math text inside an equation (`m:oMath`, excluding `m:nor` normal text).
     pub role: MathRole,
+    /// Role of this run relative to an `m:oMath` equation (including `m:nor` normal text) for
+    /// character borders, highlights, and shading.
+    pub(crate) outer: crate::props::EquationOuter,
     /// Whether the run lies in a part of a stacked fraction, or in a limit over or under an
     /// n-ary operator. Such a run takes its line at its own size, and the room that it needs
     /// above the line's text comes on top of the line, unscaled by multiple spacing.
@@ -673,10 +707,8 @@ impl Face {
     /// The single line height: the font's own line ([`Self::own_line`]), at the line size.
     #[must_use]
     pub fn line_height(&self) -> Length {
-        self.single_line.rounded(self.scale_to(
-            self.own_line() + 2 * self.east_asian_extra(),
-            self.line_size,
-        ))
+        self.single_line
+            .rounded(self.single_line.line_height(&self.metrics, self.line_size))
     }
 
     /// The single line height at the face's own size, which a script or a fraction's part
@@ -684,14 +716,16 @@ impl Face {
     /// full size.
     #[must_use]
     pub fn own_size_line_height(&self) -> Length {
-        self.scale_to(self.own_line() + 2 * self.east_asian_extra(), self.size)
+        self.single_line.line_height(&self.metrics, self.size)
     }
 
     /// The part of the line below the baseline: the face's descent, at the line size.
     #[must_use]
     pub fn descent(&self) -> Length {
-        let descent = i64::from(self.metrics.descent) + self.east_asian_extra();
-        self.scale_to(descent, self.line_size)
+        let em = i64::from(self.metrics.units_per_em.max(1)) * f_office_units::scale::PERCENT;
+        let hundredths = i64::from(self.metrics.descent) * f_office_units::scale::PERCENT
+            + self.single_line.east_asian_room_hundredths(&self.metrics);
+        Length::from_units(div_round(hundredths * self.line_size.units(), em))
     }
 
     /// The font's single line in font units, by the target's rule ([`SingleLine::of_metrics`]).
@@ -703,6 +737,17 @@ impl Face {
     /// text: 0.15 of its own line each, in font units.
     fn east_asian_extra(&self) -> i64 {
         self.single_line.east_asian_room(&self.metrics)
+    }
+
+    /// The room that the line of a font made for East Asian text gets above its text and below it,
+    /// each, at the face's size, or `None` for another font:
+    /// [`crate::params::EAST_ASIAN_LINE_EXTRA`] of its win line, not rounded to font units.
+    #[must_use]
+    pub(crate) fn east_asian_side(&self) -> Option<Length> {
+        let side = (self.win_line())
+            .checked_mul(crate::params::EAST_ASIAN_LINE_EXTRA)?
+            .div_toward_zero(f_office_units::scale::PERCENT);
+        (self.east_asian_extra() > 0).then_some(side)
     }
 
     /// The room that a line of a turned frame gives the face above and below its text beyond
@@ -810,14 +855,17 @@ impl Face {
         {
             return None;
         }
-        let per_part = i64::from(self.metrics.units_per_em) * Length::UNITS_PER_POINT;
-        let parts = |font_units: i64| {
-            let scaled =
-                font_units * self.line_size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
-            (scaled % per_part == 0).then_some(scaled / per_part)
-        };
-        let line = parts(self.own_line() + 2 * self.east_asian_extra())?;
-        let descent = parts(i64::from(self.metrics.descent) + self.east_asian_extra())?;
+        let per_part = i64::from(self.metrics.units_per_em)
+            * Length::UNITS_PER_POINT
+            * f_office_units::scale::PERCENT;
+        let scaled = (i64::from(self.metrics.descent) * f_office_units::scale::PERCENT
+            + self.single_line.east_asian_room_hundredths(&self.metrics))
+            * self.line_size.units()
+            * crate::params::HEIGHT_PARTS_PER_POINT;
+        let line = self
+            .single_line
+            .whole_line_parts(&self.metrics, self.line_size)?;
+        let descent = (scaled % per_part == 0).then_some(scaled / per_part)?;
         Some((line - descent, descent))
     }
 
@@ -867,6 +915,9 @@ impl Face {
     /// its text, without the room of its shadow, and none above its room limit.
     #[must_use]
     pub fn shifted_ascent(&self) -> Length {
+        if self.ruby_guide.is_warichu() {
+            return self.ascent();
+        }
         let ascent = self.ascent() + self.raised;
         self.math
             .room_limit
@@ -878,12 +929,26 @@ impl Face {
     /// its text, without the room of its shadow, and none below its room limit.
     #[must_use]
     pub fn shifted_descent(&self) -> Length {
+        if self.ruby_guide.is_warichu() {
+            return self.descent();
+        }
         let descent = self.descent() - self.raised;
         self.math
             .room_limit
             .bottom
             .map_or(descent, |bottom| descent.min(-(self.rise + bottom)))
     }
+}
+
+/// Whether a glyph without `w:rtl` uses a non-default `w:eastAsia` font (other than Word's
+/// default `Times New Roman`), used for Word's RTL-unit punctuation/space reordering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UnitEastAsia {
+    /// Default (`Times New Roman`, unnamed, or inside a `w:rtl` run).
+    #[default]
+    Default,
+    /// Non-default `w:eastAsia` font on a run without `w:rtl`.
+    NonDefault,
 }
 
 /// The inherited direction of a run, separate from complex script formatting.
@@ -1016,6 +1081,7 @@ impl Glyph {
             kerning: Length::ZERO,
             auto_space: Length::ZERO,
             trailing_auto_space: Length::ZERO,
+            auto_space_at_end: AutoSpaceAtEnd::Shrinks,
             cell_lead: Length::ZERO,
             cell_trail: Length::ZERO,
             split: None,
@@ -1052,6 +1118,7 @@ impl Glyph {
             unsticky_ea_face: None,
             source: GlyphSource::Text,
             horizontal: None,
+            unit_east_asia: UnitEastAsia::Default,
         }
     }
 }
@@ -1110,9 +1177,11 @@ pub enum SpaceKind {
         /// The rank of the place.
         rank: OperatorRank,
         /// The size of the run that holds it, the size of the equation's text at the place, in
-        /// half points, at most `u16::MAX`: Word's sizes stop at 3,276 half points. Two bytes
-        /// keep the glyph as small as before.
+        /// half points, at most `u16::MAX`: Word's sizes stop at 3,276 half points.
         half_points: u16,
+        /// Whether half of this break space stays in the line's width when a typed space stands
+        /// between a math structure and the breaking operator.
+        keep: OperatorBreakKeep,
     },
     /// A no-break space that a justified line stretches or shrinks as a free space, where the
     /// target gives it a plain space's share: a line does not break at it.
@@ -1165,6 +1234,21 @@ pub enum OperatorRank {
     Main,
     /// A place at the multiplication sign `×`, the slash `/` or the backslash `\`.
     Low,
+}
+
+/// How much of an operator break space stays in a wrapped line's width when a typed math space
+/// separates a math structure from the breaking operator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OperatorBreakKeep {
+    /// All of the operator break space hangs past the line's end.
+    #[default]
+    None,
+    /// Half of the operator break space stays in the width of the line ending at this break
+    /// (`m:brkBin` `before` after a math structure and a typed space).
+    HalfBefore,
+    /// Half of the operator break space adds to the width of the line starting after this break
+    /// (`m:brkBin` `after` before a typed space and a math structure).
+    HalfAfter,
 }
 
 impl SpaceKind {
@@ -1229,6 +1313,18 @@ pub enum NoBreakSpaceWidth {
     OwnGlyph,
 }
 
+/// What the automatic space after the last glyph of a word gives to a line that would end with
+/// the word, when the line shrinks to take it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AutoSpaceAtEnd {
+    /// Up to half of itself, as an automatic space inside the line does.
+    #[default]
+    Shrinks,
+    /// Nothing: the glyph's run is kerned and its face is GPOS-kerned
+    /// (`f_office_fonts::KerningSource::Gpos`).
+    GivesNothing,
+}
+
 /// One measured glyph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Glyph {
@@ -1268,6 +1364,8 @@ pub struct Glyph {
     /// The East Asian / Latin or digit auto-space (`w:autoSpaceDE` / `w:autoSpaceDN`) added to
     /// `advance` after this glyph, which is dropped when a line ends at this glyph.
     pub trailing_auto_space: Length,
+    /// What `trailing_auto_space` gives to a line that would end at this glyph.
+    pub auto_space_at_end: AutoSpaceAtEnd,
     /// Space-shrink room under pre-mode-15 `compressPunctuation`: `(advance - scaled_size / 4).max(0)`
     /// for shrinkable spaces when active, else zero.
     pub ea_space_shrink: Length,
@@ -1404,6 +1502,9 @@ pub struct Glyph {
     /// Original source character before symbol-font text remapping (`SymbolText`), when it
     /// differs from `ch`, so East Asian auto-space classifies the glyph by its source codepoint.
     pub(crate) symbol_source: Option<char>,
+    /// Whether this glyph comes from a run without `w:rtl` whose resolved `w:eastAsia` font is
+    /// not Word's default (`Times New Roman`), used for Word's RTL-unit punctuation/space order.
+    pub(crate) unit_east_asia: UnitEastAsia,
     /// Fresh (non-sticky) East Asian fallback face when this glyph inherited a sticky fallback
     /// face from the preceding glyph that differs from the top-of-chain fallback; used to reset
     /// sticky fallback at the start of a wrapped line.
@@ -1823,6 +1924,7 @@ impl Face {
             border_spec: None,
             emphasis: None,
             balance_width: BalanceWidth::AverageWidth,
+            proportional_kana: false,
             balance_bold_upm: None,
             math_symbol: None,
             color_emoji: ColorEmojiMode::Color,

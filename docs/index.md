@@ -6,7 +6,9 @@ section: "Getting Started"
 order: 1
 ---
 
-F-Office opens, edits, and renders Microsoft Word (`.docx`) documents into PDFs, page images, and browser canvases with Microsoft Word's own pagination and line breaks. It is free and open source under the MIT license, with no Microsoft license or Windows installation required.
+F-Office is a free and open source layout engine for Microsoft Word (`.docx`) documents. It edits Word files and draws their pages with the line and page breaks that Word for Windows gives them, on a machine that has neither Word nor Windows. It comes as a command line tool, an MCP server for coding agents, a Rust library and packages for the browser, all under the MIT license.
+
+This page installs the command line tool, `foffice`, and then uses it on a first document, which takes about a minute. The commands make a blank file and list its paragraphs and tables. Then they convert the file to PDF and PNG and check its structure. A table further down points to the guide for each other way to use F-Office.
 
 ## Install the CLI
 

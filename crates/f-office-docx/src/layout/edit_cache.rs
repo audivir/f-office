@@ -525,6 +525,10 @@ pub(crate) struct PageCheckpoint {
     /// layout of the page after its start noted, with their body blocks and line records
     /// counted from the page's.
     cells: Rc<Vec<PageCell>>,
+    /// The uniform downward shift that vertical page alignment (`w:vAlign`) applied to this
+    /// page's body items and lines (`Some(ZERO)` when unshifted, `None` for non-uniform `both`
+    /// justification).
+    vertical_shift: Option<Length>,
 }
 
 /// A **cell slot** of a page: the body block of its table, counted from the page's first block,
@@ -543,6 +547,13 @@ impl PageCheckpoint {
             Some(start) => FlowPlace::before_row(self.first_block_idx, start.row()),
             None => FlowPlace::start(self.first_block_idx),
         }
+    }
+
+    /// The uniform vertical alignment shift applied to this page's body items and lines
+    /// (`Some(ZERO)` when unshifted, `None` for non-uniform `both` justification).
+    #[must_use]
+    pub(crate) const fn vertical_shift(&self) -> Option<Length> {
+        self.vertical_shift
     }
 
     /// Whether a layout resumes from the page, converges with it or pauses at it.
@@ -1120,9 +1131,14 @@ impl Recorder<'_> {
         &mut self,
         cells: Vec<(usize, CellSlot)>,
         header_prefixes: &[usize],
+        vertical_shifts: &[Option<Length>],
     ) {
         for (page, ckpt) in self.checkpoints.iter_mut().enumerate() {
             ckpt.header_prefix_len = header_prefixes.get(page).copied().unwrap_or(0);
+            ckpt.vertical_shift = vertical_shifts
+                .get(page)
+                .copied()
+                .unwrap_or(Some(Length::ZERO));
         }
         put_cell_slots(
             &mut self.checkpoints,
@@ -1356,6 +1372,7 @@ impl ParagraphSlot {
         header: Option<usize>,
         body: Option<&BodyPlaces>,
         page: Option<&Page>,
+        vertical_shift: Option<Length>,
     ) {
         let (Some(header), Some(body), Some(page)) = (header, body, page) else {
             self.lose_prefix();
@@ -1369,6 +1386,17 @@ impl ParagraphSlot {
             self.lose_prefix();
         } else {
             self.items_range = range.start + header..range.end + header;
+            match vertical_shift {
+                Some(dy) if dy > Length::ZERO => {
+                    self.visual_top += dy;
+                    self.visual_bottom += dy;
+                }
+                Some(_) => {}
+                None => {
+                    self.fast_bailout
+                        .get_or_insert(FastPathBailout::VerticalAlignment);
+                }
+            }
         }
     }
 
@@ -1470,6 +1498,7 @@ impl Layout<'_> {
             .found_later
             .iter()
             .any(|entry| !self.context.earlier.later_anchors.contains(entry));
+        let vertical_shifts = std::mem::take(&mut self.output.page_vertical_shifts);
         let (pass, header_prefixes, body_places, footnotes, endnotes) =
             self.finish_ended_pass_with_meta();
         let final_pages = pass.list.pages();
@@ -1480,7 +1509,7 @@ impl Layout<'_> {
         apply_page_prefixes(
             &mut slots,
             &mut rec.checkpoints,
-            (&header_prefixes, &body_places),
+            (&header_prefixes, &body_places, &vertical_shifts),
             final_pages,
         );
         put_cell_slots(
@@ -1576,19 +1605,29 @@ impl Layout<'_> {
             return Err(FastPathBailout::NumberingChanged);
         }
         self.fast_post_state(slot, start_body_end, recorded_notes)?;
+        let dy = ckpt_end
+            .stored()
+            .vertical_shift()
+            .ok_or(FastPathBailout::VerticalAlignment)?;
 
         let mut lines = std::mem::take(&mut self.output.placed);
         for line in &mut lines {
             line.page += slot.start_page;
         }
+        let mut items = self.items.take_items();
+        if dy > Length::ZERO {
+            super::table::move_items(&mut items, dy);
+            for line in &mut lines {
+                line.move_down(dy);
+            }
+        }
         let fallback_top = if slot.placement.breaks_before_items {
             end_body_top
         } else {
             slot.before.y
-        };
+        } + dy;
         let (visual_top, visual_bottom) =
-            lines_vertical_bounds_on_page(&lines, slot.page, fallback_top, slot.after.y);
-        let items = self.items.take_items();
+            lines_vertical_bounds_on_page(&lines, slot.page, fallback_top, slot.after.y + dy);
         Ok(FastParagraphResult {
             items,
             lines,
@@ -2132,7 +2171,8 @@ impl Layout<'_> {
     /// [`Self::lay_out_cell_alone`] does, after `columns` asked whether `table` keeps the
     /// widths of the columns of the slot's table; else why it does not: a header or footer can
     /// show the text of one of the cell's paragraphs, the table takes other columns, has no such
-    /// cell, or the content ended the page or put floating items on it.
+    /// cell, lies on a page with non-uniform vertical justification (`w:vAlign w:val="both"`),
+    /// or the content ended the page or put floating items on it.
     pub(crate) fn cell_alone(
         mut self,
         (table, columns): (&Table, bool),
@@ -2151,6 +2191,10 @@ impl Layout<'_> {
             return Err(FastPathBailout::StoryText);
         }
         self.enter_page_section(ckpt, page);
+        let dy = ckpt
+            .stored()
+            .vertical_shift()
+            .ok_or(FastPathBailout::VerticalAlignment)?;
         let updated_least = if columns {
             match self.keeps_cell_columns(table, slot) {
                 super::table::ColumnKeep::Changed => {
@@ -2171,6 +2215,12 @@ impl Layout<'_> {
         }
         if !(self.behind.is_empty() && self.front.is_empty()) {
             return Err(FastPathBailout::FloatingItems);
+        }
+        if dy > Length::ZERO {
+            super::table::move_items(&mut alone.items, dy);
+            for line in &mut alone.lines {
+                line.move_down(dy);
+            }
         }
         Ok(alone)
     }
@@ -2383,6 +2433,7 @@ impl Layout<'_> {
         let (stamped_pages, header_prefixes, mut header_footer_lines, seen_office_art_after) =
             self.stamp_reflow_pages(new_total_pages, seen_office_art_before);
         let body_places = std::mem::take(&mut self.output.page_body_places);
+        let vertical_shifts = std::mem::take(&mut self.output.page_vertical_shifts);
         let recorded_notes = converged.is_none().then(|| RecordedNotes {
             footnotes: self.output.notes.numbered().to_vec(),
             endnotes: std::mem::take(&mut self.output.endnotes),
@@ -2393,7 +2444,7 @@ impl Layout<'_> {
             line.page += start_page;
         }
         let cells = std::mem::take(&mut self.output.cell_slots);
-        rec.finish_reflow_checkpoints(cells, &header_prefixes);
+        rec.finish_reflow_checkpoints(cells, &header_prefixes, &vertical_shifts);
         let touched = match rec.slots {
             SlotStore::Reflow(s) => s,
             SlotStore::Full(_) => Vec::new(),
@@ -2401,7 +2452,7 @@ impl Layout<'_> {
         let touched_slots = finalize_reflow_slots(
             touched,
             start_page,
-            (&header_prefixes, &body_places),
+            (&header_prefixes, &body_places, &vertical_shifts),
             &stamped_pages,
         );
         let found_later = std::mem::take(&mut self.output.found_later);
@@ -2631,7 +2682,11 @@ impl Layout<'_> {
     }
 
     /// The checkpoint of the page that starts now with body block `block_idx` of section
-    /// `section_index`, whose list counters there are `numbering`.
+    /// `section_index`, whose list counters there are `numbering`. A layout resumes from it only
+    /// when the page has no line yet: a resume starts the block at the top of the body, and the
+    /// rest of a block from the page before can take lines on the page without drawing
+    /// anything, such as the empty paragraphs of a table row or merged region that splits over
+    /// the page's start.
     fn page_start_checkpoint(
         &self,
         block_idx: usize,
@@ -2641,7 +2696,7 @@ impl Layout<'_> {
         let local_page = self.output.pages.len();
         let body_area = self.current_body_area(local_page);
         let body_top = self.body_top_of(local_page);
-        let resumable = self.items.is_empty() && self.is_resumable_context();
+        let resumable = self.page_has_no_line() && self.is_resumable_context();
         let (section_first_page, section_title_page, number_start) = resolved_section_origin(
             self.section_origin,
             rec.page_offset,
@@ -2680,6 +2735,7 @@ impl Layout<'_> {
             resume: Resume::of(resumable, false),
             table_row: None,
             cells: Rc::default(),
+            vertical_shift: Some(Length::ZERO),
         }
     }
 
@@ -2788,7 +2844,9 @@ impl Layout<'_> {
         let ckpt = PageCheckpoint {
             first_block_idx: block_idx,
             section_index,
-            section: snap.section_before,
+            // The section as the new page holds it, which the step started: with the side
+            // margins of the page's side, which mirrored margins swap from the page before.
+            section: self.section,
             previous: None,
             section_previous,
             counters: snap.numbering_before.counters().clone(),
@@ -2816,6 +2874,7 @@ impl Layout<'_> {
             resume: Resume::of(page_start_resumable && goes_at_top, kept),
             table_row: None,
             cells: Rc::default(),
+            vertical_shift: Some(Length::ZERO),
         };
         let notes_before_para = self
             .output
@@ -2892,7 +2951,7 @@ impl Layout<'_> {
         [
             (self.section.columns.count > 1, FastPathBailout::Columns),
             (
-                self.section.vertical != PageAlign::Top || self.page_align != PageAlign::Top,
+                self.section.vertical == PageAlign::Both || self.page_align == PageAlign::Both,
                 FastPathBailout::VerticalAlignment,
             ),
             (self.balance.is_some(), FastPathBailout::BalancedSection),
@@ -3502,6 +3561,7 @@ impl Layout<'_> {
             resume: Resume::Never,
             table_row: None,
             cells: Rc::default(),
+            vertical_shift: Some(Length::ZERO),
         };
         self.fill_page_checkpoints(page_after, &ckpt, rec);
         rec.checkpoints.push(ckpt);
@@ -3793,11 +3853,15 @@ fn put_cell_slots(
 fn apply_page_prefixes(
     slots: &mut [Option<ParagraphSlot>],
     checkpoints: &mut [PageCheckpoint],
-    (header_prefixes, body_places): (&[usize], &[BodyPlaces]),
+    (header_prefixes, body_places, vertical_shifts): (&[usize], &[BodyPlaces], &[Option<Length>]),
     final_pages: &[Page],
 ) {
     for (idx, ckpt) in checkpoints.iter_mut().enumerate() {
         ckpt.header_prefix_len = header_prefixes.get(idx).copied().unwrap_or(0);
+        ckpt.vertical_shift = vertical_shifts
+            .get(idx)
+            .copied()
+            .unwrap_or(Some(Length::ZERO));
     }
     for slot in slots.iter_mut().flatten() {
         if slot.has_multipage() {
@@ -3808,6 +3872,10 @@ fn apply_page_prefixes(
                 header_prefixes.get(page).copied(),
                 body_places.get(page),
                 final_pages.get(page),
+                vertical_shifts
+                    .get(page)
+                    .copied()
+                    .unwrap_or(Some(Length::ZERO)),
             );
         }
     }
@@ -3816,7 +3884,7 @@ fn apply_page_prefixes(
 fn finalize_reflow_slots(
     touched: Vec<(usize, ParagraphSlot)>,
     start_page: usize,
-    (header_prefixes, body_places): (&[usize], &[BodyPlaces]),
+    (header_prefixes, body_places, vertical_shifts): (&[usize], &[BodyPlaces], &[Option<Length>]),
     stamped_pages: &[Page],
 ) -> Vec<(usize, Option<ParagraphSlot>)> {
     touched
@@ -3834,6 +3902,10 @@ fn finalize_reflow_slots(
                     header_prefixes.get(local_p).copied(),
                     body_places.get(local_p),
                     stamped_pages.get(local_p),
+                    vertical_shifts
+                        .get(local_p)
+                        .copied()
+                        .unwrap_or(Some(Length::ZERO)),
                 );
             }
             (idx, Some(slot))
@@ -3880,6 +3952,7 @@ fn line_equivalent(
         && a.hyphen == b.hyphen
         && a.written_end_spaces == b.written_end_spaces
         && a.wraps_into_rtl_letter == b.wraps_into_rtl_letter
+        && a.wraps_into_rtl_en == b.wraps_into_rtl_en
         && a.display_align == b.display_align
         && a.placed.len() == b.placed.len()
         && a.placed

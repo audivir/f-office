@@ -286,6 +286,7 @@ fn box_mark_warnings((in_footnote, in_endnote): (bool, bool), frame: bool, mark:
                 id: crate::body::NoteId::of(1),
             },
             numbers: crate::layout::StoryNumbers::PAGE_ONE,
+            list_start: None,
         });
         layout.endnote = in_endnote.then_some(crate::note_setup::NoteLabel::FIRST);
         let paragraphs = crate::body::all_paragraphs(&blocks);
@@ -577,6 +578,78 @@ fn split_footnote_keeps_paragraph_boundary_after_and_respects_keep_lines() {
         .map(|g| g.2)
         .collect();
     assert_eq!(p1_m_ys.iter().copied().max(), Some(ref_mid.2 + dots(840)));
+}
+
+/// The pages of the lines "x" of a paragraph of six lines that starts with the reference "r", and
+/// the pages of the lines "m" of its footnote of `lines` lines, below a spacer of `spacer` twips.
+/// The paragraph has the property `keeps`. Each line and the separator are 240 twips high.
+fn six_lines_with_note(spacer: u32, keeps: &str, lines: usize) -> (usize, Vec<usize>, Vec<usize>) {
+    use crate::layout::testing::find_all;
+
+    let exact = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#;
+    let body = format!(
+        concat!(
+            r#"<w:p><w:pPr><w:spacing w:before="{spacer}" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr>{keeps}{exact}</w:pPr><w:r><w:t>r</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r>{more}</w:p>"#,
+        ),
+        spacer = spacer,
+        keeps = keeps,
+        exact = exact,
+        more = "<w:r><w:br/><w:t>x</w:t></w:r>".repeat(5),
+    );
+    let note = format!(
+        r#"<w:footnote w:id="1"><w:p><w:pPr>{exact}</w:pPr><w:r>{}</w:r></w:p></w:footnote>"#,
+        vec!["<w:t>m</w:t>"; lines].join("<w:br/>"),
+    );
+    let list = laid_out_footnotes(15, &body, &note);
+    let pages = |letter| -> Vec<usize> {
+        let found = find_all(&list, letter);
+        found.into_iter().map(|glyph| glyph.0).collect()
+    };
+    (pages('r')[0], pages('x'), pages('m'))
+}
+
+#[test]
+fn breaks_a_footnote_with_room_whole_for_the_lines_that_stay_together() {
+    // The text area is 12960 twips high. The line "r" ends at 12400 twips from the page's top:
+    // the separator and seven lines need 1920 twips, and 80 of the 2000 below it are left.
+    let widow = six_lines_with_note(10480, "", 7);
+    assert_eq!(widow, (0, vec![0, 1, 1, 1, 1], vec![0, 0, 0, 0, 0, 1, 1]));
+    let kept = six_lines_with_note(10480, "<w:keepLines/>", 7);
+    assert_eq!(kept, (0, vec![0; 5], vec![0, 0, 1, 1, 1, 1, 1]));
+    // Without widow control the first line stays alone above the whole footnote.
+    let free = six_lines_with_note(10480, r#"<w:widowControl w:val="0"/>"#, 7);
+    assert_eq!(free, (0, vec![1; 5], vec![0; 7]));
+    // A footnote of three lines does not break, and the paragraph moves.
+    let whole = six_lines_with_note(11440, "", 3);
+    assert_eq!(whole, (1, vec![1; 5], vec![1; 3]));
+}
+
+#[test]
+fn a_kept_heading_goes_with_the_paragraph_whose_footnote_has_no_room() {
+    use crate::layout::testing::find_all;
+
+    let exact = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#;
+    let note = format!(
+        r#"<w:footnote w:id="1"><w:p><w:pPr>{exact}</w:pPr><w:r>{}</w:r></w:p></w:footnote>"#,
+        ["<w:t>m</w:t>"; 3].join("<w:br/>"),
+    );
+    // The lines "h", "r" and "x" end 2400 twips below the spacer and the page's top. The
+    // separator and the three lines of the footnote need 960 of the 14400 twips above the margin.
+    for (spacer, page) in [(11000, 0), (11100, 1)] {
+        let body = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:before="{spacer}" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:keepNext/>{exact}</w:pPr><w:r><w:t>h</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{exact}</w:pPr><w:r><w:t>r</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:br/><w:t>x</w:t></w:r></w:p>"#,
+            ),
+            spacer = spacer,
+            exact = exact,
+        );
+        let list = laid_out_footnotes(15, &body, &note);
+        let pages = ['h', 'r', 'x', 'm'].map(|letter| find_all(&list, letter)[0].0);
+        assert_eq!(pages, [page; 4], "spacer {spacer}");
+    }
 }
 
 #[test]
