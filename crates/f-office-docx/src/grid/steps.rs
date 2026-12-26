@@ -2433,6 +2433,48 @@ pub(in crate::grid) mod tests {
     }
 
     #[test]
+    fn clamps_forward_after_italic_on_phantom_exit() {
+        use super::{EquationBoundary, EquationRunStep};
+        let dot = 3_048; // 0.12 pt at 600 dpi
+        let u = Length::from_units;
+        let device = Device::per_inch(600).unwrap();
+        let numbers = NUMBERS_AT_600_DPI;
+        // Behind case (10 pt n -> R): exact end exceeds prev_end + ic_step by +1.14 dots,
+        // so ClampAfterItalic clamps forward to snap(x + shift).
+        let x0 = u(dot * 2_625 + 635); // +0.21 dots phase
+        let n_adv = u(145_728); // 47.81 dots -> rounds to 48
+        let n_ic = u(4_341); // 1.424 dots -> rounds to 1
+        let mut edge = EdgeSteps::default();
+        let _at_n = edge.place(&device, numbers, x0, n_adv + n_ic);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: n_ic,
+            boundary: EquationBoundary::ClampAfterItalic,
+            script_lead: None,
+        });
+        let at_r = edge.place(&device, numbers, x0 + n_adv + n_ic, u(100_000));
+        assert_eq!(at_r, device.snap(x0 + n_adv + n_ic));
+        // Ahead case (11 pt n -> R): prev_end + ic_step sits +1 dot ahead of snap(x + shift),
+        // so ClampAfterItalic keeps prev_end + ic_step rather than snapping back.
+        let n_adv_11 = u(160_299); // 52.59 dots -> rounds to 53
+        let n_ic_11 = u(4_775); // 1.567 dots -> rounds to 2
+        let mut edge2 = EdgeSteps::default();
+        let x1 = u(dot * 2_630);
+        let at_n2 = edge2.place(&device, numbers, x1, n_adv_11 + n_ic_11);
+        edge2.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: n_ic_11,
+            boundary: EquationBoundary::ClampAfterItalic,
+            script_lead: None,
+        });
+        let at_r2 = edge2.place(&device, numbers, x1 + n_adv_11 + n_ic_11, u(100_000));
+        assert_eq!(at_r2, at_n2 + u(dot * 55));
+        assert!(at_r2 > device.snap(x1 + n_adv_11 + n_ic_11));
+    }
+
+    #[test]
     fn steps_stacked_script_lead_separately() {
         use super::{EquationBoundary, EquationRunStep};
         let dot = 3_048; // 0.12 pt at 600 dpi

@@ -92,16 +92,19 @@ fn limit_room(shaper: &mut Shaper, content: &mut [Piece], zeros: PhantomZeros, b
     }
 }
 
-/// Marks the first glyph (entry) and last glyph (exit) of a phantom's measured `content` so the
-/// line stepper snaps on entry and clamps forward after italic correction on exit.
+/// Marks every glyph inside a phantom's measured `content` (distinguishing real `m:phant`
+/// glyphs from empty-slot placeholders), tagging its first glyph (entry) and last glyph (exit) so
+/// the line stepper snaps on entry and clamps forward after italic correction on exit.
 fn mark_phantom_edges(content: &mut [Piece]) {
-    if let Some(first) = content
-        .iter_mut()
-        .find_map(|piece| match piece {
-            Piece::Glyph(glyph) if !glyph.part => Some(glyph),
-            _ => None,
-        })
-    {
+    for piece in content.iter_mut() {
+        if let Piece::Glyph(glyph) = piece {
+            glyph.phantom_edge = glyph.phantom_edge.with_inside();
+        }
+    }
+    if let Some(first) = content.iter_mut().find_map(|piece| match piece {
+        Piece::Glyph(glyph) if !glyph.part => Some(glyph),
+        _ => None,
+    }) {
         first.phantom_edge = first.phantom_edge.with_enter();
     }
     if let Some(last) = ending_glyph(content)

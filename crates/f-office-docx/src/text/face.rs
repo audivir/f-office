@@ -1732,11 +1732,15 @@ pub(crate) enum TrailingItalic {
     Applied,
 }
 
-/// Whether a glyph starts or ends an `m:phant` element's content.
+/// Whether a glyph belongs to an `m:phant` element's content (and whether it starts or ends it).
+/// Empty-slot placeholders (`spacing.rs`) stay [`Self::None`], so only real `m:phant` glyphs are
+/// stepped when unshown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PhantomEdge {
     #[default]
     None,
+    /// Interior glyph inside an `m:phant` (neither first nor last).
+    Inside,
     /// First glyph inside an `m:phant`: snaps directly to `snap(x + shift)` on entry.
     Enter,
     /// Last glyph inside an `m:phant`: clamps forward after stepping its italic correction on exit.
@@ -1746,6 +1750,10 @@ pub(crate) enum PhantomEdge {
 }
 
 impl PhantomEdge {
+    pub(crate) const fn in_phantom(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
     pub(crate) const fn is_enter(self) -> bool {
         matches!(self, Self::Enter | Self::Both)
     }
@@ -1754,17 +1762,24 @@ impl PhantomEdge {
         matches!(self, Self::Exit | Self::Both)
     }
 
+    pub(crate) const fn with_inside(self) -> Self {
+        match self {
+            Self::None => Self::Inside,
+            other => other,
+        }
+    }
+
     pub(crate) const fn with_enter(self) -> Self {
         match self {
             Self::Exit | Self::Both => Self::Both,
-            Self::None | Self::Enter => Self::Enter,
+            Self::None | Self::Inside | Self::Enter => Self::Enter,
         }
     }
 
     pub(crate) const fn with_exit(self) -> Self {
         match self {
             Self::Enter | Self::Both => Self::Both,
-            Self::None | Self::Exit => Self::Exit,
+            Self::None | Self::Inside | Self::Exit => Self::Exit,
         }
     }
 }

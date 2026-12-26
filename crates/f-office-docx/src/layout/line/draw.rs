@@ -1716,10 +1716,14 @@ impl Layout<'_> {
 
     /// The glyph of a piece, when it belongs to an unshown equation phantom (`m:phant` with
     /// `m:show` off): the line draws no ink for it, yet still steps its device edge as Word does.
+    /// Empty-slot placeholders (`PhantomEdge::None`) are excluded.
     fn hidden_phantom_glyph(&self, piece: &Piece) -> Option<crate::text::Glyph> {
         let Piece::Glyph(glyph) = *piece else {
             return None;
         };
+        if !glyph.phantom_edge.in_phantom() {
+            return None;
+        }
         let phantom = self
             .shaper
             .faces()
