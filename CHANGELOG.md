@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Lines of equation structures around letters of another size**: a bar, a box, a border box, an accent, a brace, a limit, a root, a phantom or scripts give their line at least the room of a line at the size of the equation, and the scripts of letters of another size than their equation only the room of their ink, as in Word.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added
