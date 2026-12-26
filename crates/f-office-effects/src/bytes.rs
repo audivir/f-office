@@ -577,7 +577,7 @@ fn write_bevel(bevel: &Bevel, out: &mut Vec<u8>) {
     out.extend(bevel.light_angle.0.to_le_bytes());
 }
 
-/// The kind and values of an [`Iso3D`] scene, added to `out`.
+/// The kind and values of an [`crate::Iso3D`] scene, added to `out`.
 fn write_iso3d(iso: &crate::Iso3D, out: &mut Vec<u8>) {
     out.push(ISO3D);
     write_outline(&iso.outline, out);
