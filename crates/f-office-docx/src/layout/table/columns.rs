@@ -2086,6 +2086,10 @@ fn propagate_one_span_min(
                 apply_weighted_span_min(mut_slice, eff_min, &weights, share);
                 return;
             }
+            PercentLeast::SharesTakenBack => {
+                apply_percent_shares_taken_back(mut_slice, eff_min, &weights);
+                return;
+            }
             PercentLeast::WhatTheyLack if eff_min > cur_asked => {
                 apply_weighted_span_min_ceil(mut_slice, eff_min, &weights);
                 return;
@@ -2189,6 +2193,67 @@ fn apply_weighted_span_min(
     for (spec, part) in slice.iter_mut().zip(parts) {
         spec.min = spec.min.max(part);
         spec.max = spec.max.max(spec.min);
+    }
+}
+
+/// Raises the least width of each column of `slice`, and its widest width with it, to its share
+/// of a spanning cell's least width `total` in proportion to `weights`, each rounded up to whole
+/// twips, after the twips by which those shares together pass `total` in whole twips are taken
+/// back, one from each column in turn: first from the columns whose least width already passes
+/// their share, from the last, then from the others, from the last, again from the start while
+/// twips are left. A column of no weight takes nothing and gives nothing back.
+fn apply_percent_shares_taken_back(slice: &mut [ColumnSpec], total: Length, weights: &[i64]) {
+    let w_sum: i64 = weights.iter().copied().filter(|&w| w > 0).sum();
+    if w_sum <= 0 {
+        return;
+    }
+    let total_t = round_twip(ceil_twip(total));
+    let mut parts: Vec<i64> = weights
+        .iter()
+        .map(|&w| {
+            if w > 0 {
+                (total_t * w + w_sum - 1) / w_sum
+            } else {
+                0
+            }
+        })
+        .collect();
+    let passes_share = |k: &usize| {
+        slice
+            .get(*k)
+            .zip(parts.get(*k))
+            .is_some_and(|(spec, &part)| round_twip(spec.min) > part)
+    };
+    let (passing, others): (Vec<usize>, Vec<usize>) =
+        (0..parts.len()).rev().partition(passes_share);
+    let order: Vec<usize> = passing
+        .into_iter()
+        .chain(others)
+        .filter(|&k| weights.get(k).is_some_and(|&w| w > 0))
+        .collect();
+    let mut excess = parts.iter().sum::<i64>() - total_t;
+    while excess > 0 {
+        let before = excess;
+        for &k in &order {
+            if excess <= 0 {
+                break;
+            }
+            if let Some(part) = parts.get_mut(k)
+                && *part > 0
+            {
+                *part -= 1;
+                excess -= 1;
+            }
+        }
+        if excess == before {
+            break;
+        }
+    }
+    for (spec, part_t) in slice.iter_mut().zip(parts) {
+        if let Some(part) = Length::from_twips(part_t) {
+            spec.min = spec.min.max(part);
+            spec.max = spec.max.max(spec.min);
+        }
     }
 }
 
@@ -4478,10 +4543,10 @@ mod tests {
 
     /// The least widths of three columns that each ask for 700 fiftieths of a percent (1,310
     /// twips) and whose cells of one column are 650 twips wide, after a cell over the first two
-    /// whose least width is 3,064 twips and one over the last two whose least width is 2,410, in
-    /// the order of the rows, the first cell above where `first_above` says, for the target whose
-    /// least widths over columns in percents count as `variant` says.
-    fn percent_least_widths(variant: PercentSpanLeast, first_above: bool) -> Vec<i64> {
+    /// whose least width is 3,064 twips and one over the last two whose least width is `second`
+    /// twips, in the order of the rows, the first cell above where `first_above` says, for the
+    /// target whose least widths over columns in percents count as `variant` says.
+    fn percent_least_widths(variant: PercentSpanLeast, second: i64, first_above: bool) -> Vec<i64> {
         let column = ColumnSpec {
             min: tw(650),
             max: tw(650),
@@ -4500,7 +4565,7 @@ mod tests {
             min: tw(least),
             max: tw(least),
         };
-        let mut spans = vec![span(0, 3_064), span(1, 2_410)];
+        let mut spans = vec![span(0, 3_064), span(1, second)];
         if !first_above {
             spans.reverse();
         }
@@ -4518,13 +4583,39 @@ mod tests {
         // With the shares, the second cell gives the third column its half of 2,410 twips in
         // either order, whatever the first cell gave the second column.
         let shares = PercentSpanLeast::PercentShares;
-        assert_eq!(percent_least_widths(shares, true), [1_532, 1_532, 1_205]);
-        assert_eq!(percent_least_widths(shares, false), [1_532, 1_532, 1_205]);
+        assert_eq!(
+            percent_least_widths(shares, 2_410, true),
+            [1_532, 1_532, 1_205]
+        );
+        assert_eq!(
+            percent_least_widths(shares, 2_410, false),
+            [1_532, 1_532, 1_205]
+        );
         // Without them, after the first cell the third column takes only what the two lack of
         // 2,410 twips, as the second column holds 1,532 of them.
         let lack = PercentSpanLeast::WhatTheyLack;
-        assert_eq!(percent_least_widths(lack, true), [1_532, 1_532, 878]);
-        assert_eq!(percent_least_widths(lack, false), [1_532, 1_532, 1_205]);
+        assert_eq!(percent_least_widths(lack, 2_410, true), [1_532, 1_532, 878]);
+        assert_eq!(
+            percent_least_widths(lack, 2_410, false),
+            [1_532, 1_532, 1_205]
+        );
+    }
+
+    #[test]
+    fn shares_rounded_up_give_back_the_twips_over_the_least_width_where_the_target_says() {
+        // The halves of 2,411 twips round up to 1,206 each, one twip more than the cell's least
+        // width. Below the first cell, the second column already passes its share, so it gives
+        // the twip back and the third keeps 1,206; above it, no column passes its share yet, so
+        // the last column gives it back.
+        let taken_back = PercentSpanLeast::PercentSharesTakenBack;
+        assert_eq!(
+            percent_least_widths(taken_back, 2_411, true),
+            [1_532, 1_532, 1_206]
+        );
+        assert_eq!(
+            percent_least_widths(taken_back, 2_411, false),
+            [1_532, 1_532, 1_205]
+        );
     }
 
     #[test]

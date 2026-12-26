@@ -7684,8 +7684,17 @@ pub enum PercentSpanLeast {
     /// - class: undocumented
     /// - status: measured
     PercentShares,
+    /// Where the cell's least width passes the columns' least widths together, each column takes
+    /// its share of it in proportion to its percent, rounded up, wherever that share is more than
+    /// its own least width, after the twips by which the shares together pass the cell's least
+    /// width are taken back, one from each column in turn: first from the columns whose own least
+    /// width already passes their share, from the last, then from the others, from the last.
+    ///
+    /// - class: undocumented
+    /// - status: fitted
+    PercentSharesTakenBack,
 }
-quirk!(PercentSpanLeast: WhatTheyLack, PercentShares);
+quirk!(PercentSpanLeast: WhatTheyLack, PercentShares, PercentSharesTakenBack);
 
 /// How the text of a cell over several columns of a table of automatic layout counts toward the
 /// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).

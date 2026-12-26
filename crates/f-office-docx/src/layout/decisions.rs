@@ -2045,6 +2045,11 @@ pub(in crate::layout) enum PercentLeast {
     /// Each column takes its share in proportion to its percent, rounded as the inner rule says,
     /// wherever that is more than its own least width.
     Shares(SpanShare),
+    /// Each column takes its share in proportion to its percent, rounded up, wherever that is
+    /// more than its own least width, after the twips by which the shares pass the cell's least
+    /// width are taken back: first from the columns whose least width already passes their
+    /// share, then from the others, each from the last.
+    SharesTakenBack,
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -2124,12 +2129,15 @@ impl TableRules {
     /// rounded up, where it passes what they ask for together, else as what they lack
     /// (`PercentSpanLeast::WhatTheyLack`); or each column's share in proportion to its percent,
     /// rounded as `span_share` says, wherever that is more than the column's own
-    /// (`PercentShares`).
+    /// (`PercentShares`); or each column's share rounded up after the twips that the shares
+    /// pass the cell's least width by are taken back (`PercentSharesTakenBack`).
     pub(in crate::layout) const fn percent_least(self) -> PercentLeast {
         match self.0.percent_span_least {
             PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
             // quirk: PercentSpanLeast::PercentShares (src/quirks.rs)
             PercentSpanLeast::PercentShares => PercentLeast::Shares(self.span_share()),
+            // quirk: PercentSpanLeast::PercentSharesTakenBack (src/quirks.rs)
+            PercentSpanLeast::PercentSharesTakenBack => PercentLeast::SharesTakenBack,
         }
     }
 
