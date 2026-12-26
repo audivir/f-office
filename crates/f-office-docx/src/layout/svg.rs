@@ -236,6 +236,40 @@ fn svg_inset_axis(
     ))
 }
 
+/// Builds the picture's shown clip rectangle rotated by `picture.turn` when present.
+fn svg_shown_clip(
+    picture: &Picture,
+    (x, top): (Length, Length),
+    shown: f_office_units::Edges<Length>,
+) -> Option<GroupClip> {
+    let mut commands = vec![
+        PathCommand::MoveTo(Point {
+            x: shown.left,
+            y: shown.top,
+        }),
+        PathCommand::LineTo(Point {
+            x: shown.right,
+            y: shown.top,
+        }),
+        PathCommand::LineTo(Point {
+            x: shown.right,
+            y: shown.bottom,
+        }),
+        PathCommand::LineTo(Point {
+            x: shown.left,
+            y: shown.bottom,
+        }),
+        PathCommand::Close,
+    ];
+    if picture.turn.is_some() {
+        picture.turn_commands(x, top, &mut commands)?;
+    }
+    Some(GroupClip {
+        commands,
+        fill_rule: FillRule::NonZero,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,38 +313,4 @@ mod tests {
             i64::try_from(div_round_i128(1_600_200 * (93 * 68), 6_429)).unwrap_or(0)
         );
     }
-}
-
-/// Builds the picture's shown clip rectangle rotated by `picture.turn` when present.
-fn svg_shown_clip(
-    picture: &Picture,
-    (x, top): (Length, Length),
-    shown: f_office_units::Edges<Length>,
-) -> Option<GroupClip> {
-    let mut commands = vec![
-        PathCommand::MoveTo(Point {
-            x: shown.left,
-            y: shown.top,
-        }),
-        PathCommand::LineTo(Point {
-            x: shown.right,
-            y: shown.top,
-        }),
-        PathCommand::LineTo(Point {
-            x: shown.right,
-            y: shown.bottom,
-        }),
-        PathCommand::LineTo(Point {
-            x: shown.left,
-            y: shown.bottom,
-        }),
-        PathCommand::Close,
-    ];
-    if picture.turn.is_some() {
-        picture.turn_commands(x, top, &mut commands)?;
-    }
-    Some(GroupClip {
-        commands,
-        fill_rule: FillRule::NonZero,
-    })
 }
