@@ -6,7 +6,9 @@ section: "ガイド"
 order: 4
 ---
 
-2 つのレンダラーがまったく同じ位置で改行・改ページを行うには、まったく同じグリフ幅を計測する必要があります。Microsoft Word の標準フォント（Calibri、Cambria、Aptos、Arial、Times New Roman など）は Windows および Office にのみ付属するため、F-Office は SIL Open Font License で提供される無料のメトリクス互換オープンフォントファミリーである [Compatifont](https://compatifont.com) と組み合わせて動作します。
+F-Office が Word と同じ位置で改行・改ページできるのは、各文字の幅を Word と同じに測ったときだけです。Calibri、Cambria、Aptos、Arial、Times New Roman など Word のフォントは、Windows と Office にしか付属しません。ドキュメントがこれらのフォントを指定していてマシンにない場合、F-Office は代わりに [Compatifont](https://compatifont.com) のフォントを使います。Compatifont は SIL Open Font License で提供される無料のオープンフォント集で、各フォントは置き換える Word フォントと同じ幅で各文字を描きます。
+
+このページでは、コマンドラインツールがフォントを探す順序を説明し、Compatifont のフォントと、それが置き換える Word のフォントを一覧します。また、ドキュメントが指定したものと別のフォントを使ったときに F-Office が出す警告と、Rust ライブラリとブラウザ向けパッケージにフォントを渡す方法も説明します。
 
 ## CLI におけるフォント読み込み順序
 

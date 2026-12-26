@@ -20,9 +20,9 @@ use gpui::App;
 use super::dialog;
 use super::print::{launch_print as system_launch_print, write_temp_print_pdf};
 use super::updater::{
-    AvailableUpdate, InstallKind, ManagedUpdateCheckOutcome, UpdateCheckOutcome, UpdateConfig,
-    check_for_update as system_check_for_update, check_managed_update, current_install_kind,
-    resolve_update_config,
+    AvailableUpdate, InstallKind, ManagedUpdateCheckOutcome, ShadowedInstall, UpdateCheckOutcome,
+    UpdateConfig, check_for_update as system_check_for_update, check_managed_update,
+    current_install_kind, current_shadowed_install, resolve_update_config,
 };
 
 /// Result of resolving the running installation and checking for a signed desktop update.
@@ -193,6 +193,12 @@ pub trait DesktopPlatform: Send + Sync + 'static {
     /// Resolves the running installation and checks for a signed desktop update.
     fn check_for_update(&self, current_version: &str, platform_target: &str) -> DesktopUpdateCheck;
 
+    /// Returns a Linux duplicate/shadowed install notice when the running standalone binary
+    /// shadows the channel's system package-manager binary on disk.
+    fn shadowed_install(&self) -> Option<ShadowedInstall> {
+        None
+    }
+
     /// Resolves the starting directory, home anchor, and optional sandbox floor for the in-app
     /// Files folder explorer given the active document path (when saved on disk).
     fn browse_config(&self, active_doc_path: Option<&Path>) -> BrowseConfig;
@@ -255,6 +261,10 @@ impl DesktopPlatform for SystemDesktopPlatform {
             Err(error) => return DesktopUpdateCheck::Error(error.to_string()),
         };
         check_for_install_with_config(install_kind, current_version, platform_target, &config)
+    }
+
+    fn shadowed_install(&self) -> Option<ShadowedInstall> {
+        current_shadowed_install()
     }
 
     fn browse_config(&self, active_doc_path: Option<&Path>) -> BrowseConfig {
@@ -351,6 +361,7 @@ struct TempPlatformState {
     default_compare_docx: Option<PathBuf>,
     default_image: Option<PathBuf>,
     update_behavior: TempUpdateBehavior,
+    shadowed_install: Option<ShadowedInstall>,
     snapshot: TempPlatformSnapshot,
 }
 
@@ -383,6 +394,7 @@ impl TempDesktopPlatform {
                 default_compare_docx: None,
                 default_image: None,
                 update_behavior: TempUpdateBehavior::UpToDate,
+                shadowed_install: None,
                 snapshot: TempPlatformSnapshot::default(),
             }),
         }
@@ -449,6 +461,13 @@ impl TempDesktopPlatform {
     pub fn set_update_behavior(&self, behavior: TempUpdateBehavior) {
         if let Ok(mut guard) = self.state.lock() {
             guard.update_behavior = behavior;
+        }
+    }
+
+    /// Configures what [`DesktopPlatform::shadowed_install`] returns.
+    pub fn set_shadowed_install(&self, shadowed: Option<ShadowedInstall>) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.shadowed_install = shadowed;
         }
     }
 
@@ -606,6 +625,13 @@ impl DesktopPlatform for TempDesktopPlatform {
             ),
             TempUpdateBehavior::Error(message) => DesktopUpdateCheck::Error(message),
         }
+    }
+
+    fn shadowed_install(&self) -> Option<ShadowedInstall> {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|guard| guard.shadowed_install.clone())
     }
 
     fn browse_config(&self, active_doc_path: Option<&Path>) -> BrowseConfig {

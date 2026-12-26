@@ -1,10 +1,16 @@
-//! OS file-open URL parsing and single-instance Unix domain socket IPC.
+//! OS file-open URL and `f-office://` deep-link parsing, and single-instance Unix domain socket
+//! IPC.
 //!
-//! On Linux, launching `f-office-desktop foo.docx` (or `foffice foo.docx`) while another instance
-//! is already running forwards the resolved file path(s) over a user-private Unix domain socket
+//! On Linux, launching `f-office-desktop foo.docx` (or `foffice foo.docx`, or the browser's
+//! `f-office://` link through `xdg-open`) while another instance is already running forwards the
+//! resolved file path(s) and deep links over a user-private Unix domain socket
 //! (`<private_socket_dir>/instance.sock`, inside `$XDG_RUNTIME_DIR/f-office` or a `0700`
 //! uid-scoped fallback in `std::env::temp_dir()`) so the running instance opens a new window
 //! immediately without cold-loading system fonts.
+//!
+//! A deep link is one of two `f-office://` URLs: `f-office://auth/callback?code=…&state=…`, which
+//! ends a browser sign-in, and `f-office://open/<handle>`, which opens a file of the user's
+//! f-office.org Drive. Every other `f-office://` URL is ignored.
 //!
 //! Shares the exact same `0700` directory, `0600` socket, symlink/owner checks, and kernel
 //! peer-UID verification as [`super::agent_ipc`] via [`super::local_socket`].
@@ -40,12 +46,17 @@ const IPC_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_IPC_LINE_BYTES: usize = 64 * 1024;
 
 /// Parses a platform open-URL string (such as `file:///Users/a/My%20Doc.docx` from macOS Finder
-/// or a raw filesystem path) into a [`PathBuf`]. Non-file URLs (`http://`, `https://`, etc.) and
-/// empty strings return `None`.
+/// or a raw filesystem path) into a [`PathBuf`]. Non-file URLs (`http://`, `https://`, etc.),
+/// every text of the `f-office:` scheme, which only [`parse_deep_link`] reads, and empty strings
+/// return `None`.
 #[must_use]
 pub fn parse_open_url(raw: &str) -> Option<PathBuf> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed
+            .split_once(':')
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(DEEP_LINK_SCHEME))
+    {
         return None;
     }
     if let Some(rest) = trimmed.strip_prefix("file://") {
@@ -84,26 +95,227 @@ fn percent_decode(input: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Resolves CLI path arguments relative to `cwd` so another process can open them unambiguously.
-#[must_use]
-pub fn resolve_cli_paths(args: &[String], cwd: &Path) -> Vec<PathBuf> {
-    args.iter()
-        .filter_map(|arg| parse_open_url(arg))
-        .map(|path| {
-            if path.is_absolute() {
-                path
-            } else {
-                cwd.join(path)
-            }
-        })
-        .collect()
+/// The scheme of the desktop app's deep links, as the system and the browser hand them over.
+pub const DEEP_LINK_SCHEME: &str = "f-office";
+
+/// The number of characters of the handle of a Drive file (`^[A-Za-z0-9_-]{22}$`).
+const CLOUD_HANDLE_LEN: usize = 22;
+
+/// The fewest and most characters of a sign-in's `state` in a callback link.
+const STATE_LEN: std::ops::RangeInclusive<usize> = 22..=128;
+
+/// Whether `value` holds only the characters of base64url without padding.
+pub(crate) fn is_base64url(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Wire message sent over the single-instance Unix socket.
+/// The handle of a file of the user's f-office.org Drive, as in `f-office.org/docs/<handle>`:
+/// exactly 22 base64url characters.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CloudHandle(String);
+
+impl CloudHandle {
+    /// Takes `raw` as a handle when it is exactly 22 base64url characters.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        (raw.len() == CLOUD_HANDLE_LEN && is_base64url(raw)).then(|| Self(raw.to_owned()))
+    }
+
+    /// The handle's characters.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A `f-office://` link that the system or the browser handed to the desktop app.
+#[derive(Clone, PartialEq, Eq)]
+pub enum DeepLink {
+    /// `f-office://auth/callback?code=<code>&state=<state>`: the browser's half of a sign-in,
+    /// with the one-time sign-in code and the `state` that the app sent.
+    AuthCallback {
+        /// The one-time sign-in code (`fo_dcode_…`).
+        code: String,
+        /// The `state` of the sign-in that the code belongs to.
+        state: String,
+    },
+    /// `f-office://open/<handle>`: open a file of the user's Drive.
+    OpenCloudFile(CloudHandle),
+}
+
+impl std::fmt::Debug for DeepLink {
+    /// Leaves the one-time code and the state out, so that no log line holds them.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AuthCallback { .. } => f.write_str("AuthCallback { .. }"),
+            Self::OpenCloudFile(handle) => f.debug_tuple("OpenCloudFile").field(handle).finish(),
+        }
+    }
+}
+
+impl DeepLink {
+    /// The link as a `f-office://` URL, which [`parse_deep_link`] reads back unchanged.
+    #[must_use]
+    pub fn to_url(&self) -> String {
+        match self {
+            Self::AuthCallback { code, state } => {
+                format!("{DEEP_LINK_SCHEME}://auth/callback?code={code}&state={state}")
+            }
+            Self::OpenCloudFile(handle) => {
+                format!("{DEEP_LINK_SCHEME}://open/{}", handle.as_str())
+            }
+        }
+    }
+}
+
+/// Reads `raw` as one of the desktop app's deep links. Returns `None` for any other text: a
+/// path, a `file://` or web URL, a `f-office://` URL of another form, a callback without exactly
+/// one `code` and one `state` of the allowed characters and lengths, or a handle that is not
+/// exactly 22 base64url characters. Nothing here touches the network.
+#[must_use]
+pub fn parse_deep_link(raw: &str) -> Option<DeepLink> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = trimmed.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case(DEEP_LINK_SCHEME) {
+        return None;
+    }
+    let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
+    let (path, query) = match rest.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (rest, None),
+    };
+    if path == "auth/callback" {
+        return parse_auth_callback(query?);
+    }
+    if let Some(handle) = path.strip_prefix("open/")
+        && query.is_none()
+    {
+        return CloudHandle::parse(handle).map(DeepLink::OpenCloudFile);
+    }
+    None
+}
+
+/// Reads the query of a callback link: exactly one `code` and one `state`, each percent-decoded
+/// and checked; other names are ignored.
+fn parse_auth_callback(query: &str) -> Option<DeepLink> {
+    let mut code = None;
+    let mut state = None;
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=')?;
+        let slot = match name {
+            "code" => &mut code,
+            "state" => &mut state,
+            _ => continue,
+        };
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(percent_decode(value)?);
+    }
+    let (code, state) = (code?, state?);
+    let code_ok = !code.is_empty()
+        && code.len() <= crate::chrome::MAX_SIGN_IN_CODE_LEN
+        && is_base64url(&code);
+    let state_ok = STATE_LEN.contains(&state.len()) && is_base64url(&state);
+    (code_ok && state_ok).then_some(DeepLink::AuthCallback { code, state })
+}
+
+/// What one launch of the app, or one batch of the system's open events, asks the app to open:
+/// files and deep links. Both empty asks for a new blank window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchRequest {
+    /// The files to open, as absolute paths where the launch gave a folder to resolve them in.
+    pub paths: Vec<PathBuf>,
+    /// The deep links to carry out, in the order given.
+    pub links: Vec<DeepLink>,
+}
+
+impl LaunchRequest {
+    /// Reads command-line arguments: each deep link, and each file path or `file://` URL resolved
+    /// against `cwd`, so that another process can open it unambiguously. Other URLs are dropped.
+    #[must_use]
+    pub fn from_args(args: &[String], cwd: &Path) -> Self {
+        let mut request = Self::default();
+        for arg in args {
+            request.push(arg, Some(cwd));
+        }
+        request
+    }
+
+    /// Reads the URLs of the system's open event (macOS `on_open_urls`).
+    #[must_use]
+    pub fn from_urls(urls: &[String]) -> Self {
+        let mut request = Self::default();
+        for url in urls {
+            request.push(url, None);
+        }
+        request
+    }
+
+    /// Whether the request names nothing to open.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.links.is_empty()
+    }
+
+    /// Adds the files and links of `other` after this request's own.
+    pub fn extend(&mut self, other: Self) {
+        self.paths.extend(other.paths);
+        self.links.extend(other.links);
+    }
+
+    fn push(&mut self, raw: &str, cwd: Option<&Path>) {
+        if let Some(link) = parse_deep_link(raw) {
+            self.links.push(link);
+            return;
+        }
+        let Some(path) = parse_open_url(raw) else {
+            return;
+        };
+        let path = match cwd {
+            Some(cwd) if !path.is_absolute() => cwd.join(path),
+            _ => path,
+        };
+        self.paths.push(path);
+    }
+}
+
+/// Wire message sent over the single-instance Unix socket: the files as paths and the deep links
+/// as their URLs, which the running instance reads again with [`parse_deep_link`].
 #[cfg(unix)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct IpcOpenRequest {
     paths: Vec<String>,
+    /// Absent from the message of a launch that carries no deep link.
+    #[serde(default)]
+    links: Vec<String>,
+}
+
+#[cfg(unix)]
+impl IpcOpenRequest {
+    fn of(request: &LaunchRequest) -> Self {
+        Self {
+            paths: request
+                .paths
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+            links: request.links.iter().map(DeepLink::to_url).collect(),
+        }
+    }
+
+    fn into_request(self) -> LaunchRequest {
+        LaunchRequest {
+            paths: self.paths.into_iter().map(PathBuf::from).collect(),
+            links: self
+                .links
+                .iter()
+                .filter_map(|url| parse_deep_link(url))
+                .collect(),
+        }
+    }
 }
 
 /// Result of attempting to forward open requests to an already-running desktop instance.
@@ -141,19 +353,23 @@ pub fn default_socket_path() -> PathBuf {
     )
 }
 
-/// Attempts to forward `paths` (empty slice means "open a new blank window") to an already-running
-/// instance listening at `socket_path`. Verifies directory (`0700`, non-symlink, same UID), socket
-/// file ownership, and server peer UID; removes stale sockets only when owned by the current user.
+/// Attempts to forward `request` (an empty request means "open a new blank window") to an
+/// already-running instance listening at `socket_path`. Verifies directory (`0700`, non-symlink,
+/// same UID), socket file ownership, and server peer UID; removes stale sockets only when owned
+/// by the current user.
 #[cfg(unix)]
 #[must_use]
-pub fn try_forward_to_running_instance(socket_path: &Path, paths: &[PathBuf]) -> ForwardResult {
-    try_forward_to_running_instance_with_uid(socket_path, paths, current_euid())
+pub fn try_forward_to_running_instance(
+    socket_path: &Path,
+    request: &LaunchRequest,
+) -> ForwardResult {
+    try_forward_to_running_instance_with_uid(socket_path, request, current_euid())
 }
 
 #[cfg(unix)]
 fn try_forward_to_running_instance_with_uid(
     socket_path: &Path,
-    paths: &[PathBuf],
+    request: &LaunchRequest,
     expected_uid: u32,
 ) -> ForwardResult {
     if verify_socket_for_connect(socket_path, expected_uid).is_err() {
@@ -173,12 +389,7 @@ fn try_forward_to_running_instance_with_uid(
     let _ = stream.set_read_timeout(Some(IPC_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IPC_TIMEOUT));
 
-    let payload = IpcOpenRequest {
-        paths: paths
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect(),
-    };
+    let payload = IpcOpenRequest::of(request);
     let Ok(mut line) = serde_json::to_string(&payload) else {
         return ForwardResult::NotRunning;
     };
@@ -208,7 +419,7 @@ pub struct SingleInstanceServer {
 impl SingleInstanceServer {
     /// Binds a user-private (`0o600`) Unix socket at `socket_path` inside a verified `0o700`
     /// directory, recovering cleanly from any stale owned socket left by a previous crashed run,
-    /// and returns a receiver of incoming open-path batches (an empty `Vec` requests a new blank
+    /// and returns a receiver of incoming launch requests (an empty request asks for a new blank
     /// window).
     ///
     /// # Errors
@@ -216,7 +427,9 @@ impl SingleInstanceServer {
     /// Returns an `io::Error` if the socket parent directory fails security checks or cannot be
     /// created, if an existing entry at `socket_path` is a symlink/non-socket/foreign-owned, or if
     /// binding / `chmod 0600` fails.
-    pub fn bind(socket_path: PathBuf) -> io::Result<(Self, mpsc::UnboundedReceiver<Vec<PathBuf>>)> {
+    pub fn bind(
+        socket_path: PathBuf,
+    ) -> io::Result<(Self, mpsc::UnboundedReceiver<LaunchRequest>)> {
         Self::bind_with_uids(socket_path, current_euid(), current_euid())
     }
 
@@ -224,7 +437,7 @@ impl SingleInstanceServer {
         socket_path: PathBuf,
         owner_uid: u32,
         peer_uid: u32,
-    ) -> io::Result<(Self, mpsc::UnboundedReceiver<Vec<PathBuf>>)> {
+    ) -> io::Result<(Self, mpsc::UnboundedReceiver<LaunchRequest>)> {
         let (tx, rx) = mpsc::unbounded();
         let server = LocalSocketServer::bind_with_uids(
             socket_path,
@@ -232,8 +445,8 @@ impl SingleInstanceServer {
             peer_uid,
             "f-office-ipc",
             move |stream, _stop| {
-                if let Some(paths) = handle_ipc_connection(stream) {
-                    let _ = tx.unbounded_send(paths);
+                if let Some(request) = handle_ipc_connection(stream) {
+                    let _ = tx.unbounded_send(request);
                 }
             },
         )?;
@@ -242,7 +455,7 @@ impl SingleInstanceServer {
 }
 
 #[cfg(unix)]
-fn handle_ipc_connection(mut stream: UnixStream) -> Option<Vec<PathBuf>> {
+fn handle_ipc_connection(mut stream: UnixStream) -> Option<LaunchRequest> {
     let _ = stream.set_read_timeout(Some(IPC_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IPC_TIMEOUT));
 
@@ -256,14 +469,27 @@ fn handle_ipc_connection(mut stream: UnixStream) -> Option<Vec<PathBuf>> {
     let req: IpcOpenRequest = serde_json::from_slice(&buf).ok()?;
     let _ = stream.write_all(b"OK\n");
     let _ = stream.flush();
-    Some(req.paths.into_iter().map(PathBuf::from).collect())
+    Some(req.into_request())
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{parse_open_url, resolve_cli_paths};
+    use super::{CloudHandle, DeepLink, LaunchRequest, parse_deep_link, parse_open_url};
+
+    /// A state of 43 base64url characters, as the app makes them.
+    const STATE: &str = "s0me-State_of-43-chars-AAAAAAAAAAAAAAAAAAAA";
+
+    /// A handle of 22 base64url characters.
+    const HANDLE: &str = "AbCdEfGhIjKlMnOpQr_-12";
+
+    fn paths(items: &[&str]) -> LaunchRequest {
+        LaunchRequest {
+            paths: items.iter().map(PathBuf::from).collect(),
+            links: Vec::new(),
+        }
+    }
 
     #[test]
     fn parses_file_urls_with_percent_encoding_and_rejects_web_urls() {
@@ -285,20 +511,137 @@ mod tests {
     }
 
     #[test]
-    fn resolves_relative_cli_paths_against_caller_cwd() {
+    fn resolves_relative_cli_paths_against_caller_cwd_and_keeps_deep_links_apart() {
+        let callback = format!("f-office://auth/callback?code=fo_dcode_abc&state={STATE}");
+        let open = format!("f-office://open/{HANDLE}");
         let args = vec![
             "draft.docx".to_owned(),
+            callback.clone(),
             "file:///abs/path.docx".to_owned(),
             "/opt/report.docx".to_owned(),
+            "f-office://settings".to_owned(),
+            "https://f-office.org/docs".to_owned(),
+            open.clone(),
         ];
+        let request = LaunchRequest::from_args(&args, Path::new("/work/case"));
         assert_eq!(
-            resolve_cli_paths(&args, Path::new("/work/case")),
+            request.paths,
             vec![
                 PathBuf::from("/work/case/draft.docx"),
                 PathBuf::from("/abs/path.docx"),
                 PathBuf::from("/opt/report.docx"),
             ]
         );
+        assert_eq!(
+            request.links,
+            vec![
+                parse_deep_link(&callback).expect("callback link"),
+                parse_deep_link(&open).expect("open link"),
+            ]
+        );
+        assert!(LaunchRequest::from_args(&[], Path::new("/w")).is_empty());
+        assert!(
+            LaunchRequest::from_urls(&["f-office://open/short".to_owned()]).is_empty(),
+            "an invalid link opens nothing, not even a blank window's worth of paths"
+        );
+    }
+
+    #[test]
+    fn parses_the_two_deep_links_strictly() {
+        assert_eq!(
+            parse_deep_link(&format!(
+                "f-office://auth/callback?code=fo_dcode_Ab-9_x&state={STATE}"
+            )),
+            Some(DeepLink::AuthCallback {
+                code: "fo_dcode_Ab-9_x".to_owned(),
+                state: STATE.to_owned(),
+            })
+        );
+        // The order of the names, other names, a fragment, the scheme's case and percent-encoding
+        // do not matter.
+        assert_eq!(
+            parse_deep_link(&format!(
+                " F-Office://auth/callback?state={STATE}&extra=1&code=fo%5Fdcode%5Fz#x "
+            )),
+            Some(DeepLink::AuthCallback {
+                code: "fo_dcode_z".to_owned(),
+                state: STATE.to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_deep_link(&format!("f-office://open/{HANDLE}")),
+            Some(DeepLink::OpenCloudFile(
+                CloudHandle::parse(HANDLE).expect("handle")
+            ))
+        );
+
+        let rejected = [
+            // Not a deep link at all.
+            String::new(),
+            "/home/alice/a.docx".to_owned(),
+            "file:///tmp/a.docx".to_owned(),
+            format!("https://f-office.org/open/{HANDLE}"),
+            format!("f-office:open/{HANDLE}"),
+            // Unknown paths of the scheme.
+            "f-office://".to_owned(),
+            "f-office://settings".to_owned(),
+            format!("f-office://auth/callback/?code=c&state={STATE}"),
+            format!("f-office://auth/logout?code=c&state={STATE}"),
+            // Callbacks without exactly one code and one state, or with bad values.
+            "f-office://auth/callback".to_owned(),
+            format!("f-office://auth/callback?state={STATE}"),
+            "f-office://auth/callback?code=fo_dcode_a".to_owned(),
+            format!("f-office://auth/callback?code=a&code=b&state={STATE}"),
+            format!("f-office://auth/callback?code=a&state={STATE}&state={STATE}"),
+            format!("f-office://auth/callback?code=&state={STATE}"),
+            format!("f-office://auth/callback?code=a%20b&state={STATE}"),
+            format!("f-office://auth/callback?code=a%ZZ&state={STATE}"),
+            format!(
+                "f-office://auth/callback?code={}&state={STATE}",
+                "a".repeat(257)
+            ),
+            "f-office://auth/callback?code=a&state=tooShortState".to_owned(),
+            format!("f-office://auth/callback?code=a&state={}", "s".repeat(129)),
+            format!("f-office://auth/callback?code=a&state={STATE}!"),
+            format!("f-office://auth/callback?code&state={STATE}"),
+            // Handles that are not exactly 22 base64url characters, or carry more.
+            "f-office://open/".to_owned(),
+            "f-office://open/AbCdEfGhIjKlMnOpQr_-1".to_owned(),
+            "f-office://open/AbCdEfGhIjKlMnOpQr_-123".to_owned(),
+            "f-office://open/AbCdEfGhIjKlMnOpQr_+12".to_owned(),
+            "f-office://open/AbCdEfGhIjKlMnOpQr%2F12".to_owned(),
+            format!("f-office://open/{HANDLE}/content"),
+            format!("f-office://open/{HANDLE}?download=1"),
+            format!("f-office://open/../{HANDLE}"),
+        ];
+        for raw in rejected {
+            assert_eq!(parse_deep_link(&raw), None, "{raw:?} must be ignored");
+            if raw.starts_with("f-office") {
+                assert_eq!(
+                    parse_open_url(&raw),
+                    None,
+                    "{raw:?} must never become a file path"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn deep_links_print_their_url_back_and_hide_the_code_from_logs() {
+        let callback = DeepLink::AuthCallback {
+            code: "fo_dcode_secret".to_owned(),
+            state: STATE.to_owned(),
+        };
+        let open = DeepLink::OpenCloudFile(CloudHandle::parse(HANDLE).expect("handle"));
+        for link in [&callback, &open] {
+            assert_eq!(parse_deep_link(&link.to_url()).as_ref(), Some(link));
+        }
+        let debug = format!("{callback:?}");
+        assert!(
+            !debug.contains("secret") && !debug.contains(STATE),
+            "{debug}"
+        );
+        assert!(format!("{open:?}").contains(HANDLE));
     }
 
     #[cfg(unix)]
@@ -353,7 +696,7 @@ mod tests {
         }
         assert!(sock.exists());
         assert_eq!(
-            try_forward_to_running_instance(&sock, &[PathBuf::from("/tmp/a.docx")]),
+            try_forward_to_running_instance(&sock, &paths(&["/tmp/a.docx"])),
             ForwardResult::NotRunning
         );
         assert!(!sock.exists(), "stale socket must be removed");
@@ -369,10 +712,7 @@ mod tests {
             fs::symlink_metadata(&sock).expect("stat sock").mode() & 0o777,
             0o600
         );
-        let sent = vec![
-            PathBuf::from("/tmp/first.docx"),
-            PathBuf::from("/tmp/second.docx"),
-        ];
+        let sent = paths(&["/tmp/first.docx", "/tmp/second.docx"]);
         assert_eq!(
             try_forward_to_running_instance(&sock, &sent),
             ForwardResult::Forwarded
@@ -380,7 +720,51 @@ mod tests {
         let received = block_on(rx.next()).expect("server received forwarded paths");
         assert_eq!(received, sent);
 
-        // 4. Dropping the server cleans up the socket file.
+        // 4. Deep links travel as their URLs, alone or beside paths, and come back the same.
+        let links = vec![
+            DeepLink::AuthCallback {
+                code: "fo_dcode_xyz".to_owned(),
+                state: STATE.to_owned(),
+            },
+            DeepLink::OpenCloudFile(CloudHandle::parse(HANDLE).expect("handle")),
+        ];
+        let only_links = LaunchRequest {
+            paths: Vec::new(),
+            links: links.clone(),
+        };
+        assert_eq!(
+            try_forward_to_running_instance(&sock, &only_links),
+            ForwardResult::Forwarded
+        );
+        let received = block_on(rx.next()).expect("server received forwarded links");
+        assert_eq!(received, only_links);
+        assert!(
+            !received.is_empty(),
+            "links alone never ask for a blank window"
+        );
+
+        // 5. The running instance reads each link again and drops one that is not a deep link,
+        // and the message of a launch without links still reads.
+        for (line, expected) in [
+            (
+                format!(
+                    "{{\"paths\":[\"/tmp/p.docx\"],\"links\":[\"f-office://open/x\",\"{}\"]}}\n",
+                    links[1].to_url()
+                ),
+                LaunchRequest {
+                    paths: vec![PathBuf::from("/tmp/p.docx")],
+                    links: vec![links[1].clone()],
+                },
+            ),
+            ("{\"paths\":[]}\n".to_owned(), LaunchRequest::default()),
+        ] {
+            let mut raw = std::os::unix::net::UnixStream::connect(&sock).expect("raw connect");
+            std::io::Write::write_all(&mut raw, line.as_bytes()).expect("write raw request");
+            let received = block_on(rx.next()).expect("server received raw request");
+            assert_eq!(received, expected);
+        }
+
+        // 6. Dropping the server cleans up the socket file.
         drop(server);
         assert!(!sock.exists(), "socket removed on server drop");
         let _ = fs::remove_dir_all(&dir);
@@ -462,7 +846,7 @@ mod tests {
         assert_eq!(
             try_forward_to_running_instance_with_uid(
                 &loose_sock,
-                &[PathBuf::from("/tmp/secret.docx")],
+                &paths(&["/tmp/secret.docx"]),
                 own_uid
             ),
             ForwardResult::NotRunning
@@ -478,7 +862,7 @@ mod tests {
         assert_eq!(
             try_forward_to_running_instance_with_uid(
                 &real_dir.join("instance.sock"),
-                &[PathBuf::from("/tmp/secret.docx")],
+                &paths(&["/tmp/secret.docx"]),
                 foreign_uid
             ),
             ForwardResult::NotRunning
@@ -497,7 +881,7 @@ mod tests {
         assert_eq!(
             try_forward_to_running_instance_with_uid(
                 &peer_sock,
-                &[PathBuf::from("/tmp/rejected.docx")],
+                &paths(&["/tmp/rejected.docx"]),
                 own_uid
             ),
             ForwardResult::NotRunning

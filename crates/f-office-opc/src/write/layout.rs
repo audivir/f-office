@@ -40,8 +40,11 @@ pub(super) struct Layout {
     pub entries: Vec<Entry>,
     /// The central directory.
     pub central: Range<usize>,
-    /// The end of central directory record with its comment, which ends the file.
+    /// The end of central directory record with its comment.
     pub end: Range<usize>,
+    /// The bytes after the end record's comment, which no record holds, such as the rest of a
+    /// longer file that the ZIP file was written over; empty when the comment ends the file.
+    pub trailing: Range<usize>,
 }
 
 /// Where one entry's records lie.
@@ -85,15 +88,33 @@ fn offset_at(bytes: &[u8], at: usize) -> Result<usize, WriteError> {
     usize::try_from(value).map_err(|_| WriteError::TooLarge)
 }
 
-/// Reads where the records of the ZIP file `bytes` lie.
+/// Reads where the records of the ZIP file `bytes` lie. The end record is the last one whose
+/// comment ends within the file and whose records read, as the package's reader takes it; the
+/// bytes after its comment are the file's trailing bytes.
 ///
 /// # Errors
 ///
-/// Returns [`WriteError::Zip64`] for a file that uses ZIP64, and [`WriteError::Layout`] for
-/// records that are not where the end record and the central directory say, that overlap, or
-/// that span more than one disk.
+/// Returns [`WriteError::Layout`] with [`LayoutFault::NoEndRecord`] for a file with no end
+/// record whose comment ends within the file. Otherwise, when the records of no end record
+/// read, returns the fault of the last one: [`WriteError::Zip64`] for a file that uses ZIP64,
+/// and [`WriteError::Layout`] for records that are not where the end record and the central
+/// directory say, that overlap, or that span more than one disk.
 pub(super) fn read(bytes: &[u8]) -> Result<Layout, WriteError> {
-    let end = end_record(bytes)?;
+    let mut fault = None;
+    for end in end_records(bytes) {
+        match read_from(bytes, end) {
+            Ok(layout) => return Ok(layout),
+            Err(error) => {
+                fault.get_or_insert(error);
+            }
+        }
+    }
+    Err(fault.unwrap_or(WriteError::Layout(LayoutFault::NoEndRecord)))
+}
+
+/// Reads where the records of the ZIP file `bytes` lie, from its end record `end` with its
+/// comment.
+fn read_from(bytes: &[u8], end: Range<usize>) -> Result<Layout, WriteError> {
     let field = |offset: usize| length_at(bytes, end.start + offset);
     if field(4)? != 0 || field(6)? != 0 || field(8)? != field(10)? {
         return Err(WriteError::Layout(LayoutFault::MultiDisk));
@@ -123,25 +144,26 @@ pub(super) fn read(bytes: &[u8]) -> Result<Layout, WriteError> {
     Ok(Layout {
         entries,
         central,
+        trailing: end.end..bytes.len(),
         end,
     })
 }
 
-/// The end of central directory record: the last one whose comment ends the file.
-fn end_record(bytes: &[u8]) -> Result<Range<usize>, WriteError> {
-    let last = bytes
-        .len()
-        .checked_sub(END_RECORD)
-        .ok_or(WriteError::Layout(LayoutFault::NoEndRecord))?;
-    let first = last.saturating_sub(usize::from(u16::MAX));
-    (first..=last)
-        .rev()
-        .find(|&at| {
-            u32_at(bytes, at) == Some(END_SIGNATURE)
-                && u16_at(bytes, at + 20).map(usize::from) == Some(last - at)
+/// The end of central directory records that the file may end with, each with its comment,
+/// from the end of the file backwards: each signature in the bytes that the record and the
+/// longest comment take at the end of the file, whose comment ends within the file.
+fn end_records(bytes: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
+    let last = bytes.len().checked_sub(END_RECORD);
+    last.into_iter()
+        .flat_map(|last| (last.saturating_sub(usize::from(u16::MAX))..=last).rev())
+        .filter_map(move |at| {
+            if u32_at(bytes, at) != Some(END_SIGNATURE) {
+                return None;
+            }
+            let comment = usize::from(u16_at(bytes, at + 20)?);
+            let end = at + END_RECORD + comment;
+            (end <= bytes.len()).then_some(at..end)
         })
-        .map(|at| at..bytes.len())
-        .ok_or(WriteError::Layout(LayoutFault::NoEndRecord))
 }
 
 /// The central directory record at `at`, which must lie in `central`, with its local entry.

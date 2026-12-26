@@ -8,14 +8,18 @@ use std::time::Duration;
 
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::link_popover::caret_link_range;
+use f_office_editor::chrome::menus::checked;
+use f_office_editor::chrome::review_panel::ReviewEntry;
 use f_office_editor::chrome::{
-    ChromeState, ChromeTarget, EditorShell, FindStatus, WordCountStatus, bind_keys,
+    ChromeState, ChromeTarget, EditorShell, FindStatus, ReviewItems, WordCountStatus, bind_keys,
 };
 use f_office_editor::contract::{
-    Affinity, Alignment, CommandOutcome, EditPosition, EditRefusal, EditorCommand, EditorSession,
-    HostAction, HostCapabilities, MeasurementUnit, NodeKey, PageSetup, Selection, SourceDocument,
-    TriState, UiDialog,
+    Affinity, Alignment, CommandOutcome, CommentThread, EditPosition, EditRefusal, EditingAccess,
+    EditingMode, EditorCommand, EditorSession, HostAction, HostCapabilities, MeasurementUnit,
+    NodeKey, PageSetup, Selection, SourceDocument, TrackedChange, TrackedChangeKind, TriState,
+    UiDialog,
 };
+use f_office_editor::doc::editing_options;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, Modifiers, Render, Styled as _, TestAppContext,
@@ -23,6 +27,9 @@ use gpui::{
 };
 
 use super::{key, sample_state};
+
+/// The name of the person of a session document, which their comments and suggestions carry.
+const AUTHOR: &str = "Ada Lovelace";
 
 /// A document view with the editor's own session behind it, as the app has.
 struct SessionDoc {
@@ -32,13 +39,22 @@ struct SessionDoc {
 }
 
 impl SessionDoc {
-    /// A document of one paragraph with the given text.
+    /// A document of one paragraph with the given text, whose text shows the tracked changes
+    /// as the editor's pages do.
     fn new(text: &str, cx: &mut Context<Self>) -> SessionDoc {
-        let mut session = EditorSession::blank().expect("a blank document");
+        let bytes = f_office::blank_document(&f_office::BlankDocument::default())
+            .expect("a blank document");
+        let mut options = f_office::Options::default();
+        options.markup_mode = editing_options().markup_mode;
+        let source = f_office::PreparedDocument::open(&bytes, &options)
+            .and_then(|prepared| prepared.source_document())
+            .expect("the document reads");
+        let mut session = EditorSession::new(source, bytes).expect("the document edits");
         session
             .dispatch(EditorCommand::InsertText(text.to_owned()))
             .expect("the text goes in");
         session.break_undo_coalescing();
+        session.set_revision_author(Some(AUTHOR.to_owned()));
         SessionDoc {
             focus: cx.focus_handle(),
             session,
@@ -124,6 +140,8 @@ impl ChromeTarget for SessionDoc {
             link_text: session.link_text(),
             link_range: caret_link_range(session),
             refusal: session.last_refusal().cloned(),
+            access: session.editing_access(),
+            review: Rc::new(ReviewItems::of(session)),
             ..sample_state()
         }
     }
@@ -1280,4 +1298,272 @@ fn run_sizes_of(source: &SourceDocument, paragraph: NodeKey) -> Vec<Option<u32>>
                 .and_then(|value| value.parse().ok())
         })
         .collect()
+}
+
+/// Moves the selection of the one paragraph to the bytes from `start` to `end`.
+fn select_bytes(doc: &Entity<SessionDoc>, start: usize, end: usize, cx: &mut VisualTestContext) {
+    doc.update(cx, |doc, cx| {
+        let range = doc.range(start, end);
+        doc.session
+            .dispatch(EditorCommand::SetSelection(range))
+            .expect("the selection moves");
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// Runs `command` on the session document, as a key of the document does.
+fn run_on(doc: &Entity<SessionDoc>, command: EditorCommand, cx: &mut VisualTestContext) {
+    doc.update(cx, |doc, cx| {
+        doc.session.dispatch(command).expect("the command runs");
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn threads(doc: &Entity<SessionDoc>, cx: &mut VisualTestContext) -> Vec<CommentThread> {
+    doc.read_with(cx, |doc, _| doc.session.comment_threads())
+}
+
+fn changes(doc: &Entity<SessionDoc>, cx: &mut VisualTestContext) -> Vec<TrackedChange> {
+    doc.read_with(cx, |doc, _| doc.session.tracked_changes())
+}
+
+/// The selector of a control whose name holds a comment's ID.
+fn named(name: String) -> &'static str {
+    Box::leak(name.into_boxed_str())
+}
+
+/// Ctrl+Alt+M opens the card of a new comment on the word at the caret, and Ctrl+Enter posts it
+/// with the person's name and the time. The thread's card offers a reply, Resolve, Reopen in the
+/// group of resolved threads, and the delete of each of the person's comments.
+#[gpui::test]
+fn a_comment_card_posts_replies_resolves_reopens_and_deletes(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "see the plan");
+    assert!(
+        cx.debug_bounds("review-panel").is_none(),
+        "a document without comments or suggestions shows no panel"
+    );
+    select_bytes(&doc, 10, 10, cx);
+    cx.simulate_keystrokes(&key("secondary-alt-m"));
+    assert_eq!(dialog(&shell, cx), Some(UiDialog::CommentDraft));
+    assert!(cx.debug_bounds("review-draft").is_some());
+    assert_eq!(doc.read_with(cx, |doc, _| doc.selected_text()), "plan");
+
+    cx.simulate_keystrokes(&key("secondary-enter"));
+    assert_eq!(
+        dialog(&shell, cx),
+        Some(UiDialog::CommentDraft),
+        "an empty field posts nothing"
+    );
+    cx.simulate_input("Check the date");
+    cx.simulate_keystrokes(&key("secondary-enter"));
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(cx.debug_bounds("review-draft").is_none());
+    let posted = threads(&doc, cx);
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].comment.text, "Check the date");
+    assert_eq!(posted[0].comment.author, AUTHOR);
+    assert!(posted[0].comment.date.is_some(), "the comment has its time");
+    assert!(cx.debug_bounds("review-thread-0").is_some());
+
+    select_bytes(&doc, 0, 0, cx);
+    click(cx, "review-thread-0");
+    assert_eq!(
+        doc.read_with(cx, |doc, _| doc.selected_text()),
+        "plan",
+        "a click on the card selects its text"
+    );
+    assert!(
+        cx.debug_bounds("review-reply-0").is_some(),
+        "the open card offers a reply"
+    );
+    cx.simulate_input("Done");
+    cx.simulate_keystrokes(&key("secondary-enter"));
+    let replied = threads(&doc, cx);
+    assert_eq!(replied[0].replies.len(), 1);
+    assert_eq!(replied[0].replies[0].text, "Done");
+    assert_eq!(replied[0].replies[0].author, AUTHOR);
+
+    click(cx, "review-resolve-0");
+    assert!(threads(&doc, cx)[0].resolved);
+    assert!(
+        cx.debug_bounds("review-thread-0").is_none(),
+        "the thread leaves the open cards"
+    );
+    assert!(
+        cx.debug_bounds("review-resolved-0").is_none(),
+        "the group starts closed"
+    );
+    click(cx, "review-resolved");
+    assert!(cx.debug_bounds("review-resolved-0").is_some());
+    click(cx, "review-reopen-0");
+    assert!(!threads(&doc, cx)[0].resolved);
+    assert!(cx.debug_bounds("review-thread-0").is_some());
+
+    let reply = replied[0].replies[0].id.clone();
+    click(cx, named(format!("review-delete-{reply}")));
+    assert!(threads(&doc, cx)[0].replies.is_empty());
+    let comment = replied[0].comment.id.clone();
+    click(cx, named(format!("review-delete-{comment}")));
+    assert!(threads(&doc, cx).is_empty());
+    assert!(cx.debug_bounds("review-panel").is_none());
+    assert_eq!(doc.read_with(cx, |doc, _| doc.text()), "see the plan");
+}
+
+/// A press outside the card of a new comment keeps a text that the person wrote, Escape and
+/// Cancel close it without a comment, and a press outside an empty card closes it.
+#[gpui::test]
+fn the_card_of_a_new_comment_keeps_its_text_until_escape(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "see the plan");
+    select_bytes(&doc, 4, 7, cx);
+    cx.simulate_keystrokes(&key("secondary-alt-m"));
+    cx.simulate_input("Why");
+    let outside = cx
+        .debug_bounds("ruler-horizontal")
+        .expect("the ruler is drawn")
+        .center();
+    cx.simulate_click(outside, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        dialog(&shell, cx),
+        Some(UiDialog::CommentDraft),
+        "the text stays"
+    );
+    click(cx, "review-draft-cancel");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(threads(&doc, cx).is_empty());
+
+    cx.simulate_keystrokes(&key("secondary-alt-m"));
+    assert_eq!(dialog(&shell, cx), Some(UiDialog::CommentDraft));
+    cx.simulate_input("Why");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(dialog(&shell, cx), None);
+    assert!(threads(&doc, cx).is_empty());
+
+    cx.simulate_keystrokes(&key("secondary-alt-m"));
+    assert!(dialog(&shell, cx).is_some());
+    cx.simulate_click(outside, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        dialog(&shell, cx),
+        None,
+        "a press outside closes an empty card"
+    );
+}
+
+/// Ctrl+Alt+Shift+X turns Suggesting on: the mode button shows it, typed text and a typed
+/// replacement become the person's suggestions, each with its card, and Accept and Reject on the
+/// cards apply them. Ctrl+Alt+Shift+Z goes back to Editing.
+#[gpui::test]
+fn suggesting_makes_cards_that_accept_and_reject(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "see the plan");
+    assert!(
+        cx.debug_bounds("editing-mode").is_some(),
+        "the toolbar has the mode button"
+    );
+    cx.simulate_keystrokes(&key("secondary-alt-shift-x"));
+    let shown = state(&shell, cx);
+    assert_eq!(shown.view.editing_mode, EditingMode::Suggesting);
+    let suggesting = Command::Editor(EditorCommand::SetEditingMode(EditingMode::Suggesting));
+    assert_eq!(checked(&suggesting, &shown), Some(true));
+
+    select_bytes(&doc, 12, 12, cx);
+    run_on(&doc, EditorCommand::InsertText(" now".to_owned()), cx);
+    let listed = changes(&doc, cx);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].kind, TrackedChangeKind::Insertion);
+    assert_eq!(listed[0].author, AUTHOR);
+    click(cx, "review-accept-0");
+    assert!(changes(&doc, cx).is_empty());
+    assert_eq!(doc.read_with(cx, |doc, _| doc.text()), "see the plan now");
+
+    select_bytes(&doc, 8, 12, cx);
+    run_on(&doc, EditorCommand::InsertText("idea".to_owned()), cx);
+    assert_eq!(changes(&doc, cx).len(), 2);
+    assert_eq!(
+        state(&shell, cx).review.entries,
+        [ReviewEntry::Change {
+            change: 0,
+            with: Some(1),
+        }],
+        "the deletion and the insertion make one Replace card"
+    );
+    click(cx, "review-reject-0");
+    assert!(changes(&doc, cx).is_empty());
+    assert_eq!(doc.read_with(cx, |doc, _| doc.text()), "see the plan now");
+
+    cx.simulate_keystrokes(&key("secondary-alt-shift-z"));
+    assert_eq!(state(&shell, cx).view.editing_mode, EditingMode::Editing);
+}
+
+/// A commenter works in Suggesting and Viewing: Editing's key changes nothing, their own
+/// suggestion's card offers Reject and no Accept, and another person's offers neither. A viewer
+/// works in Viewing: a comment's key opens nothing, and the cards offer nothing.
+#[gpui::test]
+fn the_access_locks_the_modes_and_the_cards(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "see the plan");
+    doc.update(cx, |doc, cx| {
+        doc.session
+            .set_revision_author(Some("Grace Hopper".to_owned()));
+        cx.notify();
+    });
+    run_on(
+        &doc,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+        cx,
+    );
+    select_bytes(&doc, 0, 0, cx);
+    run_on(&doc, EditorCommand::InsertText("So ".to_owned()), cx);
+    doc.update(cx, |doc, cx| {
+        doc.session.set_revision_author(Some(AUTHOR.to_owned()));
+        doc.session.set_editing_access(EditingAccess::Comment);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(state(&shell, cx).view.editing_mode, EditingMode::Suggesting);
+    let length = doc.read_with(cx, |doc, _| doc.text().len());
+    select_bytes(&doc, length, length, cx);
+    run_on(&doc, EditorCommand::InsertText(" now".to_owned()), cx);
+    assert_eq!(changes(&doc, cx).len(), 2);
+
+    cx.simulate_keystrokes(&key("secondary-alt-shift-z"));
+    assert_eq!(
+        state(&shell, cx).view.editing_mode,
+        EditingMode::Suggesting,
+        "a commenter cannot edit"
+    );
+    assert!(cx.debug_bounds("review-accept-0").is_none());
+    assert!(
+        cx.debug_bounds("review-reject-0").is_none(),
+        "another person's suggestion"
+    );
+    assert!(cx.debug_bounds("review-accept-1").is_none());
+    assert!(
+        cx.debug_bounds("review-reject-1").is_some(),
+        "the person's own suggestion"
+    );
+    cx.simulate_keystrokes(&key("secondary-alt-m"));
+    assert_eq!(
+        dialog(&shell, cx),
+        Some(UiDialog::CommentDraft),
+        "a commenter comments"
+    );
+    cx.simulate_keystrokes("escape");
+
+    doc.update(cx, |doc, cx| {
+        doc.session.set_editing_access(EditingAccess::View);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(state(&shell, cx).view.editing_mode, EditingMode::Viewing);
+    cx.simulate_keystrokes(&key("secondary-alt-m"));
+    assert_eq!(dialog(&shell, cx), None, "a viewer does not comment");
+    cx.simulate_keystrokes(&key("secondary-alt-shift-x"));
+    assert_eq!(state(&shell, cx).view.editing_mode, EditingMode::Viewing);
+    assert!(cx.debug_bounds("review-reject-1").is_none());
+    assert!(
+        cx.debug_bounds("review-panel").is_some(),
+        "a viewer still reads the cards"
+    );
 }

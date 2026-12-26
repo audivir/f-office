@@ -10,6 +10,7 @@ mod clipboard;
 mod find;
 mod format;
 mod insert;
+mod review;
 mod text;
 
 use std::fmt;
@@ -23,7 +24,10 @@ use f_office::{
     BlankDocument, BlankError, Limits, Options, PreparedDocument, WriteError, blank_document,
 };
 
-use super::commands::{CommandOutcome, EditorCommand, EditorViewState, ImeComposition, UiDialog};
+use super::commands::{
+    CommandOutcome, EditingAccess, EditingMode, EditorCommand, EditorViewState, ImeComposition,
+    UiDialog,
+};
 use super::{EditRefusal, Selection, SourceHost};
 
 /// Whether `changes` changed the content of its story: its text, or the elements that it added
@@ -121,6 +125,8 @@ pub struct EditorSession<H = SourceDocument> {
     /// East Asian characters too once a face arrives that is East Asian
     /// ([`Self::give_waiting_fonts`]).
     waiting_fonts: Vec<format::WaitingFont>,
+    /// What the person may do with the document.
+    editing_access: EditingAccess,
 }
 
 impl EditorSession<SourceDocument> {
@@ -173,6 +179,7 @@ impl<H: SourceHost> EditorSession<H> {
             content_changed: false,
             revision: 0,
             waiting_fonts: Vec::new(),
+            editing_access: EditingAccess::default(),
         })
     }
 
@@ -239,6 +246,35 @@ impl<H: SourceHost> EditorSession<H> {
         self.focus_scroll
     }
 
+    /// How the session takes the person's edits.
+    #[must_use]
+    pub const fn editing_mode(&self) -> EditingMode {
+        self.view_state.editing_mode
+    }
+
+    /// What the person may do with the document.
+    #[must_use]
+    pub const fn editing_access(&self) -> EditingAccess {
+        self.editing_access
+    }
+
+    /// Sets what the person may do with the document, as their role in the room changes. A new
+    /// access starts the person in the first editing mode that it allows, as an open of the
+    /// document with the new role would, and the same access again keeps the mode that the
+    /// person chose.
+    pub fn set_editing_access(&mut self, access: EditingAccess) {
+        if access == self.editing_access {
+            return;
+        }
+        self.editing_access = access;
+        self.switch_mode(access.first_mode());
+    }
+
+    /// Sets the person's name, which their suggestions and comments record.
+    pub fn set_revision_author(&mut self, author: Option<String>) {
+        self.host.set_revision_author(author);
+    }
+
     /// Why the last refused command changed nothing, for the editor's notice.
     #[must_use]
     pub const fn last_refusal(&self) -> Option<&EditRefusal> {
@@ -253,13 +289,13 @@ impl<H: SourceHost> EditorSession<H> {
     /// Whether a transaction is left to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.source().can_undo()
+        self.host.can_undo()
     }
 
     /// Whether an undone transaction is left to redo.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.source().can_redo()
+        self.host.can_redo()
     }
 
     /// Whether Format Painter holds formatting for [`EditorCommand::PasteFormatting`].
@@ -440,6 +476,9 @@ impl<H: SourceHost> EditorSession<H> {
         if leaves_to_view(&cmd) {
             return Ok(self.dispatch_view(&cmd));
         }
+        if self.view_state.editing_mode == EditingMode::Viewing && !reads_only(&cmd) {
+            return Err(EditRefusal::NotAllowed);
+        }
         let typing = self.typing.take();
         if !text::composes(&cmd)
             && let Some(composing) = &self.composing
@@ -456,6 +495,7 @@ impl<H: SourceHost> EditorSession<H> {
             cmd if find::handles(&cmd) => self.dispatch_find(cmd),
             cmd if text::handles(&cmd) => self.dispatch_text(cmd),
             cmd if format::handles(&cmd) => self.dispatch_format(cmd),
+            cmd if review::handles(&cmd) => self.dispatch_review(cmd),
             cmd => self.dispatch_insert(cmd),
         }
     }
@@ -518,6 +558,17 @@ impl<H: SourceHost> EditorSession<H> {
             .ok_or(EditRefusal::NothingToRedo)?;
         self.after_history(&commit);
         Ok(self.changed())
+    }
+
+    /// Moves the session's places and its selection through `commit`, which the host made
+    /// outside the session's commands, such as another person's edit in a live room: each place
+    /// stays at its text, and the session counts a revision.
+    pub fn follow_host_commit(&mut self, commit: &Commit) {
+        self.follow(commit);
+        self.selection = Selection::new(
+            commit.positions.map(self.selection.anchor),
+            commit.positions.map(self.selection.focus),
+        );
     }
 
     /// Takes the selection of an undo or a redo, and drops what the selection held.
@@ -610,7 +661,30 @@ const fn leaves_to_view(cmd: &EditorCommand) -> bool {
         || find::handles(cmd)
         || text::handles(cmd)
         || format::handles(cmd)
+        || review::handles(cmd)
         || insert::handles(cmd))
+}
+
+/// Whether `cmd` changes no document, so that it runs in Viewing too: a save, a change of the
+/// selection, a copy, a step of Find, the end of Format Painter, the end of a composition that
+/// leaves its text out, and the switch of the editing mode.
+const fn reads_only(cmd: &EditorCommand) -> bool {
+    matches!(
+        cmd,
+        EditorCommand::SaveNow
+            | EditorCommand::SelectAll
+            | EditorCommand::SetSelection(_)
+            | EditorCommand::Copy
+            | EditorCommand::CopyLink
+            | EditorCommand::CopyFormatting
+            | EditorCommand::CancelPaintFormat
+            | EditorCommand::SetFindQuery(_)
+            | EditorCommand::FindNext
+            | EditorCommand::FindPrevious
+            | EditorCommand::CloseFind
+            | EditorCommand::ImeCancel
+            | EditorCommand::SetEditingMode(_)
+    )
 }
 
 /// Whether `range` holds no text.

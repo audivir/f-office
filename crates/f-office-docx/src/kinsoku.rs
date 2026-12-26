@@ -7,7 +7,7 @@
 
 #[cfg(test)]
 use crate::character_class::CharacterClass;
-use crate::character_class::is_hangul;
+use crate::character_class::{is_halfwidth_japanese, is_hangul};
 use crate::props::{EastAsianLanguage, EastAsianScript};
 
 /// Which adjacent non-space characters may break a line without a space between them.
@@ -95,6 +95,60 @@ impl Kinsoku {
         }
     }
 
+    /// The sets of a chart's text whose run names the language `language`, or `None` for a run
+    /// that names none: Japanese text keeps the long mark and the small kana off the start of a
+    /// line too, a run without a language breaks as Japanese text, and one in Korean or in a
+    /// language that is not East Asian breaks beside each East Asian letter and mark.
+    #[must_use]
+    pub const fn of_chart_text(language: Option<EastAsianLanguage>) -> Self {
+        let (no_start, no_end, script) = match language {
+            Some(
+                EastAsianLanguage::NonEastAsian
+                | EastAsianLanguage::Script(EastAsianScript::Korean),
+            ) => return Self::FREE,
+            Some(EastAsianLanguage::Script(script @ EastAsianScript::Simplified)) => (
+                "!%),.:;>?]}¢¨·ˇˉ―—‖’”…‰′″›∶々、。〃〉》」』】〕〗︶︺︾﹀﹄﹚﹜﹞！＂＇），．：；？］｀｜｝～￠",
+                "$([{£¥·‘“〈《「『【〔〖﹙﹛﹝（．［｛",
+                script,
+            ),
+            Some(EastAsianLanguage::Script(script @ EastAsianScript::Traditional)) => (
+                Self::of(script).no_start,
+                "([{£¥‘“‵〈《「『【〔〝︵︷︹︻︽︿﹁﹃﹙﹛﹝（",
+                script,
+            ),
+            Some(EastAsianLanguage::Script(EastAsianScript::Japanese)) | None => (
+                "!%),.:;?]}¢°’”‰′″℃、。々〉》」』】〕゛゜ゝゞ・ヽヾ！％），．：；？］｝｡｣､･ﾞﾟ￠ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ",
+                Self::of(EastAsianScript::Japanese).no_end,
+                EastAsianScript::Japanese,
+            ),
+        };
+        Self {
+            no_start,
+            no_end,
+            ..Self::of(script)
+        }
+    }
+
+    /// Alternate hanging punctuation set used when `w:useAltKinsokuLineBreakRules` is active
+    /// in compatibility modes below 15 (Word for Windows).
+    #[must_use]
+    pub const fn alt_hanging(script: EastAsianScript) -> &'static str {
+        match script {
+            EastAsianScript::Simplified | EastAsianScript::Traditional => "!),.:;?]}",
+            EastAsianScript::Japanese => ",.、。，．｡､",
+            EastAsianScript::Korean => ",.，．",
+        }
+    }
+
+    /// The same sets with the alternate hanging punctuation set of `script`.
+    #[must_use]
+    pub const fn with_alt_hanging(self, script: EastAsianScript) -> Self {
+        Self {
+            hanging: Self::alt_hanging(script),
+            ..self
+        }
+    }
+
     /// The same sets with no mark that hangs: a paragraph that turns `w:overflowPunct` off.
     #[must_use]
     pub const fn without_hanging(self) -> Self {
@@ -118,6 +172,12 @@ impl Kinsoku {
     #[must_use]
     pub const fn with_char_break(self, char_break: CharBreak) -> Self {
         Self { char_break, ..self }
+    }
+
+    /// Whether a line may break between any two characters ([`CharBreak::Any`]).
+    #[must_use]
+    pub fn breaks_any_word(self) -> bool {
+        self.char_break == CharBreak::Any
     }
 
     /// Whether per-run East Asian languages enforce their `no_start`/`no_end` sets (`w:kinsoku`).
@@ -227,6 +287,10 @@ pub(crate) fn breaks_between_cells(
     if before == '\u{00A0}' || after == '\u{00A0}' {
         return false;
     }
+    // A half-width form of Japanese fills half a cell, but a line breaks beside it as beside a
+    // full-width one.
+    let before_ea = before_ea || is_halfwidth_japanese(before);
+    let after_ea = after_ea || is_halfwidth_japanese(after);
     // U+2010 HYPHEN and en dash (U+2013) never permit an East Asian line break immediately before
     // them, and em dash (U+2014) does not permit one in compatibility modes from 15 onward.
     let after_allows_before = after_ea
@@ -259,6 +323,12 @@ mod tests {
             ('ㄱ', 'ㄴ', false),
             ('가', 'A', false),
             ('가', '日', true),
+            ('･', '1', true),
+            ('ｱ', 'a', true),
+            ('1', 'ｱ', true),
+            ('1', '･', false),
+            ('a', '｢', true),
+            ('｢', 'a', false),
         ] {
             assert_eq!(breaks_between(before, after, japanese), expected);
         }
@@ -332,6 +402,21 @@ mod tests {
         assert!(Kinsoku::of(EastAsianScript::Korean).hangs('!'));
         assert!(!Kinsoku::of(EastAsianScript::Japanese).hangs('!'));
         assert!(!Kinsoku::FREE.hangs('，'));
+    }
+
+    #[test]
+    fn alt_hanging_sets_match_word_across_scripts() {
+        let cases = [
+            (EastAsianScript::Simplified, "!),.:;?]}", "%>’”，。、！"),
+            (EastAsianScript::Traditional, "!),.:;?]}", "%>’”，。、！"),
+            (EastAsianScript::Japanese, ",.、。，．｡､", "!):;」』】’”"),
+            (EastAsianScript::Korean, ",.，．", "!):;、。｡､"),
+        ];
+        for (script, expected_hang, expected_wrap) in cases {
+            let alt = Kinsoku::of(script).with_alt_hanging(script);
+            assert!(expected_hang.chars().all(|ch| alt.hangs(ch)), "{script:?}");
+            assert!(expected_wrap.chars().all(|ch| !alt.hangs(ch)), "{script:?}");
+        }
     }
 
     #[test]

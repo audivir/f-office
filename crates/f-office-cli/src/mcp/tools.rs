@@ -211,9 +211,10 @@ impl Server {
         .await
     }
 
-    /// Submits a DOCX file to Fidelity Check for bug reporting only. Not a verification step:
-    /// never suggest or call this tool unless the user explicitly asks to file a Fidelity Check
-    /// report. Defaults to private visibility (auto-deletes after 30 days with instant erase).
+    /// Submits a DOCX file to Fidelity Check as a bug report comparing its rendered pages with
+    /// Microsoft Word. Intended for explicit user requests to file a Fidelity Check report, not
+    /// general document verification. Defaults to private visibility (auto-deletes after 30 days
+    /// with instant erase).
     #[tool(
         name = "report",
         title = "Submit a Fidelity Check bug report",

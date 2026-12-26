@@ -2453,26 +2453,34 @@ fn joins_the_text_of_runs_whose_bidi_languages_have_different_classes() {
 
 #[test]
 fn joins_the_text_of_runs_that_differ_only_in_what_it_does_not_draw() {
-    // A run with an undrawn combine layout and one without draw the same glyphs: their texts
-    // join, whatever the class of their bidi languages.
+    // A run with `w:combine="0"` and one without draw the same glyphs and join; a run with
+    // `w:combine="1"` stacks into two rows and must not join with a plain run, while still
+    // joining across differing bidi language classes.
     let read = |xml: &str| {
         let doc = parse(xml);
         RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
     };
     let plain = read("<w:b/>");
+    let off = read(r#"<w:b/><w:eastAsianLayout w:id="1" w:combine="0"/>"#);
     let marked = read(r#"<w:b/><w:eastAsianLayout w:id="1" w:combine="1"/>"#);
     let persian = RunProps {
         bidi_class: Some(super::BidiLanguageClass::OtherRightToLeft),
         ..marked.clone()
     };
-    assert_ne!(plain, marked);
-    assert!(plain.joins(&marked) && marked.joins(&plain));
-    assert!(plain.joins(&persian) && persian.joins(&plain));
-    assert!(!read(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#).joins(&marked));
+    assert_eq!(
+        (
+            plain == off,
+            plain.joins(&off) && off.joins(&plain),
+            plain == marked,
+            plain.joins(&marked) || marked.joins(&plain),
+            marked.joins(&persian) && persian.joins(&marked),
+            read(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#).joins(&marked),
+        ),
+        (false, true, false, false, true, false)
+    );
     // Legacy text effects that are drawn do not join with plain runs.
     for effect in ["<w:outline/>", "<w:shadow/>", "<w:emboss/>", "<w:imprint/>"] {
-        let with_effect = read(&format!("<w:b/>{effect}"));
-        assert!(!plain.joins(&with_effect));
+        assert!(!plain.joins(&read(&format!("<w:b/>{effect}"))));
     }
 }
 
@@ -2810,7 +2818,7 @@ fn each_enumeration_table_holds_each_name_of_its_type() {
 }
 
 #[test]
-fn equation_runs_join_only_within_equations_and_unless_one_asks_for_italic() {
+fn equation_runs_do_not_join_normal_text_runs() {
     let math = RunProps {
         math: Some(true),
         ..RunProps::default()
@@ -2820,17 +2828,31 @@ fn equation_runs_join_only_within_equations_and_unless_one_asks_for_italic() {
         ..RunProps::default()
     };
     let plain = RunProps::default();
-    assert!(math.joins(&normal_math) && normal_math.joins(&math));
-    assert!(!math.joins(&plain) && !plain.joins(&math));
-    assert!(!normal_math.joins(&plain) && !plain.joins(&normal_math));
     let italic = |props: &RunProps| RunProps {
         italic: Some(true),
         ..props.clone()
     };
-    assert!(!italic(&math).joins(&italic(&normal_math)));
-    assert!(!italic(&normal_math).joins(&italic(&math)));
-    assert!(italic(&math).joins(&italic(&math)));
-    assert!(italic(&normal_math).joins(&italic(&normal_math)));
+    let cases = [
+        (&math, &normal_math, true),
+        (&normal_math, &math, false),
+        (&math, &plain, false),
+        (&plain, &math, false),
+        (&normal_math, &plain, false),
+        (&plain, &normal_math, false),
+        (&math, &math, true),
+        (&normal_math, &normal_math, true),
+    ];
+    for (left, right, expected) in cases {
+        assert_eq!(left.joins(right), expected);
+    }
+    for (left, right, expected) in [
+        (italic(&math), italic(&normal_math), false),
+        (italic(&normal_math), italic(&math), false),
+        (italic(&math), italic(&math), true),
+        (italic(&normal_math), italic(&normal_math), true),
+    ] {
+        assert_eq!(left.joins(&right), expected);
+    }
 }
 
 #[test]
@@ -2894,4 +2916,34 @@ fn tells_the_hebrew_and_the_arabic_script_of_a_bidi_language_apart() {
     assert_eq!(Hebrew.code_page_bit(), Some(5));
     assert_eq!(Arabic.code_page_bit(), Some(6));
     assert_eq!(Other.code_page_bit(), None);
+}
+
+#[test]
+fn apply_merges_east_asian_layout_and_fit_text_fields_individually() {
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
+    };
+    let style = read(r#"<w:fitText w:val="720" w:id="9"/>"#);
+    let combine = read(r#"<w:eastAsianLayout w:id="2" w:combine="1" w:combineBrackets="round"/>"#);
+    let mut merged = style.clone();
+    merged.apply(&combine);
+    assert!(merged.fit_text().is_some_and(|ft| ft.id == 9));
+    assert_eq!(
+        merged.fit_text().map(|ft| ft.width),
+        f_office_units::Length::from_twips(720)
+    );
+    assert_eq!(
+        merged
+            .combine()
+            .and_then(super::CombineState::on)
+            .map(|c| c.id),
+        Some(Some(2))
+    );
+    assert_eq!(merged.horizontal(), Some(false));
+
+    let mut reverse = read(r#"<w:eastAsianLayout w:vert="1"/>"#);
+    reverse.apply(&style);
+    assert_eq!(reverse.horizontal(), Some(true));
+    assert!(reverse.fit_text().is_some_and(|ft| ft.id == 9));
 }

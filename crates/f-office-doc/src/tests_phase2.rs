@@ -6,7 +6,7 @@ use f_office_opc::{Limits, Package};
 use crate::builder::{
     ChpxSpec, DocBuilder, ExtraStories, PapxSpec, PieceEncoding, PieceSpec, SectionSpec,
 };
-use crate::to_docx;
+use crate::{to_docx, to_docx_for_layout};
 
 fn read_part(docx: &[u8], name: &str) -> Result<String, String> {
     let pkg = Package::open(docx, &Limits::default()).map_err(|e| e.to_string())?;
@@ -462,6 +462,38 @@ fn converts_fields_and_hyperlinks() -> Result<(), String> {
 }
 
 #[test]
+fn converts_nested_hyperlinks_inside_cross_paragraph_toc_results() -> Result<(), String> {
+    let text = concat!(
+        "\x13 TOC \\o \"1-3\" \\h \x14",
+        "\x13 HYPERLINK \\l \"_Toc1\" \x14Heading One\t\x13 PAGEREF _Toc1 \\h \x144\x15\x15\r",
+        "\x13 HYPERLINK \\l \"_Toc2\" \x14Heading Two\t\x13 PAGEREF _Toc2 \\h \x147\x15\x15\x15\r"
+    );
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(text.as_bytes().to_vec()),
+        prc_grpprl: None,
+    });
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+
+    for needle in [
+        "<w:instrText xml:space=\"preserve\"> TOC \\o &quot;1-3&quot; \\h </w:instrText>",
+        "<w:hyperlink w:anchor=\"_Toc1\"><w:r><w:t xml:space=\"preserve\">Heading One</w:t><w:tab/></w:r>",
+        "<w:hyperlink w:anchor=\"_Toc2\"><w:r><w:t xml:space=\"preserve\">Heading Two</w:t><w:tab/></w:r>",
+        "<w:instrText xml:space=\"preserve\"> PAGEREF _Toc1 \\h </w:instrText>",
+        "<w:instrText xml:space=\"preserve\"> PAGEREF _Toc2 \\h </w:instrText>",
+    ] {
+        assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+    }
+    assert!(
+        !doc_xml.contains("HYPERLINK"),
+        "nested TOC hyperlinks should emit w:hyperlink, not raw fldChar: {doc_xml}"
+    );
+    Ok(())
+}
+
+#[test]
 fn converts_tracked_changes_and_comments() -> Result<(), String> {
     // Main (23 bytes): "Keep old new note\x05 end\r"
     //   0..5 "Keep "
@@ -567,5 +599,221 @@ fn converts_tracked_changes_and_comments() -> Result<(), String> {
     }
     assert!(cmt_xml.contains("<w:comment w:id=\"0\" w:author=\"Bob\" w:initials=\"BB\">"));
     assert!(cmt_xml.contains(">Fix wording</w:t>"));
+    Ok(())
+}
+
+#[test]
+fn keeps_revision_save_ids_of_runs_on_their_runs() -> Result<(), String> {
+    // "one two three\r": "one " and "two " differ only in sprmCRsidText (0x6816), and "three"
+    // adds sprmCRsidProp (0x6815) and sprmCRsidRMDel (0x6817) to the ID of "two ".
+    let text = b"one two three\r";
+    let (first, second) = (0x00A1_3C52, 0x00B7_E419);
+    let mut third = sprm_u32(0x6816, second);
+    third.extend_from_slice(&sprm_u32(0x6815, first));
+    third.extend_from_slice(&sprm_u32(0x6817, first));
+
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(text.to_vec()),
+        prc_grpprl: None,
+    });
+    b.chpx_runs = vec![
+        ChpxSpec {
+            rel_start: 0,
+            rel_end: 4,
+            grpprl: sprm_u32(0x6816, first),
+        },
+        ChpxSpec {
+            rel_start: 4,
+            rel_end: 8,
+            grpprl: sprm_u32(0x6816, second),
+        },
+        ChpxSpec {
+            rel_start: 8,
+            rel_end: 14,
+            grpprl: third,
+        },
+    ];
+    b.sections = vec![SectionSpec {
+        cp_end: 14,
+        grpprl: Vec::new(),
+    }];
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let expected = "<w:r w:rsidR=\"00A13C52\"><w:t xml:space=\"preserve\">one </w:t></w:r>\
+         <w:r w:rsidR=\"00B7E419\"><w:t xml:space=\"preserve\">two </w:t></w:r>\
+         <w:r w:rsidR=\"00B7E419\" w:rsidRPr=\"00A13C52\" w:rsidDel=\"00A13C52\">\
+         <w:t xml:space=\"preserve\">three</w:t></w:r>";
+    assert!(
+        doc_xml.contains(expected),
+        "missing {expected} in {doc_xml}"
+    );
+    Ok(())
+}
+
+#[test]
+fn keeps_the_auto_color_of_a_run_and_its_rgb_color_over_its_palette_color() -> Result<(), String> {
+    // Normal is red in sprmCIco (0x2A42) and sprmCCv (0x6870). "auto " sets auto in both,
+    // "plain " sets no color, "green" sets green in sprmCCv and then blue in sprmCIco, and
+    // "blue" sets blue in sprmCIco alone. sprmCCv wins in either order.
+    let text = b"auto plain green blue\r";
+    let mut red = sprm_u8(0x2A42, 6);
+    red.extend_from_slice(&sprm_u32(0x6870, 0x0000_00FF));
+    let mut auto = sprm_u8(0x2A42, 0);
+    auto.extend_from_slice(&sprm_u32(0x6870, 0xFF00_0000));
+    let mut green = sprm_u32(0x6870, 0x0000_FF00);
+    green.extend_from_slice(&sprm_u8(0x2A42, 2));
+
+    let mut b = plain_runs(&[text], &[(0, 5), (5, 11), (11, 17), (17, 22)]);
+    if let Some(normal) = b.styles.first_mut() {
+        normal.chpx = red;
+    }
+    let blue = sprm_u8(0x2A42, 2);
+    for (run, grpprl) in b.chpx_runs.iter_mut().zip([auto, Vec::new(), green, blue]) {
+        run.grpprl = grpprl;
+    }
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let styles_xml = read_part(&docx, "word/styles.xml")?;
+    for needle in [
+        "<w:color w:val=\"auto\"/></w:rPr><w:t xml:space=\"preserve\">auto </w:t>",
+        "<w:r><w:t xml:space=\"preserve\">plain </w:t></w:r>",
+        "<w:color w:val=\"00FF00\"/></w:rPr><w:t xml:space=\"preserve\">green </w:t>",
+        "<w:color w:val=\"0000FF\"/></w:rPr><w:t xml:space=\"preserve\">blue</w:t>",
+    ] {
+        assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+    }
+    assert!(
+        styles_xml.contains("<w:color w:val=\"FF0000\"/>"),
+        "{styles_xml}"
+    );
+    Ok(())
+}
+
+/// A builder of the text `pieces`, each 8-bit, with the character runs `runs` of no properties,
+/// given by their first and end characters.
+fn plain_runs(pieces: &[&[u8]], runs: &[(u32, u32)]) -> DocBuilder {
+    let mut b = DocBuilder::default();
+    for piece in pieces {
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(piece.to_vec()),
+            prc_grpprl: None,
+        });
+    }
+    b.chpx_runs = runs
+        .iter()
+        .map(|&(rel_start, rel_end)| ChpxSpec {
+            rel_start,
+            rel_end,
+            grpprl: Vec::new(),
+        })
+        .collect();
+    let end = runs.last().map_or(0, |&(_, end)| end);
+    b.sections = vec![SectionSpec {
+        cp_end: end,
+        grpprl: Vec::new(),
+    }];
+    b
+}
+
+/// The texts of the runs of `document` that carry the mark of a text object start.
+fn marked_texts(document: &str) -> Vec<&str> {
+    document
+        .split("<w:r to:start=\"1\">")
+        .skip(1)
+        .filter_map(|run| {
+            let text = run.split("<w:t xml:space=\"preserve\">").nth(1)?;
+            text.split("</w:t>").next()
+        })
+        .collect()
+}
+
+#[test]
+fn marks_each_run_that_starts_a_text_object_only_for_the_layout() -> Result<(), String> {
+    // "abc" and "def\r" are two pieces; the character runs "ab" and "cdef\r" hold the same
+    // sprms, sprmCHps (number 0x43) before sprmCFBold (0x35), out of rising order. Word starts a
+    // text object at each run and at the second piece.
+    let mut builder = plain_runs(&[b"abc", b"def\r"], &[(0, 2), (2, 7)]);
+    for run in &mut builder.chpx_runs {
+        run.grpprl = vec![0x43, 0x4A, 24, 0, 0x35, 0x08, 1];
+    }
+    let bytes = builder.build();
+    let none = |parts: &[usize]| vec![false; parts.len()];
+    let laid = read_part(
+        &to_docx_for_layout(&bytes, &none).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    assert_eq!(marked_texts(&laid), ["ab", "c", "def"], "{laid}");
+    assert!(
+        laid.contains("xmlns:to=\"urn:f-office:text-object\" mc:Ignorable=\"to\""),
+        "{laid}"
+    );
+    // A plain conversion keeps one run and no mark.
+    let plain = read_part(
+        &to_docx(&bytes).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    assert!(
+        plain.contains("<w:t xml:space=\"preserve\">abcdef</w:t></w:r>"),
+        "{plain}"
+    );
+    assert!(!plain.contains("to:"), "{plain}");
+    Ok(())
+}
+
+#[test]
+fn marks_no_run_that_repeats_the_sprms_before_in_rising_order() -> Result<(), String> {
+    // The runs of the test above with sprmCFBold before sprmCHps: Word joins "ab" and "c" and
+    // starts text objects only at the first run and at the second piece.
+    let mut builder = plain_runs(&[b"abc", b"def\r"], &[(0, 2), (2, 7)]);
+    for run in &mut builder.chpx_runs {
+        run.grpprl = vec![0x35, 0x08, 1, 0x43, 0x4A, 24, 0];
+    }
+    let none = |parts: &[usize]| vec![false; parts.len()];
+    let laid = read_part(
+        &to_docx_for_layout(&builder.build(), &none).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    assert_eq!(marked_texts(&laid), ["abc", "def"], "{laid}");
+    Ok(())
+}
+
+#[test]
+fn marks_the_page_parts_that_start_text_buffers() -> Result<(), String> {
+    // 600 characters in one run cross a page of the stream: each page part that the rule of
+    // the buffers starts takes a text object of its own.
+    let text = [vec![b'a'; 600], vec![b'\r']].concat();
+    let bytes = plain_runs(&[&text], &[(0, 601)]).build();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let all = |parts: &[usize]| {
+        if !parts.is_empty() {
+            seen.borrow_mut().push(parts.to_vec());
+        }
+        vec![true; parts.len()]
+    };
+    let laid = read_part(
+        &to_docx_for_layout(&bytes, &all).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    let seen = seen.into_inner();
+    let [parts] = seen.as_slice() else {
+        return Err(format!("one story with text, not {seen:?}"));
+    };
+    assert_eq!(parts.iter().sum::<usize>(), 601);
+    assert!(parts.len() >= 2, "{parts:?}");
+    let runs: Vec<usize> = laid
+        .split("<w:r to:start=\"1\"><w:t xml:space=\"preserve\">")
+        .skip(1)
+        .map(|run| run.find('<').unwrap_or(0))
+        .collect();
+    // The last part ends with the paragraph mark, which is no run.
+    let mut expected = parts.clone();
+    if let Some(last) = expected.last_mut() {
+        *last -= 1;
+    }
+    expected.retain(|&length| length > 0);
+    assert_eq!(runs, expected, "{laid}");
     Ok(())
 }

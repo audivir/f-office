@@ -102,6 +102,96 @@ impl MathSpaceSize {
     }
 }
 
+/// Bracket pair enclosing two-in-one combined text (`w:combineBrackets`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CombineBrackets {
+    #[default]
+    None,
+    Round,
+    Square,
+    Angle,
+    Curly,
+}
+
+impl CombineBrackets {
+    /// Opening and closing ASCII bracket characters drawn at the run's full font size on the
+    /// main baseline.
+    #[must_use]
+    pub(crate) const fn chars(self) -> Option<(char, char)> {
+        match self {
+            Self::None => None,
+            Self::Round => Some(('(', ')')),
+            Self::Square => Some(('[', ']')),
+            Self::Angle => Some(('<', '>')),
+            Self::Curly => Some(('{', '}')),
+        }
+    }
+}
+
+/// Resolved properties of two-in-one combined text (`w:eastAsianLayout w:combine="1"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Combine {
+    /// Grouping identifier (`w:id`): consecutive runs with the same `id` combine into one block.
+    pub(crate) id: Option<u32>,
+    /// Enclosing bracket style (`w:combineBrackets`).
+    pub(crate) brackets: CombineBrackets,
+}
+
+/// Explicit state of `w:eastAsianLayout w:combine` so `Off` overrides an inherited `On`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CombineState {
+    /// `w:combine="0"`: explicitly disables stacking.
+    Off,
+    /// `w:combine="1"`: enables stacking with these parameters.
+    On(Combine),
+}
+
+impl CombineState {
+    /// Returns the combined parameters when `self` is [`Self::On`].
+    pub(crate) const fn on(self) -> Option<Combine> {
+        match self {
+            Self::Off => None,
+            Self::On(combine) => Some(combine),
+        }
+    }
+}
+
+/// Resolved `w:eastAsianLayout` and `w:fitText` properties, boxed inside [`RunProps`] so
+/// `RunProps` stays smaller than before adding warichu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EastAsianLayout {
+    /// Whether `w:vert` is set on `w:eastAsianLayout`.
+    pub(crate) horizontal: Option<bool>,
+    /// Explicit `w:combine` state on `w:eastAsianLayout`.
+    pub(crate) combine: Option<CombineState>,
+    /// Run fit-to-width (`w:rPr/w:fitText`), when explicitly set at this cascade level.
+    pub(crate) fit_text: Option<FitText>,
+}
+
+impl EastAsianLayout {
+    /// Boxes East Asian layout fields, returning `None` when all are unset.
+    fn packed(
+        horizontal: Option<bool>,
+        combine: Option<CombineState>,
+        fit_text: Option<FitText>,
+    ) -> Option<Box<Self>> {
+        (horizontal.is_some() || combine.is_some() || fit_text.is_some()).then(|| {
+            Box::new(Self {
+                horizontal,
+                combine,
+                fit_text,
+            })
+        })
+    }
+
+    /// Overlays each set field of `other` onto `self` without clobbering sibling fields.
+    fn apply(&mut self, other: &Self) {
+        overlay(&mut self.horizontal, other.horizontal.as_ref());
+        overlay(&mut self.combine, other.combine.as_ref());
+        overlay(&mut self.fit_text, other.fit_text.as_ref());
+    }
+}
+
 /// Run properties. `None` means "not set here", so that the cascade can fill it in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunProps {
@@ -115,7 +205,8 @@ pub struct RunProps {
     pub italic: Option<bool>,
     /// Font size in half-points.
     pub size: Option<i64>,
-    /// Exact font size when finer than half-points (e.g. chart titles scaled by `1.2 * S`).
+    /// The exact font size of chart text, which its markup writes in hundredths of a point
+    /// ([`Self::of_size`]).
     pub(crate) exact_size: Option<Length>,
     /// Text color.
     pub color: Option<Color>,
@@ -250,11 +341,9 @@ pub struct RunProps {
     pub snap_to_grid: Option<bool>,
     /// Inline character border (`w:rPr/w:bdr`), when explicitly set at this cascade level.
     pub(crate) border: Option<Box<RunBorderSpec>>,
-    /// Run fit-to-width (`w:rPr/w:fitText`), when explicitly set at this cascade level.
-    pub(crate) fit_text: Option<FitText>,
-    /// Whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), which stands
-    /// upright across a vertical line, when its properties set `w:eastAsianLayout`.
-    pub(crate) horizontal: Option<bool>,
+    /// East Asian layout (`w:eastAsianLayout` and `w:fitText`), boxed so `RunProps` stays
+    /// compact.
+    pub(crate) east_asian_layout: Option<Box<EastAsianLayout>>,
     /// East Asian emphasis mark (`w:rPr/w:em`, ECMA-376 Part 1, 17.3.2.12).
     pub(crate) emphasis: Option<EmphasisMark>,
     /// Whether the run opts out of proofing (`w:noProof`). Breaks Legacy cross-run pair kerning
@@ -980,6 +1069,35 @@ pub struct MathScript {
     outermost: OutermostStructure,
     /// Additional script-level reductions from `<m:argPr><m:argSz m:val="-1"|"-2"/>`.
     arg_sz_drop: u8,
+    /// Role of this run in an equation whose first top-level item carries shading, highlight,
+    /// or a character border.
+    outer: EquationOuter,
+}
+
+/// Role of a run relative to an `m:oMath` equation for character border and background placement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum EquationOuter {
+    /// Outside any equation (`props.math.is_none()`).
+    #[default]
+    Outside,
+    /// Inside an `m:oMath` equation whose first top-level item carries no lifted box.
+    Inside,
+    /// Part of the first top-level item of an `m:oMath` carrying shading or highlight (without a
+    /// character border): Word lifts that background across the whole equation at the line band.
+    FirstBg,
+    /// Part of the first top-level item of an `m:oMath` carrying a character border: Word lifts
+    /// that border across the whole equation (padding at equation ends, full line band).
+    FirstBorder,
+    /// A subsequent run in an `m:oMath` whose first top-level item carries a lifted background
+    /// or border.
+    Following,
+}
+
+impl EquationOuter {
+    /// Whether this role belongs to a run inside an `m:oMath` equation (including `m:nor`).
+    pub(crate) const fn in_equation(self) -> bool {
+        !matches!(self, Self::Outside)
+    }
 }
 
 /// Role of a base-height delimiter character (`m:d` begin, end, or separator character).
@@ -1048,6 +1166,18 @@ impl MathScript {
     #[must_use]
     pub fn is_nary(self) -> bool {
         self.nary
+    }
+
+    /// Sets this run's equation outer-box role (`EquationOuter`).
+    #[must_use]
+    pub(crate) const fn with_outer(self, outer: EquationOuter) -> Self {
+        Self { outer, ..self }
+    }
+
+    /// This run's equation outer-box role (`EquationOuter`).
+    #[must_use]
+    pub(crate) const fn outer(self) -> EquationOuter {
+        self.outer
     }
 
     /// The same part, for a run that draws `ch` with the middle of its glyph's ink on the math
@@ -1523,6 +1653,22 @@ impl RunProps {
         key
     }
 
+    /// The properties of chart text of the exact size `size` and nothing else
+    /// ([`Self::set_exact_size`]).
+    pub(crate) fn of_size(size: Length) -> Self {
+        let mut props = Self::default();
+        props.set_exact_size(size);
+        props
+    }
+
+    /// Gives the run the exact size `size`, and with it the whole half-points of that size,
+    /// rounded down, for what counts in half-points, such as the smallest kerned size. A size of
+    /// 0 or below leaves Word's default size, as [`Self::drawn_half_points`] does.
+    pub(crate) fn set_exact_size(&mut self, size: Length) {
+        self.size = Some(size.units() / Length::UNITS_PER_HALF_POINT);
+        self.exact_size = (size > Length::ZERO).then_some(size);
+    }
+
     /// The font size in half-points at which the run draws: its size, or Word's default size
     /// ([`crate::params::DEFAULT_FONT_SIZE`]) when it has none, or one of 0 or below.
     #[must_use]
@@ -1580,11 +1726,16 @@ impl RunProps {
     pub fn apply(&mut self, other: &Self) {
         macro_rules! apply_all {
             ($($field:ident),+ $(,)?) => {{
-                let Self { $($field,)+ shading, shading_pattern, unsupported, open_type_flags } = other;
+                let Self { $($field,)+ shading, shading_pattern, east_asian_layout, unsupported, open_type_flags } = other;
                 $(overlay(&mut self.$field, $field.as_ref());)+
                 if shading.is_some() {
                     self.shading = *shading;
                     self.shading_pattern = *shading_pattern;
+                }
+                if let Some(layout) = east_asian_layout.as_deref() {
+                    self.east_asian_layout
+                        .get_or_insert_with(Default::default)
+                        .apply(layout);
                 }
                 self.unsupported.apply(unsupported);
                 self.open_type_flags.apply(*open_type_flags);
@@ -1646,8 +1797,6 @@ impl RunProps {
             bidi_class,
             snap_to_grid,
             border,
-            fit_text,
-            horizontal,
             emphasis,
             no_proof,
         );
@@ -1766,74 +1915,73 @@ impl RunProps {
         }
     }
 
-    /// Whether the text of a run with the properties `other` is measured as one text with
-    /// the text of a run with these, so that their letters join: the properties are the
-    /// same, but for the class of the bidi language and the unsupported properties, which change
-    /// no glyph that F-Office draws, for the kind of equation text (`Some(true)` vs `Some(false)`)
-    /// when both are inside an equation and neither asks for italic, and for a missing hint
-    /// against the default hint, which every face choice reads alike.
-    #[must_use]
-    pub fn joins(&self, other: &Self) -> bool {
+    /// Normalizes the run-joining fields where `self` and `other` measure identically.
+    fn normalized_join_other(&self, other: &Self) -> Self {
+        let pick = |same: bool, a: Option<bool>, b: Option<bool>| if same { a } else { b };
         let italic = |props: &Self| props.italic == Some(true) || props.italic_cs == Some(true);
-        let math =
-            if self.math.is_some() == other.math.is_some() && !(italic(self) || italic(other)) {
-                self.math
-            } else {
-                other.math
-            };
-        let hint = |props: &Self| props.east_asian_hint.unwrap_or(false);
-        let east_asian_hint = if hint(self) == hint(other) {
-            self.east_asian_hint
+        let math = if self.math == Some(true)
+            && other.math == Some(false)
+            && !(italic(self) || italic(other))
+        {
+            self.math
         } else {
-            other.east_asian_hint
+            other.math
         };
-        let snap = |props: &Self| props.snap_to_grid.unwrap_or(true);
-        let snap_to_grid = if snap(self) == snap(other) {
-            self.snap_to_grid
-        } else {
-            other.snap_to_grid
-        };
-        let fit = |props: &Self| props.fit_text.filter(|ft| ft.width > Length::ZERO);
+        let east_asian_hint = pick(
+            self.east_asian_hint.unwrap_or(false) == other.east_asian_hint.unwrap_or(false),
+            self.east_asian_hint,
+            other.east_asian_hint,
+        );
+        let snap_to_grid = pick(
+            self.snap_to_grid.unwrap_or(true) == other.snap_to_grid.unwrap_or(true),
+            self.snap_to_grid,
+            other.snap_to_grid,
+        );
+        let fit = |props: &Self| props.fit_text().filter(|ft| ft.width > Length::ZERO);
         let fit_text = if fit(self) == fit(other) {
-            self.fit_text
+            self.fit_text()
         } else {
-            other.fit_text
+            other.fit_text()
         };
-        let stands = |props: &Self| props.horizontal.unwrap_or(false);
-        let horizontal = if stands(self) == stands(other) {
-            self.horizontal
+        let horizontal = pick(
+            self.horizontal().unwrap_or(false) == other.horizontal().unwrap_or(false),
+            self.horizontal(),
+            other.horizontal(),
+        );
+        let comb = |props: &Self| props.combine().and_then(CombineState::on);
+        let combine = if comb(self) == comb(other) {
+            self.combine()
         } else {
-            other.horizontal
+            other.combine()
         };
+        let east_asian_layout = EastAsianLayout::packed(horizontal, combine, fit_text);
         let em = |props: &Self| props.emphasis.unwrap_or(EmphasisMark::None);
         let emphasis = if em(self) == em(other) {
             self.emphasis
         } else {
             other.emphasis
         };
-        if self.bidi_class == other.bidi_class
-            && self.unsupported == other.unsupported
-            && other.math == math
-            && other.east_asian_hint == east_asian_hint
-            && other.snap_to_grid == snap_to_grid
-            && other.fit_text == fit_text
-            && other.horizontal == horizontal
-            && other.emphasis == emphasis
-        {
-            return self == other;
-        }
-        let measured_alike = Self {
+        Self {
             bidi_class: self.bidi_class,
             unsupported: self.unsupported.clone(),
             math,
             east_asian_hint,
             snap_to_grid,
-            fit_text,
-            horizontal,
+            east_asian_layout,
             emphasis,
             ..other.clone()
-        };
-        *self == measured_alike
+        }
+    }
+
+    /// Whether the text of a run with the properties `other` is measured as one text with
+    /// the text of a run with these, so that their letters join: the properties are the
+    /// same, but for the class of the bidi language and the unsupported properties, which change
+    /// no glyph that F-Office draws, for normal text (`Some(false)`) that follows a math run
+    /// (`Some(true)`) inside an equation when neither asks for italic, and for a missing hint
+    /// against the default hint, which every face choice reads alike.
+    #[must_use]
+    pub fn joins(&self, other: &Self) -> bool {
+        *self == self.normalized_join_other(other)
     }
 
     /// Whether a run with the properties `other` draws the glyphs of its letters as a run with
@@ -1943,7 +2091,13 @@ impl RunProps {
             "bdr" => {
                 self.border = Some(Box::new(read_run_border(reader, child)));
             }
-            "fitText" => self.fit_text = read_fit_text(reader, child),
+            "fitText" => {
+                if let Some(ft) = read_fit_text(reader, child) {
+                    self.east_asian_layout
+                        .get_or_insert_with(Default::default)
+                        .fit_text = Some(ft);
+                }
+            }
             "eastAsianLayout" => self.read_east_asian_layout(reader, child),
             "em" => {
                 if let Some(mark) = reader.enumeration(child, "val", EMPHASIS_MARK) {
@@ -2003,17 +2157,56 @@ impl RunProps {
         }
     }
 
+    /// Whether `w:eastAsianLayout w:vert` is set on this run.
+    pub(crate) fn horizontal(&self) -> Option<bool> {
+        self.east_asian_layout.as_deref().and_then(|l| l.horizontal)
+    }
+
+    /// Explicit `w:eastAsianLayout w:combine` state on this run, if set.
+    pub(crate) fn combine(&self) -> Option<CombineState> {
+        self.east_asian_layout.as_deref().and_then(|l| l.combine)
+    }
+
+    /// Run fit-to-width (`w:rPr/w:fitText`), if set.
+    pub(crate) fn fit_text(&self) -> Option<FitText> {
+        self.east_asian_layout.as_deref().and_then(|l| l.fit_text)
+    }
+
     fn read_east_asian_layout(&mut self, reader: &mut PartReader, node: NodeId) {
-        let vert = reader
-            .doc
-            .attribute(node, Some(W), "vert")
+        let doc = reader.doc;
+        let combine = match doc
+            .attribute(node, Some(W), "combine")
             .and_then(on_off::read)
-            == Some(true);
-        self.horizontal = Some(vert);
+        {
+            Some(true) => {
+                let id = doc
+                    .attribute(node, Some(W), "id")
+                    .and_then(|v| v.trim().parse::<u32>().ok());
+                let brackets = match doc.attribute(node, Some(W), "combineBrackets") {
+                    Some("round") => CombineBrackets::Round,
+                    Some("square") => CombineBrackets::Square,
+                    Some("angle") => CombineBrackets::Angle,
+                    Some("curly") => CombineBrackets::Curly,
+                    _ => CombineBrackets::None,
+                };
+                Some(CombineState::On(Combine { id, brackets }))
+            }
+            Some(false) => Some(CombineState::Off),
+            None => None,
+        };
+        // Word renders `combine="1"` as warichu even when `vert="1"` is also present.
+        let combine_on = matches!(combine, Some(CombineState::On(_)));
+        let vert = !combine_on
+            && doc.attribute(node, Some(W), "vert").and_then(on_off::read) == Some(true);
         self.unsupported.set(
             UnsupportedProperty::HorizontalRun,
             SetIn::read(vert, reader),
         );
+        let layout = self.east_asian_layout.get_or_insert_with(Default::default);
+        layout.horizontal = Some(vert);
+        if let Some(combine) = combine {
+            layout.combine = Some(combine);
+        }
     }
 
     fn read_underline(&mut self, reader: &mut PartReader, child: NodeId) {
@@ -2648,6 +2841,13 @@ impl UnsupportedProperties {
     pub(crate) fn horizontal_run_drawn(&mut self) {
         self.0
             .retain(|(set, _)| *set != UnsupportedProperty::HorizontalRun);
+    }
+
+    /// Leaves two-in-one combined text (`w:eastAsianLayout` with `w:combine` on) out, as one
+    /// that F-Office stacks into two half-size rows.
+    pub(crate) fn combine_drawn(&mut self) {
+        self.0
+            .retain(|(set, _)| *set != UnsupportedProperty::EastAsianLayout);
     }
 
     /// Leaves drawn legacy WordprocessingML text effects (`w:shadow`, `w:outline`, `w:emboss`,

@@ -5,7 +5,9 @@
 //! reader reads from the written bytes.
 
 mod clipboard;
+mod comments;
 mod definitions;
+mod elements;
 mod format;
 mod lists;
 mod navigation;
@@ -639,6 +641,40 @@ fn joined_transactions_undo_together() {
         .positions
         .map(at(paragraphs(source.main())[0], 6, Affinity::Before));
     assert_eq!(caret.offset, 3);
+    assert!(!source.can_undo());
+}
+
+#[test]
+fn two_commits_join_into_one_that_moves_places_through_both() {
+    let mut source = source("<w:p><w:r><w:t>abc</w:t></w:r></w:p>");
+    let paragraph = paragraphs(source.main())[0];
+    let first = type_at_end(&mut source, "x", HistoryMode::Outside);
+    let typing = Edit::ReplaceText {
+        range: EditRange::caret(at(paragraph, 0, Affinity::Before)),
+        text: "yy".to_owned(),
+    };
+    let second = source.apply(&[typing], None, HistoryMode::Outside).unwrap();
+    let joined = first.clone().then(second.clone());
+    assert_eq!((joined.before, joined.after), (first.before, second.after));
+    assert_eq!(joined.changes.text.len(), 2);
+    let end = joined.positions.map(at(paragraph, 3, Affinity::After));
+    assert_eq!(end.offset, 6);
+    assert_eq!(texts(&source), ["yyabcx"]);
+}
+
+#[test]
+fn a_transaction_outside_the_history_ends_its_entries() {
+    let mut source = source("<w:p><w:r><w:t>abc</w:t></w:r></w:p>");
+    type_at_end(&mut source, "x", HistoryMode::New);
+    type_at_end(&mut source, "y", HistoryMode::New);
+    assert!(source.undo().is_some());
+    assert!(source.can_redo());
+    type_at_end(&mut source, "z", HistoryMode::Outside);
+    assert_eq!(texts(&source), ["abcxz"]);
+    assert_eq!((source.can_undo(), source.can_redo()), (false, false));
+    type_at_end(&mut source, "!", HistoryMode::Join);
+    assert!(source.undo().is_some());
+    assert_eq!(texts(&source), ["abcxz"]);
     assert!(!source.can_undo());
 }
 

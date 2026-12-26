@@ -74,6 +74,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         border_room: Length::ZERO,
         border_spec: None,
         balance_width: crate::text::BalanceWidth::AverageWidth,
+        proportional_kana: false,
         balance_bold_upm: None,
         math_symbol: None,
         color_emoji: super::ColorEmojiMode::Color,
@@ -1516,6 +1517,118 @@ fn gives_a_missing_font_the_set_of_its_signature_where_the_target_reads_it() {
     assert_eq!(drawn("Zero"), [0, 0]);
 }
 
+/// The fonts of a run's Latin letter and ideograph in a missing font of the named entry, whose
+/// signature has the Unicode ranges `usb0` to `usb3`, under `MissingFontFallback::ByFontTable`
+/// and the targets' reading of the signature's sets and of the class roman.
+fn script_range_drawn(name: &str) -> Vec<u32> {
+    use std::fmt::Write as _;
+    let fonts = Only(&[
+        "Calibri",
+        "Cambria",
+        "Sylfaen",
+        "DokChampa",
+        "Kokila",
+        "Mangal",
+        "Microsoft JhengHei",
+        "Browallia New",
+        "Times New Roman",
+    ]);
+    let mut entries = String::new();
+    // The ranges of Latin (bits 0 and 1), Armenian (10), Devanagari (15), Thai (24) and Lao
+    // (25) of usb0, Bopomofo (51) of usb1, Tibetan (70) of usb2 and Tifinagh (98) of usb3, and
+    // the code pages 1252 (bit 0) and Thai (bit 16) of csb0.
+    for (name, class, usb, csb0) in [
+        ("Armenian", "swiss", ["00000403", "0", "0", "0"], "00000001"),
+        ("ThaiLao", "swiss", ["03000003", "0", "0", "0"], "00000001"),
+        ("Thai", "swiss", ["01000003", "0", "0", "0"], "00000001"),
+        (
+            "Devanagari",
+            "swiss",
+            ["00008003", "0", "0", "0"],
+            "00000001",
+        ),
+        (
+            "RomanDevanagari",
+            "roman",
+            ["00008003", "0", "0", "0"],
+            "00000001",
+        ),
+        (
+            "LaoTibetan",
+            "swiss",
+            ["02000003", "0", "00000040", "0"],
+            "00000001",
+        ),
+        (
+            "ArmenianBopomofo",
+            "swiss",
+            ["00000403", "00080000", "0", "0"],
+            "00000001",
+        ),
+        (
+            "BopomofoTibetan",
+            "swiss",
+            ["00000003", "00080000", "00000040", "0"],
+            "00000001",
+        ),
+        (
+            "Tifinagh",
+            "swiss",
+            ["00000003", "0", "0", "00000004"],
+            "00000001",
+        ),
+        (
+            "ThaiCodePageLao",
+            "swiss",
+            ["02000003", "0", "0", "0"],
+            "00010001",
+        ),
+    ] {
+        let [usb0, usb1, usb2, usb3] = usb;
+        let _ = write!(
+            entries,
+            r#"<w:font w:name="{name}"><w:charset w:val="00"/><w:family w:val="{class}"/><w:sig w:usb0="{usb0}" w:usb1="{usb1}" w:usb2="{usb2}" w:usb3="{usb3}" w:csb0="{csb0}" w:csb1="00000000"/></w:font>"#
+        );
+    }
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::MissingFontSets::CharsetSignatureOrName)
+            .with_variant(crate::quirks::CharsetClassFaces::RomanSerif)
+            .with_variant(crate::quirks::MissingFontFallback::ByFontTable)
+    });
+    entry_font_drawn(&fonts, &entries, name, &settings)
+}
+
+#[test]
+fn draws_a_missing_font_with_the_face_of_its_lowest_script_range() {
+    let letter = |name| script_range_drawn(name)[0];
+    // Armenian takes Sylfaen and Lao DokChampa; the range of Thai names no face.
+    assert_eq!(letter("Armenian"), 2);
+    assert_eq!(letter("ThaiLao"), 3);
+    assert_eq!(letter("Thai"), 0);
+    // Devanagari takes Mangal, and Kokila for the class roman.
+    assert_eq!(letter("Devanagari"), 5);
+    assert_eq!(letter("RomanDevanagari"), 4);
+}
+
+#[test]
+fn draws_a_missing_font_by_its_lowest_script_range_after_the_code_pages() {
+    let letter = |name| script_range_drawn(name)[0];
+    // The lowest script range decides, in any field of the ranges.
+    assert_eq!(letter("LaoTibetan"), 3);
+    // A face that the machine lacks gives way to Word's own default.
+    assert_eq!(letter("Tifinagh"), 8);
+    // The Thai code page of the signature comes before the ranges.
+    assert_eq!(letter("ThaiCodePageLao"), 7);
+}
+
+#[test]
+fn gives_a_missing_font_big5_only_where_bopomofo_is_its_lowest_script_range() {
+    assert_eq!(script_range_drawn("BopomofoTibetan"), [6, 6]);
+    let below = script_range_drawn("ArmenianBopomofo");
+    assert_eq!(below[0], 2);
+    assert_ne!(below[1], 6);
+}
+
 /// The fonts of a run's Latin letter and ideograph in the missing font `name`, without an entry
 /// or with the entry `entry`, under the variant of `MissingFontSets`,
 /// `CharsetClassFaces::RomanSerif` and `MissingFontFallback::ByFontTable`.
@@ -2297,6 +2410,42 @@ fn draws_the_digits_of_a_hebrew_right_to_left_run_with_its_complex_script_font()
 }
 
 #[test]
+fn draws_rtl_digits_after_strong_ltr_letter_with_complex_script_font() {
+    use crate::props::{BidiScript, FontRef};
+    let fonts = Only(&["Latin", "Arial"]);
+    let theme = crate::styles::Theme::default();
+    let table = crate::styles::FontTable::default();
+    let drawn = |text: &str| {
+        let props = RunProps {
+            font_ascii: Some(FontRef::Name("Latin".into())),
+            font_cs: Some(Box::new(FontRef::Name("Arial".into()))),
+            rtl: Some(true),
+            bidi_script: Some(BidiScript::of("ar-SA")),
+            ..RunProps::default()
+        };
+        let mut shaper = super::Shaper::new(&fonts, &theme, &table, &super::ShaperSettings::base());
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, text, &mut glyphs);
+        glyphs
+            .iter()
+            .map(|g| shaper.faces[g.face.0].font.index())
+            .collect::<Vec<_>>()
+    };
+    // After a strong Latin letter (UAX #9 W7), digits (and separators between them) take `w:cs` (1).
+    assert_eq!(drawn("Word 2026"), [1; 9]);
+    assert_eq!(drawn("Word (2026)"), [1; 11]);
+    assert_eq!(drawn("Word 2026 123"), [1; 13]);
+    assert_eq!(drawn("Word 4.7"), [1; 8]);
+    // A subsequent Hebrew letter resets to `w:ascii` (0) for following digits.
+    assert_eq!(
+        drawn("Word 2026 \u{05D0} 123"),
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0]
+    );
+    // Digits before a Latin letter keep `w:ascii` (0).
+    assert_eq!(drawn("2026 Word"), [0, 0, 0, 0, 1, 1, 1, 1, 1]);
+}
+
+#[test]
 fn draws_the_digits_of_a_right_to_left_run_at_the_complex_script_size_and_bold() {
     use crate::props::FontRef;
     let fonts = Only(&["Latin", "Arial"]);
@@ -2660,6 +2809,78 @@ fn draws_a_missing_classic_prefix_or_vietnamese_thai_font_on_by_font_table() {
             (ByFontTable, "ThAuto", 10),
             (ByFontTable, "ThCsb", 9),
             (ByTheme, "TimesLT", 1),
+        ],
+    );
+}
+
+#[test]
+fn draws_a_missing_font_of_another_system_by_its_name_prefix_on_by_font_table() {
+    use crate::quirks::MissingFontFallback::ByFontTable;
+
+    let swiss = |name: &str| {
+        format!(
+            r#"<w:font w:name="{name}"><w:charset w:val="00"/><w:family w:val="swiss"/></w:font>"#
+        )
+    };
+    let names = [
+        "BaskervilleZq",
+        "Adobe Garamond Pro Zq",
+        ".VnTimeH",
+        "adobe caslon pro",
+        "Myriad Pro",
+        "Lucida Grande",
+        "American Typewriter",
+        "Apple Chancery",
+        "Skia",
+        "Segoe",
+        "Liberation Sans",
+        "Liberation Serif",
+        "DejaVu Sans",
+        "Albany",
+        "Eurostile",
+        "Baskervill",
+        "Adobe Garamond",
+        ".VnTim",
+        "Zq Futura",
+    ];
+    let entries: String = names.iter().map(|name| swiss(name)).collect();
+    assert_missing_font_picks(
+        &[
+            "Times New Roman",
+            "Cambria",
+            "Calibri",
+            "Arial",
+            "Courier New",
+            "Baskerville Old Face",
+            "Garamond",
+            "Palatino Linotype",
+            "Segoe UI",
+            "Century Gothic",
+            "Verdana",
+            "Agency FB",
+        ],
+        &entries,
+        &[
+            (ByFontTable, "BaskervilleZq", 5),
+            (ByFontTable, "Adobe Garamond Pro Zq", 6),
+            (ByFontTable, ".VnTimeH", 0),
+            (ByFontTable, "adobe caslon pro", 7),
+            (ByFontTable, "Myriad Pro", 8),
+            (ByFontTable, "Futura", 9),
+            (ByFontTable, "Lucida Grande", 8),
+            (ByFontTable, "American Typewriter", 4),
+            (ByFontTable, "Apple Chancery", 4),
+            (ByFontTable, "Skia", 10),
+            (ByFontTable, "Segoe", 8),
+            (ByFontTable, "Liberation Sans", 3),
+            (ByFontTable, "Liberation Serif", 0),
+            (ByFontTable, "DejaVu Sans", 10),
+            (ByFontTable, "Albany", 3),
+            (ByFontTable, "Eurostile", 11),
+            (ByFontTable, "Baskervill", 2),
+            (ByFontTable, "Adobe Garamond", 2),
+            (ByFontTable, ".VnTim", 2),
+            (ByFontTable, "Zq Futura", 2),
         ],
     );
 }
@@ -3156,6 +3377,7 @@ fn an_operator_break_space_shapes_as_the_no_break_space_of_an_operator() {
         SpaceKind::Operator {
             rank: crate::text::OperatorRank::Main,
             half_points: 28,
+            keep: crate::text::OperatorBreakKeep::None,
         }
     );
     assert_eq!(operator[1].id, no_break[1].id);
@@ -5524,6 +5746,76 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
 }
 
 #[test]
+fn suppress_top_spacing_wp_emulates_wordperfect_line_height_below_mode_15_only() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::styles::{CompatFlag, Settings};
+
+    let tnr = crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1825,
+        hhea_descender: -443,
+        hhea_line_gap: 87,
+        descent: 443,
+        line_top: 1912,
+        script_top: 1825,
+        ..crate::FaceMetrics::default()
+    };
+    let simsun = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        hhea_line_gap: 36,
+        descent: 36,
+        line_top: 256,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_points(12).unwrap();
+    let profile =
+        crate::profile::Profile::base().with_variant(LineHeight::TakesTallerLineEastAsianWin);
+    let make = |mode, wp, nl, metrics, fixed| {
+        let settings = Settings {
+            mode_rules: ModeRules::of(mode),
+            no_leading: nl,
+            suppress_top_spacing_wp: wp,
+            ..Settings::default()
+        };
+        let shaper =
+            super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size());
+        super::Face {
+            metrics,
+            single_line: shaper.single_line().for_pitch(fixed),
+            ..super::Face::for_tests(size)
+        }
+    };
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let (on, off) = (CompatFlag::On, CompatFlag::Off);
+    let (m11, m14, m15) = (
+        CompatibilityMode::Below14,
+        CompatibilityMode::Mode14,
+        CompatibilityMode::Mode15,
+    );
+
+    let m11_tnr = make(m11, on, off, tnr, false);
+    let (asc, desc) = m11_tnr.whole_line().unwrap();
+    let ea_base = make(m11, off, off, simsun, false).line_height();
+    assert_eq!(
+        [
+            m11_tnr.line_height(),
+            make(m11, on, off, tnr, true).line_height(),
+            make(m11, on, on, tnr, false).line_height(),
+            make(m14, on, off, simsun, false).line_height(),
+            make(m14, on, off, simsun, true).line_height(),
+            make(m14, on, on, simsun, false).line_height(),
+        ],
+        [pt(14), pt(12), pt(12), ea_base + pt(2), ea_base, ea_base]
+    );
+    assert_ne!(make(m15, on, off, tnr, false).line_height(), pt(14));
+    assert_eq!(asc + desc, 14 * crate::params::HEIGHT_PARTS_PER_POINT);
+}
+
+#[test]
 fn leaves_out_the_line_gap_of_a_font_made_for_east_asian_text() {
     // SimSun's metrics: a hhea line of 220 and 36 units with a gap of 36, over a win line of
     // 220 and 36. Its own line is 256 units without the gap on both lines of the profiles,
@@ -7614,7 +7906,7 @@ impl crate::Fonts for TwoTables {
         match table {
             crate::KerningTable::FaceSource => self.face_source,
             crate::KerningTable::KernFeature => self.kern_feature,
-            crate::KerningTable::KernTable => -50,
+            crate::KerningTable::KernTable | crate::KerningTable::SmallKernTable => -50,
         }
     }
 }
@@ -7622,52 +7914,10 @@ impl crate::Fonts for TwoTables {
 /// A minimal glyph for `kerning_units` tests with character `ch`, glyph ID `id`, and font side `side`.
 fn kern_test_glyph(ch: char, id: u32, side: super::FontSide) -> super::Glyph {
     super::Glyph {
-        face: super::FaceIndex::nth(0),
-        ch,
         id,
         advance: Length::ZERO,
-        offset: (Length::ZERO, Length::ZERO),
-        spacing: Length::ZERO,
-        run_spacing: Length::ZERO,
-        kerning: Length::ZERO,
-        auto_space: Length::ZERO,
-        trailing_auto_space: Length::ZERO,
-        cell_lead: Length::ZERO,
-        cell_trail: Length::ZERO,
-        split: None,
-        ea_space_shrink: Length::ZERO,
-        grid_pitch: Length::ZERO,
-        counted: Length::ZERO,
-        fit_difference: Length::ZERO,
-        fit_rounding: 0,
-        fit_face: None,
-        written: None,
-        part: false,
-        label: false,
-        space: SpaceKind::Free,
-        starts_run: false,
-        no_break_space_width: super::face::NoBreakSpaceWidth::PlainSpace,
-        left_out_before: super::LeftOutBefore::Nothing,
-        direction: super::RunDirection::LeftToRight,
         side,
-        place: super::TextPlace::default(),
-        sizing: super::LineSizing::ByFace,
-        punctuation_half: super::PunctuationHalf::Open,
-        east_asian_language: None,
-        unit_mirror: None,
-        trailing_italic: super::face::TrailingItalic::Pending,
-        math_italic: Length::ZERO,
-        run_border: None,
-        fit_text: None,
-        phonetic_guide: crate::text::PhoneticGuide::Outside,
-        equation_text: crate::text::EquationText::Outside,
-        slash_break: crate::text::SlashBreak::None,
-        shaped_break: super::ShapedBreak::None,
-        gap_island: super::face::GapIsland::None,
-        symbol_source: None,
-        unsticky_ea_face: None,
-        source: super::GlyphSource::Text,
-        horizontal: None,
+        ..super::Glyph::plain(super::FaceIndex::nth(0), ch)
     }
 }
 
@@ -8560,6 +8810,213 @@ fn the_line_fit_in_whole_parts_counts_each_own_advance_cut_down() {
     let half_emus =
         super::ShaperSettings::base_with(|p| p.with_variant(crate::quirks::LineFitUnit::HalfEmus));
     assert_eq!(half_emus.fit_rounding(|| Some((own, 155_346))), 0);
+}
+
+struct Em2048;
+
+impl crate::Fonts for Em2048 {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        let mut face = Joining.face(family, bold, italic)?;
+        face.metrics.units_per_em = 2048;
+        Some(face)
+    }
+
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(match char::from_u32(glyph) {
+            Some('a') => 1229, // 1229 * 1000 / 2048 = 600.0977 -> 600
+            Some(':') => 640,  // 640 * 1000 / 2048 = 312.5 exact -> half-up 313
+            _ => 1024,
+        })
+    }
+}
+
+#[test]
+fn word97_line_breaks_keep_the_east_asian_room_exact_below_mode_15() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::styles::{CompatFlag, Settings};
+
+    // A face of 256 units per em whose line is one em, as MS Mincho's: its room of 0.15 of the
+    // line is 38.4 units, 38 when rounded.
+    let metrics = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        descent: 36,
+        line_top: 220,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_half_points(21).unwrap();
+    let profile = crate::profile::Profile::base();
+    let line = |mode, flag| {
+        let settings = Settings {
+            mode_rules: ModeRules::of(mode),
+            use_word97_line_break_rules: flag,
+            ..Settings::default()
+        };
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
+            .single_line()
+            .line_height(&metrics, size)
+    };
+    let whole = Length::from_units(f_office_units::div_round(332 * size.units(), 256));
+    let exact = Length::from_units(f_office_units::div_round(3_328 * size.units(), 2_560));
+    assert!(exact > whole);
+    assert_eq!(line(CompatibilityMode::Below12, CompatFlag::On), exact);
+    assert_eq!(line(CompatibilityMode::Mode14, CompatFlag::On), exact);
+    assert_eq!(line(CompatibilityMode::Below12, CompatFlag::Off), whole);
+    assert_eq!(line(CompatibilityMode::Mode15, CompatFlag::On), whole);
+}
+
+fn measure_word97_em2048(
+    mode: crate::mode::CompatibilityMode,
+    flag: crate::styles::CompatFlag,
+    ea_script: Option<crate::props::EastAsianScript>,
+    theme_ea: Option<&str>,
+    font_ea: Option<crate::props::FontRef>,
+) -> (Length, i64, Length, i64) {
+    use crate::mode::ModeRules;
+    use crate::props::{FontRef, RunProps};
+    use crate::styles::{FontTable, MinorMajor, Settings, Theme};
+
+    let settings = Settings {
+        mode_rules: ModeRules::of(mode),
+        use_word97_line_break_rules: flag,
+        east_asian_script: ea_script,
+        ..Settings::default()
+    };
+    let profile =
+        crate::profile::Profile::base().with_variant(crate::quirks::LineFitUnit::Whole4096ths);
+    let shaper_settings =
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size());
+    let mut theme = Theme::default();
+    if let Some(name) = theme_ea {
+        theme.scripts = MinorMajor {
+            minor: vec![("Hans".into(), name.into())],
+            major: Vec::new(),
+        };
+    }
+    let table = FontTable::default();
+    let mut shaper = super::Shaper::new(&Em2048, &theme, &table, &shaper_settings);
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Courier New".into())),
+        font_hansi: Some(FontRef::Name("Courier New".into())),
+        font_east_asia: font_ea.map(Box::new),
+        size: Some(24),
+        ..RunProps::default()
+    };
+    let mut out = Vec::new();
+    shaper.measure(&props, "a:", &mut out);
+    (
+        out[0].advance,
+        out[0].fit_rounding,
+        out[1].advance,
+        out[1].fit_rounding,
+    )
+}
+
+#[test]
+fn word97_line_break_rules_rounds_own_advance_to_thousandths_of_em() {
+    use crate::mode::CompatibilityMode;
+    use crate::props::{EastAsianScript, FontRef};
+    use crate::styles::CompatFlag;
+
+    let size = Length::from_points(12).unwrap().units();
+    let point = Length::UNITS_PER_POINT;
+    let kept_a = f_office_units::div_round(1229 * size, 2048);
+    let kept_colon = f_office_units::div_round(640 * size, 2048);
+    let exact = (
+        (1229 * 12 * 4096 / 2048) * point - kept_a * 4096,
+        (640 * 12 * 4096 / 2048) * point - kept_colon * 4096,
+    );
+    let em1000 = (
+        (600 * 12 * 4096 / 1000) * point - kept_a * 4096,
+        (313 * 12 * 4096 / 1000) * point - kept_colon * 4096,
+    );
+
+    let m11 = measure_word97_em2048(
+        CompatibilityMode::Below14,
+        CompatFlag::On,
+        None,
+        None,
+        Some(FontRef::Name("Times".into())),
+    );
+    let m14 = measure_word97_em2048(
+        CompatibilityMode::Mode14,
+        CompatFlag::On,
+        None,
+        None,
+        Some(FontRef::Name("Arial".into())),
+    );
+    let m15 = measure_word97_em2048(
+        CompatibilityMode::Mode15,
+        CompatFlag::On,
+        None,
+        None,
+        Some(FontRef::Name("Times".into())),
+    );
+    assert_eq!(
+        m11,
+        (
+            Length::from_units(kept_a),
+            em1000.0,
+            Length::from_units(kept_colon),
+            em1000.1
+        )
+    );
+    assert_eq!(m14, m11);
+    assert_eq!(
+        m15,
+        (
+            Length::from_units(kept_a),
+            exact.0,
+            Length::from_units(kept_colon),
+            exact.1
+        )
+    );
+
+    let cases = [
+        (None, None, None, false),
+        (
+            None,
+            None,
+            Some(FontRef::Name("Times New Roman".into())),
+            false,
+        ),
+        (
+            None,
+            None,
+            Some(FontRef::Name("times new roman".into())),
+            false,
+        ),
+        (None, Some("SimSun"), Some(FontRef::MinorEastAsia), false),
+        (
+            Some(EastAsianScript::Simplified),
+            Some("SimSun"),
+            Some(FontRef::MinorEastAsia),
+            true,
+        ),
+        (
+            Some(EastAsianScript::Simplified),
+            Some("Times New Roman"),
+            Some(FontRef::MinorEastAsia),
+            false,
+        ),
+    ];
+    for (ea_script, theme_ea, slot, expect_em1000) in cases {
+        let (_, fr_a, _, fr_c) = measure_word97_em2048(
+            CompatibilityMode::Below14,
+            CompatFlag::On,
+            ea_script,
+            theme_ea,
+            slot,
+        );
+        assert_eq!((fr_a, fr_c), if expect_em1000 { em1000 } else { exact });
+    }
 }
 
 /// The fonts of [`Joining`] whose en space is 500 units wide and its en dash 498, whose em space
@@ -10552,5 +11009,362 @@ fn typed_math_spaces_keep_run_size_when_off_equation_size() {
     assert_eq!(
         glyph_advance_of(&typed_glyphs, '\u{00A0}'),
         Length::from_units(f_office_units::div_round(run_22.units() * 1024, 2048))
+    );
+}
+
+#[test]
+fn off_equation_size_math_runs_take_ink_room() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut shaper = super::Shaper::new(&Operators, &theme, &table, &super::ShaperSettings::base());
+    let off_props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Cambria Math".into())),
+        size: Some(44),
+        math: Some(true),
+        math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(22).boxed()),
+        ..RunProps::default()
+    };
+    let matched_props = RunProps {
+        math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(44).boxed()),
+        ..off_props.clone()
+    };
+    let off_face = shaper.face(&off_props, true).unwrap();
+    let matched_face = shaper.face(&matched_props, true).unwrap();
+    let off_room = shaper.faces[off_face.0].math.room;
+    let matched_room = shaper.faces[matched_face.0].math.room;
+    // Operators has MathLeading = 125 / 1000; without math_script, math_leading uses full_size
+    // (22 pt = 44 half-points -> 2.75 pt).
+    assert_eq!(
+        off_room,
+        MathRoom::Ink {
+            leading: hundredths(275)
+        }
+    );
+    assert_eq!(matched_room, MathRoom::Lines);
+}
+
+#[test]
+fn math_axis_shift_centers_whole_dot_box_with_device_delta_on_word_win() {
+    use crate::quirks::{BarStructureDots, FractionBarEdges};
+    let dot = per_inch(600);
+    let mut win = super::ShaperSettings::base_with(|p| {
+        p.with_variant(FractionBarEdges::WholeDotsUp)
+            .with_variant(BarStructureDots::GlyphBoxes)
+    });
+    win.dot = dot;
+    let mut exact = super::ShaperSettings::base();
+    exact.dot = dot;
+    // Cambria Math cases: 11 pt grown '(' / '[' / '⟨', 12.5 pt (+1 device delta),
+    // 6.5 pt (ceil=55 delta 0 vs round=54 delta +1), 10 pt '|' vs '⟨', and 22 pt '('.
+    let em = 2048;
+    let pt = |n: i64, d: i64| Length::from_units(n * Length::UNITS_PER_POINT / d);
+    let cases = [
+        (11, 1, (-1438, 2608), 0),
+        (11, 1, (-1452, 2622), -1),
+        (11, 1, (-1393, 2564), 0),
+        (25, 2, (-1438, 2608), 1),
+        (13, 2, (-452, 1445), 3),
+        (10, 1, (-430, 1431), 3),
+        (10, 1, (-435, 1436), 4),
+        (22, 1, (-452, 1445), 9),
+    ];
+    for (n, d, ink, expected_dots) in cases {
+        assert_eq!(
+            win.math_axis_shift(pt(n, d), ink, em),
+            dot.dots(expected_dots)
+        );
+    }
+    // Exact profile leaves '[' v3 unshifted.
+    assert_eq!(
+        exact.math_axis_shift(pt(11, 1), (-1452, 2622), em),
+        Length::ZERO
+    );
+}
+
+#[test]
+fn math_size_and_rise_applies_drawn_and_exact_axis_shifts_without_double_rounding() {
+    use crate::quirks::MathShiftSize;
+    let dot = per_inch(600);
+    let dots = |n: i64| dot.dots(n);
+    let settings = super::ShaperSettings {
+        dot,
+        ..super::ShaperSettings::base_with(|p| p.with_variant(MathShiftSize::WholeDotsUp))
+    };
+    let size = |base| settings.math_shift_size(base);
+    let round = |shift| settings.math_drawn_step(shift);
+    let drawn = super::look::DrawnSteps {
+        size: &size,
+        round: &round,
+    };
+    let run = RunProps {
+        size: Some(20),
+        ..RunProps::default()
+    };
+    // At 10 pt, sup-of-sup has exact steps = 51.88 dots and drawn steps = 53 dots.
+    // With exact_axis = +0.8 dots (exact total 52.68 -> 53 dots) and drawn_axis = +1 dot
+    // (drawn total 53 + 1 = 54 dots), drawn_lift must be +1 dot (not 0 from post-fixup).
+    let up = MathScript::default()
+        .inside(MathStep::Superscript, None)
+        .inside(MathStep::Superscript, None)
+        .on_axis('(');
+    let exact_axis = Length::from_units(dot.dots(4).units() / 5);
+    let drawn_axis = dots(1);
+    let (_, rise, _, (rest, lift)) =
+        super::math_size_and_rise(&run, up, dot, drawn, &|_, _| None, &|_, _| {
+            Some((drawn_axis, exact_axis))
+        });
+    assert_eq!(rise, dots(53));
+    assert_eq!(lift, dots(1));
+    assert_eq!(rise + lift, dots(54));
+    assert_eq!(dot.snap(rise + rest), dots(53));
+
+    // Also cover the case where drawn_steps < exact_steps: exact_steps = 10.4d, drawn_steps = 10d,
+    // exact_axis = 0.2d (total 10.6d -> 11d), drawn_axis = 1d (total 11d -> lift = 0, not -1d).
+    let single = MathScript::default()
+        .inside(
+            MathStep::UpperLimit(crate::props::Limit {
+                operator: '\u{2211}',
+                beside: false,
+            }),
+            None,
+        )
+        .on_axis('(');
+    let exact_10_4 = Length::from_units(dot.dots(10).units() + dot.dots(2).units() / 5);
+    let exact_0_2 = Length::from_units(dot.dots(1).units() / 5);
+    let drawn_fixed = super::look::DrawnSteps {
+        size: &|b| b,
+        round: &|s| dot.snap(s),
+    };
+    let (_, rise2, _, (_, lift2)) = super::math_size_and_rise(
+        &run,
+        single,
+        dot,
+        drawn_fixed,
+        &|_, _| Some((dot.snap(exact_10_4), exact_10_4)),
+        &|_, _| Some((dots(1), exact_0_2)),
+    );
+    assert_eq!(rise2, dots(11));
+    assert_eq!(lift2, Length::ZERO);
+}
+
+#[test]
+fn math_size_and_rise_keeps_exact_and_drawn_limit_shifts_distinct() {
+    let dot = per_inch(600);
+    let dots = |n: i64| dot.dots(n);
+    let run = RunProps {
+        size: Some(20),
+        ..RunProps::default()
+    };
+    let single = MathScript::default()
+        .inside(
+            MathStep::UpperLimit(crate::props::Limit {
+                operator: '\u{2211}',
+                beside: false,
+            }),
+            None,
+        )
+        .on_axis('(');
+    let exact_10_4 = Length::from_units(dot.dots(10).units() + dot.dots(2).units() / 5);
+    let exact_0_2 = Length::from_units(dot.dots(1).units() / 5);
+    let drawn_fixed = super::look::DrawnSteps {
+        size: &|b| b,
+        round: &|s| dot.snap(s),
+    };
+    // When a limit's drawn shift differs from dot.snap(exact), drawn_rise uses the drawn shift
+    // directly while rise keeps the exact shift for ink room.
+    let (_, rise3, _, (_, lift3)) = super::math_size_and_rise(
+        &run,
+        single,
+        dot,
+        drawn_fixed,
+        &|_, _| Some((dots(11), exact_10_4)),
+        &|_, _| Some((dots(1), exact_0_2)),
+    );
+    assert_eq!(rise3, dots(11));
+    assert_eq!(lift3, dots(1));
+}
+
+#[test]
+fn block_substitute_is_sticky_until_primary_glyph_or_reset() {
+    use crate::props::FontRef;
+    use crate::{ChosenFace, Fonts};
+    struct ShapeFonts(&'static [&'static str]);
+    impl Fonts for ShapeFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
+            Only(self.0).face(family, bold, italic)
+        }
+        fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            let name = self.0.get(font.index() as usize).copied().unwrap_or("");
+            let covered = match name {
+                "Calibri" => matches!(ch, 'A' | '●'),
+                "Cambria Math" => matches!(ch, '◎' | '●'),
+                "MS Gothic" => matches!(ch, '※' | '◎' | '★' | '☆'),
+                "Segoe UI Symbol" => matches!(ch, '※' | '◎' | '●' | '★' | '☆'),
+                _ => false,
+            };
+            covered.then_some(1)
+        }
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            Only(self.0).advance(font, glyph)
+        }
+        fn layout_family(&self, font: f_office_fonts::FontId) -> Option<String> {
+            self.0.get(font.index() as usize).map(|s| (*s).to_owned())
+        }
+        fn classification(
+            &self,
+            font: f_office_fonts::FontId,
+        ) -> Option<f_office_fonts::FaceClassification> {
+            let name = self.0.get(font.index() as usize).copied().unwrap_or("");
+            (name == "Calibri").then_some(f_office_fonts::FaceClassification {
+                panose: [2, 15, 5, 2, 2, 2, 4, 3, 2, 4],
+                east_asian: false,
+            })
+        }
+    }
+    let fonts = ShapeFonts(&["Calibri", "Cambria Math", "MS Gothic", "Segoe UI Symbol"]);
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::SubstituteFaces::ByBlock)
+    });
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Calibri".into())),
+        font_east_asia: Some(Box::new(FontRef::Name("Calibri".into()))),
+        ..RunProps::default()
+    };
+    let mut shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
+    let mut glyphs = Vec::new();
+    // ※ -> MS Gothic; ◎ stays MS Gothic (sticky, overriding Cambria Math);
+    // ● hits Calibri (clears sticky); ★ -> Segoe UI Symbol; ☆ stays Segoe UI Symbol;
+    // A resets, then ◎ goes to Cambria Math.
+    shaper.measure(&props, "※◎●★☆A◎", &mut glyphs);
+    let names: Vec<&str> = glyphs
+        .iter()
+        .map(|g| fonts.0[shaper.faces[g.face.0].font.index() as usize])
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "MS Gothic",
+            "MS Gothic",
+            "Calibri",
+            "Segoe UI Symbol",
+            "Segoe UI Symbol",
+            "Calibri",
+            "Cambria Math",
+        ]
+    );
+    // Explicit reset also clears sticky block substitute.
+    glyphs.clear();
+    shaper.measure(&props, "※", &mut glyphs);
+    shaper.reset_sticky_ea_fallback();
+    glyphs.clear();
+    shaper.measure(&props, "◎", &mut glyphs);
+    let after_reset = fonts.0[shaper.faces[glyphs[0].face.0].font.index() as usize];
+    assert_eq!(after_reset, "Cambria Math");
+}
+
+#[test]
+fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() {
+    use crate::props::{FontRef, Limit};
+    use crate::quirks::{BarStructureDots, FractionBarEdges, MathShiftSize};
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let win_settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(FractionBarEdges::WholeDotsUp)
+            .with_variant(BarStructureDots::GlyphBoxes)
+            .with_variant(MathShiftSize::WholeDotsUp)
+    });
+    let base_settings = super::ShaperSettings::base();
+    let dot = win_settings.dot;
+    let size = Length::from_half_points(20).unwrap();
+    let ink = (-700_i64, 1250_i64);
+    let em = 1000_i64;
+    let expected_exact_axis = super::decisions::exact_math_axis_shift(size, ink, em);
+    assert_ne!(expected_exact_axis, Length::ZERO);
+
+    let win = super::Shaper::new(&Operators, &theme, &table, &win_settings);
+    let base = super::Shaper::new(&Operators, &theme, &table, &base_settings);
+    let font = win
+        .fonts
+        .face(&FamilyName::from_static("Cambria Math"), false, false)
+        .unwrap()
+        .font;
+    let limit = MathStep::UpperLimit(Limit {
+        operator: '\u{2211}',
+        beside: false,
+    });
+    let (_, win_exact) = win.limit_shift(&|| (font, em), limit, size).unwrap();
+    let (_, base_exact) = base.limit_shift(&|| (font, em), limit, size).unwrap();
+    assert_eq!(win_exact - base_exact, expected_exact_axis);
+
+    let mut win_mut = super::Shaper::new(&Operators, &theme, &table, &win_settings);
+    let mut base_mut = super::Shaper::new(&Operators, &theme, &table, &base_settings);
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Cambria Math".into())),
+        size: Some(20),
+        math: Some(true),
+        math_script: Some(MathScript::display().large()),
+        ..RunProps::default()
+    };
+    let op_face_win = win_mut.face(&props, true).unwrap();
+    let op_win = win_mut.glyph(op_face_win, '\u{2211}').unwrap();
+    assert_eq!(op_win.id, 9000);
+    let op_face_base = base_mut.face(&props, true).unwrap();
+    let op_base = base_mut.glyph(op_face_base, '\u{2211}').unwrap();
+    let win_target = win_mut
+        .display_upper_limit_baseline(&op_win, &props)
+        .unwrap();
+    let base_target = base_mut
+        .display_upper_limit_baseline(&op_base, &props)
+        .unwrap();
+    assert_eq!(win_target - base_target, expected_exact_axis);
+
+    // Ungrown display n-ary centering keeps exact_axis in raised + shift_rest and op_y in
+    // rise + drawn_lift.
+    let mut ungrown = op_win;
+    let old_face = win_mut.faces[ungrown.face.0];
+    let base_face = win_mut
+        .face(&props, true)
+        .and_then(|i| win_mut.faces().get(i).copied())
+        .unwrap();
+    win_mut.center_ungrown_display_nary(&mut ungrown, (&old_face, &base_face), em);
+    let centered = win_mut.faces[ungrown.face.0];
+    let expected_by = win_settings
+        .whole_dot_math_axis_shift(size, ink, em)
+        .unwrap();
+    assert_eq!(
+        centered.raised + centered.math.shift_rest,
+        expected_exact_axis
+    );
+    assert_eq!(
+        centered.rise + centered.math.drawn_lift,
+        dot.snap(expected_by)
+    );
+
+    // Grown display n-ary operator also returns exact_axis and stores it on the operator face.
+    let mut grown_glyph = op_win;
+    let grown = win_mut
+        .grow_nary_operator(
+            &mut grown_glyph,
+            &props,
+            (
+                Length::from_points(-8).unwrap(),
+                Length::from_points(12).unwrap(),
+            ),
+            true,
+        )
+        .unwrap();
+    let grown_face = win_mut.faces[grown_glyph.face.0];
+    assert_eq!(
+        grown_face.raised + grown_face.math.shift_rest,
+        grown.exact_axis
     );
 }

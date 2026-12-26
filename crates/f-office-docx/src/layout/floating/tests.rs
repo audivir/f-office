@@ -28,6 +28,11 @@ use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
 use crate::{Drawing, Reason, Warning};
 
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
+
 fn units(units: i64) -> Length {
     Length::from_units(units)
 }
@@ -475,6 +480,30 @@ fn box_and_line(body: &str) -> ((usize, i64), (usize, i64)) {
 }
 
 #[test]
+fn takes_the_drawings_of_a_paragraph_that_moves_whole_to_the_next_page() {
+    // 36 lines fill the page. The paragraph has four lines and the box in its first line.
+    let lines = [
+        "<w:t>d</w:t>",
+        "<w:t>e</w:t>",
+        "<w:t>e</w:t>",
+        "<w:t>e</w:t>",
+    ]
+    .join("<w:br/>");
+    let runs = format!("{}<w:r>{lines}</w:r>", box_below_its_paragraph());
+    let free = r#"<w:widowControl w:val="0"/>"#;
+    let pages = |fill: usize, keeps: &str| {
+        let (text_box, line) = box_and_line(&after_lines(fill, &runs).replacen(free, keeps, 1));
+        (text_box.0, line.0)
+    };
+    // One line has room, and widow control or `w:keepLines` takes all of them along.
+    assert_eq!(pages(35, free), (0, 0));
+    assert_eq!(pages(35, "<w:widowControl/>"), (1, 1));
+    assert_eq!(pages(34, &format!("<w:keepLines/>{free}")), (1, 1));
+    // Two lines have room, and widow control lets them stay.
+    assert_eq!(pages(34, "<w:widowControl/>"), (0, 0));
+}
+
+#[test]
 fn places_a_drawing_from_the_part_of_its_paragraph_on_the_page_of_its_anchor() {
     // The paragraph alone: the box lies 24 pt below its top, at the top of the page.
     let alone = box_and_line(&after_lines(
@@ -860,8 +889,7 @@ fn chart_without_series() -> Chart {
             },
             Some(Title {
                 lines: 0,
-                size: 28,
-                exact_size: None,
+                size: half_points(28),
                 font: crate::props::FontRef::MinorLatin,
                 text: None,
                 corner: None,
@@ -2233,6 +2261,57 @@ fn shifts_legacy_column_anchor_in_body_and_header_table_cells_only() {
 }
 
 #[test]
+fn shifts_legacy_column_wrap_none_on_deferred_line() {
+    const TIGHT_WRAP: &str = concat!(
+        r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0">"#,
+        r#"<wp:start x="0" y="0"/><wp:lineTo x="21600" y="0"/>"#,
+        r#"<wp:lineTo x="21600" y="21600"/><wp:lineTo x="0" y="21600"/>"#,
+        r#"<wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#,
+    );
+    let obs_sq = column_shift_box("O", ("column", 10), (60, 28), SQUARE_WRAP);
+    let obs_tight = column_shift_box("O", ("column", 0), (70, 28), TIGHT_WRAP).replace(
+        r#"<a:prstGeom prst="rect"/>"#,
+        r#"<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="0066CC"/></a:solidFill>"#,
+    );
+    let probe_none = column_shift_box("X", ("column", 20), (40, 14), "<wp:wrapNone/>");
+    let probe_margin = column_shift_box("X", ("margin", 20), (40, 14), "<wp:wrapNone/>");
+    let probe_sq = column_shift_box("X", ("column", 20), (40, 14), SQUARE_WRAP);
+    let x_pb = |mode: u32, runs: &str| {
+        let body = format!(
+            r#"<w:p><w:r><w:t>P</w:t></w:r><w:r><w:br w:type="page"/></w:r>{runs}<w:r><w:t>A</w:t></w:r></w:p>"#
+        );
+        find(
+            &crate::layout::testing::passes_mode(&body, Some(mode)).list,
+            'X',
+        )
+        .1
+    };
+    let sq_runs = format!("<w:r>{probe_none}</w:r><w:r>{obs_sq}</w:r>");
+    let tight_runs = format!("<w:r>{probe_none}</w:r><w:r>{obs_tight}</w:r>");
+    let margin_runs = format!("<w:r>{probe_margin}</w:r><w:r>{obs_sq}</w:r>");
+    let wrapped_runs = format!("<w:r>{probe_sq}</w:r><w:r>{obs_sq}</w:r>");
+    let unshifted = x_pb(15, &sq_runs);
+    let shifted = x_pb(
+        14,
+        &format!(
+            "<w:r>{}</w:r>",
+            column_shift_box("X", ("column", 90), (40, 14), "<wp:wrapNone/>")
+        ),
+    );
+    assert_eq!(
+        (
+            x_pb(11, &sq_runs),
+            x_pb(14, &sq_runs),
+            x_pb(11, &tight_runs),
+            x_pb(11, &margin_runs),
+            x_pb(11, &wrapped_runs),
+        ),
+        (shifted, shifted, shifted, unshifted, unshifted),
+    );
+    assert_ne!(unshifted, shifted);
+}
+
+#[test]
 fn sizes_wrap_none_empty_space_only_and_custom_geom_shapes() {
     let shape_width = |geom: &str, blocks: &str| {
         let cx = 120 * 12_700;
@@ -3527,6 +3606,7 @@ fn lay_out_with_footer(body: &str, mode: Option<u32>, footer: &str) -> f_office_
         default: Some(PartStory {
             part: std::rc::Rc::from("word/footer1.xml"),
             blocks: std::rc::Rc::from(blocks),
+            list_start: None,
         }),
         ..Stories::default()
     };
@@ -3656,4 +3736,553 @@ fn footer_wraps_reserve_footer_height_only_below_mode_12() {
     // In modes 11, 12, 14 footer text stays at the same baseline (does not wrap below the shape).
     assert_eq!(find(&m11, 'F').2, find(&m12, 'F').2);
     assert_eq!(find(&m12, 'F').2, find(&m14, 'F').2);
+}
+
+fn multi_col_float_body(
+    cols: usize,
+    target_col: usize,
+    n_fillers: usize,
+    (cy_pt, pos_v_pt, wrap): (i64, i64, &str),
+    anc_keep_next: bool,
+) -> String {
+    use std::fmt::Write as _;
+    let col_w_pt = if cols == 3 { 156 } else { 240 };
+    let emu = 12_700i64;
+    let drawing = AnchoredShape {
+        across: ("column", 0),
+        down: ("paragraph", pos_v_pt * emu),
+        size: (col_w_pt * emu, cy_pt * emu),
+        wrap,
+        outline: None,
+        text: Some(ShapeText {
+            blocks: "<w:p><w:r><w:t>X</w:t></w:r></w:p>",
+            body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+        }),
+    }
+    .drawing();
+    let mut body = String::new();
+    for _ in 1..target_col {
+        body.push_str(
+            r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>c</w:t><w:br w:type="column"/></w:r></w:p>"#,
+        );
+    }
+    for _ in 0..n_fillers {
+        body.push_str(&exact_para("", "f"));
+    }
+    body.push_str(
+        r#"<w:p><w:pPr><w:keepNext/><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>H</w:t></w:r></w:p>"#,
+    );
+    body.push_str(&exact_para("", "B"));
+    body.push_str(&exact_para("", "C"));
+    let akn = if anc_keep_next { "<w:keepNext/>" } else { "" };
+    let _ = write!(
+        body,
+        r#"<w:p><w:pPr>{akn}<w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>E</w:t></w:r></w:p>"#
+    );
+    body.push_str(&exact_para("", "Z"));
+    let space = if cols == 3 { 360 } else { 480 };
+    let _ = write!(
+        body,
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1440" w:left="1080"/><w:cols w:num="{cols}" w:space="{space}"/></w:sectPr>"#
+    );
+    body
+}
+
+#[test]
+fn non_last_column_clamped_wrap_stays_in_column_and_pins_x_below_mode_15() {
+    use crate::layout::testing::passes_mode;
+    let pt = Length::UNITS_PER_POINT;
+
+    // 2-col column 1 (non-last), mode 11 & 14: clamped 144 pt wrapSquare stays pinned in column 1
+    // at y = 648 pt and pushes H/B/C/E/Z into column 2; mode 15 moves E + box to column 2.
+    let col1 = multi_col_float_body(2, 1, 48, (144, 14, SQUARE_WRAP), false);
+    for mode in [11, 14] {
+        let pass = passes_mode(&col1, Some(mode));
+        let (xp, xx, xy) = find(&pass.list, 'X');
+        let (hp, hx, _) = find(&pass.list, 'H');
+        let (ep, ex, _) = find(&pass.list, 'E');
+        assert_eq!(
+            (
+                xp,
+                hp,
+                ep,
+                xx < 100 * pt,
+                xy > du(640 * 20),
+                hx > 300 * pt,
+                ex > 300 * pt
+            ),
+            (0, 0, 0, true, true, true, true),
+            "mode {mode}: x={xx} y={xy} hx={hx} ex={ex}"
+        );
+    }
+    let m15 = passes_mode(&col1, Some(15));
+    assert_eq!(
+        (
+            find(&m15.list, 'H').1 < 100 * pt,
+            find(&m15.list, 'X').1 > 300 * pt
+        ),
+        (true, true)
+    );
+
+    // 3-col column 2 (non-last), mode 11: box stays pinned horizontally in column 2 (~228 pt)
+    // while H/B/C/E move to column 3 (~402 pt); column 3 (last) moves box + E to page 2.
+    let col2 = multi_col_float_body(3, 2, 48, (144, 14, SQUARE_WRAP), false);
+    let p2 = passes_mode(&col2, Some(11));
+    let (xp, xx, _) = find(&p2.list, 'X');
+    assert_eq!(
+        (
+            xp,
+            (200 * pt..300 * pt).contains(&xx),
+            find(&p2.list, 'E').1 > 380 * pt
+        ),
+        (0, true, true),
+        "3-col col 2 x={xx}"
+    );
+
+    let col3 = multi_col_float_body(3, 3, 48, (144, 14, SQUARE_WRAP), false);
+    let p3 = passes_mode(&col3, Some(11));
+    assert_eq!(
+        (
+            find(&p3.list, 'H').0,
+            find(&p3.list, 'X').0,
+            find(&p3.list, 'E').0
+        ),
+        (0, 1, 1)
+    );
+}
+
+#[test]
+fn legacy_non_last_column_keep_next_preplaces_wrapped_but_not_wrap_none_drawings() {
+    use crate::layout::testing::passes_mode;
+    let pt = Length::UNITS_PER_POINT;
+
+    // 51 fillers -> H=666, B=678, C=690, E(keepNext)=702..714, Z=714..726 > 720.
+    // Below mode 15, E's own first line fits in column 1 so its wrapped drawing stays in column 1
+    // (clamped or small) while E + Z move to column 2; wrapNone and mode 15 move the box to col 2.
+    let clamped = multi_col_float_body(2, 1, 51, (144, 14, SQUARE_WRAP), true);
+    let p_clamped = passes_mode(&clamped, Some(11));
+    assert_eq!(
+        (
+            find(&p_clamped.list, 'X').1 < 100 * pt,
+            find(&p_clamped.list, 'H').1 > 300 * pt,
+            find(&p_clamped.list, 'E').1 > 300 * pt,
+        ),
+        (true, true, true)
+    );
+
+    let small_sq = multi_col_float_body(2, 1, 51, (36, 0, SQUARE_WRAP), true);
+    let p_small = passes_mode(&small_sq, Some(14));
+    let p_small_m15 = passes_mode(&small_sq, Some(15));
+    assert_eq!(
+        (
+            find(&p_small.list, 'X').1 < 100 * pt,
+            find(&p_small.list, 'E').1 > 300 * pt,
+            find(&p_small.list, 'E').2 < du(70 * 20),
+            find(&p_small_m15.list, 'X').1 > 300 * pt,
+            find(&p_small_m15.list, 'E').2 > du(85 * 20),
+        ),
+        (true, true, true, true, true)
+    );
+
+    let wrap_none = multi_col_float_body(2, 1, 51, (144, 14, "<wp:wrapNone/>"), true);
+    let anc_over = multi_col_float_body(2, 1, 52, (144, 14, SQUARE_WRAP), false);
+    assert_eq!(
+        (
+            find(&passes_mode(&wrap_none, Some(11)).list, 'X').1 > 300 * pt,
+            find(&passes_mode(&anc_over, Some(11)).list, 'X').1 > 300 * pt,
+        ),
+        (true, true)
+    );
+}
+
+#[test]
+fn pinned_upward_wrap_does_not_falsely_overflow_page_on_reflow_pass() {
+    use crate::layout::testing::{TIGHT_WRAP, passes_mode};
+
+    let make_body = |cy_pt: i64| {
+        let emu = 12_700i64;
+        let tight = AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("paragraph", -59 * emu),
+            size: (504 * emu, cy_pt * emu),
+            wrap: TIGHT_WRAP,
+            outline: None,
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>W</w:t></w:r></w:p>",
+                body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+            }),
+        }
+        .drawing();
+        let unwrapped = AnchoredShape {
+            across: ("column", 300 * emu),
+            down: ("paragraph", -52 * emu),
+            size: (100 * emu, 40 * emu),
+            wrap: "<wp:wrapNone/>",
+            outline: None,
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>N</w:t></w:r></w:p>",
+                body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+            }),
+        }
+        .drawing();
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:line="1160" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{unwrapped}</w:r><w:r>{tight}</w:r><w:r><w:t>P</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+            ),
+            unwrapped = unwrapped,
+            tight = tight,
+        )
+    };
+
+    // 400 pt upward wrap pushes A (58 pt) to ~477 pt and P to ~535 pt (fits on page 1); unpinned
+    // W would overflow page height (535 - 59 + 400 = 876 > 842), so W must stay pinned on page 1.
+    let fits = make_body(400);
+    for mode in [11, 14, 15] {
+        let pass = passes_mode(&fits, Some(mode));
+        let (ap, _, ay) = find(&pass.list, 'A');
+        let (wp, _, wy) = find(&pass.list, 'W');
+        let (np, _, ny) = find(&pass.list, 'N');
+        let (pp, _, _) = find(&pass.list, 'P');
+        assert_eq!(
+            (
+                ap,
+                wp,
+                np,
+                pp,
+                ay > du(460 * 20),
+                wy < du(90 * 20),
+                ny > du(460 * 20),
+            ),
+            (0, 0, 0, 0, true, true, true),
+            "mode {mode}: ay={ay} wy={wy} ny={ny}"
+        );
+    }
+
+    // 780 pt upward wrap genuinely overflows page height on pass 1 (70 + 780 = 850 > 842), so A
+    // stays at page 1 top and W/P move to page 2.
+    let over = passes_mode(&make_body(780), Some(11));
+    assert_eq!(
+        (
+            find(&over.list, 'A').0,
+            find(&over.list, 'A').2 < du(150 * 20),
+            find(&over.list, 'W').0,
+            find(&over.list, 'P').0,
+        ),
+        (0, true, 1, 1)
+    );
+}
+
+#[test]
+fn non_upward_legacy_candidate_still_overflows_page_on_external_reflow() {
+    use crate::layout::testing::passes_mode;
+    let emu = 12_700i64;
+    let make_doc = |d2_v_pt: i64| {
+        let d2 = AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("paragraph", d2_v_pt * emu),
+            size: (504 * emu, 260 * emu),
+            wrap: SQUARE_WRAP,
+            outline: None,
+            text: None,
+        }
+        .drawing();
+        let wp = AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("page", 70 * emu),
+            size: (504 * emu, 510 * emu),
+            wrap: SQUARE_WRAP,
+            outline: None,
+            text: None,
+        }
+        .drawing();
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:line="960" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{d2}</w:r><w:r><w:t>B</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{wp}</w:r><w:r><w:t>C</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+            ),
+            d2 = d2,
+            wp = wp,
+        )
+    };
+    // Downward D2 (+20 pt) is only a legacy candidate, so WP pushing B down causes D2 to overflow
+    // and breaks C/WP to page 2; upward D2 (-10 pt) stays pinned on page 1 so C stays on page 1.
+    let down = passes_mode(&make_doc(20), Some(14));
+    let up = passes_mode(&make_doc(-10), Some(14));
+    assert_eq!(
+        (
+            find(&down.list, 'B').0,
+            find(&down.list, 'C').0,
+            find(&up.list, 'B').0,
+            find(&up.list, 'C').0,
+        ),
+        (0, 1, 0, 0)
+    );
+}
+
+#[test]
+fn earlier_reflow_does_not_trap_later_upward_wrap_on_same_or_next_page() {
+    use crate::layout::testing::passes_mode;
+    let emu = 12_700i64;
+    let sect = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#;
+    let narrow_up = AnchoredShape {
+        across: ("column", 350 * emu),
+        down: ("paragraph", -10 * emu),
+        size: (100 * emu, 260 * emu),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+
+    // Same-page causality: W1 (upward in P11) pushes P1..P10 down ~160 pt on reflow so P12 lands
+    // near the bottom of page 1; narrow_up must evaluate from P12's reflowed position and move
+    // P12 to page 2 rather than staying pinned at pass 1's pre-reflow height.
+    let w1 = AnchoredShape {
+        across: ("column", -24 * emu),
+        down: ("paragraph", -200 * emu),
+        size: (504 * emu, 160 * emu),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let p_line = |txt: &str, tw: u32, extra: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{tw}" w:lineRule="exact"/></w:pPr>{extra}<w:r><w:t>{txt}</w:t></w:r></w:p>"#
+        )
+    };
+    let same_page_body = format!(
+        "{}{}{}{}{sect}",
+        (1..=10).map(|_| p_line("a", 480, "")).collect::<String>(),
+        p_line("b", 240, &format!("<w:r>{w1}</w:r>")),
+        (1..=7).map(|_| p_line("m", 480, "")).collect::<String>(),
+        p_line("Z", 240, &format!("<w:r>{narrow_up}</w:r>")),
+    );
+    assert_eq!(find(&passes_mode(&same_page_body, Some(15)).list, 'Z').0, 1);
+
+    // Cross-page causality: page-1 WP1 pushes extra 48 pt lines onto page 2, changing page 2's
+    // first body paragraph and pushing Q down near the bottom of page 2; narrow_up must break Q
+    // to page 3 rather than trapping it on page 2 with pass 1's stale page-2 pin.
+    let wp1 = AnchoredShape {
+        across: ("column", -24 * emu),
+        down: ("page", 70 * emu),
+        size: (504 * emu, 240 * emu),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let cross_page_body = format!(
+        "{}{}{}{}{}{sect}",
+        (1..=2).map(|_| p_line("a", 960, "")).collect::<String>(),
+        p_line("c", 960, &format!("<w:r>{wp1}</w:r>")),
+        (4..=14).map(|_| p_line("a", 960, "")).collect::<String>(),
+        (1..=10).map(|_| p_line("b", 480, "")).collect::<String>(),
+        p_line("Q", 240, &format!("<w:r>{narrow_up}</w:r>")),
+    );
+    assert_eq!(
+        find(&passes_mode(&cross_page_body, Some(15)).list, 'Q').0,
+        2
+    );
+}
+
+#[test]
+fn legacy_tight_step_snaps_to_intervening_wrap_tops_and_bands_below_mode_15() {
+    use crate::layout::testing::{TIGHT_WRAP, on_base_with, passes_mode_on};
+    use crate::quirks::BlockedLines;
+
+    let run = |body: &str, mode: u32| {
+        passes_mode_on(body, Some(mode), || {
+            on_base_with(|p| p.with_variant(BlockedLines::LineSteps))
+        })
+    };
+    let page_box = |h_pt: i64, y_pt: i64, w_pt: i64, wrap: &str| {
+        let emu = 12_700i64;
+        AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("page", y_pt * emu),
+            size: (w_pt * emu, h_pt * emu),
+            wrap,
+            outline: None,
+            text: None,
+        }
+        .drawing()
+    };
+    let doc = |drawings: &str| {
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:line="1160" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr>{drawings}<w:r><w:t>P</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+            ),
+            drawings = drawings,
+        )
+    };
+
+    let w_tight = page_box(400, 70, 504, TIGHT_WRAP);
+    let w_mid_tight = page_box(24, 113, 132, TIGHT_WRAP);
+    let w_mid_tb = page_box(24, 200, 132, "<wp:wrapTopAndBottom/>");
+    let w_full_sq = page_box(180, 70, 504, SQUARE_WRAP);
+    let w_long_tight = page_box(357, 113, 504, TIGHT_WRAP);
+
+    // Below mode 15, stepping across w_tight (70..470) snaps to w_mid_tight.top (113) and steps
+    // 7*58=406 -> 519 pt; mode 15 ignores w_mid_tight.top and lands at 70.9 + 7*58 = 476.9 pt.
+    let snap_doc = doc(&format!("<w:r>{w_tight}</w:r><w:r>{w_mid_tight}</w:r>"));
+    let y_m11 = find(&run(&snap_doc, 11).list, 'A').2;
+    let y_m14 = find(&run(&snap_doc, 14).list, 'A').2;
+    let y_m15 = find(&run(&snap_doc, 15).list, 'A').2;
+
+    // Mid-walk wrapTopAndBottom (200..224) resets cursor to 224 -> 224 + 5*58 = 514 pt below m15.
+    let tb_doc = doc(&format!("<w:r>{w_tight}</w:r><w:r>{w_mid_tb}</w:r>"));
+    let y_tb_m11 = find(&run(&tb_doc, 11).list, 'A').2;
+    let y_tb_m15 = find(&run(&tb_doc, 15).list, 'A').2;
+
+    // Full-column wrapSquare (70..250) clears straight to 250 first -> 250 + 4*58 = 482 pt.
+    let sq_doc = doc(&format!("<w:r>{w_full_sq}</w:r><w:r>{w_long_tight}</w:r>"));
+    let y_sq_m11 = find(&run(&sq_doc, 11).list, 'A').2;
+
+    // A wrap starting strictly below the line top with no active full-column blocker at `y` does
+    // NOT snap to `s.top`, stepping from the original line top instead (matches mode 15).
+    let below_only = doc(&format!(
+        "<w:r>{}</w:r>",
+        page_box(370, 100, 504, TIGHT_WRAP)
+    ));
+    let y_below_m14 = find(&run(&below_only, 14).list, 'A').2;
+
+    assert_eq!(
+        (
+            y_m11 - y_m15 > du(40 * 20),
+            y_m14 == y_m11,
+            y_tb_m11 - y_tb_m15 > du(35 * 20),
+            y_sq_m11 > y_m15,
+            y_sq_m11 < y_m11 - du(30 * 20),
+            y_below_m14 == y_m15,
+        ),
+        (true, true, true, true, true, true),
+        "m11={y_m11} m14={y_m14} m15={y_m15} tb11={y_tb_m11} tb15={y_tb_m15} sq11={y_sq_m11} below14={y_below_m14}"
+    );
+}
+
+fn run_autofit_preset_box(
+    prst: &str,
+    w_pt: i64,
+    h_pt: i64,
+    lines: usize,
+    autofit: bool,
+) -> (Length, i64, i64, i64, Option<i64>) {
+    use std::fmt::Write as _;
+    let mut txbx = String::new();
+    for i in 1..=lines {
+        let _ = write!(
+            txbx,
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="240" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>L{i}</w:t></w:r></w:p>"#
+        );
+    }
+    let fit = if autofit { "<a:spAutoFit/>" } else { "" };
+    let w = w_pt * 12_700;
+    let h = h_pt * 12_700;
+    let body = format!(
+        r#"<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="1" name="B"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="EAF2F8"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr><wps:txbx><w:txbxContent>{txbx}</w:txbxContent></wps:txbx><wps:bodyPr lIns="91440" tIns="91440" rIns="91440" bIns="91440">{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+    );
+    let target = on_base_with(|p| {
+        p.with_variant(BoxTextTop::NearestTwipTop)
+            .with_variant(FittedBoxHeight::WholeTwips)
+            .with_variant(crate::quirks::TextBoxClip::InsideOutline)
+    });
+    let pass = pass_with(&body, ("", None), None, Numbering::default(), target);
+    let page = &pass.list.pages()[0];
+    let shape_h = path_height(page).expect("preset shape path");
+    let first_x = find(&pass.list, 'L').1;
+    let first_y = find(&pass.list, 'L').2;
+    let last_y = find_all(&pass.list, 'L').last().unwrap().2;
+    let clip_bottom = group_clip_bottom(page);
+    (shape_h, first_x, first_y, last_y, clip_bottom)
+}
+
+fn path_height(page: &f_office_paint::Page) -> Option<Length> {
+    page.painted().into_iter().find_map(|item| {
+        let f_office_paint::Painted::Path(p) = item else {
+            return None;
+        };
+        let mut min_y = None;
+        let mut max_y = None;
+        for cmd in &p.commands {
+            let y = match *cmd {
+                f_office_paint::PathCommand::MoveTo(pt)
+                | f_office_paint::PathCommand::LineTo(pt)
+                | f_office_paint::PathCommand::CubicTo(_, _, pt) => pt.y,
+                _ => continue,
+            };
+            min_y = Some(min_y.map_or(y, |m: Length| m.min(y)));
+            max_y = Some(max_y.map_or(y, |m: Length| m.max(y)));
+        }
+        Some(max_y? - min_y?)
+    })
+}
+
+fn group_clip_bottom(page: &f_office_paint::Page) -> Option<i64> {
+    page.items().iter().find_map(|item| {
+        let f_office_paint::Item::Group(g) = item else {
+            return None;
+        };
+        g.clip
+            .as_ref()?
+            .commands
+            .iter()
+            .filter_map(|cmd| match *cmd {
+                f_office_paint::PathCommand::MoveTo(pt)
+                | f_office_paint::PathCommand::LineTo(pt) => Some(pt.y.units() / crate::grid::DOT),
+                _ => None,
+            })
+            .max()
+    })
+}
+
+#[test]
+fn autofit_roundrect_places_at_fitted_height() {
+    let run_box = run_autofit_preset_box;
+
+    // One-pass sizing: identical 6 lines starting from h=100 pt produce a taller box and a
+    // larger roundRect corner inset than starting from h=60 pt.
+    let (h60, x60, y60, _, _) = run_box("roundRect", 360, 60, 6, true);
+    let (h100, x100, y100, _, _) = run_box("roundRect", 360, 100, 6, true);
+    assert!(
+        h100 > h60 && x100 > x60 && y100 > y60,
+        "h60={h60:?} h100={h100:?} x60={x60} x100={x100} y60={y60} y100={y100}"
+    );
+
+    // Fixed-height noAutofit control (144 pt) keeps its declared height and inset.
+    let (h_ctrl, x_ctrl, _, _, _) = run_box("roundRect", 360, 144, 2, false);
+    assert_eq!(h_ctrl, Length::from_points(144).unwrap());
+
+    // Shrinking roundRect (220 pt -> fitted height < 144 pt) pulls text left vs the 144 pt control.
+    let (h_shr, x_shr, _, _, _) = run_box("roundRect", 360, 220, 2, true);
+    assert!(
+        h_shr < h_ctrl && x_shr < x_ctrl,
+        "h_shr={h_shr:?} h_ctrl={h_ctrl:?} x_shr={x_shr} x_ctrl={x_ctrl}"
+    );
+}
+
+#[test]
+fn autofit_ellipse_grows_top_and_clips_at_fitted_height() {
+    let run_box = run_autofit_preset_box;
+
+    // Growing ellipse keeps its horizontal inset (depends only on width), grows its vertical
+    // inset with the fitted height, and clips past its post-autofit bottom inset so the last
+    // line falls below the clip rectangle.
+    let (h_ell_ctrl, x_ell_ctrl, y_ell_ctrl, _, _) = run_box("ellipse", 320, 80, 1, false);
+    let (h_ell_grow, x_ell_grow, y_ell_grow, last_ell_y, clip_ell_bottom) =
+        run_box("ellipse", 320, 80, 6, true);
+    let clip_ell_bottom = clip_ell_bottom.expect("ellipse text clip group");
+    assert!(
+        h_ell_grow > h_ell_ctrl
+            && x_ell_grow == x_ell_ctrl
+            && y_ell_grow > y_ell_ctrl
+            && last_ell_y > clip_ell_bottom,
+        "h={h_ell_grow:?}/{h_ell_ctrl:?} x={x_ell_grow}/{x_ell_ctrl} y={y_ell_grow}/{y_ell_ctrl} last={last_ell_y} clip={clip_ell_bottom}"
+    );
 }

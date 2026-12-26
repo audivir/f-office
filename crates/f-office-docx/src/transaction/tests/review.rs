@@ -5,8 +5,12 @@
 //! rows that it meets go with it. The review is no tracked change, also while the document
 //! tracks its changes.
 
-use super::super::{Edit, EditPosition, EditRange, HistoryMode, SourceDocument};
-use super::package::{Applied, all_paragraphs, apply_checked, body, open, word_package};
+use super::super::{
+    Edit, EditPosition, EditRange, HistoryMode, SourceDocument, TrackedChange, TrackedChangeKind,
+};
+use super::package::{
+    Applied, all_paragraphs, apply_checked, body, open, open_accepted, word_package,
+};
 use crate::testing::WordParts;
 use crate::text_source::Affinity;
 
@@ -291,4 +295,151 @@ fn a_review_is_no_tracked_change_and_needs_no_author() {
         .unwrap();
     let body = body(&source);
     assert!(!body.contains("w:ins") && !body.contains("w:del"), "{body}");
+}
+
+/// A body of an insertion and a deletion by Bob side by side in one paragraph, and a run whose
+/// properties Carol changed in the next.
+const LISTED: &str = concat!(
+    r#"<w:p><w:r><w:t>a</w:t></w:r>"#,
+    r#"<w:ins w:id="1" w:author="Bob" w:date="2026-12-25T10:00:00Z"><w:r><w:t>bcd</w:t></w:r></w:ins>"#,
+    r#"<w:del w:id="2" w:author="Bob"><w:r><w:delText>xy</w:delText></w:r></w:del>"#,
+    r#"<w:r><w:t>e</w:t></w:r></w:p>"#,
+    r#"<w:p><w:r><w:rPr><w:b/><w:rPrChange w:id="3" w:author="Carol"><w:rPr/></w:rPrChange></w:rPr>"#,
+    r#"<w:t>f</w:t></w:r></w:p>"#
+);
+
+/// The kind, the author, the text and the range as places of each tracked change of `source`.
+fn listed(source: &SourceDocument) -> Vec<(TrackedChangeKind, String, String, Place, Place)> {
+    let paragraphs = all_paragraphs(source);
+    let place = |position: EditPosition| {
+        let index = paragraphs
+            .iter()
+            .position(|paragraph| *paragraph == position.paragraph)
+            .unwrap();
+        (index, position.offset)
+    };
+    source
+        .tracked_changes()
+        .into_iter()
+        .map(|change| {
+            (
+                change.kind,
+                change.author,
+                change.text,
+                place(change.range.start),
+                place(change.range.end),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_tracked_changes_list_each_run_of_one_kind_by_one_author_in_reading_order() {
+    let source = open(&word_package(LISTED, |builder| builder));
+    assert_eq!(
+        listed(&source),
+        [
+            (
+                TrackedChangeKind::Insertion,
+                "Bob".to_owned(),
+                "bcd".to_owned(),
+                (0, 1),
+                (0, 4)
+            ),
+            (
+                TrackedChangeKind::Deletion,
+                "Bob".to_owned(),
+                "xy".to_owned(),
+                (0, 4),
+                (0, 6)
+            ),
+            (
+                TrackedChangeKind::Formatting,
+                "Carol".to_owned(),
+                "f".to_owned(),
+                (1, 0),
+                (1, 1)
+            ),
+        ]
+    );
+    assert_eq!(
+        source.tracked_changes()[0].date.as_deref(),
+        Some("2026-12-25T10:00:00Z")
+    );
+}
+
+#[test]
+fn the_range_of_a_listed_change_reviews_that_change_alone() {
+    let original = word_package(LISTED, |builder| builder);
+    let applied = apply_checked(&original, |source| {
+        vec![Edit::RejectRevisions {
+            range: source.tracked_changes()[1].range,
+        }]
+    });
+    assert_eq!(texts(&applied), ["abcdxye", "f"]);
+    let left: Vec<TrackedChangeKind> = applied
+        .source
+        .tracked_changes()
+        .into_iter()
+        .map(|change| change.kind)
+        .collect();
+    assert_eq!(
+        left,
+        [TrackedChangeKind::Insertion, TrackedChangeKind::Formatting]
+    );
+}
+
+#[test]
+fn an_inserted_mark_and_the_inserted_text_after_it_make_one_change() {
+    let body = concat!(
+        r#"<w:p><w:pPr><w:rPr><w:ins w:id="1" w:author="Bob"/></w:rPr></w:pPr>"#,
+        r#"<w:r><w:t>old</w:t></w:r></w:p>"#,
+        r#"<w:p><w:ins w:id="2" w:author="Bob"><w:r><w:t>new</w:t></w:r></w:ins></w:p>"#
+    );
+    let original = word_package(body, |builder| builder);
+    let source = open(&original);
+    assert_eq!(
+        listed(&source),
+        [(
+            TrackedChangeKind::Insertion,
+            "Bob".to_owned(),
+            "\nnew".to_owned(),
+            (0, 3),
+            (1, 3)
+        )]
+    );
+    let applied = apply_checked(&original, |source| {
+        vec![Edit::AcceptRevisions {
+            range: source.tracked_changes()[0].range,
+        }]
+    });
+    assert_eq!(
+        applied.source.tracked_changes(),
+        Vec::<TrackedChange>::new()
+    );
+    assert_eq!(texts(&applied), ["old", "new"]);
+}
+
+#[test]
+fn a_change_in_a_paragraph_that_a_deleted_mark_joins_to_the_next_lists_in_the_next() {
+    // In the view with every change accepted, the first paragraph's deleted mark gives its
+    // text to the second paragraph, which holds no change of its own.
+    let body = concat!(
+        r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Bob"/></w:rPr></w:pPr>"#,
+        r#"<w:r><w:t>a</w:t></w:r>"#,
+        r#"<w:ins w:id="2" w:author="Bob"><w:r><w:t>bc</w:t></w:r></w:ins></w:p>"#,
+        r#"<w:p><w:r><w:t>d</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>e</w:t></w:r></w:p>"#
+    );
+    let source = open_accepted(&word_package(body, |builder| builder));
+    assert_eq!(
+        listed(&source),
+        [(
+            TrackedChangeKind::Insertion,
+            "Bob".to_owned(),
+            "bc".to_owned(),
+            (1, 1),
+            (1, 3)
+        )]
+    );
 }

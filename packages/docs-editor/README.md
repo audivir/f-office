@@ -53,6 +53,44 @@ Without `onSave`, a save becomes a download of the browser. Without `onAction`, 
 
 The handle that `createDocsEditor` returns changes the running editor. `replaceDocument` opens another file in place, and `runCommand("bold")` runs a command as its menu item does. `setHostState` changes the title or the save state that the editor's header shows.
 
+## People in the document
+
+When your server runs a live room for the document, the editor shows the other people in it. Their carets and selections appear on the page with a flag of their name, and their avatars appear in the header, where a click jumps to a person and **Follow** keeps their caret in view. Send the reader's own presence to the room from `onPresenceChange`, and give the editor the list of the other sessions each time it changes:
+
+```ts
+const room = new WebSocket("wss://example.com/rooms/quarterly-report");
+const editor = await createDocsEditor(document.getElementById("editor")!, {
+  onPresenceChange: (presence) => room.send(JSON.stringify(presence)),
+  onFollowChange: ({ actorId }) => console.log("following", actorId),
+});
+room.onmessage = (event) => void editor.setRemotePresences(JSON.parse(event.data));
+```
+
+Each presence names its session and its person (`actorId`, `displayName`, and an optional `email` and `avatarUrl`), with the person's color as `0xRRGGBB`, their role, the milliseconds since their last action and their selection. The selection's offsets, and its `focusLineEnd` that keeps a caret at the end of a wrapped line, are the ones that another editor's `onPresenceChange` gave for the same version of the document, so pass them on unchanged. In a live room that keeps a shared document, the selection also holds `anchorCursor` and `focusCursor`, and the presence `viewTopCursor`: base64 texts of the same places in the shared document, by which an editor of another version still puts the caret on its character. Pass them on unchanged too. `jumpToCollaborator` and `setFollowingCollaborator` do what a click on an avatar and the Follow button do.
+
+Give the editor the reader's name as `author` and their role in the room as `role`, at the start or with `setHostState`. The name goes on their comments and on their suggestions, the edits that Suggesting mode records as Word's tracked changes. A `viewer` can only view, a `commenter` suggests and comments, and an `editor` or `owner` also edits and accepts or rejects every suggestion:
+
+```ts
+editor.setHostState({ author: "Ada Lovelace", role: "commenter" });
+```
+
+## Editing together
+
+The editor can also hold its document in the room's shared document, a CRDT that every copy edits, so that several people type in one document at the same time. Your server keeps the room's state and sends each copy the updates of the others. The page joins with the state that the room gives and applies each update that another copy sends. When `onCollabChange` says that the reader made operations, the page takes them as one update and sends it to the room:
+
+```ts
+const editor = await createDocsEditor(document.getElementById("editor")!, {
+  onCollabChange: async () => {
+    const update = await editor.takeCollabUpdate();
+    if (update) room.send(update);
+  },
+});
+await editor.joinCollab(roomState);
+room.onmessage = (event) => void editor.applyCollabUpdate(new Uint8Array(event.data));
+```
+
+An update of another copy lays out only the paragraphs that it changes, and the reader's selection and scroll position stay at their text. Undo takes back only the reader's own edits. `getCollabStateVector` gives what the copy holds, so that the room can send the operations that it lacks after a reconnect, and `leaveCollab` keeps the document's last version for the reader to edit alone.
+
 ## React and Next.js
 
 Start the editor in an effect, and end it when the component unmounts. In the Next.js App Router, put the component in a `"use client"` file.

@@ -1,7 +1,8 @@
 //! The toast at the bottom center of the document view, for 4 seconds and with no button: the
-//! refusal toast, which says in plain words why the document refused a change, and the Drive
-//! notice, which says once that a file of this computer now saves to Drive, when the host's sync
-//! status turns from Local to Saved, with or without Saving between them ([`Upload`]).
+//! refusal toast, which says in plain words why the document refused a change, the account
+//! notice, which says once what went wrong with a sign-in or a link to a Drive file, and the
+//! Drive notice, which says once that a file of this computer now saves to Drive, when the host's
+//! sync status turns from Local to Saved, with or without Saving between them ([`Upload`]).
 
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use gpui::{
     SharedString, Styled as _, Task, Window, div, px,
 };
 
-use super::{ChromeState, EditorShell};
+use super::{AccountNotice, AccountState, ChromeState, EditorShell};
 use crate::contract::{EditRefusal, SyncStatus};
 use crate::i18n::{MessageKey, t};
 use crate::theme::{ChromeTheme, size};
@@ -64,6 +65,20 @@ pub(super) struct ToastState {
     upload: Upload,
     /// The timer of the Drive notice while it shows.
     moved: Option<Task<()>>,
+    /// The account notice while it shows, with its timer.
+    account: Option<(AccountNotice, Task<()>)>,
+    /// The serial number of the last account notice that this window showed or skipped.
+    account_serial: u64,
+}
+
+impl ToastState {
+    /// Skips the account notices up to now: a window that opens shows only the notices after
+    /// it.
+    pub(super) fn skip_account_notices(&mut self, account: Option<&AccountState>) {
+        if let Some((serial, _)) = account.and_then(|account| account.notice) {
+            self.account_serial = serial;
+        }
+    }
 }
 
 impl EditorShell {
@@ -87,6 +102,21 @@ impl EditorShell {
                     .ok();
             }));
         }
+        if let Some((serial, notice)) = state.account.as_ref().and_then(|account| account.notice)
+            && serial > self.toast.account_serial
+        {
+            self.toast.account_serial = serial;
+            let timer = cx.spawn_in(window, async move |shell, cx| {
+                cx.background_executor().timer(TOAST_TIME).await;
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.toast.account = None;
+                        cx.notify();
+                    })
+                    .ok();
+            });
+            self.toast.account = Some((notice, timer));
+        }
         let refusal = state.refusal.clone().filter(shows_toast);
         if refusal == self.toast.shown {
             return;
@@ -105,10 +135,12 @@ impl EditorShell {
     }
 
     pub(super) fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let message: SharedString = match (&self.toast.shown, &self.toast.moved) {
-            (Some(refusal), _) => refusal.user_message().into(),
-            (None, Some(_)) => t(cx, MessageKey::EditorToastMovedToDrive),
-            (None, None) => return None,
+        let account = self.toast.account.as_ref().map(|(notice, _)| *notice);
+        let message: SharedString = match (&self.toast.shown, account, &self.toast.moved) {
+            (Some(refusal), _, _) => refusal.user_message().into(),
+            (None, Some(notice), _) => t(cx, notice.message()),
+            (None, None, Some(_)) => t(cx, MessageKey::EditorToastMovedToDrive),
+            (None, None, None) => return None,
         };
         let palette = ChromeTheme::palette(cx);
         Some(

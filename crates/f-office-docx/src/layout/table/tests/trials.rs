@@ -362,8 +362,9 @@ fn legacy_split_row_footnote_overflow_skips_recut_when_line_exceeds_page_bottom(
 
 #[test]
 fn legacy_split_row_footnote_overflow_respects_committed_note_floor() {
-    // Two 1-line footnotes (ids 1 and 2). When footnote 1 is on 'e' (fits on page 0) and
-    // footnote 2 is on 'f' (overflows page 0), the re-cut floor keeps 'e' on page 0. When
+    // Two 1-line footnotes (ids 1 and 2) in a single multi-line paragraph where 'f' is a
+    // non-last line of its paragraph. When footnote 1 is on 'e' (fits on page 0)
+    // and footnote 2 is on 'f' (overflows page 0), the re-cut floor keeps 'e' on page 0. When
     // footnote 1 is earlier on 'c' instead, 'e' has no footnote and moves to page 1.
     let two_notes = (
         "footnotes",
@@ -374,17 +375,20 @@ fn legacy_split_row_footnote_overflow_respects_committed_note_floor() {
             r#"<w:footnote w:id="2"><w:p><w:r><w:t>n</w:t></w:r></w:p></w:footnote>"#,
         ),
     );
-    let note_on = |ch: &str, id: u32| {
-        format!(r#"<w:p><w:r><w:t>{ch}</w:t><w:footnoteReference w:id="{id}"/></w:r></w:p>"#)
+    let br = "<w:r><w:br/></w:r>";
+    let run = |ch: &str| format!("<w:r><w:t>{ch}</w:t></w:r>");
+    let run_note = |ch: &str, id: u32| {
+        format!(r#"<w:r><w:t>{ch}</w:t><w:footnoteReference w:id="{id}"/></w:r>"#)
     };
     let cell_on_e = format!(
-        "{}{}{}{}{}{}",
-        p("a"),
-        p("b"),
-        p("c"),
-        p("d"),
-        note_on("e", 1),
-        note_on("f", 2)
+        "<w:p>{}{br}{}{br}{}{br}{}{br}{}{br}{}{br}{}</w:p>",
+        run("a"),
+        run("b"),
+        run("c"),
+        run("d"),
+        run_note("e", 1),
+        run_note("f", 2),
+        run("g"),
     );
     let body_on_e = filler(56) + &table("", &[2000], &[("", &[&cell_on_e])]);
     let (list_e, _) = laid_out_in_mode(&body_on_e, &[two_notes], 12);
@@ -394,13 +398,14 @@ fn legacy_split_row_footnote_overflow_respects_committed_note_floor() {
     );
 
     let cell_on_c = format!(
-        "{}{}{}{}{}{}",
-        p("a"),
-        p("b"),
-        note_on("c", 1),
-        p("d"),
-        p("e"),
-        note_on("f", 2)
+        "<w:p>{}{br}{}{br}{}{br}{}{br}{}{br}{}{br}{}</w:p>",
+        run("a"),
+        run("b"),
+        run_note("c", 1),
+        run("d"),
+        run("e"),
+        run_note("f", 2),
+        run("g"),
     );
     let body_on_c = filler(56) + &table("", &[2000], &[("", &[&cell_on_c])]);
     let (list_c, _) = laid_out_in_mode(&body_on_c, &[two_notes], 12);
@@ -423,6 +428,177 @@ fn legacy_split_row_footnote_overflow_on_line_two_moves_row_whole() {
     let body = filler(62) + &table("", &[2000], &[("", &[&cell])]);
     let (list, _) = laid_out_in_mode(&body, &[FOOTNOTE_N], 12);
     assert_eq!((pages_of(&list, 'a')[0], pages_of(&list, 'b')[0]), (1, 1));
+}
+
+/// Footnote part with a 1-line first note ('m') and a 3-line indivisible second note ('j'/'k'/'l').
+const DEFER_NOTES: (&str, &str, &str, &str) = (
+    "footnotes",
+    "footnotes.xml",
+    "footnotes",
+    concat!(
+        r#"<w:footnote w:id="1"><w:p><w:r><w:t>m</w:t></w:r></w:p></w:footnote>"#,
+        r#"<w:footnote w:id="2"><w:p><w:pPr><w:keepLines/></w:pPr><w:r><w:t>j</w:t><w:br/><w:t>k</w:t><w:br/><w:t>l</w:t></w:r></w:p></w:footnote>"#,
+    ),
+);
+
+/// Paragraph referencing footnote 1 followed by `lines` filler paragraphs.
+fn lead_with_note1(lines: usize) -> String {
+    format!(
+        r#"<w:p><w:r><w:t>x</w:t><w:footnoteReference w:id="1"/></w:r></w:p>{}"#,
+        filler(lines)
+    )
+}
+
+#[test]
+fn legacy_whole_row_defers_overflowing_footnote_when_page_has_earlier_note() {
+    let br = "<w:r><w:br/></w:r>";
+    let cell = format!(
+        r#"<w:p><w:r><w:t>a</w:t></w:r>{br}<w:r><w:t>b</w:t></w:r>{br}<w:r><w:t>c</w:t><w:footnoteReference w:id="2"/></w:r></w:p>"#
+    );
+    let next_row = p("z");
+    for row_props in ["", "<w:cantSplit/>"] {
+        let body =
+            lead_with_note1(58) + &table("", &[2000], &[(row_props, &[&cell]), ("", &[&next_row])]);
+        for mode in [11, 12, 14] {
+            let (list, _) = laid_out_in_mode(&body, &[DEFER_NOTES], mode);
+            assert_eq!(
+                (
+                    pages_of(&list, 'a')[0],
+                    pages_of(&list, 'c')[0],
+                    pages_of(&list, 'm')[0],
+                    pages_of(&list, 'j')[0],
+                    pages_of(&list, 'z')[0],
+                ),
+                (0, 0, 0, 1, 1),
+                "mode {mode} row_props={row_props}"
+            );
+        }
+    }
+    // Mode 15 does not defer: the cantSplit row moves whole to page 1 with fn2.
+    let body_m15 = lead_with_note1(58) + &table("", &[2000], &[("<w:cantSplit/>", &[&cell])]);
+    let (list_15, _) = laid_out_in_mode(&body_m15, &[DEFER_NOTES], 15);
+    assert_eq!(
+        (pages_of(&list_15, 'a')[0], pages_of(&list_15, 'c')[0]),
+        (1, 1)
+    );
+
+    // Without an earlier footnote on page 0, mode 11 does not defer fn2.
+    let body_no_fn1 = filler(60) + &table("", &[2000], &[("<w:cantSplit/>", &[&cell])]);
+    let (list_no_fn1, _) = laid_out_in_mode(&body_no_fn1, &[DEFER_NOTES], 11);
+    assert_eq!(
+        (
+            pages_of(&list_no_fn1, 'a')[0],
+            pages_of(&list_no_fn1, 'c')[0]
+        ),
+        (1, 1)
+    );
+}
+
+#[test]
+fn legacy_footnote_deferral_respects_widow_control_and_line_index() {
+    let br = "<w:r><w:br/></w:r>";
+    let three_line = format!(
+        r#"<w:r><w:t>a</w:t></w:r>{br}<w:r><w:t>b</w:t></w:r>{br}<w:r><w:t>c</w:t><w:footnoteReference w:id="2"/></w:r>"#
+    );
+    let wc0 = r#"<w:pPr><w:widowControl w:val="0"/></w:pPr>"#;
+
+    // Body 3-line paragraph: widowControl=1 defers on last line (c), widowControl=0 does not.
+    let (list_wc1, _) = laid_out_in_mode(
+        &format!("{}<w:p>{three_line}</w:p>", lead_with_note1(58)),
+        &[DEFER_NOTES],
+        11,
+    );
+    assert_eq!(
+        (pages_of(&list_wc1, 'c')[0], pages_of(&list_wc1, 'j')[0]),
+        (0, 1)
+    );
+
+    let (list_wc0, _) = laid_out_in_mode(
+        &format!("{}<w:p>{wc0}{three_line}</w:p>", lead_with_note1(58)),
+        &[DEFER_NOTES],
+        11,
+    );
+    assert_eq!(
+        (pages_of(&list_wc0, 'b')[0], pages_of(&list_wc0, 'c')[0]),
+        (0, 1)
+    );
+
+    // Body 1-line paragraph (index == 0) defers even with widowControl=0.
+    let (list_1line, _) = laid_out_in_mode(
+        &format!(
+            r#"{}<w:p>{wc0}<w:r><w:t>c</w:t><w:footnoteReference w:id="2"/></w:r></w:p>"#,
+            lead_with_note1(60)
+        ),
+        &[DEFER_NOTES],
+        11,
+    );
+    assert_eq!(
+        (pages_of(&list_1line, 'c')[0], pages_of(&list_1line, 'j')[0]),
+        (0, 1)
+    );
+
+    // Non-last line of a 4-line body paragraph does NOT defer even with widowControl=1.
+    let (list_nl, _) = laid_out_in_mode(
+        &format!(
+            "{}<w:p>{three_line}{br}<w:r><w:t>d</w:t></w:r></w:p>",
+            lead_with_note1(58)
+        ),
+        &[DEFER_NOTES],
+        11,
+    );
+    assert_eq!(
+        (pages_of(&list_nl, 'b')[0], pages_of(&list_nl, 'c')[0]),
+        (0, 1)
+    );
+}
+
+#[test]
+fn legacy_whole_row_splits_footnote_and_caps_taller_sibling_column() {
+    // 1. A whole row with a 4-paragraph splittable footnote keeps all its lines on page 0 and
+    // splits the footnote across pages 0 and 1.
+    let split_notes = (
+        "footnotes",
+        "footnotes.xml",
+        "footnotes",
+        concat!(
+            r#"<w:footnote w:id="1"><w:p><w:r><w:t>m</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="2"><w:p><w:r><w:t>j</w:t></w:r></w:p><w:p><w:r><w:t>k</w:t></w:r></w:p><w:p><w:r><w:t>l</w:t></w:r></w:p><w:p><w:r><w:t>t</w:t></w:r></w:p></w:footnote>"#,
+        ),
+    );
+    let br = "<w:r><w:br/></w:r>";
+    let cell = format!(
+        r#"<w:p><w:r><w:t>a</w:t></w:r>{br}<w:r><w:t>b</w:t></w:r>{br}<w:r><w:t>c</w:t><w:footnoteReference w:id="2"/></w:r></w:p>"#
+    );
+    let body_split = lead_with_note1(56) + &table("", &[2000], &[("", &[&cell])]);
+    let (list_split, _) = laid_out_in_mode(&body_split, &[split_notes], 11);
+    assert_eq!(
+        (
+            pages_of(&list_split, 'c')[0],
+            pages_of(&list_split, 'j')[0],
+            pages_of(&list_split, 't')[0],
+        ),
+        (0, 0, 1)
+    );
+
+    // 2. When col 1 defers a footnote on line 2 while col 2 has 4 lines, col 2 splits after
+    // line 2 so lines 3-4 move to page 1.
+    let c1 = format!(
+        r#"<w:p><w:r><w:t>a</w:t></w:r>{br}<w:r><w:t>b</w:t><w:footnoteReference w:id="2"/></w:r></w:p>"#
+    );
+    let c2 = format!(
+        "<w:p><w:r><w:t>u</w:t></w:r>{br}<w:r><w:t>v</w:t></w:r>{br}<w:r><w:t>w</w:t></w:r>{br}<w:r><w:t>y</w:t></w:r></w:p>"
+    );
+    let body_2col = lead_with_note1(59) + &table("", &[2000, 2000], &[("", &[&c1, &c2])]);
+    let (list_2col, _) = laid_out_in_mode(&body_2col, &[DEFER_NOTES], 11);
+    assert_eq!(
+        (
+            pages_of(&list_2col, 'b')[0],
+            pages_of(&list_2col, 'v')[0],
+            pages_of(&list_2col, 'w')[0],
+            pages_of(&list_2col, 'j')[0],
+        ),
+        (0, 0, 1, 1)
+    );
 }
 
 #[test]

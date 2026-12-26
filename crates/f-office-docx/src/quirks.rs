@@ -1995,6 +1995,30 @@ pub enum TableLines {
 }
 quirk!(TableLines: RoundsStarts, RoundsCenters);
 
+/// Where the line that closes a table below a plain last row starts above its end, under
+/// `TableLines::RoundsCenters`. A plain last row is the table's last row on its page whose
+/// cells draw a single solid line of the color `auto` on each of their sides, without shadow or
+/// space, and name no diagonal line, not even `nil`; above it on the page lies no row, or a row
+/// whose cells have the same edges across and the same vertical lines at each edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlainRowClosing {
+    /// Its width in whole dots above its end, as every other closing line. This is F-Office's
+    /// layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DrawnWidth,
+    /// Its width rounded to the nearest dot, a half up, above its end, and drawn its width in
+    /// whole dots: a line of 1.5 pt, 12.5 dots, starts 13 dots above its end and is 12 dots
+    /// thick, one dot above the line of `DrawnWidth`. The vertical lines of the row end at its
+    /// top.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    NearestWidth,
+}
+quirk!(PlainRowClosing: DrawnWidth, NearestWidth);
+
 /// Where a table's border of more than one line lands on the device, such as `double`, `triple`
 /// and the gap styles: its vertical lines and the lines of its rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2321,6 +2345,25 @@ pub enum HorizontalRuns {
     Upright,
 }
 quirk!(HorizontalRuns: Turned, Upright);
+
+/// How two-in-one combined text (`w:eastAsianLayout` with `w:combine="1"`) is laid out
+/// (`layout::measure::warichu`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombineLayout {
+    /// Text lays out flat on the baseline at full size with no brackets.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Flat,
+    /// Text scales to half size, splits at a break opportunity near half width into two
+    /// left-aligned rows centered on the line's box, and adds any `w:combineBrackets` brackets at
+    /// full size on the baseline.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Stacked,
+}
+quirk!(CombineLayout: Flat, Stacked);
 
 /// How a phonetic guide's base text that is narrower than its guide text spreads over the
 /// guide's span (`layout::measure`).
@@ -3577,10 +3620,11 @@ pub enum FloatingBreakTop {
     /// With the part of the table that its page holds when its rows are laid out from its place
     /// in the flow as those of a table in the flow, moved to the table's top: a table placed at
     /// an offset starts at that place or higher, no lower than where that part ends at the
-    /// page's bottom edge. From compatibility mode 15 the part ends above the body's end and
-    /// holds no more than the rows of the flow from the column's top, and a table at an offset
-    /// above its place in the flow whose rows break in the flow starts on the next page below a
-    /// line of its page.
+    /// page's bottom edge, and one aligned down aligns that part. From compatibility mode 15 the
+    /// part ends above the body's end and holds no more than the rows of the flow from the
+    /// column's top, and below a line of its page a table starts on the next page where its rows
+    /// break in the flow and its top does not lie below its place there, and where no row has
+    /// room below its top.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -4619,6 +4663,33 @@ pub enum GridMultipleLine {
 }
 quirk!(GridMultipleLine: Middle, PartsRounded);
 
+/// Where the band of run highlights (`w:highlight`) and run shading (`w:rPr/w:shd`) lies on a
+/// line of a section's line grid that is not of exact spacing and that lies in its steps with its
+/// ascent and descent rounded apart (`GridSingleLine::PartsRounded`,
+/// `GridMultipleLine::PartsRounded`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridBand {
+    /// Its text band: from the line's ascent to its descent, each rounded to the device, around
+    /// its drawn baseline. This is F-Office's layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    TextBand,
+    /// From the nearest dot of the exact top of the line's single text centered in its steps,
+    /// or the top of its text band where that is higher, down to its rounded descent below its
+    /// baseline, and one dot lower where the page rounds the line's box one dot taller than the
+    /// whole dots of its steps. The centered top is the dot of the steps' top plus half of what
+    /// their exact height adds to the text's exact height, on the nearest dot; on a line of
+    /// at-least spacing whose minimum is taller than its steps, the dot of the line's top plus
+    /// the room that the minimum adds above the steps and that half, on the nearest dot, and its
+    /// steps are the minimum's whole dots.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    CenteredText,
+}
+quirk!(GridBand: TextBand, CenteredText);
+
 /// Which dot the top of the steps of a line on a section's line grid takes, for a line that
 /// lies in its steps with its ascent and descent rounded apart (`GridSingleLine::PartsRounded`
 /// and `GridMultipleLine::PartsRounded`).
@@ -4911,11 +4982,31 @@ pub enum FloatingTableLeft {
 }
 quirk!(FloatingTableLeft: AtOffset, TwipLeft);
 
+/// What a floating table's offset across (`w:tblpX`, without `w:tblpXSpec`) of 0, -4, -8, -12
+/// or -16 twips gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingOffsetCodes {
+    /// An offset like every other one. This is F-Office's layout before the rule of the other
+    /// variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Offsets,
+    /// An alignment across: 0 left, -4 center, -8 right, -12 inside and -16 outside, which
+    /// places the table as `w:tblpXSpec` of that value would.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Alignments,
+}
+quirk!(FloatingOffsetCodes: Offsets, Alignments);
+
 /// Before the edge-aligned mode, where a floating table placed at an offset across (`w:tblpPr`
 /// with `w:tblpX` and no alignment across), whose cells run from left to right, starts its first
-/// cell's text. A table whose cells run from right to left takes the first variant's place on
-/// every variant. From that mode every variant puts the outer edge of the table's left line at
-/// its place and leaves its indent out.
+/// cell's text; under the second variant also a table aligned at the start of its frame. A table
+/// whose cells run from right to left takes the first variant's place on every variant. From
+/// that mode every variant puts the outer edge of the table's left line at its place and leaves
+/// its indent out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatingOffsetText {
     /// An indent that the table, its style or the default table style sets, whatever its value,
@@ -4927,7 +5018,8 @@ pub enum FloatingOffsetText {
     IndentSet,
     /// The place plus the table's indent, which counts as 0 where nothing sets it, is an
     /// explicit indent: the first cell's text starts there, and the first grid line lies the
-    /// room of that text left of it.
+    /// room of that text left of it. A table aligned at the start of its frame takes its indent
+    /// from the frame's start in the same way.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -5044,6 +5136,25 @@ pub enum FrameLeft {
     TwipLeft,
 }
 quirk!(FrameLeft: AtOffset, TwipLeft);
+
+/// What a frame's offset across (`w:framePr` with `w:x` and no `w:xAlign`) of 0, -4, -8, -12 or
+/// -16 twips gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameOffsetCodes {
+    /// An offset like every other one. This is F-Office's layout before the rule of the other
+    /// variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Offsets,
+    /// An alignment across: 0 left, -4 center, -8 right, -12 inside and -16 outside, which
+    /// places the frame as `w:xAlign` of that value would.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Alignments,
+}
+quirk!(FrameOffsetCodes: Offsets, Alignments);
 
 /// How far down the box of the last paragraph of a frame (`w:framePr`) with a height, exact or
 /// at least, reaches when the frame's paragraphs end above the frame's bottom: the box's bottom
@@ -7184,6 +7295,29 @@ pub enum OutsideCellDrawings {
 }
 quirk!(OutsideCellDrawings: CellFlow, RowFlow);
 
+/// Which floating drawings that a later paragraph of a table cell anchors keep the cell's
+/// earlier paragraphs out of their wrap, where the wrap reaches above the anchoring paragraph
+/// (`layout::floating`, `layout::table::rows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellUpwardWraps {
+    /// Only a drawing whose place down follows the text, from its paragraph or its line. One
+    /// placed down from the page or the margin keeps out only its anchoring paragraph and the
+    /// paragraphs after it, and the earlier lines run under it. This is F-Office's layout before
+    /// the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FollowingText,
+    /// Every drawing that wraps text, wherever its place down counts from: the cell is laid out
+    /// again with the wrap in place, so that every line of the cell whose height meets the wrap
+    /// keeps out of it, as when the cell's first paragraph anchors the drawing.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AnyPlace,
+}
+quirk!(CellUpwardWraps: FollowingText, AnyPlace);
+
 /// Which wraps of floating drawings, text boxes and frames move an inline table of the body:
 /// only those that cover the table's top, or also those that start below its top, inside its
 /// height (`layout::table`, `layout::table::row_flow`).
@@ -7381,6 +7515,41 @@ impl SpacedCellText {
     }
 }
 
+/// How the device sums the text edge of a cell in a row with cell spacing, from which the cell's
+/// lines take their dot (`layout/decisions.rs`, the room of a cell's text): the sum in fixed-point
+/// points decides on which side a text edge that lies exactly half a dot past a whole dot falls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpacedCellEdge {
+    /// As in a cell without spacing: the cell's left margin is a part of its own, after the
+    /// page column's edge and the text edge's distance from it less the margin.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    MarginPart,
+    /// The text edge is one length past the page column's edge: the edge of the cell's box, its
+    /// left line and its left margin together, so that only that one length rounds in
+    /// fixed-point points.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    OneLength,
+}
+quirk!(SpacedCellEdge: MarginPart, OneLength);
+
+impl SpacedCellEdge {
+    /// The part of a cell's text edge, `margin` inside the cell's edge, that the device sums as
+    /// a part of its own: the margin, or none for a cell of a row with cell spacing (`spaced`)
+    /// under `OneLength`.
+    #[must_use]
+    pub fn own_part(self, spaced: bool, margin: f_office_units::Length) -> f_office_units::Length {
+        match self {
+            Self::OneLength if spaced => f_office_units::Length::ZERO,
+            Self::OneLength | Self::MarginPart => margin,
+        }
+    }
+}
+
 /// How wide the columns of a table with cell spacing are (`layout/table/shape.rs`, the column
 /// widths of a table).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -7485,6 +7654,101 @@ pub enum SpacedMergeBox {
     OneBox,
 }
 quirk!(SpacedMergeBox: EachRow, OneBox);
+
+/// How the least width of a cell over several columns of a table of automatic layout counts in
+/// its columns' least widths, where the columns do not all ask for a percent and one of them has
+/// a cell of its own (`layout/table/columns.rs`, the least widths of the columns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpanLeastWidth {
+    /// Where the cell's least width passes what its columns ask for together, their least widths
+    /// grow to hold it, each in proportion to what it asks for and its own least width. This
+    /// keeps F-Office's existing pages rather than asserting a behavior of the targets that choose
+    /// it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Spread,
+    /// As `Spread` where the cell's least width passes what its columns ask for together by more
+    /// than `SPAN_LEAST_WIDTH_ALLOWANCE`; where it passes them by that or less, each column takes
+    /// what it asks for as its least width.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Allowance,
+}
+quirk!(SpanLeastWidth: Spread, Allowance);
+
+/// How the text of a cell over several columns of a table of automatic layout counts toward the
+/// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpanWidest {
+    /// Where the widest line of the cell's text passes what its columns ask for together, it
+    /// grows their widest widths, and the widths that columns filled only by cells over several
+    /// columns ask for; a column that a cell of one column asks a width for leaves its widest
+    /// width out. This keeps F-Office's existing pages rather than asserting a behavior of the
+    /// targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Text,
+    /// As a cell of one column: a cell that asks for a width counts that width, and its text
+    /// grows none of its columns; a cell that asks for none counts the widest line of its text,
+    /// spread over its columns as `Text` spreads it, also in the columns that ask for a width.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    AsCells,
+}
+quirk!(SpanWidest: Text, AsCells);
+
+/// Whether a first-line indent that starts the first line of a paragraph right of its left
+/// indent counts in the paragraph's least width in a cell of a table of automatic layout
+/// (`layout/measure.rs`, the least width of a paragraph). A hanging indent counts either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FirstLineLeastWidth {
+    /// It counts in every mode: the first word counts from the first line's start. This keeps
+    /// F-Office's existing pages rather than asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Counted,
+    /// It counts from compatibility mode 15 (`FIRST_LINE_LEAST_WIDTH_MODE`); before that mode the
+    /// first word counts from the left indent.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ByMode,
+}
+quirk!(FirstLineLeastWidth: Counted, ByMode);
+
+/// Whether a paragraph breaks between East Asian characters where neither the paragraph nor the
+/// settings name an East Asian language (`layout/measure.rs`, the line-breaking rules of a
+/// paragraph), in its lines and in its least width in a cell of a table of automatic layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnnamedEastAsianBreaks {
+    /// Never: a run of East Asian characters stays one word, unless `w:wordWrap` is off. This
+    /// keeps F-Office's existing pages rather than asserting a behavior of the targets that
+    /// choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Whole,
+    /// Where the document's default run properties name an East Asian font in their East Asian
+    /// slot, or the document has none and takes those of Word's template, which name the theme's
+    /// East Asian font there, the paragraph breaks as where only the settings name an East Asian
+    /// language, in its lines and its least width: between two characters of which one is a
+    /// non-Hangul East Asian character, with no kinsoku sets. Without such a font, the
+    /// compatibility option `w:useFELayout` makes only its least width break so.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ByDefaults,
+}
+quirk!(UnnamedEastAsianBreaks: Whole, ByDefaults);
 
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
@@ -8152,9 +8416,11 @@ pub enum MissingFontFallback {
     /// - status: derived
     #[default]
     ByTheme,
-    /// Cambria when the font table has no entry for the font or its entry's font class
-    /// (`w:family`) is `roman`, and Calibri for an entry of another class or of none, with or
-    /// without a theme.
+    /// A symbol font for an entry of the symbol character set, a font of the complex script
+    /// that the entry's code pages name, the face of the entry's **script range**, a classic
+    /// Windows family for some prefixes of the name, and else Cambria when the font table has no
+    /// entry for the font or its entry's font class (`w:family`) is `roman`, and Calibri for an
+    /// entry of another class or of none, with or without a theme.
     ///
     /// - class: undocumented
     /// - status: derived
@@ -8341,7 +8607,7 @@ pub enum ChartAxisRoom {
     /// labels and a shorter plot area take fewer and larger units. The height is that of the
     /// plot area whose category labels below take one upright line, before they are wrapped or
     /// turned. A deleted value axis (`c:delete val="1"`), which has no labels, takes at most as
-    /// many as leave room for `CHART_DELETED_AXIS_LINES` more single lines of the chart text in
+    /// many as leave room for `CHART_AXIS_SPARE_LINES` more single lines of the chart text in
     /// the height of the automatic plot area without category labels below it, also where the
     /// plot area has a manual inner box.
     ///
@@ -8818,6 +9084,24 @@ pub enum ChartAreaLine {
     Last,
 }
 quirk!(ChartAreaLine: WithFill, Last);
+
+/// The **places of a chart's rectangles**: whether the target's PDF writer moves the lines, the
+/// bars and the other rectangles of a chart as it moves the borders and the shading of a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChartRectangles {
+    /// F-Office's earlier reading: the writer moves them as every filled rectangle of the page.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    AsPage,
+    /// They stay where the layout of the chart puts them, as its other shapes do.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    InPlace,
+}
+quirk!(ChartRectangles: AsPage, InPlace);
 
 /// The **clip of an inline chart**: what of a chart in a line shows where the chart, or the
 /// line of its area, reaches past its line.
@@ -10047,6 +10331,71 @@ pub enum AlignedCheckBoxEnd {
 }
 quirk!(AlignedCheckBoxEnd: Unended, BoxStep);
 
+/// Where the written text of a centered or right-aligned line ends under `AlignedEnds::OnDots`
+/// when its last written piece is an inline object, a picture or an OLE object, that follows a
+/// glyph, which decides how far the line moves (`layout::line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignedObjectEnd {
+    /// Nowhere: such a line has no written end and keeps its exact start. This is F-Office's
+    /// layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Unended,
+    /// At the dot where the written text before the object ends, plus the object's width in
+    /// whole dots: the step that the device's steps take across a DrawingML picture (its width
+    /// in whole twips toward zero, then in whole dots down), and for a VML picture or an OLE
+    /// object its width on the nearest dot. The line then moves by the free whole dots between
+    /// that end and the dot of its space's right edge, or by half of them, as other such lines
+    /// do. A line with the object alone keeps its exact start.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ObjectStep,
+}
+quirk!(AlignedObjectEnd: Unended, ObjectStep);
+
+/// Where an inline DrawingML picture (`wp:inline`) of a centered or right-aligned line stands
+/// when `AlignedEnds::OnDots` moves the line from its exact start (`layout::line::draw`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignedDrawingPicture {
+    /// It moves with the line, as its glyphs and a VML picture do. This is F-Office's layout
+    /// before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WithLine,
+    /// It keeps its place in the line laid out from its exact start, while the line's glyphs
+    /// and its VML pictures move.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ExactPlace,
+}
+quirk!(AlignedDrawingPicture: WithLine, ExactPlace);
+
+/// How the device's whole-dot steps of a line's glyphs (`GridAdvances::RightEdgeSteps`) go on
+/// after an inline VML picture or OLE object (`v:imagedata` in a `w:pict` or `w:object`) that
+/// the line's text continues after (`grid::EdgeSteps`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VmlObjectSteps {
+    /// They start again: the next glyph goes to the nearest dot of its exact place and counts in
+    /// the segment that the device's segment rule gives after a gap. This is F-Office's layout
+    /// before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Restarted,
+    /// They go on across the object as across an inline DrawingML picture, by the object's
+    /// width on the nearest dot: the glyphs after it take the dots that they would take after
+    /// a stretch of that many whole dots without glyphs.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    NearestDotStep,
+}
+quirk!(VmlObjectSteps: Restarted, NearestDotStep);
+
 /// Where a line of a right-to-left paragraph (`w:bidi`) draws the square of a check box form
 /// field: in the room that the line keeps for it, or from the room's right end rightward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10466,6 +10815,52 @@ pub enum AutoSpaceShrink {
 }
 quirk!(AutoSpaceShrink: WithMarks, AnySpacingControl);
 
+/// Where the fills and lines of a run (its underline, strike lines, highlight and shading) start
+/// and end on its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunLineSpan {
+    /// At the places of its glyphs and their advances: what the line puts after its last glyph,
+    /// such as a share of justification's room or an automatic space, lies outside them, and they
+    /// start at its first glyph's place, also where that glyph is an opening mark that gives up
+    /// its blank half before the line's place. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Advances,
+    /// At the steps of its glyphs on a line of text that reads from the left: where another
+    /// run's glyph follows its last one, they run on to the end of that glyph's cell, which
+    /// holds what the line puts after it: the next glyph's place, or past it where the next
+    /// glyph gives up a blank before its place. They start no earlier than the end of the line's
+    /// lead, where an opening mark that starts the line gives up its blank half. Its border
+    /// keeps the places and advances of its glyphs.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Steps,
+}
+quirk!(RunLineSpan: Advances, Steps);
+
+/// Where a compressed punctuation mark that starts its line, and whose script gives up half of a
+/// mark's share on each side of it inside the line (such as a Traditional Chinese comma, which
+/// stands in the middle of its em), gives up its share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartMarkShare {
+    /// All of it after the mark, which stays at the line's start. This is F-Office's earlier
+    /// layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AllAfter,
+    /// Before compatibility mode 15, half of it before the mark and the rest after it, as inside
+    /// the line: the mark stands half its share left of the line's start, and the glyphs after
+    /// it keep their places. From mode 15 all of it after the mark.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    HalfBefore,
+}
+quirk!(StartMarkShare: AllAfter, HalfBefore);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10838,29 +11233,33 @@ pub enum TableJunctionSquares {
 }
 quirk!(TableJunctionSquares: Crossing, Owned);
 
-/// Which of two lines of one width a table draws where two cells meet, each cell giving the
-/// line a side of its own or of the table's inside line (`layout/table.rs`).
+/// Which of two lines a table draws where two cells meet, each cell giving the line a side of
+/// its own, of a region of the table's style or of the table's inside line
+/// (`layout/table.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellLineTies {
-    /// The cell that lays out the line keeps its own side: the lower cell's side on a line
-    /// between two rows and the right cell's side, drawn over the left cell's, on a line
-    /// between two cells. This is F-Office's earlier drawing.
+pub enum CellLineConflicts {
+    /// The wider of the two lines, its lines and gaps counted, and of two lines of one width the
+    /// side of the cell that lays out the line: the lower cell's side on a line between two rows
+    /// and the right cell's side on a line between two cells. This is F-Office's earlier
+    /// drawing.
     ///
     /// - class: undocumented
     /// - status: derived
-    OwnSide,
-    /// Of two sides of the same line style, a solid side over a dashed one, and of two sides of
-    /// the same style and dashes, the darker color: the smaller red plus blue plus twice green,
-    /// then the smaller blue plus twice green, then the smaller green, the automatic color as
-    /// black. Whatever cell gives it, and whether it is the cell's own side or the table's
-    /// inside line, the same side is drawn. Two sides that differ otherwise, and two that look
-    /// the same, keep the side of the cell that lays out the line.
+    Wider,
+    /// The heavier of the two lines: each weighs its width, `w:sz` in eighths of a point, times
+    /// its style's number (`CELL_LINE_NUMBERS`), and a `dotted` or `dashed` line weighs
+    /// `DASHED_CELL_LINE_WEIGHT` whatever its width. Of two lines of one weight, the style later
+    /// in the order of `ST_Border`; of two lines of one style, the darker color: the smaller red
+    /// plus blue plus twice green, then the smaller blue plus twice green, then the smaller
+    /// green, the automatic color as black. Whatever cell gives it, and whether it is the cell's
+    /// own side, a region's or the table's inside line, the same side is drawn. Two sides that
+    /// weigh and look the same keep the side of the cell that lays out the line.
     ///
-    /// - class: undocumented
+    /// - class: specification
     /// - status: measured
-    SolidThenDarker,
+    Weighed,
 }
-quirk!(CellLineTies: OwnSide, SolidThenDarker);
+quirk!(CellLineConflicts: Wider, Weighed);
 
 /// Whether the endnotes' separator stays alone at the foot of a page when the first lines of
 /// the first endnote do not fit below it (`layout/endnotes.rs`).
@@ -11215,7 +11614,7 @@ pub enum MissingFontSets {
     Charset,
     /// The character set names a set, or else, for a name that the target has no substitute of
     /// its own for, the first code page of the entry's font signature of Shift JIS, Wansung,
-    /// Big5 and GB 2312, in that order, or else its Unicode range of Bopomofo, which names Big5;
+    /// Big5 and GB 2312, in that order, or else its **script range** Bopomofo, which names Big5;
     /// the class `roman` takes the serif font of the set as with the character set, and
     /// `MingLiU` for Big5 of the range. A name without an entry, for which the target has no
     /// substitute of its own, gives what Word knows of it: some names of Chinese fonts give the
@@ -11596,6 +11995,8 @@ pub struct Quirks {
     pub(crate) exact_spaced_bottom: ExactSpacedBottom,
     /// See [`TableLines`].
     pub(crate) table_lines: TableLines,
+    /// See [`PlainRowClosing`].
+    pub(crate) plain_row_closing: PlainRowClosing,
     /// See [`CompoundTableLines`].
     pub(crate) compound_table_lines: CompoundTableLines,
     /// See [`CenteredTableLines`].
@@ -11622,6 +12023,8 @@ pub struct Quirks {
     pub(crate) upright_forms: UprightForms,
     /// See [`HorizontalRuns`].
     pub(crate) horizontal_runs: HorizontalRuns,
+    /// See [`CombineLayout`].
+    pub(crate) combine_layout: CombineLayout,
     /// See [`NarrowBaseText`].
     pub(crate) narrow_base_text: NarrowBaseText,
     /// See [`TurnedPicture`].
@@ -11802,6 +12205,8 @@ pub struct Quirks {
     pub(crate) grid_single_line: GridSingleLine,
     /// See [`GridMultipleLine`].
     pub(crate) grid_multiple_line: GridMultipleLine,
+    /// See [`GridBand`].
+    pub(crate) grid_band: GridBand,
     /// See [`GridStepsTop`].
     pub(crate) grid_steps_top: GridStepsTop,
     /// See [`ObjectAscent`].
@@ -11828,6 +12233,8 @@ pub struct Quirks {
     pub(crate) floating_table_top: FloatingTableTop,
     /// See [`FloatingTableLeft`].
     pub(crate) floating_table_left: FloatingTableLeft,
+    /// See [`FloatingOffsetCodes`].
+    pub(crate) floating_offset_codes: FloatingOffsetCodes,
     /// See [`FloatingOffsetText`].
     pub(crate) floating_offset_text: FloatingOffsetText,
     /// See [`FloatingTableWrap`].
@@ -11840,6 +12247,8 @@ pub struct Quirks {
     pub(crate) exact_page_row_top: ExactPageRowTop,
     /// See [`FrameLeft`].
     pub(crate) frame_left: FrameLeft,
+    /// See [`FrameOffsetCodes`].
+    pub(crate) frame_offset_codes: FrameOffsetCodes,
     /// See [`FrameLastBox`].
     pub(crate) frame_last_box: FrameLastBox,
     /// See [`FrameTop`].
@@ -11896,6 +12305,8 @@ pub struct Quirks {
     pub(crate) cell_drawing_bounds: CellDrawingBounds,
     /// See [`OutsideCellDrawings`].
     pub(crate) outside_cell_drawings: OutsideCellDrawings,
+    /// See [`CellUpwardWraps`].
+    pub(crate) cell_upward_wraps: CellUpwardWraps,
     /// See [`InlineTableWraps`].
     pub(crate) inline_table_wraps: InlineTableWraps,
     /// See [`TurnedWrapBox`].
@@ -11910,6 +12321,8 @@ pub struct Quirks {
     pub(crate) cell_top_band: CellTopBand,
     /// See [`SpacedCellText`].
     pub(crate) spaced_cell_text: SpacedCellText,
+    /// See [`SpacedCellEdge`].
+    pub(crate) spaced_cell_edge: SpacedCellEdge,
     /// See [`SpacedColumns`].
     pub(crate) spaced_columns: SpacedColumns,
     /// See [`OwnRowAlignment`].
@@ -11918,6 +12331,14 @@ pub struct Quirks {
     pub(crate) own_row_spacing: OwnRowSpacing,
     /// See [`SpacedMergeBox`].
     pub(crate) spaced_merge_box: SpacedMergeBox,
+    /// See [`SpanLeastWidth`].
+    pub(crate) span_least_width: SpanLeastWidth,
+    /// See [`SpanWidest`].
+    pub(crate) span_widest: SpanWidest,
+    /// See [`FirstLineLeastWidth`].
+    pub(crate) first_line_least_width: FirstLineLeastWidth,
+    /// See [`UnnamedEastAsianBreaks`].
+    pub(crate) unnamed_east_asian_breaks: UnnamedEastAsianBreaks,
     /// See [`SpacedTableBreaks`].
     pub(crate) spaced_table_breaks: SpacedTableBreaks,
     /// See [`CharGridRightIndent`].
@@ -12224,6 +12645,12 @@ pub struct Quirks {
     pub(crate) check_box_height: CheckBoxHeight,
     /// See [`AlignedCheckBoxEnd`].
     pub(crate) aligned_check_box_end: AlignedCheckBoxEnd,
+    /// See [`AlignedObjectEnd`].
+    pub(crate) aligned_object_end: AlignedObjectEnd,
+    /// See [`AlignedDrawingPicture`].
+    pub(crate) aligned_drawing_picture: AlignedDrawingPicture,
+    /// See [`VmlObjectSteps`].
+    pub(crate) vml_object_steps: VmlObjectSteps,
     /// See [`RightToLeftCheckBoxPlace`].
     pub(crate) right_to_left_check_box_place: RightToLeftCheckBoxPlace,
     /// See [`ListLevelReading`].
@@ -12278,8 +12705,8 @@ pub struct Quirks {
     pub(crate) dashed_table_joints: DashedTableJoints,
     /// See [`TableJunctionSquares`].
     pub(crate) table_junction_squares: TableJunctionSquares,
-    /// See [`CellLineTies`].
-    pub(crate) cell_line_ties: CellLineTies,
+    /// See [`CellLineConflicts`].
+    pub(crate) cell_line_conflicts: CellLineConflicts,
     /// See [`EndnoteSeparatorKeep`].
     pub(crate) endnote_separator_keep: EndnoteSeparatorKeep,
     /// See [`ClosingDashStart`].
@@ -12340,6 +12767,8 @@ pub struct Quirks {
     pub(crate) inline_picture_clip: InlinePictureClip,
     /// See [`ChartAreaLine`].
     pub(crate) chart_area_line: ChartAreaLine,
+    /// See [`ChartRectangles`].
+    pub(crate) chart_rectangles: ChartRectangles,
     /// See [`InlineChartClip`].
     pub(crate) inline_chart_clip: InlineChartClip,
     /// See [`ChartLineStrokes`].
@@ -12528,6 +12957,10 @@ pub struct Quirks {
     pub(crate) mark_shrink_switch: MarkShrinkSwitch,
     /// See [`AutoSpaceShrink`].
     pub(crate) auto_space_shrink: AutoSpaceShrink,
+    /// See [`RunLineSpan`].
+    pub(crate) run_line_span: RunLineSpan,
+    /// See [`StartMarkShare`].
+    pub(crate) start_mark_share: StartMarkShare,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -12548,6 +12981,7 @@ pub const NAMES: &[&str] = &[
     LowMultipleBaseline::NAME,
     ExactSpacedBottom::NAME,
     TableLines::NAME,
+    PlainRowClosing::NAME,
     CompoundTableLines::NAME,
     CenteredTableLines::NAME,
     CenteredTablePlace::NAME,
@@ -12561,6 +12995,7 @@ pub const NAMES: &[&str] = &[
     UprightAlong::NAME,
     UprightForms::NAME,
     HorizontalRuns::NAME,
+    CombineLayout::NAME,
     NarrowBaseText::NAME,
     TurnedPicture::NAME,
     BorderDashes::NAME,
@@ -12651,6 +13086,7 @@ pub const NAMES: &[&str] = &[
     VmlShapeTop::NAME,
     GridSingleLine::NAME,
     GridMultipleLine::NAME,
+    GridBand::NAME,
     GridStepsTop::NAME,
     ObjectAscent::NAME,
     LoweredPictureAscent::NAME,
@@ -12664,12 +13100,14 @@ pub const NAMES: &[&str] = &[
     BandHeight::NAME,
     FloatingTableTop::NAME,
     FloatingTableLeft::NAME,
+    FloatingOffsetCodes::NAME,
     FloatingOffsetText::NAME,
     FloatingTableWrap::NAME,
     FloatingTableUpward::NAME,
     FloatingTableOverlap::NAME,
     ExactPageRowTop::NAME,
     FrameLeft::NAME,
+    FrameOffsetCodes::NAME,
     FrameLastBox::NAME,
     FrameTop::NAME,
     FrameLastLine::NAME,
@@ -12698,6 +13136,7 @@ pub const NAMES: &[&str] = &[
     CellClipStart::NAME,
     CellDrawingBounds::NAME,
     OutsideCellDrawings::NAME,
+    CellUpwardWraps::NAME,
     InlineTableWraps::NAME,
     TurnedWrapBox::NAME,
     GapTableWidths::NAME,
@@ -12705,10 +13144,15 @@ pub const NAMES: &[&str] = &[
     CellFillRows::NAME,
     CellTopBand::NAME,
     SpacedCellText::NAME,
+    SpacedCellEdge::NAME,
     SpacedColumns::NAME,
     OwnRowAlignment::NAME,
     OwnRowSpacing::NAME,
     SpacedMergeBox::NAME,
+    SpanLeastWidth::NAME,
+    SpanWidest::NAME,
+    FirstLineLeastWidth::NAME,
+    UnnamedEastAsianBreaks::NAME,
     SpacedTableBreaks::NAME,
     CharGridRightIndent::NAME,
     StyleRegionBorders::NAME,
@@ -12862,6 +13306,9 @@ pub const NAMES: &[&str] = &[
     CheckBoxStrokes::NAME,
     CheckBoxHeight::NAME,
     AlignedCheckBoxEnd::NAME,
+    AlignedObjectEnd::NAME,
+    AlignedDrawingPicture::NAME,
+    VmlObjectSteps::NAME,
     RightToLeftCheckBoxPlace::NAME,
     ListLevelReading::NAME,
     RepeatedNoteId::NAME,
@@ -12889,7 +13336,7 @@ pub const NAMES: &[&str] = &[
     TableJoints::NAME,
     DashedTableJoints::NAME,
     TableJunctionSquares::NAME,
-    CellLineTies::NAME,
+    CellLineConflicts::NAME,
     EndnoteSeparatorKeep::NAME,
     ClosingDashStart::NAME,
     SmallGapBorders::NAME,
@@ -12917,6 +13364,7 @@ pub const NAMES: &[&str] = &[
     PictureTurns::NAME,
     InlinePictureClip::NAME,
     ChartAreaLine::NAME,
+    ChartRectangles::NAME,
     InlineChartClip::NAME,
     ChartLineStrokes::NAME,
     ChartCompoundLines::NAME,
@@ -13014,6 +13462,8 @@ pub const NAMES: &[&str] = &[
     EastAsianDefaultUse::NAME,
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
+    RunLineSpan::NAME,
+    StartMarkShare::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -13074,6 +13524,7 @@ impl Quirks {
             low_multiple_baseline: one(variant)?,
             exact_spaced_bottom: one(variant)?,
             table_lines: one(variant)?,
+            plain_row_closing: one(variant)?,
             compound_table_lines: one(variant)?,
             centered_table_lines: one(variant)?,
             centered_table_place: one(variant)?,
@@ -13087,6 +13538,7 @@ impl Quirks {
             upright_along: one(variant)?,
             upright_forms: one(variant)?,
             horizontal_runs: one(variant)?,
+            combine_layout: one(variant)?,
             narrow_base_text: one(variant)?,
             turned_picture: one(variant)?,
             border_dashes: one(variant)?,
@@ -13177,6 +13629,7 @@ impl Quirks {
             vml_shape_top: one(variant)?,
             grid_single_line: one(variant)?,
             grid_multiple_line: one(variant)?,
+            grid_band: one(variant)?,
             grid_steps_top: one(variant)?,
             object_ascent: one(variant)?,
             lowered_picture_ascent: one(variant)?,
@@ -13190,12 +13643,14 @@ impl Quirks {
             band_height: one(variant)?,
             floating_table_top: one(variant)?,
             floating_table_left: one(variant)?,
+            floating_offset_codes: one(variant)?,
             floating_offset_text: one(variant)?,
             floating_table_wrap: one(variant)?,
             floating_table_upward: one(variant)?,
             floating_table_overlap: one(variant)?,
             exact_page_row_top: one(variant)?,
             frame_left: one(variant)?,
+            frame_offset_codes: one(variant)?,
             frame_last_box: one(variant)?,
             frame_top: one(variant)?,
             frame_last_line: one(variant)?,
@@ -13224,6 +13679,7 @@ impl Quirks {
             cell_clip_start: one(variant)?,
             cell_drawing_bounds: one(variant)?,
             outside_cell_drawings: one(variant)?,
+            cell_upward_wraps: one(variant)?,
             inline_table_wraps: one(variant)?,
             turned_wrap_box: one(variant)?,
             gap_table_widths: one(variant)?,
@@ -13231,10 +13687,15 @@ impl Quirks {
             cell_fill_rows: one(variant)?,
             cell_top_band: one(variant)?,
             spaced_cell_text: one(variant)?,
+            spaced_cell_edge: one(variant)?,
             spaced_columns: one(variant)?,
             own_row_alignment: one(variant)?,
             own_row_spacing: one(variant)?,
             spaced_merge_box: one(variant)?,
+            span_least_width: one(variant)?,
+            span_widest: one(variant)?,
+            first_line_least_width: one(variant)?,
+            unnamed_east_asian_breaks: one(variant)?,
             spaced_table_breaks: one(variant)?,
             char_grid_right_indent: one(variant)?,
             style_region_borders: one(variant)?,
@@ -13388,6 +13849,9 @@ impl Quirks {
             check_box_strokes: one(variant)?,
             check_box_height: one(variant)?,
             aligned_check_box_end: one(variant)?,
+            aligned_object_end: one(variant)?,
+            aligned_drawing_picture: one(variant)?,
+            vml_object_steps: one(variant)?,
             right_to_left_check_box_place: one(variant)?,
             list_level_reading: one(variant)?,
             repeated_note_id: one(variant)?,
@@ -13415,7 +13879,7 @@ impl Quirks {
             table_joints: one(variant)?,
             dashed_table_joints: one(variant)?,
             table_junction_squares: one(variant)?,
-            cell_line_ties: one(variant)?,
+            cell_line_conflicts: one(variant)?,
             endnote_separator_keep: one(variant)?,
             closing_dash_start: one(variant)?,
             small_gap_borders: one(variant)?,
@@ -13443,6 +13907,7 @@ impl Quirks {
             picture_turns: one(variant)?,
             inline_picture_clip: one(variant)?,
             chart_area_line: one(variant)?,
+            chart_rectangles: one(variant)?,
             inline_chart_clip: one(variant)?,
             chart_line_strokes: one(variant)?,
             chart_compound_lines: one(variant)?,
@@ -13540,6 +14005,8 @@ impl Quirks {
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
+            run_line_span: one(variant)?,
+            start_mark_share: one(variant)?,
         })
     }
 }
@@ -13568,6 +14035,7 @@ impl Quirks {
             |quirks| chosen(quirks.low_multiple_baseline),
             |quirks| chosen(quirks.exact_spaced_bottom),
             |quirks| chosen(quirks.table_lines),
+            |quirks| chosen(quirks.plain_row_closing),
             |quirks| chosen(quirks.compound_table_lines),
             |quirks| chosen(quirks.centered_table_lines),
             |quirks| chosen(quirks.centered_table_place),
@@ -13581,6 +14049,7 @@ impl Quirks {
             |quirks| chosen(quirks.upright_along),
             |quirks| chosen(quirks.upright_forms),
             |quirks| chosen(quirks.horizontal_runs),
+            |quirks| chosen(quirks.combine_layout),
             |quirks| chosen(quirks.narrow_base_text),
             |quirks| chosen(quirks.turned_picture),
             |quirks| chosen(quirks.border_dashes),
@@ -13671,6 +14140,7 @@ impl Quirks {
             |quirks| chosen(quirks.vml_shape_top),
             |quirks| chosen(quirks.grid_single_line),
             |quirks| chosen(quirks.grid_multiple_line),
+            |quirks| chosen(quirks.grid_band),
             |quirks| chosen(quirks.grid_steps_top),
             |quirks| chosen(quirks.object_ascent),
             |quirks| chosen(quirks.lowered_picture_ascent),
@@ -13684,12 +14154,14 @@ impl Quirks {
             |quirks| chosen(quirks.band_height),
             |quirks| chosen(quirks.floating_table_top),
             |quirks| chosen(quirks.floating_table_left),
+            |quirks| chosen(quirks.floating_offset_codes),
             |quirks| chosen(quirks.floating_offset_text),
             |quirks| chosen(quirks.floating_table_wrap),
             |quirks| chosen(quirks.floating_table_upward),
             |quirks| chosen(quirks.floating_table_overlap),
             |quirks| chosen(quirks.exact_page_row_top),
             |quirks| chosen(quirks.frame_left),
+            |quirks| chosen(quirks.frame_offset_codes),
             |quirks| chosen(quirks.frame_last_box),
             |quirks| chosen(quirks.frame_top),
             |quirks| chosen(quirks.frame_last_line),
@@ -13718,6 +14190,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_clip_start),
             |quirks| chosen(quirks.cell_drawing_bounds),
             |quirks| chosen(quirks.outside_cell_drawings),
+            |quirks| chosen(quirks.cell_upward_wraps),
             |quirks| chosen(quirks.inline_table_wraps),
             |quirks| chosen(quirks.turned_wrap_box),
             |quirks| chosen(quirks.gap_table_widths),
@@ -13725,10 +14198,15 @@ impl Quirks {
             |quirks| chosen(quirks.cell_fill_rows),
             |quirks| chosen(quirks.cell_top_band),
             |quirks| chosen(quirks.spaced_cell_text),
+            |quirks| chosen(quirks.spaced_cell_edge),
             |quirks| chosen(quirks.spaced_columns),
             |quirks| chosen(quirks.own_row_alignment),
             |quirks| chosen(quirks.own_row_spacing),
             |quirks| chosen(quirks.spaced_merge_box),
+            |quirks| chosen(quirks.span_least_width),
+            |quirks| chosen(quirks.span_widest),
+            |quirks| chosen(quirks.first_line_least_width),
+            |quirks| chosen(quirks.unnamed_east_asian_breaks),
             |quirks| chosen(quirks.spaced_table_breaks),
             |quirks| chosen(quirks.char_grid_right_indent),
             |quirks| chosen(quirks.style_region_borders),
@@ -13882,6 +14360,9 @@ impl Quirks {
             |quirks| chosen(quirks.check_box_strokes),
             |quirks| chosen(quirks.check_box_height),
             |quirks| chosen(quirks.aligned_check_box_end),
+            |quirks| chosen(quirks.aligned_object_end),
+            |quirks| chosen(quirks.aligned_drawing_picture),
+            |quirks| chosen(quirks.vml_object_steps),
             |quirks| chosen(quirks.right_to_left_check_box_place),
             |quirks| chosen(quirks.list_level_reading),
             |quirks| chosen(quirks.repeated_note_id),
@@ -13909,7 +14390,7 @@ impl Quirks {
             |quirks| chosen(quirks.table_joints),
             |quirks| chosen(quirks.dashed_table_joints),
             |quirks| chosen(quirks.table_junction_squares),
-            |quirks| chosen(quirks.cell_line_ties),
+            |quirks| chosen(quirks.cell_line_conflicts),
             |quirks| chosen(quirks.endnote_separator_keep),
             |quirks| chosen(quirks.closing_dash_start),
             |quirks| chosen(quirks.small_gap_borders),
@@ -13937,6 +14418,7 @@ impl Quirks {
             |quirks| chosen(quirks.picture_turns),
             |quirks| chosen(quirks.inline_picture_clip),
             |quirks| chosen(quirks.chart_area_line),
+            |quirks| chosen(quirks.chart_rectangles),
             |quirks| chosen(quirks.inline_chart_clip),
             |quirks| chosen(quirks.chart_line_strokes),
             |quirks| chosen(quirks.chart_compound_lines),
@@ -14034,6 +14516,8 @@ impl Quirks {
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),
+            |quirks| chosen(quirks.run_line_span),
+            |quirks| chosen(quirks.start_mark_share),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

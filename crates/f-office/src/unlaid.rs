@@ -3,8 +3,6 @@
 
 use std::sync::Arc;
 
-use f_office_opc::Package;
-
 use crate::{CommentInfo, Error, Options, RandomAccessRead, Revision, TextBlock, Warned, Warning};
 
 /// A DOCX file read for the target of its options without the layout, so without fonts: the
@@ -27,8 +25,8 @@ impl UnlaidDocument {
     /// Returns an error when the file is not a readable DOCX package, or when the configuration
     /// or the target's profile does not read.
     pub fn open(docx: &[u8], options: &Options) -> Result<Warned<Self>, Error> {
-        let package = crate::open_package_bytes(docx, &options.limits)?;
-        Self::of_package(&package, options)
+        let opened = crate::open_package_bytes(docx, &options.limits)?;
+        Self::of_package(&opened, options)
     }
 
     /// Reads a DOCX file from a random-access byte source as [`UnlaidDocument::open`] does,
@@ -41,19 +39,17 @@ impl UnlaidDocument {
         source: Arc<dyn RandomAccessRead>,
         options: &Options,
     ) -> Result<Warned<Self>, Error> {
-        let package = crate::open_package_source(source, &options.limits)?;
-        Self::of_package(&package, options)
+        let opened = crate::open_package_source(source, &options.limits)?;
+        Self::of_package(&opened, options)
     }
 
-    /// Reads the indexed `package` with `options`.
-    fn of_package(package: &Package, options: &Options) -> Result<Warned<Self>, Error> {
-        let read =
-            f_office_docx::read_unlaid(package, &options.layout()).map_err(
-                |error| match error {
-                    f_office_docx::Error::Configuration(error) => Error::Configuration(error),
-                    error => Error::Docx(error),
-                },
-            )?;
+    /// Reads the indexed package `opened` with `options`.
+    fn of_package(opened: &crate::OpenedPackage, options: &Options) -> Result<Warned<Self>, Error> {
+        let read = f_office_docx::read_unlaid(&opened.package, &opened.layout(options.layout()))
+            .map_err(|error| match error {
+                f_office_docx::Error::Configuration(error) => Error::Configuration(error),
+                error => Error::Docx(error),
+            })?;
         let warnings = read.warnings.map(Warning::Docx);
         let f_office_docx::Unlaid {
             text_blocks,

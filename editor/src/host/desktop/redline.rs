@@ -16,7 +16,7 @@ use crate::chrome::CustomItem;
 use crate::chrome::command_table::TopMenu;
 
 /// Custom menu item id registered by the desktop host under `Tools -> Compare documents…`.
-pub const COMPARE_DOCUMENTS_ITEM_ID: &str = "compareDocuments";
+pub use crate::chrome::COMPARE_DOCUMENTS_ITEM_ID;
 
 /// Builds the desktop-only `Tools -> Compare documents…` menu item.
 #[must_use]
@@ -24,6 +24,7 @@ pub fn compare_documents_item() -> CustomItem {
     CustomItem {
         id: SharedString::new_static(COMPARE_DOCUMENTS_ITEM_ID),
         menu: TopMenu::Tools,
+        top_group: None,
         label: SharedString::new_static("Compare documents…"),
         key: None,
     }

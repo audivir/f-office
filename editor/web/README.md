@@ -37,6 +37,7 @@ Serve `editor/web/` over HTTP with COOP/COEP headers (`Cross-Origin-Opener-Polic
 - `?embed`: mounts the editor inside a host page container with an external header bar.
 - `?doc=NAME`: opens `documents/NAME` in place of a blank document.
 - `?font=NAME`: loads `documents/NAME` as an extra font (repeatable).
+- `?room=NAME`: a local stand-in of the live room. The tabs of one browser that open the same room and the same document see each other's carets, selections, name flags and avatars, over a `BroadcastChannel`; only the presence travels, never an edit. `?person=ID` makes two tabs one person, `?name=TEXT` names them, `?role=editor|commenter|viewer|owner` sets the role (default `editor`) and `?agent` marks an agent. The page records the presences that it gives the editor in `window.__foffice_presences` and each change of follow mode in `window.__foffice_follows`.
 - `?bench`: loads the bundle built with `--features bench` from `bench/pkg/`, exposing `window.__foffice_latency` (`report()`, `reset()`, and `injectRasterFaults(delayMs, suppress, inFrameDrawing)`).
 
 ## Automated IME Testing

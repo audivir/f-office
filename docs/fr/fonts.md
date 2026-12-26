@@ -6,7 +6,9 @@ section: "Guides"
 order: 4
 ---
 
-Deux moteurs de rendu ne peuvent couper les lignes et les pages exactement aux mêmes endroits que s'ils mesurent exactement les mêmes largeurs de glyphes. Comme les polices principales de Microsoft Word (Calibri, Cambria, Aptos, Arial, Times New Roman, entre autres) ne sont livrées qu'avec Windows et Office, F-Office s'appuie sur [Compatifont](https://compatifont.com) — une famille gratuite de polices libres à métriques compatibles publiée sous SIL Open Font License.
+F-Office ne coupe les lignes et les pages aux mêmes endroits que Word que s'il mesure chaque caractère à la même largeur que Word. Les polices propres à Word, comme Calibri, Cambria, Aptos, Arial et Times New Roman, ne sont livrées qu'avec Windows et Office. Quand un document demande l'une d'elles et que la machine ne l'a pas, F-Office utilise à sa place une police de [Compatifont](https://compatifont.com). Compatifont est un ensemble gratuit de polices libres sous SIL Open Font License, et chacune de ces polices donne à chaque caractère la même largeur que la police Word qu'elle remplace.
+
+Cette page explique dans quel ordre l'outil en ligne de commande cherche les polices et liste les polices Compatifont avec les polices Word qu'elles remplacent. Elle décrit aussi l'avertissement que donne F-Office quand il utilise une autre police que celle que demande le document, et comment fournir des polices à la bibliothèque Rust et aux paquets pour le navigateur.
 
 ## Ordre de chargement des polices dans la CLI
 

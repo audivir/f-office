@@ -7,7 +7,7 @@
 
 use f_office_drawingml::color::SchemeColors;
 use f_office_drawingml::shape::{Geometry, ShapeLook};
-use f_office_paint::{FillRule, Item, PathCommand, Point, stroke};
+use f_office_paint::{Item, PathCommand, Point, stroke};
 use f_office_units::fixed;
 use f_office_units::scale::{DEGREE, FULL_TURN, PERCENT, TENTHS};
 use f_office_units::{Edges, Length};
@@ -894,25 +894,15 @@ fn slice_rect_item(
     rect: Edges<Length>,
     scheme: &SchemeColors,
 ) -> Option<Item> {
-    match paint {
-        SlicePaint::Solid(p) => Some(p.layered_item(path(cmds, p.color))),
-        SlicePaint::Gradient(g) => {
-            let bounds = (
-                Point {
-                    x: rect.left,
-                    y: rect.top,
-                },
-                Point {
-                    x: rect.right,
-                    y: rect.bottom,
-                },
-            );
-            Some(Item::Gradient(g.fill_path(
-                cmds,
-                FillRule::NonZero,
-                bounds,
-                scheme,
-            )?))
-        }
-    }
+    let bounds = (
+        Point {
+            x: rect.left,
+            y: rect.top,
+        },
+        Point {
+            x: rect.right,
+            y: rect.bottom,
+        },
+    );
+    paint.item(cmds, bounds, scheme)
 }

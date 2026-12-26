@@ -24,9 +24,9 @@ use f_office_editor::chrome::{
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
-    EditorCommand, EditorViewState, HostAction, HostCapabilities, LineStyle, ListKind,
-    MeasurementUnit, PageSetup, SelectionFormat, SyncStatus, TabStop, TabStopKind, ThemeMode,
-    TriState, UiDialog, ZoomLevel,
+    EditingAccess, EditorCommand, EditorViewState, HostAction, HostCapabilities, LineStyle,
+    ListKind, MeasurementUnit, PageSetup, SelectionFormat, SyncStatus, TabStop, TabStopKind,
+    ThemeMode, TriState, UiDialog, ZoomLevel,
 };
 use f_office_editor::theme::ChromeTheme;
 use gpui::{
@@ -112,6 +112,7 @@ fn sample_state() -> ChromeState {
         auto_save: None,
         agents: 1,
         update_pill: None,
+        account: None,
         drawing_font: Some("Intos CF".into()),
         format: sample_format(),
         has_selection: true,
@@ -123,6 +124,8 @@ fn sample_state() -> ChromeState {
         can_redo: false,
         has_copied_formatting: false,
         view: EditorViewState::default(),
+        access: EditingAccess::Edit,
+        review: Rc::default(),
         fonts: FontChoices {
             headings: "Aptos Display".into(),
             body: "Aptos".into(),
@@ -176,6 +179,8 @@ fn sample_state() -> ChromeState {
         selection_bounds: None,
         link_bounds: None,
         refusal: None,
+        collaborators: Vec::new(),
+        following: None,
     }
 }
 
@@ -481,8 +486,11 @@ fn toolbar_collapses_by_rank_at_the_four_widths(cx: &mut TestAppContext) {
         states,
         vec![
             (1600.0, vec![]),
-            (1280.0, vec![]),
-            (1024.0, vec![G::Clear, G::Indent, G::Lists, G::Paragraph]),
+            (1280.0, vec![G::Clear, G::Indent]),
+            (
+                1024.0,
+                vec![G::Clear, G::Indent, G::Lists, G::Paragraph, G::Link],
+            ),
             (
                 768.0,
                 vec![
@@ -819,8 +827,8 @@ fn a_menu_item_leaves_the_focus_where_it_put_it(cx: &mut TestAppContext) {
     let in_document =
         |cx: &mut VisualTestContext| cx.update(|window, cx| doc.read(cx).focus.is_focused(window));
 
-    // Rename is File's third item, after New and Open.
-    cx.simulate_keystrokes("alt-shift-f down down down enter");
+    // Rename is File's fourth item, after New, Open…, and Save.
+    cx.simulate_keystrokes("alt-shift-f down down down down enter");
     assert_eq!(open_menu(cx), None);
     cx.simulate_input("Budget");
     cx.simulate_keystrokes("enter");
@@ -856,7 +864,8 @@ fn file_rename_without_the_header_leaves_the_keyboard_with_the_page(cx: &mut Tes
     let mut config = ChromeConfig::full();
     config.header = false;
     let (shell, doc, cx) = open_embedded(cx, 1280.0, ALL_HOST, Vec::new(), config);
-    cx.simulate_keystrokes("alt-shift-f down down down enter");
+    // Rename is File's fourth item, after New, Open…, and Save.
+    cx.simulate_keystrokes("alt-shift-f down down down down enter");
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.open_menu_title()),
         None
@@ -913,7 +922,8 @@ fn closing(dialog: UiDialog) -> (Closing, Option<UiDialog>) {
         UiDialog::CustomSpacing => (DIALOG, Some(UiDialog::WordCount)),
         UiDialog::WordCount => (DIALOG, Some(UiDialog::MenuSearch)),
         UiDialog::MenuSearch => (DIALOG, Some(UiDialog::KeyboardShortcuts)),
-        UiDialog::KeyboardShortcuts => (DIALOG, None),
+        UiDialog::KeyboardShortcuts => (DIALOG, Some(UiDialog::CommentDraft)),
+        UiDialog::CommentDraft => (Closing::OutsideOrEscape("review-draft"), None),
     }
 }
 
@@ -1699,6 +1709,7 @@ fn a_browser_binds_no_key_of_its_own_for_a_page_item(cx: &mut TestAppContext) {
         .add_item(CustomItem {
             id: "reload".into(),
             menu: TopMenu::Tools,
+            top_group: None,
             label: "Reload".into(),
             key: Some("secondary-r".into()),
         })
@@ -1738,6 +1749,7 @@ fn a_menu_item_of_the_page_runs_by_its_key_and_id(cx: &mut TestAppContext) {
     let item = |id: &str, key: Option<&str>| CustomItem {
         id: id.to_owned().into(),
         menu: TopMenu::Tools,
+        top_group: None,
         label: "Signature".into(),
         key: key.map(|key| key.to_owned().into()),
     };
@@ -2411,9 +2423,18 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
         prev_left = left;
     }
 
-    // No menu bar row and no collapse chevron on macOS (menu_bar == false).
+    // No menu bar row and no collapse chevron on macOS (menu_bar == false): the right end holds
+    // the mode button alone.
     assert!(vcx.debug_bounds("unified-menu-bar").is_none());
-    assert!(vcx.debug_bounds("toolbar-right-end").is_none());
+    assert!(vcx.debug_bounds("editing-mode").is_some());
+    let right_end = shell.read_with(vcx, |shell, cx| {
+        shell
+            .toolbar_groups(cx)
+            .into_iter()
+            .find(|(group, _)| *group == ToolbarGroup::RightEnd)
+            .map(|(_, width)| width)
+    });
+    assert_eq!(right_end, Some(Control::Mode.width()));
 
     // Toolbar must NOT duplicate Print in Output, and keeps Undo/Redo in History.
     let output_width = shell.read_with(vcx, |shell, cx| {
@@ -3436,4 +3457,190 @@ fn macos_native_menus_place_check_for_updates_in_app_menu_and_whats_new_in_help(
             .any(|item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "Check for updates…")),
         "Check for updates… must not be duplicated in Help on macOS"
     );
+}
+
+#[gpui::test]
+fn macos_native_file_menu_places_save_and_save_to_drive_after_open(cx: &mut TestAppContext) {
+    use f_office_editor::chrome::SAVE_TO_DRIVE_ITEM_ID;
+    use f_office_editor::chrome::native_menus::build_macos_menus_with_recent;
+    use f_office_editor::host::desktop::desktop_chrome_config_for;
+    use gpui::MenuItem;
+
+    let mac_desktop = KeyHost {
+        os: OperatingSystem::Mac,
+        browser: false,
+    };
+    let desktop_cfg = desktop_chrome_config_for(true);
+    let shape = |menu: &gpui::Menu| -> Vec<String> {
+        menu.items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Action { name, .. } => name.to_string(),
+                MenuItem::Submenu(sub) => format!("{}>", sub.name),
+                MenuItem::Separator => "---".to_owned(),
+                _ => "?".to_owned(),
+            })
+            .collect()
+    };
+
+    let local_menus =
+        cx.read(|cx| build_macos_menus_with_recent(&|_| true, &desktop_cfg, mac_desktop, &[], cx));
+    let local_file = local_menus
+        .iter()
+        .find(|m| m.name.as_ref() == "File")
+        .expect("File menu present");
+    assert_eq!(
+        shape(local_file),
+        vec![
+            "New",
+            "Open…",
+            "Open Recent>",
+            "---",
+            "Save",
+            "Save to Drive",
+            "---",
+            "Rename",
+            "Download (.docx)",
+            "Export>",
+            "---",
+            "Page setup",
+            "Print…",
+            "---",
+            "Move to trash",
+            "Close",
+        ]
+    );
+
+    // When `available` hides `SAVE_TO_DRIVE_ITEM_ID` (Drive-bound window), Save remains in group 1
+    // and Save to Drive is omitted.
+    let drive_menus = cx.read(|cx| {
+        build_macos_menus_with_recent(
+            &|cmd| !matches!(cmd, Command::Custom(id) if id.as_ref() == SAVE_TO_DRIVE_ITEM_ID),
+            &desktop_cfg,
+            mac_desktop,
+            &[],
+            cx,
+        )
+    });
+    let drive_file = drive_menus
+        .iter()
+        .find(|m| m.name.as_ref() == "File")
+        .expect("File menu present");
+    assert_eq!(
+        shape(drive_file),
+        vec![
+            "New",
+            "Open…",
+            "Open Recent>",
+            "---",
+            "Save",
+            "---",
+            "Rename",
+            "Download (.docx)",
+            "Export>",
+            "---",
+            "Page setup",
+            "Print…",
+            "---",
+            "Move to trash",
+            "Close",
+        ]
+    );
+}
+
+#[gpui::test]
+fn unified_titlebar_save_to_drive_button_and_local_badge_trigger_and_hide_on_drive(
+    cx: &mut TestAppContext,
+) {
+    use f_office_editor::chrome::SAVE_TO_DRIVE_ITEM_ID;
+
+    cx.update(gpui_component::init);
+
+    let mut config = ChromeConfig::full();
+    config.unified_titlebar = true;
+    config.menu_bar = false;
+    config
+        .add_item(CustomItem {
+            id: SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID),
+            menu: TopMenu::File,
+            top_group: Some(1),
+            label: SharedString::new_static("Save to Drive"),
+            key: None,
+        })
+        .expect("saveToDrive item");
+
+    let doc_slot: Rc<RefCell<Option<Entity<TestDoc>>>> = Rc::default();
+    let doc_slot_init = doc_slot.clone();
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(ALL_HOST, Vec::new(), cx);
+            doc.config = config;
+            doc.state.sync = SyncStatus::Local {
+                path: Some("/tmp/draft.docx".to_owned()),
+                modified: true,
+            };
+            doc
+        });
+        *doc_slot_init.borrow_mut() = Some(doc.clone());
+        EditorShell::new(doc, window, cx)
+    });
+    vcx.run_until_parked();
+    let doc = doc_slot.borrow().clone().expect("doc");
+
+    let save = vcx.debug_bounds("titlebar-save").expect("titlebar-save");
+    let save_to_drive = vcx
+        .debug_bounds("titlebar-save-to-drive")
+        .expect("titlebar-save-to-drive shown for Local with item registered");
+    let print = vcx.debug_bounds("titlebar-print").expect("titlebar-print");
+    assert!(
+        save.right() <= save_to_drive.left() && save_to_drive.right() <= print.left(),
+        "expected [Save] [Save to Drive] [Print] order"
+    );
+
+    let expected = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
+    vcx.simulate_click(save_to_drive.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc.log.clone()),
+        vec![expected.clone()]
+    );
+
+    let sync_bounds = vcx.debug_bounds("sync").expect("Local badge");
+    vcx.simulate_click(sync_bounds.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc.log.clone()),
+        vec![expected.clone(), expected]
+    );
+
+    // Once bound to Drive, the titlebar button hides and clicking the sync badge does nothing.
+    doc.update(vcx, |doc, cx| {
+        doc.state.sync = SyncStatus::Saved;
+        doc.log.clear();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("titlebar-save-to-drive").is_none(),
+        "Save to Drive button must hide on Drive-bound windows"
+    );
+    let drive_sync = vcx.debug_bounds("sync").expect("Drive badge");
+    vcx.simulate_click(drive_sync.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(doc.read_with(vcx, |doc, _| doc.log.is_empty()));
+
+    // Without SAVE_TO_DRIVE_ITEM_ID registered, the button stays hidden even on Local documents.
+    let mut plain = ChromeConfig::full();
+    plain.unified_titlebar = true;
+    plain.menu_bar = false;
+    let (_, plain_vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(ALL_HOST, Vec::new(), cx);
+            doc.config = plain;
+            doc
+        });
+        EditorShell::new(doc, window, cx)
+    });
+    plain_vcx.run_until_parked();
+    assert!(plain_vcx.debug_bounds("titlebar-save-to-drive").is_none());
 }

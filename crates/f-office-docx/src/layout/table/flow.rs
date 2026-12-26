@@ -120,8 +120,7 @@ impl Layout<'_> {
         let limits = start.flow_limits(slot, rest, self.notes_height());
         let (mark, trial) = (self.row_mark(), self.output.start_trial());
         let (y, y_rest, twips) = (self.y, self.y_rest, self.twips_here());
-        let (column, previous, table_twips) =
-            (self.column.clone(), self.previous.clone(), self.table_twips);
+        let (column, previous) = (self.column.clone(), self.previous.clone());
         if let Some(from) = &start.laid_from {
             self.table_twips = from.twips;
             self.numbering.restore_counters(&from.counters);
@@ -146,7 +145,6 @@ impl Layout<'_> {
         self.output.end_trial(trial, false);
         (self.y, self.y_rest, self.column, self.previous) = (y, y_rest, column, previous);
         self.set_twips(twips);
-        self.table_twips = table_twips;
         laid
     }
 
@@ -192,6 +190,7 @@ impl Layout<'_> {
                     records: from - length..from,
                     bottom,
                     notes: PageNotes::default(),
+                    rests: None,
                 }
             })
             .collect();

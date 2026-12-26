@@ -10,6 +10,7 @@ use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 
 use crate::Fonts;
 use crate::body::{BarSide, Content, RubyAlign, Run};
@@ -23,14 +24,17 @@ use crate::lines::{
 use crate::mode::ModeRules;
 use crate::params;
 use crate::props::{
-    Anchor, Border, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
+    Align, Anchor, Border, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
+    XAlign,
 };
 use crate::quirks::AutoSpaceShrink;
 use crate::quirks::BarStructureDots;
+use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::EmDashCompound;
 use crate::quirks::EndnoteSeparatorKeep;
 use crate::quirks::EquationEndItalic;
+use crate::quirks::GridBand;
 use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
@@ -41,19 +45,25 @@ use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
 use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
+use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
+use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkReach;
 use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts};
 
-use super::line::height::WholeDots;
+use super::line::height::{StepsBand, WholeDots};
+use super::line::shift::StartShare;
 use super::output::BodyArea;
 use crate::quirks::AlignedCheckBoxEnd;
+use crate::quirks::AlignedDrawingPicture;
+use crate::quirks::AlignedObjectEnd;
 use crate::quirks::CellBoxLines;
 use crate::quirks::CellClipStart;
 use crate::quirks::ChartAreaLine;
+use crate::quirks::ChartRectangles;
 use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
@@ -62,7 +72,6 @@ use crate::quirks::DepthShades;
 use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
 use crate::quirks::GapTableWidths;
-use crate::quirks::HorizontalRuns;
 use crate::quirks::ImpliedPercentWhole;
 use crate::quirks::ImpliedTableWidth;
 use crate::quirks::ImpliedWidthSpacing;
@@ -81,6 +90,7 @@ use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
 use crate::quirks::PercentRest;
+use crate::quirks::PlainRowClosing;
 use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
@@ -89,11 +99,12 @@ use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
 use crate::quirks::TwipsAskRows;
+use crate::quirks::VmlObjectSteps;
 use crate::quirks::WidenedPercentTwips;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
-    CellLineTies, ColumnBalanceBefore15, ColumnSeparator, ColumnTopSpace, ColumnWidths,
+    CellLineConflicts, ColumnBalanceBefore15, ColumnSeparator, ColumnTopSpace, ColumnWidths,
     ContinuousSectionEnd, DeletedTableTop, FittedBoxHeight, FootBorderRoom, FrameFittedWidth,
     FrameLastBox, FrameLastLine, FrameLeft, FrameTop, FrameTwips, FromLine, HeaderTwips,
     HiddenHeaderFooterEnd, HiddenMarkBorders, KashidaJustification, LastPageBalance,
@@ -115,28 +126,32 @@ use crate::quirks::{
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
     ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline,
     EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop, ExactRowMargin,
-    FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop, FloatingOffsetText,
-    FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap, FloatingTableTop,
-    FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
-    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline,
-    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
-    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
-    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
-    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
+    FloatingOffsetCodes, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
+    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
+    FrameOffsetCodes, GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom,
+    HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline, LabelAloneRise,
+    LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit,
+    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
+    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
+    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
     RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare,
-    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables,
-    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
-    UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges,
-    WrapEdgeDot, ZeroRevision,
+    SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
+    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
+    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
+    VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
+use crate::quirks::{CombineLayout, HorizontalRuns};
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
-use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
+use crate::styles::{
+    Justification, OutsidePageBorder, Settings, SoftBreakLines, UnnamedLeastWidth,
+};
 use crate::text::EastAsianDefault;
 
 #[cfg(test)]
@@ -183,7 +198,9 @@ pub(in crate::layout) struct CellGaps {
 pub(in crate::layout) struct CellRoom {
     /// The x where the cell's lines start.
     pub(in crate::layout) left: Length,
-    /// The cell's left margin, or what stands for it.
+    /// The part of the text edge inside the cell's edge that the device sums as a part of its
+    /// own: the cell's left margin, or what stands for it; none in a row with cell spacing where
+    /// the target takes the text edge as one length (`SpacedCellEdge::OneLength`).
     pub(in crate::layout) inner: Length,
     /// The width of the cell's lines.
     pub(in crate::layout) width: Length,
@@ -198,7 +215,9 @@ pub(in crate::layout) struct CellRoom {
 /// line leaves the text half the line right of the exact grid line; before the edge-aligned mode,
 /// upright text takes that half rounded down to a whole twip under `HalfLineText::DownToTwip`.
 /// Only upright text starts from the table's place on a whole twip; turned text keeps the exact
-/// place, and so does the text that starts half the left line right of it.
+/// place, and so does the text that starts half the left line right of it. In a row with cell
+/// spacing, the margin is a part of the text edge's sum of its own, or under
+/// `SpacedCellEdge::OneLength` a share of the one length of the text edge.
 pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> CellRoom {
     let (left_margin, right_margin) = cell.margins;
     let (left_line, right_line) = cell.lines;
@@ -247,7 +266,8 @@ pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> Ce
     };
     CellRoom {
         left: left + inner + rest,
-        inner,
+        // quirk: SpacedCellEdge::OneLength (src/quirks.rs)
+        inner: quirks.spaced_cell_edge.own_part(cell.gaps.is_some(), inner),
         width,
     }
 }
@@ -702,6 +722,39 @@ pub(in crate::layout) fn shrinks_auto_space_alone(quirks: &Quirks, rules: ModeRu
         // quirk: AutoSpaceShrink::AnySpacingControl (src/quirks.rs)
         AutoSpaceShrink::AnySpacingControl => {
             punctuation_shrink(quirks, rules) == PunctuationShrink::JustifiedWithEndBlank
+        }
+    }
+}
+
+/// Whether the fills and lines of the runs of a line follow the steps of the line's glyphs, on
+/// a line that holds text that reads from the right when `right_to_left`: under
+/// `RunLineSpan::Steps`, on a line of text that reads from the left only, a run's fills and
+/// lines run on to the place of the line's next glyph where another run follows, and they start
+/// no earlier than the end of the line's lead; else they span the places and advances of the
+/// run's glyphs.
+pub(in crate::layout) fn run_marks_follow_steps(quirks: &Quirks, right_to_left: bool) -> bool {
+    match quirks.run_line_span {
+        RunLineSpan::Advances => false,
+        // quirk: RunLineSpan::Steps (src/quirks.rs)
+        RunLineSpan::Steps => !right_to_left,
+    }
+}
+
+/// Where a compressed punctuation mark that is the first piece of its line, and whose script
+/// gives up half of a mark's share on each side of it inside the line, gives up its share, in a
+/// document of the compatibility mode whose `rules` are given: all of it after the mark, or under
+/// `StartMarkShare::HalfBefore` before mode 15 half of it before the mark, past the line's start,
+/// as inside the line.
+pub(in crate::layout) fn start_mark_share(quirks: &Quirks, rules: ModeRules) -> StartShare {
+    match quirks.start_mark_share {
+        StartMarkShare::AllAfter => StartShare::AllAfter,
+        // quirk: StartMarkShare::HalfBefore (src/quirks.rs)
+        StartMarkShare::HalfBefore => {
+            if punctuation_shrink(quirks, rules) == PunctuationShrink::JustifiedWithEndBlank {
+                StartShare::AllAfter
+            } else {
+                StartShare::HalfBefore
+            }
         }
     }
 }
@@ -1507,6 +1560,59 @@ pub(in crate::layout) fn aligned_check_box_end(
     }
 }
 
+/// The end of the written text of a centered or right-aligned line whose last written piece is
+/// an inline object `width` wide that follows a glyph, where the written text before the object
+/// ends on the dot `before`: none on a target of `AlignedObjectEnd::Unended`, where the line
+/// keeps its exact start; on a target of `AlignedObjectEnd::ObjectStep`, `before` plus the
+/// object's whole-dot width: `step`, the step that the device's steps take across a DrawingML
+/// picture, where they take one, else the width on the nearest dot.
+pub(in crate::layout) fn aligned_object_end(
+    quirks: &Quirks,
+    device: &Device,
+    (before, width, step): (Length, Length, Option<Length>),
+) -> Option<Length> {
+    match quirks.aligned_object_end {
+        AlignedObjectEnd::Unended => None,
+        // quirk: AlignedObjectEnd::ObjectStep (src/quirks.rs)
+        AlignedObjectEnd::ObjectStep => Some(before + step.unwrap_or_else(|| device.snap(width))),
+    }
+}
+
+/// The whole-dot step that the device's steps of a line's glyphs take across an inline VML
+/// picture or OLE object `width` wide, where they go on across inline objects
+/// (`GridAdvances::RightEdgeSteps` with segments that continue across them): none on a target
+/// of `VmlObjectSteps::Restarted`, where they start again after it; on a target of
+/// `VmlObjectSteps::NearestDotStep`, the width on the nearest dot.
+pub(in crate::layout) fn vml_object_step(
+    quirks: &Quirks,
+    device: &Device,
+    width: Length,
+) -> Option<Length> {
+    match quirks.vml_object_steps {
+        VmlObjectSteps::Restarted => None,
+        // quirk: VmlObjectSteps::NearestDotStep (src/quirks.rs)
+        VmlObjectSteps::NearestDotStep => {
+            crate::grid::EdgeSteps::inline_object_step(device, width).map(|_| device.snap(width))
+        }
+    }
+}
+
+/// How far an inline picture of a centered or right-aligned line that the device moved by
+/// `moved` from its exact start stands from its place in the moved line: back by `moved` for a
+/// DrawingML picture (not `from_vml`) on a target of `AlignedDrawingPicture::ExactPlace`, so that
+/// it keeps its place in the line laid out from the exact start, and zero for every other
+/// picture and target.
+pub(in crate::layout) fn aligned_picture_shift(
+    quirks: &Quirks,
+    (moved, from_vml): (Length, bool),
+) -> Length {
+    match quirks.aligned_drawing_picture {
+        // quirk: AlignedDrawingPicture::ExactPlace (src/quirks.rs)
+        AlignedDrawingPicture::ExactPlace if !from_vml => -moved,
+        AlignedDrawingPicture::WithLine | AlignedDrawingPicture::ExactPlace => Length::ZERO,
+    }
+}
+
 /// Where a line of a right-to-left paragraph draws the square of a check box whose room starts
 /// at `x` and is `width` wide: from the room's right end on a target of
 /// `RightToLeftCheckBoxPlace::PastRoom`, and else from its left end, as in a left-to-right
@@ -1612,6 +1718,30 @@ pub(in crate::layout) fn grid_multiple_parts(
         GridMultipleLine::PartsRounded => {
             Some(grid_parts(quirks, device, (ascent, descent), pitch))
         }
+    }
+}
+
+/// How far above and below the drawn baseline of a line of a section's line grid that is not of
+/// exact spacing, in whole dots, the band of its run highlights and run shading reaches: its text
+/// band, `text_above` above it and `text_below` below it, on a target of `GridBand::TextBand` and
+/// for a line without a place of its text in its steps (`band`). On a target of
+/// `GridBand::CenteredText`, the band starts at the nearest dot of the exact top of its single
+/// text centered in its steps, or at the top of its text band where that is higher, and it ends
+/// as far below the text band's bottom as the line's box at its place, `box_height` in whole
+/// dots, is taller than its steps' whole dots.
+pub(in crate::layout) fn grid_band_edges(
+    quirks: &Quirks,
+    (text_above, text_below): (Length, Length),
+    band: Option<StepsBand>,
+    box_height: Length,
+) -> (Length, Length) {
+    match (quirks.grid_band, band) {
+        // quirk: GridBand::CenteredText (src/quirks.rs)
+        (GridBand::CenteredText, Some(band)) => (
+            band.above.max(text_above),
+            text_below + (box_height - band.height).max(Length::ZERO),
+        ),
+        (GridBand::TextBand | GridBand::CenteredText, _) => (text_above, text_below),
     }
 }
 
@@ -1771,18 +1901,28 @@ pub(in crate::layout) fn spread_from_first(each: Vec<i64>, residual: i64) -> Vec
         .collect()
 }
 
-/// Whether the line `line` comes before `other`, a line of the same width, where two cells meet
-/// under `CellLineTies::SolidThenDarker`: of the same line style, a solid line before a dashed
-/// one, and of the same style and dashes, the darker color by [`darkness`]. Lines that differ
-/// otherwise, or that look the same, come in no order.
-fn tie_first(line: &Border, other: &Border) -> bool {
-    if !line.same_line_style(other) {
-        return false;
-    }
-    match (line.dash, other.dash) {
-        (None, Some(_)) => true,
-        (dash, other_dash) if dash == other_dash => darker(line.color.drawn(), other.color.drawn()),
-        _ => false,
+/// Whether the line `line` wins over `other` where two cells meet under
+/// `CellLineConflicts::Weighed`: the heavier by [`cell_line_weight`], of one weight the style
+/// later in the order of `ST_Border`, and of one style the darker color by [`darkness`]. Lines
+/// that weigh and look the same come in no order.
+fn weighs_more(line: &Border, other: &Border) -> bool {
+    let order = |side: &Border| {
+        (
+            cell_line_weight(side),
+            side.line_style_name(),
+            Reverse(darkness(side.color.drawn())),
+        )
+    };
+    order(line) > order(other)
+}
+
+/// The weight of a line where two cells meet: its width as the file writes it (`w:sz`) times
+/// its style's number (`CELL_LINE_NUMBERS`), and `DASHED_CELL_LINE_WEIGHT` eighths of a point
+/// for a style whose number is 0, `dotted` and `dashed`, whatever its width.
+fn cell_line_weight(line: &Border) -> Length {
+    match line.line_style_name().cell_line_number() {
+        0 => Length::from_eighth_points(params::DASHED_CELL_LINE_WEIGHT).unwrap_or(Length::ZERO),
+        number => line.line_width() * number,
     }
 }
 
@@ -1831,6 +1971,42 @@ pub(in crate::layout) enum RowAlignmentSource {
     EachRow,
 }
 
+/// What a cell over several columns asks for (`TableRules::span_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanAsk {
+    /// A width in twips (`w:tcW w:type="dxa"`).
+    Twips,
+    /// A percent of the table's width (`w:tcW w:type="pct"`).
+    Percent,
+    /// No width.
+    Nothing,
+}
+
+/// How the widest line of the text of a cell over several columns counts toward its columns'
+/// widest widths (`TableRules::span_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanText {
+    /// Where it passes what the columns ask for together, it grows their widest widths and what
+    /// the columns that only cells over several columns fill ask for.
+    Grows,
+    /// As `Grows`, and it also counts in the columns that ask for a width, as the text of a cell
+    /// of one column that asks for none does.
+    GrowsAsked,
+    /// It counts nowhere: the width that the cell asks for counts in its place.
+    Nowhere,
+}
+
+/// How the least width of a cell over several columns counts in its columns' least widths
+/// (`TableRules::span_least`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanLeast {
+    /// It counts: where it passes what the columns ask for together, their least widths grow to
+    /// hold it.
+    Counts,
+    /// Each column takes what it asks for as its least width, and nothing passes it.
+    AskedWidths,
+}
+
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum ClipOpening {
@@ -1847,22 +2023,17 @@ impl TableRules {
         Self(*quirks)
     }
 
-    /// Of two lines of one width where two cells meet, `own` of the cell that lays out the line
-    /// and `other` of the cell beside it, the line that the table draws: `other` where the
-    /// target draws a solid side over a dashed one and the darker of two colors
-    /// (`CellLineTies::SolidThenDarker`) and `other` comes first by [`tie_first`]; else `own`.
-    pub(in crate::layout) fn tie_line(self, own: Border, other: Border) -> Border {
-        match self.0.cell_line_ties {
-            CellLineTies::OwnSide => own,
-            // quirk: CellLineTies::SolidThenDarker (src/quirks.rs)
-            CellLineTies::SolidThenDarker => {
-                if tie_first(&other, &own) {
-                    other
-                } else {
-                    own
-                }
-            }
-        }
+    /// Of two lines where two cells meet, `own` of the cell that lays out the line and `other`
+    /// of the cell beside it, the line that the table draws: `other` where it is wider
+    /// (`CellLineConflicts::Wider`), or where it weighs more by [`weighs_more`]
+    /// (`CellLineConflicts::Weighed`); else `own`.
+    pub(in crate::layout) fn meeting_line(self, own: Border, other: Border) -> Border {
+        let other_wins = match self.0.cell_line_conflicts {
+            CellLineConflicts::Wider => other.width > own.width,
+            // quirk: CellLineConflicts::Weighed (src/quirks.rs)
+            CellLineConflicts::Weighed => weighs_more(&other, &own),
+        };
+        if other_wins { other } else { own }
     }
 
     /// The cell spacing `spacing` of a table of fixed layout, where its columns take the widths
@@ -1888,6 +2059,37 @@ impl TableRules {
                 RowAlignmentSource::FirstRow
             }
             OwnRowAlignment::ByMode => RowAlignmentSource::EachRow,
+        }
+    }
+
+    /// How the least width of a cell over several columns counts in its columns' least widths,
+    /// where it passes what the columns ask for together by `beyond` (less than zero where it
+    /// lies below): it counts (`SpanLeastWidth::Spread`), or, where the target leaves a small
+    /// excess out (`Allowance`), the columns take their asked widths where it passes them by
+    /// `SPAN_LEAST_WIDTH_ALLOWANCE` or less and it counts where it passes them by more.
+    pub(in crate::layout) fn span_least(self, beyond: Length) -> SpanLeast {
+        match self.0.span_least_width {
+            // quirk: SpanLeastWidth::Allowance (src/quirks.rs)
+            SpanLeastWidth::Allowance
+                if beyond > Length::ZERO && beyond <= params::SPAN_LEAST_WIDTH_ALLOWANCE =>
+            {
+                SpanLeast::AskedWidths
+            }
+            SpanLeastWidth::Spread | SpanLeastWidth::Allowance => SpanLeast::Counts,
+        }
+    }
+
+    /// How the widest line of the text of a cell over several columns that asks for `ask`
+    /// counts toward its columns' widest widths: it grows them (`SpanWidest::Text`), or, where
+    /// the target counts the cell as a cell of one column (`AsCells`), it counts nowhere in a
+    /// cell that asks for twips, and also in the columns that ask for a width in a cell that
+    /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule.
+    pub(in crate::layout) fn span_text(self, ask: SpanAsk) -> SpanText {
+        match (self.0.span_widest, ask) {
+            (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => SpanText::Grows,
+            // quirk: SpanWidest::AsCells (src/quirks.rs)
+            (SpanWidest::AsCells, SpanAsk::Twips) => SpanText::Nowhere,
+            (SpanWidest::AsCells, SpanAsk::Nothing) => SpanText::GrowsAsked,
         }
     }
 
@@ -1972,9 +2174,26 @@ impl TableRules {
         self.0.table_indent.fixes_text_start(spaced).then_some(cell)
     }
 
-    /// The indent `indent` of a floating table placed at an offset across, before the
-    /// edge-aligned mode, where the target starts the table's first cell's text where an
-    /// explicit indent of the place plus that indent would start it
+    /// The alignment across of a floating table that its alignment across `aligned`
+    /// (`w:tblpXSpec`) or its offset across `offset` (`w:tblpX`) gives: the alignment, else, where
+    /// the target reads an offset of 0, -4, -8, -12 or -16 twips as an alignment
+    /// (`FloatingOffsetCodes::Alignments`), the alignment of that offset, an absent offset
+    /// counting as 0. `None` for a table placed at an offset.
+    pub(in crate::layout) fn across_align(
+        self,
+        aligned: Option<Align>,
+        offset: Option<Length>,
+    ) -> Option<Align> {
+        aligned.or_else(|| match self.0.floating_offset_codes {
+            FloatingOffsetCodes::Offsets => None,
+            // quirk: FloatingOffsetCodes::Alignments (src/quirks.rs)
+            FloatingOffsetCodes::Alignments => offset_code_align(offset.unwrap_or(Length::ZERO)),
+        })
+    }
+
+    /// The indent `indent` of a floating table placed at an offset across, or aligned at the
+    /// start of its frame, before the edge-aligned mode, where the target starts the table's
+    /// first cell's text where an explicit indent of the place plus that indent would start it
     /// (`FloatingOffsetText::AtPlace`). `None` where a set indent starts that text at the place
     /// and the first grid line lies there without one (`FloatingOffsetText::IndentSet`).
     pub(in crate::layout) fn offset_indent<T>(self, indent: impl FnOnce() -> T) -> Option<T> {
@@ -2580,6 +2799,32 @@ pub(in crate::layout) fn carried_merge_move(
     }
 }
 
+/// The alignment that the offset across `offset` names where small offsets stand for alignments
+/// ([`XAlign::of_offset_code`]), for an offset of whole twips; else `None`.
+fn offset_code_align(offset: Length) -> Option<Align> {
+    let whole = offset.units() % Length::UNITS_PER_TWIP == 0;
+    whole
+        .then(|| XAlign::of_offset_code(offset.units() / Length::UNITS_PER_TWIP))
+        .flatten()
+        .map(XAlign::align)
+}
+
+/// The alignment across of a frame that its alignment across `aligned` (`w:xAlign`) or its
+/// offset across `offset` (`w:x`) gives: the alignment, else, where the target reads an offset
+/// of 0, -4, -8, -12 or -16 twips as an alignment (`FrameOffsetCodes::Alignments`), the
+/// alignment of that offset. `None` for a frame placed at an offset or without one.
+pub(in crate::layout) fn frame_across_align(
+    quirks: &Quirks,
+    aligned: Option<Align>,
+    offset: Option<Length>,
+) -> Option<Align> {
+    aligned.or_else(|| match quirks.frame_offset_codes {
+        FrameOffsetCodes::Offsets => None,
+        // quirk: FrameOffsetCodes::Alignments (src/quirks.rs)
+        FrameOffsetCodes::Alignments => offset.and_then(offset_code_align),
+    })
+}
+
 /// How far a floating table placed at an offset across lies left of that offset: one twip
 /// under `FloatingTableLeft::TwipLeft`, else none.
 pub(in crate::layout) fn floating_table_shift_left(quirks: &Quirks) -> Length {
@@ -2772,6 +3017,20 @@ pub(in crate::layout) fn row_wrap<T>(quirks: &Quirks, wrap: T) -> Option<T> {
         OutsideCellDrawings::CellFlow => None,
         // quirk: OutsideCellDrawings::RowFlow (src/quirks.rs)
         OutsideCellDrawings::RowFlow => Some(wrap),
+    }
+}
+
+/// Whether a floating drawing that wraps text and is anchored in a table cell takes the cell's
+/// second pass, which lays the cell out again with the drawing's wrap in place where the wrap
+/// reaches above the anchoring paragraph, so that the cell's earlier lines keep out of it: where
+/// its place down follows the text (`follows_text`, from its paragraph or its line), and on a
+/// target that keeps every line of the cell out (`CellUpwardWraps::AnyPlace`) wherever its place
+/// down counts from.
+pub(in crate::layout) const fn cell_upward_wrap(quirks: &Quirks, follows_text: bool) -> bool {
+    match quirks.cell_upward_wraps {
+        CellUpwardWraps::FollowingText => follows_text,
+        // quirk: CellUpwardWraps::AnyPlace (src/quirks.rs)
+        CellUpwardWraps::AnyPlace => true,
     }
 }
 
@@ -3138,6 +3397,21 @@ pub(in crate::layout) fn chart_area_line_last(quirks: &Quirks) -> bool {
         ChartAreaLine::WithFill => false,
         // quirk: ChartAreaLine::Last (src/quirks.rs)
         ChartAreaLine::Last => true,
+    }
+}
+
+/// The items `items` of a chart, whose rectangles become paths by `in_place` where the target's
+/// PDF writer leaves them in their places (`ChartRectangles::InPlace`): it moves the rectangles
+/// of a page and not its paths.
+pub(in crate::layout) fn placed_chart_items<T>(
+    quirks: &Quirks,
+    items: T,
+    in_place: impl FnOnce(T) -> T,
+) -> T {
+    match quirks.chart_rectangles {
+        ChartRectangles::AsPage => items,
+        // quirk: ChartRectangles::InPlace (src/quirks.rs)
+        ChartRectangles::InPlace => in_place(items),
     }
 }
 
@@ -4357,6 +4631,59 @@ pub(in crate::layout) fn east_asian_auto_space(
     }
 }
 
+/// Where the first word of a paragraph without a label counts from in the paragraph's least width
+/// in a cell, in a document of the rules `mode_rules`, where its first line starts at
+/// `first_start` and its later lines at `start` (the left indent): from the first line's start
+/// in every mode (`FirstLineLeastWidth::Counted`), or, before `FIRST_LINE_LEAST_WIDTH_MODE`
+/// (`ByMode`), from the left indent where the first line starts right of it.
+pub(in crate::layout) fn least_width_first_start(
+    quirks: &Quirks,
+    mode_rules: ModeRules,
+    first_start: Length,
+    start: Length,
+) -> Length {
+    match quirks.first_line_least_width {
+        // quirk: FirstLineLeastWidth::ByMode (src/quirks.rs)
+        FirstLineLeastWidth::ByMode if !mode_rules.counts_first_line_in_least_width() => {
+            first_start.min(start)
+        }
+        FirstLineLeastWidth::Counted | FirstLineLeastWidth::ByMode => first_start,
+    }
+}
+
+/// Where a paragraph that names no East Asian language, in a document whose settings name none,
+/// breaks between East Asian characters as where only the settings name one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum UnnamedBreaks {
+    /// Nowhere: a run of East Asian characters stays one word.
+    Nowhere,
+    /// In its least width in a cell, while its lines keep such a run whole.
+    LeastWidth,
+    /// In its lines and its least width in a cell.
+    Everywhere,
+}
+
+/// Where a paragraph that names no East Asian language, in a document whose settings name none,
+/// breaks between East Asian characters as where only the settings name one: nowhere
+/// (`UnnamedEastAsianBreaks::Whole`), or (`ByDefaults`) everywhere where the document's run
+/// defaults name an East Asian font in their East Asian slot (`east_asian_default`), else in its
+/// least width where the settings' `w:useFELayout` asks for it (`least_width`).
+pub(in crate::layout) fn unnamed_east_asian_breaks(
+    quirks: &Quirks,
+    east_asian_default: bool,
+    least_width: UnnamedLeastWidth,
+) -> UnnamedBreaks {
+    match quirks.unnamed_east_asian_breaks {
+        UnnamedEastAsianBreaks::Whole => UnnamedBreaks::Nowhere,
+        // quirk: UnnamedEastAsianBreaks::ByDefaults (src/quirks.rs)
+        UnnamedEastAsianBreaks::ByDefaults if east_asian_default => UnnamedBreaks::Everywhere,
+        UnnamedEastAsianBreaks::ByDefaults => match least_width {
+            UnnamedLeastWidth::Breaks => UnnamedBreaks::LeastWidth,
+            UnnamedLeastWidth::Whole => UnnamedBreaks::Nowhere,
+        },
+    }
+}
+
 /// The extra right indent added by `w:adjustRightInd` to a top-level body paragraph under
 /// `w:docGrid w:type="linesAndChars"` (`CharGridRightIndent::SnapColumn`), or `None` when the target
 /// leaves the written right indent unchanged (`CharGridRightIndent::Kept`).
@@ -4819,6 +5146,17 @@ pub(in crate::layout) fn owned_junction_squares(quirks: &Quirks) -> bool {
     quirks.table_junction_squares == TableJunctionSquares::Owned
 }
 
+/// Whether the line that closes a table below a plain last row starts its width rounded to the
+/// nearest dot, a half up, above its end (`PlainRowClosing::NearestWidth`); else its width in
+/// whole dots, as every other closing line.
+pub(in crate::layout) fn plain_row_closing_rounds(quirks: &Quirks) -> bool {
+    match quirks.plain_row_closing {
+        PlainRowClosing::DrawnWidth => false,
+        // quirk: PlainRowClosing::NearestWidth (src/quirks.rs)
+        PlainRowClosing::NearestWidth => true,
+    }
+}
+
 /// The blocks `blocks` of a section whose hidden continuous section end keeps its spaces
 /// without a line, where the target keeps them
 /// (`ContinuousSectionEnd::KeepsSpacesWithoutLine`). `None` where only a block keeps the line.
@@ -4900,6 +5238,16 @@ pub(in crate::layout) fn stands_horizontal_runs(quirks: &Quirks) -> bool {
         HorizontalRuns::Turned => false,
         // quirk: HorizontalRuns::Upright (src/quirks.rs)
         HorizontalRuns::Upright => true,
+    }
+}
+
+/// Whether two-in-one combined text (`w:eastAsianLayout` with `w:combine="1"`) stacks into two
+/// half-size rows with optional full-size brackets (`CombineLayout::Stacked`).
+pub(in crate::layout) fn stacks_warichu(quirks: &Quirks) -> bool {
+    match quirks.combine_layout {
+        CombineLayout::Flat => false,
+        // quirk: CombineLayout::Stacked (src/quirks.rs)
+        CombineLayout::Stacked => true,
     }
 }
 

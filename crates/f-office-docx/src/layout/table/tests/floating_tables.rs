@@ -4,7 +4,7 @@
 use f_office_units::Length;
 
 use crate::layout::testing::{
-    NORMAL, filler, find, find_all, lay_out, on_base_with, p, pass_with, passes_mode,
+    NORMAL, du, filler, find, find_all, lay_out, on_base_with, p, pass_with, passes_mode,
     passes_mode_on, table,
 };
 use crate::numbering::Numbering;
@@ -1348,4 +1348,315 @@ fn keeps_a_table_whose_rows_fit_in_the_flow_below_the_line_before_it() {
     let (a, c, t) = (find(&list, 'a'), find(&list, 'c'), find(&list, 't'));
     assert_eq!((a.0, c.0, t.0), (0, 0, 0));
     assert!(t.2 > c.2);
+}
+
+fn multi_col_floating_table(
+    lead_paras: usize,
+    tblp_attrs: &str,
+    width: i64,
+    row_count: usize,
+    mode: u32,
+) -> crate::layout::Pass {
+    let lead: String = (0..lead_paras).map(|_| p("p")).collect();
+    let mut row_cells = Vec::with_capacity(row_count);
+    for i in 0..row_count {
+        let ch = if i == 0 {
+            "a"
+        } else if i + 1 == row_count {
+            "z"
+        } else {
+            "m"
+        };
+        row_cells.push(p(ch));
+    }
+    let rows: Vec<(&str, [&str; 1])> = row_cells
+        .iter()
+        .map(|c| {
+            (
+                r#"<w:trHeight w:val="600" w:hRule="atLeast"/>"#,
+                [c.as_str()],
+            )
+        })
+        .collect();
+    let slices: Vec<(&str, &[&str])> = rows.iter().map(|(pr, c)| (*pr, c.as_slice())).collect();
+    let tbl = table(
+        &format!(r#"<w:tblpPr {tblp_attrs}/><w:tblW w:w="{width}" w:type="dxa"/>"#),
+        &[width],
+        &slices,
+    );
+    let sect = r#"<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:num="2" w:space="720"/></w:sectPr>"#;
+    let body = format!("{lead}{tbl}{}{sect}", p("k"));
+    let target = on_base_with(|p| {
+        p.with_variant(FloatingTableBreaks::AcrossPages)
+            .with_variant(FloatingBreakTop::FlowPartOnPage)
+    });
+    pass_with(
+        &body,
+        (NORMAL, Some(mode)),
+        None,
+        Numbering::default(),
+        target,
+    )
+}
+
+#[test]
+fn multi_column_page_anchored_floating_table_stays_whole_and_clamps_to_page() {
+    // Page-anchored table in Col 2 anchored below its top in Col 1 stays whole on page 0 in
+    // modes 11, 14, and 15 without splitting across columns or pages.
+    let attrs = r#"w:leftFromText="140" w:rightFromText="140" w:vertAnchor="page" w:horzAnchor="page" w:tblpX="8280" w:tblpY="2000""#;
+    for mode in [11, 14, 15] {
+        let list = multi_col_floating_table(20, attrs, 6000, 12, mode).list;
+        assert_eq!(list.pages().len(), 1, "mode {mode}");
+        let (a, z, k) = (find(&list, 'a'), find(&list, 'z'), find(&list, 'k'));
+        assert_eq!((a.0, z.0, k.0), (0, 0, 0), "mode {mode}");
+        assert!(a.1 > k.1 && z.2 > a.2, "mode {mode}");
+    }
+    // Negative tblpY clamps up to 0, and a table taller than the page pulls up to 0 and stays on
+    // page 0 without splitting.
+    let neg = r#"w:vertAnchor="page" w:horzAnchor="page" w:tblpX="8280" w:tblpY="-200""#;
+    let zero = r#"w:vertAnchor="page" w:horzAnchor="page" w:tblpX="8280" w:tblpY="0""#;
+    let neg_list = multi_col_floating_table(2, neg, 4000, 8, 14).list;
+    let zero_list = multi_col_floating_table(2, zero, 4000, 8, 14).list;
+    assert_eq!(find(&neg_list, 'a').2, find(&zero_list, 'a').2);
+    let tall = r#"w:vertAnchor="page" w:horzAnchor="page" w:tblpX="720" w:tblpY="2000""#;
+    let tall_list = multi_col_floating_table(2, tall, 6000, 22, 15).list;
+    assert_eq!(tall_list.pages().len(), 1);
+    assert_eq!(find(&tall_list, 'a').2, find(&zero_list, 'a').2);
+}
+
+#[test]
+fn multi_column_text_anchored_floating_table_moves_whole_to_next_column_or_page() {
+    let narrow = r#"w:leftFromText="140" w:rightFromText="140" w:vertAnchor="text" w:horzAnchor="text" w:tblpX="0" w:tblpY="0""#;
+    // Fits in a column (12 * 30 pt = 360 pt < 540 pt) but not below 18 lines in Col 1: moves whole
+    // to Col 2 on page 0.
+    let col2 = multi_col_floating_table(18, narrow, 4000, 12, 11).list;
+    let (a, z, k) = (find(&col2, 'a'), find(&col2, 'z'), find(&col2, 'k'));
+    assert_eq!(
+        (
+            col2.pages().len(),
+            a.0,
+            z.0,
+            k.0,
+            a.1 > 400 * Length::UNITS_PER_POINT / crate::grid::DOT,
+            z.2 > a.2 && k.1 > a.1,
+        ),
+        (1, 0, 0, 0, true, true)
+    );
+    // Taller than a column (22 * 30 pt = 660 pt > 540 pt): moves whole to page 1 Col 1 (both
+    // narrow and full-column-width in-flow).
+    for width in [4000, 6800] {
+        let p2 = multi_col_floating_table(2, narrow, width, 22, 11).list;
+        let (a, z) = (find(&p2, 'a'), find(&p2, 'z'));
+        assert_eq!((p2.pages().len(), a.0, z.0, z.2 > a.2), (2, 1, 1, true));
+    }
+}
+
+#[test]
+fn balanced_multi_column_text_anchored_floating_table_terminates() {
+    let narrow = r#"w:leftFromText="140" w:rightFromText="140" w:vertAnchor="text" w:horzAnchor="text" w:tblpX="0" w:tblpY="0""#;
+    let rows: Vec<(&str, [&str; 1])> = (0..6)
+        .map(|_| {
+            (
+                r#"<w:trHeight w:val="600" w:hRule="atLeast"/>"#,
+                ["<w:p><w:r><w:t>r</w:t></w:r></w:p>"],
+            )
+        })
+        .collect();
+    let slices: Vec<(&str, &[&str])> = rows.iter().map(|(pr, c)| (*pr, c.as_slice())).collect();
+    let tbl = table(
+        &format!(r#"<w:tblpPr {narrow}/><w:tblW w:w="4000" w:type="dxa"/>"#),
+        &[4000],
+        &slices,
+    );
+    let cols = r#"<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:num="2" w:space="720"/></w:sectPr>"#;
+    let cont = r#"<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:space="720"/></w:sectPr>"#;
+    let lead: String = (0..10).map(|_| p("x")).collect();
+    let body = format!(
+        "{lead}{tbl}<w:p><w:pPr>{cols}</w:pPr><w:r><w:t>e</w:t></w:r></w:p><w:p><w:r><w:t>n</w:t></w:r></w:p>{cont}"
+    );
+    let target = on_base_with(|p| {
+        p.with_variant(FloatingTableBreaks::AcrossPages)
+            .with_variant(FloatingBreakTop::FlowPartOnPage)
+    });
+    let pass = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    );
+    assert_ne!(pass.list.pages().len(), 0);
+}
+
+/// A target whose floating tables break across pages, with the first part that their place in
+/// the flow gives.
+fn breaks_from_the_flow(p: &crate::profile::Profile) -> crate::profile::Profile {
+    p.with_variant(FloatingTableBreaks::AcrossPages)
+        .with_variant(FloatingBreakTop::FlowPartOnPage)
+}
+
+/// `lines` lines of 10 pt, a narrow floating table of `rows` rows of 20 pt, `a` first and `b`
+/// last, placed by `tblp`, and the paragraph `z`.
+fn two_column_body(lines: usize, tblp: &str, rows: usize) -> String {
+    use std::fmt::Write as _;
+    let mut content = String::new();
+    for row in 1..=rows {
+        let text = match row {
+            1 => "a",
+            row if row == rows => "b",
+            _ => "x",
+        };
+        let _ = write!(
+            content,
+            r#"<w:tr><w:trPr><w:trHeight w:val="400" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr>"#,
+            p(text)
+        );
+    }
+    format!(
+        r#"{}<w:tbl><w:tblPr><w:tblpPr {tblp}/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>{content}</w:tbl>{}"#,
+        filler(lines),
+        p("z"),
+    )
+}
+
+#[test]
+fn mode_14_breaks_a_floating_table_high_on_the_page_after_the_rows_with_room_in_the_flow() {
+    let lay = |body: &str| {
+        let target = on_base_with(breaks_from_the_flow);
+        pass_with(body, (NORMAL, Some(14)), None, Numbering::default(), target).list
+    };
+    let narrow = |tblp: &str| {
+        table(
+            &format!(
+                r#"<w:tblpPr w:horzAnchor="margin" w:tblpXSpec="right" {tblp}/><w:tblW w:w="3000" w:type="dxa"/>"#
+            ),
+            &[3000],
+            &[("", &[&p("a")]), ("", &[&p("b")]), ("", &[&p("c")])],
+        )
+    };
+    // After 63 lines, only row "a" has room in the flow, and the table high on the page breaks
+    // after it. After 64 lines none has, and the first row stays.
+    for lines in [63, 64] {
+        let high =
+            lay(&(filler(lines) + &narrow(r#"w:vertAnchor="page" w:tblpY="2000""#) + &p("z")));
+        assert_eq!(find(&high, 'a').0, 0, "{lines}");
+        assert_eq!(find(&high, 'b').0, 1, "{lines}");
+    }
+}
+
+#[test]
+fn ends_the_first_part_above_a_row_that_ends_a_merged_cell_of_the_row_without_room() {
+    let cell = |merge: &str, text: &str| {
+        format!(
+            r#"<w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/>{merge}</w:tcPr>{}</w:tc>"#,
+            p(text)
+        )
+    };
+    let start = cell(r#"<w:vMerge w:val="restart"/>"#, "a") + &cell("", "b");
+    let end = cell("<w:vMerge/>", "") + &cell("", "c");
+    let floating = format!(
+        r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpX="6000" w:tblpY="2000"/><w:tblW w:w="3000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid><w:tr>{start}</w:tr><w:tr>{end}</w:tr></w:tbl>"#
+    );
+    let target = on_base_with(breaks_from_the_flow);
+    // The 64 lines leave the first row no room, and it stays on page 1 in mode 14.
+    let body = filler(64) + &floating + &p("z");
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(14)),
+        None,
+        Numbering::default(),
+        target,
+    )
+    .list;
+    assert_eq!(['b', 'c', 'z'].map(|name| find(&list, name).0), [0, 1, 1]);
+}
+
+#[test]
+fn mode_15_moves_a_floating_table_without_room_below_its_place_in_the_flow_whole() {
+    let lay = |lines: usize, top: usize| {
+        let place = format!(r#" w:horzAnchor="margin" w:tblpX="6000" w:tblpY="{top}""#);
+        let body = filler(lines)
+            + &floating(&place, &["a", "b", "c"])
+                .replace(r#"w:vertAnchor="text""#, r#"w:vertAnchor="page""#)
+            + &p("z");
+        let target = on_base_with(breaks_from_the_flow);
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        ['a', 'b', 'c', 'z'].map(|name| find(&list, name).0)
+    };
+    // The body runs from 1440 to 14400 twips in lines and rows of 200 twips. After 61 lines the
+    // table has room below its place in the flow and stays at its offset; after 62 it has not.
+    assert_eq!(lay(61, 2000), [0; 4]);
+    assert_eq!(lay(62, 2000), [1; 4]);
+    // Below that place it breaks at the body's end instead, and where no row has room it moves.
+    assert_eq!(lay(62, 13900), [0, 0, 1, 1]);
+    assert_eq!(lay(5, 14300), [1, 2, 2, 2]);
+    // With no line before it, its first row stays there.
+    assert_eq!(lay(0, 14300), [0, 1, 1, 1]);
+}
+
+#[test]
+fn aligns_the_part_of_a_floating_table_that_its_page_holds() {
+    let lay = |align: &str, mode: u32| {
+        let tblp = format!(
+            r#"w:vertAnchor="page" w:horzAnchor="page" w:tblpX="7000" w:tblpYSpec="{align}""#
+        );
+        let body = two_column_body(0, &tblp, 40);
+        let target = on_base_with(breaks_from_the_flow);
+        pass_with(
+            &body,
+            (NORMAL, Some(mode)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list
+    };
+    for mode in [14, 15] {
+        // The body of 648 pt holds 32 of the 40 rows of 20 pt: a part of 640 pt on a page of
+        // 792 pt starts at 76 pt in the middle and at 152 pt at the bottom.
+        let [top, center] = ["top", "center"].map(|align| find(&lay(align, mode), 'a'));
+        assert_eq!((top.0, center.0), (0, 0), "mode {mode}");
+        let down = center.2 - top.2;
+        assert!((down - du(76 * 20)).abs() <= 1, "mode {mode}: {down}");
+    }
+    let bottom = find(&lay("bottom", 14), 'a');
+    let down = bottom.2 - find(&lay("top", 14), 'a').2;
+    assert!((down - du(152 * 20)).abs() <= 1, "{down}");
+}
+
+#[test]
+fn starts_a_table_taller_than_its_columns_on_the_next_page_at_the_highest_at_its_top_edge() {
+    let text = r#"w:vertAnchor="text" w:horzAnchor="text" w:tblpX="1" w:tblpY="1""#;
+    let section = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:cols w:num="2" w:space="240"/></w:sectPr>"#;
+    for mode in [14, 15] {
+        let lay = |lines: usize| {
+            let body = two_column_body(lines, text, 40) + section;
+            let target = on_base_with(breaks_from_the_flow);
+            pass_with(
+                &body,
+                (NORMAL, Some(mode)),
+                None,
+                Numbering::default(),
+                target,
+            )
+            .list
+        };
+        // The table of 800 pt goes to page 2 below a line, and stays on page 1 without one.
+        let (first, moved) = (lay(0), lay(5));
+        let (a, b) = (find(&moved, 'a'), find(&moved, 'b'));
+        assert_eq!((a.0, b.0, b.2 - a.2), (1, 1, du(39 * 400)), "mode {mode}");
+        assert_eq!(
+            (find(&first, 'a').0, find(&first, 'a').2),
+            (0, a.2),
+            "mode {mode}"
+        );
+        assert!(a.2 < du(1440), "above the body's top");
+    }
 }

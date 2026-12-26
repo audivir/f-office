@@ -6,7 +6,9 @@ section: "SDK"
 order: 6
 ---
 
-F-Office は WebAssembly にコンパイルされるため、Web アプリはサーバーへのアップロードなしで `.docx` ファイルの読み込み・検索・レンダリング・エクスポートをすべてクライアント側で完結できます。[Word から PDF への変換ツール](https://f-office.org/ja/word-to-pdf)で実際の動作を試せます。
+F-Office のブラウザ向けパッケージは、エンジンを WebAssembly としてユーザーのブラウザで動かします。Web アプリはこれを使って Word（`.docx`）ファイルを開き、ページを描画し、検索し、PDF に書き出せます。ファイルがサーバーにアップロードされることはありません。このサイトの [Word から PDF への変換ツール](https://f-office.org/ja/word-to-pdf)もこの仕組みで動いています。
+
+このページでは、パッケージを一覧し、React のフルビューアとヘッドレス React コンポーネントを示します。続いて低レベルエンジン `@f-office/core` を示し、最後に Vite と Content Security Policy の設定と、F-Office に必要なブラウザを説明します。
 
 ## パッケージ
 

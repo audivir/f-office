@@ -151,8 +151,7 @@ pub(crate) const fn ranks_low(ch: char) -> bool {
 /// Word; other marks that end a sentence, such as `‽`, stay ordinary.
 pub(crate) fn ordinary(ch: char) -> bool {
     !(ch.is_whitespace()
-        || ch == crate::text::OPERATOR_BREAK_SPACE
-        || ch == crate::text::OPERATOR_LOW_BREAK_SPACE
+        || crate::text::operator_break_of(ch).is_some()
         || crate::text::slash_of_break(ch).is_some()
         || operator_class(ch).is_some()
         || matches!(

@@ -37,7 +37,7 @@ use runs::bookmark_run;
 pub(crate) use runs::{read_deleted_paragraphs, read_paragraph};
 pub use section::{
     ArtSide, BorderPages, Columns, LineNumberRestart, PageAlign, PageBorders, PageSide, PieceSide,
-    References, Section, SectionPart, SectionStart, Sections,
+    Reference, References, Section, SectionPart, SectionStart, Sections,
 };
 use section::{inherit_references, read_section_part};
 
@@ -54,6 +54,36 @@ use crate::source_tree::SourceTree;
 use crate::table::Table;
 use crate::warnings::{Feature, Reason};
 
+/// Unicode Bidirectional Algorithm (UAX #9) explicit embedding and override control marks
+/// emitted by `<w:dir>` and `<w:bdo>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BidiControl {
+    /// Left-to-right embedding (`U+202A`, `<w:dir w:val="ltr">`).
+    Lre,
+    /// Right-to-left embedding (`U+202B`, `<w:dir w:val="rtl">`).
+    Rle,
+    /// Left-to-right override (`U+202D`, `<w:bdo w:val="ltr">`).
+    Lro,
+    /// Right-to-left override (`U+202E`, `<w:bdo w:val="rtl">`).
+    Rlo,
+    /// Pop directional formatting (`U+202C`, closing `</w:dir>` or `</w:bdo>`).
+    Pdf,
+}
+
+impl BidiControl {
+    /// The Unicode formatting character corresponding to this control mark.
+    #[must_use]
+    pub const fn ch(self) -> char {
+        match self {
+            Self::Lre => '\u{202A}',
+            Self::Rle => '\u{202B}',
+            Self::Lro => '\u{202D}',
+            Self::Rlo => '\u{202E}',
+            Self::Pdf => '\u{202C}',
+        }
+    }
+}
+
 /// Boundary of a drop-down form field's shown entry (`FORMDROPDOWN`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropDownMark {
@@ -68,6 +98,8 @@ pub enum DropDownMark {
 pub enum Content {
     /// Text.
     Text(String),
+    /// An explicit UAX #9 bidirectional formatting control from `<w:dir>` or `<w:bdo>`.
+    Bidi(BidiControl),
     /// A tab character.
     Tab,
     /// A positional tab (`w:ptab`): the text after it lines up at the left edge, the middle
@@ -1118,6 +1150,13 @@ pub struct Run {
     pub revisions: [Option<u32>; 4],
     /// Whether the run starts a text buffer (`crate::buffers::mark`).
     pub starts_buffer: bool,
+    /// Whether the run starts a text object of its own: in a document whose text the pages of a
+    /// binary Word file hold ([`crate::TextStore::BinaryPages`]), each run that the file's
+    /// conversion marks, at the first character of a character run of the file, of a piece or
+    /// of a page part that starts a text buffer. Such a document has no other text objects of
+    /// runs: its runs start no text buffers of the markup, and a run without the mark continues
+    /// the text object of the run before it.
+    pub starts_object: bool,
     /// The characters of Word's text that the run holds before its content and that no page
     /// shows, which count only in the text buffers.
     pub buffer_only: BufferOnly,
@@ -1333,6 +1372,7 @@ impl Run {
             content,
             revisions: self.revisions,
             starts_buffer: false,
+            starts_object: false,
             buffer_only: BufferOnly::default(),
             record: self.record.clone(),
             code_format: None,
@@ -2072,9 +2112,10 @@ fn keep_end_before_continuous(
     (settings, columns, keeps_after_table): (ReaderSettings, usize, bool),
     (alone, after_paragraph): (bool, bool),
 ) {
+    let spaced = settings.keeps_end_spaces(1);
     let keeps_spaces = settings.keeps_end_spaces(columns);
-    let keeps_line = keeps_spaces && keeps_after_table;
-    if settings.keeps_end_spaces(1) && !keeps_after_table {
+    let keeps_line = spaced && keeps_after_table;
+    if spaced && !keeps_after_table {
         Rc::make_mut(&mut paragraph.props)
             .internal
             .set_continuous_page_break_end();
@@ -2087,7 +2128,12 @@ fn keep_end_before_continuous(
     // The only block of its section keeps its line.
     // quirk: ContinuousSectionEnd::OnlyBlockKeepsLine (src/quirks.rs)
     if !alone {
-        mark_continuous_end(paragraph, (keeps_spaces, after_paragraph), keeps_line);
+        mark_continuous_end(paragraph, (spaced, after_paragraph), keeps_line);
+    }
+    if spaced && holds_only_bookmarks(paragraph) && keeps_its_line(paragraph) {
+        Rc::make_mut(&mut paragraph.props)
+            .internal
+            .set_kept_continuous_end();
     }
     if is_empty_paragraph(paragraph) && keeps_its_line(paragraph) {
         settings.keep_end_on_page(&mut paragraph.props);
@@ -2101,23 +2147,29 @@ fn keeps_its_line(paragraph: &Paragraph) -> bool {
 }
 
 /// Marks the empty paragraph that ends a section before a continuous section and is not the
-/// only block of its section: in a section where it `keeps_spaces`, after a paragraph, it is a
-/// continuous section end when it holds nothing or only bookmarks, and after a table it keeps
-/// its line when `keeps_line` holds; else it shows nothing when it holds nothing.
+/// only block of its section: where the target keeps its spaces, after a paragraph or after a
+/// table when `!keeps_line`, it is a continuous section end when it holds nothing or only
+/// bookmarks (and, before mode 15 where `!keeps_line`, when it holds only floating drawings
+/// alongside optional bookmarks); otherwise it shows nothing when it holds nothing.
 ///
 /// quirk: `ContinuousSectionEnd::KeepsSpacesWithoutLine` (src/quirks.rs)
 fn mark_continuous_end(
     paragraph: &mut Paragraph,
-    (keeps_spaces, after_paragraph): (bool, bool),
+    (spaced, after_paragraph): (bool, bool),
     keeps_line: bool,
 ) {
-    if keeps_spaces && after_paragraph {
-        if holds_only_bookmarks(paragraph) {
+    if spaced {
+        let only_non_inline = if keeps_line {
+            holds_only_bookmarks(paragraph)
+        } else {
+            holds_only_bookmarks_or_floating(paragraph)
+        };
+        if (after_paragraph || !keeps_line) && only_non_inline {
             Rc::make_mut(&mut paragraph.props).continuous_end = Some(true);
         }
         return;
     }
-    if !keeps_line && holds_nothing(paragraph) {
+    if holds_nothing(paragraph) {
         // It shows nothing, as an empty paragraph whose mark is hidden.
         Rc::make_mut(&mut paragraph.props).mark.hidden = Some(true);
     }
@@ -2143,6 +2195,7 @@ fn is_empty_paragraph(paragraph: &Paragraph) -> bool {
             | Content::FieldLock
             | Content::DropDown(_)
             | Content::DropDownMark(_)
+            | Content::Bidi(_)
             | Content::FieldCode(_)
             | Content::FieldSeparate
             | Content::FieldEnd
@@ -2203,6 +2256,20 @@ fn holds_only_bookmarks(paragraph: &Paragraph) -> bool {
         .all(|c| match c {
             Content::Text(text) => text.is_empty(),
             Content::Bookmark(_) => true,
+            _ => false,
+        })
+}
+
+/// Whether a paragraph holds no inline content: only empty text, bookmarks, and floating
+/// drawings (`wp:anchor` or floating VML shapes).
+fn holds_only_bookmarks_or_floating(paragraph: &Paragraph) -> bool {
+    paragraph
+        .runs
+        .iter()
+        .flat_map(|r| &r.content)
+        .all(|c| match c {
+            Content::Text(text) => text.is_empty(),
+            Content::Bookmark(_) | Content::Floating(_) => true,
             _ => false,
         })
 }
