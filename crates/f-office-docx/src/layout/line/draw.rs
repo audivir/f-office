@@ -5552,7 +5552,8 @@ impl EdgeGlyphs {
         object_step: Option<Length>,
         run: Option<&mut RunBuilder>,
     ) {
-        if self.handle_script_gap(device, placed, run) {
+        let mut run = run;
+        if self.handle_script_gap(device, placed, run.as_deref_mut()) {
             return;
         }
         self.tabs.at_piece(&placed.piece, device, &self.edge);

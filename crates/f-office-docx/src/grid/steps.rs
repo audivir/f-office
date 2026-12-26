@@ -2388,6 +2388,7 @@ pub(in crate::grid) mod tests {
 
     #[test]
     fn steps_stacked_script_lead_separately() {
+        use super::EquationRunStep;
         let dot = 3_048; // 0.12 pt at 600 dpi
         let u = Length::from_units;
         let device = Device::per_inch(600).unwrap();
