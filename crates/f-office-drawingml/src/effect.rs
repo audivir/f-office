@@ -724,6 +724,62 @@ const LIGHT_RIGS: &Values<LightRigKind> = &Values::new(&[
     another("brightRoom", LightRigKind::ThreePt),
 ]);
 
+/// Isometric orthographic camera preset read from `<a:scene3d>/<a:camera prst="...">`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraPreset {
+    /// Isometric top-up view (`isometricTopUp`).
+    IsometricTopUp,
+    /// Isometric top-down view (`isometricTopDown`).
+    IsometricTopDown,
+}
+
+/// Supported 3-D camera, extrusion, optional top bevel, and lighting rig read from
+/// `<a:scene3d>` and `<a:sp3d>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ShapeThreeD {
+    /// Isometric camera preset.
+    pub camera: CameraPreset,
+    /// Extrusion depth along the shape's local `-Z` axis (`extrusionH`).
+    pub extrusion_height: Length,
+    /// Optional top bevel (`a:sp3d/a:bevelT`).
+    pub bevel: Option<ShapeBevel>,
+    /// Directional lighting rig (`rig`).
+    pub light_rig: LightRigKind,
+    /// Rotation of the light rig around the viewer axis.
+    pub light_angle: Angle,
+}
+
+impl ShapeThreeD {
+    /// Reads a drawable isometric 3-D look from shape properties `props`. Returns `None` when
+    /// no supported isometric camera (`isometricTopUp` or `isometricTopDown`) is present.
+    #[must_use]
+    pub fn read(doc: &Document, props: NodeId, warnings: &mut Warnings<Warning>) -> Option<Self> {
+        let camera_node = doc
+            .child(props, A, "scene3d")
+            .and_then(|scene| doc.child(scene, A, "camera"))?;
+        let camera = match doc.attribute(camera_node, None, "prst") {
+            Some("isometricTopUp") => CameraPreset::IsometricTopUp,
+            Some("isometricTopDown") => CameraPreset::IsometricTopDown,
+            _ => return None,
+        };
+        let extrusion_height = doc
+            .child(props, A, "sp3d")
+            .and_then(|sp3d| emus_of(doc, sp3d, "extrusionH", warnings))
+            .unwrap_or(Length::ZERO)
+            .max(Length::ZERO);
+        let bevel = ShapeBevel::read(doc, props, warnings);
+        let (light_rig, light_angle) = read_light_rig(doc, props, warnings);
+        Some(Self {
+            camera,
+            extrusion_height,
+            bevel,
+            light_rig,
+            light_angle,
+        })
+    }
+}
+
 /// Top bevel and lighting rig read from `<a:sp3d>/<a:bevelT>` and `<a:scene3d>/<a:lightRig>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

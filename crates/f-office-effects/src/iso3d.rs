@@ -1,0 +1,390 @@
+//! Orthographic isometric 3-D shape rendering (`isometricTopUp`, `isometricTopDown`):
+//! extrudes a flattened shape contour along local `-Z`, draws camera-facing side walls back to
+//! front, and shades the projected top face (with optional top bevel) using the shared Blinn-Phong
+//! lighting rigs from [`crate::bevel`].
+
+use crate::bevel::{BoundedEdge, RigLights, lit_pixel, nearest_edge, profile_slope};
+use crate::gradient::pixel_center;
+use crate::shadow::{Edge, MOST_EDGES, edges, pixels};
+use crate::{BevelPreset, DrawError, Iso3D, IsoCamera};
+
+/// Exact orthonormal basis `(e_x, e_y, e_z)` in camera coordinates (`+x` right, `+y` up, `+z`
+/// toward the viewer) for an isometric orthographic camera.
+struct Basis {
+    ex: [f64; 3],
+    ey: [f64; 3],
+    ez: [f64; 3],
+}
+
+impl Basis {
+    fn of(camera: IsoCamera) -> Self {
+        let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+        let inv_s3 = (1.0_f64 / 3.0).sqrt();
+        let inv_s6 = (1.0_f64 / 6.0).sqrt();
+        let z_y = (2.0_f64 / 3.0).sqrt();
+        match camera {
+            IsoCamera::TopUp => Self {
+                ex: [inv_s2, inv_s6, -inv_s3],
+                ey: [-inv_s2, inv_s6, -inv_s3],
+                ez: [0.0, z_y, inv_s3],
+            },
+            IsoCamera::TopDown => Self {
+                ex: [inv_s2, -inv_s6, inv_s3],
+                ey: [inv_s2, inv_s6, -inv_s3],
+                ez: [0.0, z_y, inv_s3],
+            },
+        }
+    }
+
+    /// Projects a shape-local y-up point `(lx, ly, lz)` into camera coordinates `(cx, cy_up, cz)`.
+    fn project(&self, [lx, ly, lz]: [f64; 3]) -> [f64; 3] {
+        [
+            self.ex[0] * lx + self.ey[0] * ly + self.ez[0] * lz,
+            self.ex[1] * lx + self.ey[1] * ly + self.ez[1] * lz,
+            self.ex[2] * lx + self.ey[2] * ly + self.ez[2] * lz,
+        ]
+    }
+
+    /// Maps a local 2-D vector `(nx, ny)` (y-up) into camera coordinates.
+    fn dir(&self, nx: f64, ny: f64) -> [f64; 3] {
+        [
+            self.ex[0] * nx + self.ey[0] * ny,
+            self.ex[1] * nx + self.ey[1] * ny,
+            self.ex[2] * nx + self.ey[2] * ny,
+        ]
+    }
+
+    /// Inverse 2×2 affine transform mapping camera `(cx, cy_up)` on the `z = z0` plane back to
+    /// shape-local y-up `(lx, ly)`.
+    fn unproject_top(&self, cx: f64, cy_up: f64, z0: f64) -> Option<(f64, f64)> {
+        let rx = cx - self.ez[0] * z0;
+        let ry = cy_up - self.ez[1] * z0;
+        let det = self.ex[0] * self.ey[1] - self.ey[0] * self.ex[1];
+        if det.abs() <= 1e-12 {
+            return None;
+        }
+        Some((
+            (rx * self.ey[1] - self.ey[0] * ry) / det,
+            (self.ex[0] * ry - rx * self.ex[1]) / det,
+        ))
+    }
+}
+
+/// Evaluates the RGBA pixels of an isometric 3-D shape inside a picture of `(width, height)`.
+pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, DrawError> {
+    let columns = usize::try_from(width).map_err(|_| DrawError::Limit)?;
+    let rows = usize::try_from(height).map_err(|_| DrawError::Limit)?;
+    let mut room = MOST_EDGES;
+    let raw_edges = edges(&iso.outline.segments, &mut room).ok_or(DrawError::Limit)?;
+    if raw_edges.is_empty() {
+        return Err(DrawError::Unfit);
+    }
+    let Some((local_edges, center)) = local_yup_edges(&raw_edges) else {
+        return Err(DrawError::Unfit);
+    };
+    let basis = Basis::of(iso.camera);
+    let ext_px = pixels(iso.extrusion_height.0).max(0.0);
+    let bevel_px = iso
+        .bevel
+        .map(|(w, h, p)| (pixels(w.0).max(0.0), pixels(h.0).max(0.0), p));
+    let top_z = 0.0;
+    let winding = signed_area(&local_edges);
+    let (pic_cx, pic_cy) = (center.0, center.1);
+    let (tx, ty) = projection_offset(&local_edges, &basis, (top_z, -ext_px), (pic_cx, pic_cy));
+    let rig = RigLights::of(iso.light_rig, iso.light_angle);
+    let walls = visible_walls(&local_edges, winding, &basis, (top_z, -ext_px), (tx, ty));
+    let bounded: Vec<BoundedEdge> = local_edges
+        .iter()
+        .map(|&e| BoundedEdge::from_edge(e, bevel_px.map_or(0.0, |(w, _, _)| w)))
+        .collect();
+    let flat_shade = rig.shade(basis.ez);
+    let mut out = vec![0_u8; columns.saturating_mul(rows).saturating_mul(4)];
+    paint_walls(&mut out, (columns, rows), &walls, iso.fill, &rig);
+    paint_top(
+        &mut out,
+        (columns, rows),
+        (&local_edges, &bounded),
+        (&basis, top_z, (tx, ty)),
+        (iso.fill, bevel_px, &rig, flat_shade),
+    );
+    Ok(out)
+}
+
+/// Converts outline edges (y-down pixel space) into shape-local y-up coordinates centered at the
+/// outline's tight bounding-box center `(cx, cy)`.
+fn local_yup_edges(raw: &[Edge]) -> Option<(Vec<Edge>, (f64, f64))> {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &((ax, ay), (bx, by)) in raw {
+        for (x, y) in [(ax, ay), (bx, by)] {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+    }
+    if !min_x.is_finite() || max_x <= min_x || max_y <= min_y {
+        return None;
+    }
+    let cx = (min_x + max_x) * 0.5;
+    let cy = (min_y + max_y) * 0.5;
+    let local = raw
+        .iter()
+        .map(|&((ax, ay), (bx, by))| ((ax - cx, cy - ay), (bx - cx, cy - by)))
+        .collect();
+    Some((local, (cx, cy)))
+}
+
+fn signed_area(edges: &[Edge]) -> f64 {
+    edges
+        .iter()
+        .map(|&((ax, ay), (bx, by))| ax * by - bx * ay)
+        .sum::<f64>()
+        * 0.5
+}
+
+fn projection_offset(
+    edges: &[Edge],
+    basis: &Basis,
+    (top_z, bot_z): (f64, f64),
+    (pic_cx, pic_cy): (f64, f64),
+) -> (f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &((ax, ay), (bx, by)) in edges {
+        for (lx, ly) in [(ax, ay), (bx, by)] {
+            for z in [top_z, bot_z] {
+                let p = basis.project([lx, ly, z]);
+                min_x = min_x.min(p[0]);
+                max_x = max_x.max(p[0]);
+                min_y = min_y.min(p[1]);
+                max_y = max_y.max(p[1]);
+            }
+        }
+    }
+    let mid_x = (min_x + max_x) * 0.5;
+    let mid_y = (min_y + max_y) * 0.5;
+    (pic_cx - mid_x, pic_cy + mid_y)
+}
+
+struct WallQuad {
+    depth: f64,
+    normal: [f64; 3],
+    poly: [(f64, f64); 4],
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+}
+
+fn visible_walls(
+    edges: &[Edge],
+    winding: f64,
+    basis: &Basis,
+    (top_z, bot_z): (f64, f64),
+    (tx, ty): (f64, f64),
+) -> Vec<WallQuad> {
+    if (top_z - bot_z).abs() <= 1e-6 {
+        return Vec::new();
+    }
+    let sign = if winding >= 0.0 { 1.0 } else { -1.0 };
+    let mut walls = Vec::new();
+    for &((ax, ay), (bx, by)) in edges {
+        let (dx, dy) = (bx - ax, by - ay);
+        let len = dx.hypot(dy);
+        if len <= 1e-9 {
+            continue;
+        }
+        // Outward normal in local y-up coordinates.
+        let (nx, ny) = (dy / len * sign, -dx / len * sign);
+        let normal = basis.dir(nx, ny);
+        if normal[2] <= 0.0 {
+            continue;
+        }
+        let pa_t = basis.project([ax, ay, top_z]);
+        let pb_t = basis.project([bx, by, top_z]);
+        let pb_b = basis.project([bx, by, bot_z]);
+        let pa_b = basis.project([ax, ay, bot_z]);
+        let depth = (pa_t[2] + pb_t[2] + pb_b[2] + pa_b[2]) * 0.25;
+        let to_screen = |p: [f64; 3]| (tx + p[0], ty - p[1]);
+        let poly = [
+            to_screen(pa_t),
+            to_screen(pb_t),
+            to_screen(pb_b),
+            to_screen(pa_b),
+        ];
+        let min_x = poly.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let max_x = poly.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        let min_y = poly.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let max_y = poly.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        walls.push(WallQuad {
+            depth,
+            normal,
+            poly,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        });
+    }
+    walls.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    walls
+}
+
+fn paint_walls(
+    out: &mut [u8],
+    (columns, rows): (usize, usize),
+    walls: &[WallQuad],
+    fill: [u8; 4],
+    rig: &RigLights,
+) {
+    for wall in walls {
+        let shade = rig.shade(wall.normal);
+        let col_lo = floor_clamp(wall.min_x, columns);
+        let col_hi = ceil_clamp(wall.max_x, columns);
+        let row_lo = floor_clamp(wall.min_y, rows);
+        let row_hi = ceil_clamp(wall.max_y, rows);
+        let lit = lit_pixel(fill, shade, 1.0);
+        for row in row_lo..row_hi {
+            let py = pixel_center(row);
+            for col in col_lo..col_hi {
+                let px = pixel_center(col);
+                if inside_quad(px, py, &wall.poly) {
+                    write_pixel(out, row * columns + col, lit);
+                }
+            }
+        }
+    }
+}
+
+fn paint_top(
+    out: &mut [u8],
+    (columns, rows): (usize, usize),
+    (local_edges, bounded): (&[Edge], &[BoundedEdge]),
+    (basis, top_z, (tx, ty)): (&Basis, f64, (f64, f64)),
+    (fill, bevel_px, rig, flat_shade): (
+        [u8; 4],
+        Option<(f64, f64, BevelPreset)>,
+        &RigLights,
+        (f64, f64),
+    ),
+) {
+    for row in 0..rows {
+        let py = pixel_center(row);
+        let cy_up = ty - py;
+        for col in 0..columns {
+            let px = pixel_center(col);
+            let cx = px - tx;
+            let Some((lx, ly)) = basis.unproject_top(cx, cy_up, top_z) else {
+                continue;
+            };
+            if !inside_polygon(lx, ly, local_edges) {
+                continue;
+            }
+            let shade = bevel_px.map_or(flat_shade, |(w_px, h_px, preset)| {
+                shade_top(
+                    (lx, ly),
+                    bounded,
+                    (w_px, h_px, preset),
+                    basis,
+                    rig,
+                    flat_shade,
+                )
+            });
+            write_pixel(out, row * columns + col, lit_pixel(fill, shade, 1.0));
+        }
+    }
+}
+
+fn shade_top(
+    (lx, ly): (f64, f64),
+    bounded: &[BoundedEdge],
+    (w_px, h_px, preset): (f64, f64, BevelPreset),
+    basis: &Basis,
+    rig: &RigLights,
+    flat_shade: (f64, f64),
+) -> (f64, f64) {
+    if w_px <= 0.0 || h_px <= 0.0 {
+        return flat_shade;
+    }
+    let Some((dist, cx, cy)) = nearest_edge((lx, ly), bounded, w_px) else {
+        return flat_shade;
+    };
+    let u = (dist / w_px).clamp(0.0, 1.0);
+    let slope = profile_slope(preset, u, h_px / w_px);
+    if slope.abs() <= 1e-6 {
+        return flat_shade;
+    }
+    let (ox, oy) = (cx - lx, cy - ly);
+    let olen = ox.hypot(oy);
+    if olen <= 1e-9 {
+        return flat_shade;
+    }
+    let nz = 1.0 / (1.0 + slope * slope).sqrt();
+    let nt = slope * nz;
+    // Transform local y-up beveled normal into camera coordinates.
+    let (lnx, lny) = ((ox / olen) * nt, (oy / olen) * nt);
+    let cam_n = [
+        basis.ex[0] * lnx + basis.ey[0] * lny + basis.ez[0] * nz,
+        basis.ex[1] * lnx + basis.ey[1] * lny + basis.ez[1] * nz,
+        basis.ex[2] * lnx + basis.ey[2] * lny + basis.ez[2] * nz,
+    ];
+    rig.shade(cam_n)
+}
+
+fn inside_quad(px: f64, py: f64, poly: &[(f64, f64); 4]) -> bool {
+    let mut pos = false;
+    let mut neg = false;
+    for i in 0..4 {
+        let (ax, ay) = poly[i];
+        let (bx, by) = poly[(i + 1) % 4];
+        let cross = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+        if cross > 1e-9 {
+            pos = true;
+        } else if cross < -1e-9 {
+            neg = true;
+        }
+    }
+    !(pos && neg)
+}
+
+fn inside_polygon(px: f64, py: f64, edges: &[Edge]) -> bool {
+    let mut inside = false;
+    for &((ax, ay), (bx, by)) in edges {
+        if (ay > py) != (by > py) {
+            let x_cross = ax + (py - ay) * (bx - ax) / (by - ay);
+            if px < x_cross {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn write_pixel(out: &mut [u8], idx: usize, px: [u8; 4]) {
+    if let Some(slot) = out.get_mut(idx * 4..idx * 4 + 4) {
+        slot.copy_from_slice(&px);
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "bounds are clamped to 0..=limit"
+)]
+fn floor_clamp(v: f64, limit: usize) -> usize {
+    v.floor().max(0.0).min(limit as f64) as usize
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "bounds are clamped to 0..=limit"
+)]
+fn ceil_clamp(v: f64, limit: usize) -> usize {
+    v.ceil().max(0.0).min(limit as f64) as usize
+}

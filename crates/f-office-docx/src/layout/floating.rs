@@ -1841,6 +1841,14 @@ impl Layout<'_> {
             let page_width = self.page.unwrap_or(s).width;
             text = wrap_box_clipped(text, GroupClip::rect(Length::ZERO, ty, page_width, height));
         }
+        if let Some(three_d) = drawing.look.as_ref().and_then(|look| look.three_d())
+            && let Some(frame) = Edges::placed(x, y, size.width, shape_height)
+        {
+            let proj = super::shadow::IsoProjection::of(three_d, frame);
+            let projected = proj.project_glyph_items(self.shaper.fonts(), &text);
+            items.extend(projected);
+            return items;
+        }
         if apply_shape_turn(drawing, (x, y), size.with_height(shape_height), &mut text) {
             items.extend(text);
             return items;
@@ -2397,6 +2405,18 @@ impl Layout<'_> {
             effect_gradient.as_ref(),
             line_effect_gradient.as_ref(),
         );
+        if let Some(three_d) = look.three_d()
+            && let Some(first) = items.first_mut()
+            && let Item::Path(fill_path) = first
+            && let Some(iso) = super::shadow::iso3d_item(
+                three_d,
+                fill_path.color,
+                &fill_path.commands,
+                fill_path.fill_rule,
+            )
+        {
+            *first = iso;
+        }
         let has_line_gradient = line_effect_gradient.is_some()
             || items
                 .get(fill_items..)

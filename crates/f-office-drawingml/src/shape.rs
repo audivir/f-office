@@ -434,6 +434,8 @@ pub struct ShapeLook {
     glow: Option<Glow>,
     /// Its own reflection (`a:reflection`) that a layout can draw.
     reflection: Option<Reflection>,
+    /// Its own supported 3-D isometric camera / extrusion / bevel look.
+    three_d: Option<Box<crate::effect::ShapeThreeD>>,
 }
 
 /// The items that draw a shape: the one that fills its area and those that draw its line.
@@ -609,6 +611,7 @@ impl ShapeLook {
             inner_shadow: effects.inner_shadow,
             glow: effects.glow,
             reflection: effects.reflection,
+            three_d: None,
         }
     }
 
@@ -699,7 +702,16 @@ impl ShapeLook {
             inner_shadow,
             glow: effects.glow,
             reflection: effects.reflection,
+            three_d: props
+                .and_then(|p| crate::effect::ShapeThreeD::read(doc, p, warnings))
+                .map(Box::new),
         }
+    }
+
+    /// The shape's own supported 3-D isometric look, if present.
+    #[must_use]
+    pub fn three_d(&self) -> Option<&crate::effect::ShapeThreeD> {
+        self.three_d.as_deref()
     }
 
     /// The shape's own outer shadow that a layout can draw ([`OuterShadow`]), of which the
@@ -834,6 +846,7 @@ impl ShapeLook {
             inner_shadow: None,
             glow: None,
             reflection: None,
+            three_d: None,
         }
     }
 
@@ -866,6 +879,7 @@ impl ShapeLook {
             inner_shadow: None,
             glow: None,
             reflection: None,
+            three_d: None,
         }
     }
 

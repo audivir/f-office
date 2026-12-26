@@ -1715,3 +1715,53 @@ fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
         assert!(!check_lit || rgba.pixels[(5 * 60 + 30) * 4] > rgba.pixels[(55 * 60 + 30) * 4]);
     }
 }
+
+#[test]
+fn iso3d_round_trips_and_draws_solid_top_and_walls() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let outline = Outline {
+        segments: vec![
+            Segment::MoveTo(Place {
+                x: px(10),
+                y: px(10),
+            }),
+            Segment::LineTo(Place {
+                x: px(50),
+                y: px(10),
+            }),
+            Segment::LineTo(Place {
+                x: px(50),
+                y: px(30),
+            }),
+            Segment::LineTo(Place {
+                x: px(10),
+                y: px(30),
+            }),
+            Segment::Close,
+        ],
+        rule: FillRule::NonZero,
+        stroke: PixelLength::ZERO,
+    };
+    let pic = Picture {
+        width: 80,
+        height: 60,
+        scene: Scene::Iso3D(Iso3D::new(
+            outline,
+            [68, 114, 196, 255],
+            IsoCamera::TopUp,
+            px(8),
+            Some((px(4), px(4), BevelPreset::Circle)),
+            LightRig::ThreePt,
+            Angle::from_sixty_thousandths(0),
+        )),
+    };
+    let encoded = pic.encode();
+    assert_eq!(
+        Picture::encoded_header(&encoded),
+        Some((80, 60, SceneKind::Iso3D))
+    );
+    assert_eq!(bytes::read(&encoded), Some(pic));
+    let rgba = draw(&encoded, u64::MAX).expect("iso3d should draw");
+    let alpha = |x: usize, y: usize| rgba.pixels[(y * 80 + x) * 4 + 3];
+    assert_eq!((alpha(0, 0), alpha(30, 20)), (0, 255));
+}

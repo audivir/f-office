@@ -6,18 +6,19 @@
 #[cfg(doc)]
 use f_office_drawingml::effect::OuterShadow;
 use f_office_drawingml::effect::{
-    BevelPreset as DrawingMlBevelPreset, LightRigKind as DrawingMlLightRig,
+    BevelPreset as DrawingMlBevelPreset, CameraPreset, LightRigKind as DrawingMlLightRig,
     Reflection as DrawingMlReflection, ShadowColor, ShadowOffset, ShadowScale, ShapeBevel,
+    ShapeThreeD,
 };
 use f_office_drawingml::gradient::{ResolvedEffectGradient, ResolvedEffectGradientKind};
 use f_office_effects::{
     Angle as EffectAngle, Bevel as EffectBevel, BevelFill as EffectBevelFill,
     BevelPreset as EffectBevelPreset, ColoredLayer, FillRule as ShadowRule,
     Gradient as EffectGradient, GradientKind as EffectGradientKind,
-    GradientStop as EffectGradientStop, InnerShadow as EffectInnerShadow,
-    LightRig as EffectLightRig, MaskFormat, MaskSource, Outline, Picture, PictureMask, PixelLength,
-    Place, Reflection as EffectReflection, ReflectionContent, Scene, SceneKind, Segment, Shadow,
-    Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
+    GradientStop as EffectGradientStop, InnerShadow as EffectInnerShadow, Iso3D as EffectIso3D,
+    IsoCamera as EffectIsoCamera, LightRig as EffectLightRig, MaskFormat, MaskSource, Outline,
+    Picture, PictureMask, PixelLength, Place, Reflection as EffectReflection, ReflectionContent,
+    Scene, SceneKind, Segment, Shadow, Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
 };
 use f_office_paint::{
     FillRule, GradientItem, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem, InkConversion,
@@ -644,6 +645,243 @@ pub(super) fn bevel_item(
         y: frame.top,
         width: frame.width(),
         height: frame.height(),
+        clip: None,
+        turn: None,
+        image: Image {
+            format: ImageFormat::EffectPicture,
+            data: picture.encode().into(),
+            opacity: Opacity::FULL,
+            color: ImageColor::Original,
+            inks: InkConversion::EmbeddedProfile,
+        },
+    }))
+}
+
+/// Orthographic affine projection mapping a shape's flat 2-D page coordinates onto the top face
+/// of an isometric 3-D shape centered at `center`.
+#[derive(Clone, Copy)]
+pub(super) struct IsoProjection {
+    camera: CameraPreset,
+    center: (f64, f64),
+    top_shift_y: f64,
+}
+
+impl IsoProjection {
+    /// Builds the top-face projection for `three_d` placed inside `frame`.
+    pub(super) fn of(three_d: &ShapeThreeD, frame: Edges<Length>) -> Self {
+        let z_y = (2.0_f64 / 3.0).sqrt();
+        let bh = three_d.bevel.map_or(0.0, |b| {
+            #[expect(clippy::cast_precision_loss, reason = "length fits in f64")]
+            {
+                b.height.units() as f64
+            }
+        });
+        #[expect(clippy::cast_precision_loss, reason = "page coordinates fit in f64")]
+        let cx = (frame.left.units() + frame.right.units()) as f64 * 0.5;
+        #[expect(clippy::cast_precision_loss, reason = "page coordinates fit in f64")]
+        let cy = (frame.top.units() + frame.bottom.units()) as f64 * 0.5;
+        // Extrusion extends downward from the top face; bevel height offsets both top and base.
+        Self {
+            camera: three_d.camera,
+            center: (cx, cy),
+            top_shift_y: -bh * z_y * 0.5,
+        }
+    }
+
+    /// Maps a flat page point (in y-down `Length`) onto the projected isometric top face.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "projected coordinates remain well within Length range"
+    )]
+    pub(super) fn map(&self, p: Point) -> Point {
+        let ux = p.x.units() as f64 - self.center.0;
+        let uy = self.center.1 - p.y.units() as f64;
+        let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+        let inv_s6 = (1.0_f64 / 6.0).sqrt();
+        let (cam_x, cam_y) = match self.camera {
+            CameraPreset::IsometricTopUp => ((ux - uy) * inv_s2, (ux + uy) * inv_s6),
+            CameraPreset::IsometricTopDown => ((ux + uy) * inv_s2, (-ux + uy) * inv_s6),
+        };
+        let px = (self.center.0 + cam_x).round() as i64;
+        let py = (self.center.1 - self.top_shift_y - cam_y).round() as i64;
+        Point {
+            x: Length::from_units(px),
+            y: Length::from_units(py),
+        }
+    }
+
+    /// Converts laid-out glyph items into isometrically projected `Item::Path` outlines so
+    /// 3-D shape text shares the exact top-face affine plane and produces no flat PDF text line.
+    pub(super) fn project_glyph_items(
+        &self,
+        fonts: &dyn crate::Fonts,
+        items: &[Item],
+    ) -> Vec<Item> {
+        let mut out = Vec::new();
+        for item in items {
+            match item {
+                Item::Group(group) => {
+                    out.extend(self.project_glyph_items(fonts, &group.items));
+                }
+                Item::Glyphs(run) => {
+                    if let Some(path) = self.project_run(fonts, run) {
+                        out.push(path);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn project_run(
+        &self,
+        fonts: &dyn crate::Fonts,
+        run: &f_office_paint::GlyphRun,
+    ) -> Option<Item> {
+        let family = fonts.family_name(run.font)?;
+        let family = crate::FamilyName::new(&family);
+        let upm = [(false, false), (true, false), (false, true), (true, true)]
+            .into_iter()
+            .find_map(|(b, i)| fonts.face(&family, b, i))
+            .map(|face| f64::from(face.metrics.units_per_em))?;
+        if upm <= 0.0 {
+            return None;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "font size fits in f64")]
+        let scale = run.size.units() as f64 / upm;
+        let mut commands = Vec::new();
+        for glyph in &run.glyphs {
+            let Ok(outline) = fonts.outline(run.font, glyph.id) else {
+                continue;
+            };
+            #[expect(clippy::cast_precision_loss, reason = "glyph coordinates fit in f64")]
+            let (gx, gy) = (glyph.x.units() as f64, glyph.y.units() as f64);
+            let pt = |[px, py]: [i32; 2]| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "glyph outline coordinates fit in Length"
+                )]
+                let raw = Point {
+                    x: Length::from_units((gx + f64::from(px) * scale).round() as i64),
+                    y: Length::from_units((gy - f64::from(py) * scale).round() as i64),
+                };
+                self.map(raw)
+            };
+            for cmd in outline {
+                commands.push(match cmd {
+                    crate::OutlineCommand::MoveTo(p) => PathCommand::MoveTo(pt(p)),
+                    crate::OutlineCommand::LineTo(p) => PathCommand::LineTo(pt(p)),
+                    crate::OutlineCommand::QuadTo(c, p) => PathCommand::QuadTo(pt(c), pt(p)),
+                    crate::OutlineCommand::CubicTo(a, b, p) => {
+                        PathCommand::CubicTo(pt(a), pt(b), pt(p))
+                    }
+                    crate::OutlineCommand::Close => PathCommand::Close,
+                });
+            }
+        }
+        (!commands.is_empty()).then_some(Item::Path(PathItem {
+            commands,
+            color: run.color,
+            fill_rule: FillRule::NonZero,
+        }))
+    }
+}
+
+/// Renders an orthographic isometric 3-D shape (`Scene::Iso3D`) centered on `fill`'s frame.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "projected pixel bounds are bounded by GRADIENT_MAX_SIDE"
+)]
+pub(super) fn iso3d_item(
+    three_d: &ShapeThreeD,
+    fill: Rgb,
+    commands: &[PathCommand],
+    fill_rule: FillRule,
+) -> Option<Item> {
+    let frame = bounds(&[(commands.to_vec(), fill_rule)])?;
+    let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+    let inv_s6 = (1.0_f64 / 6.0).sqrt();
+    let z_y = (2.0_f64 / 3.0).sqrt();
+    let (fw, fh) = (frame.width().units() as f64, frame.height().units() as f64);
+    let ext = three_d.extrusion_height.units() as f64;
+    let bh = three_d.bevel.map_or(0.0, |b| b.height.units() as f64);
+    let total_ext = ext + bh;
+    let proj_w = (fw + fh) * inv_s2;
+    let proj_h = (fw + fh) * inv_s6 + total_ext * z_y;
+    if proj_w <= 0.0 || proj_h <= 0.0 {
+        return None;
+    }
+    let dpi = SHADOW_PIXELS_PER_INCH as f64;
+    let units_per_in = Length::UNITS_PER_INCH as f64;
+    let pad_px = 2.0_f64;
+    let raw_w = proj_w * dpi / units_per_in + pad_px * 2.0;
+    let raw_h = proj_h * dpi / units_per_in + pad_px * 2.0;
+    let max_side = GRADIENT_MAX_SIDE as f64;
+    let shrink = (max_side / raw_w.max(raw_h)).min(1.0);
+    let width = (raw_w * shrink).ceil().clamp(1.0, max_side) as u32;
+    let height = (raw_h * shrink).ceil().clamp(1.0, max_side) as u32;
+    let px_per_unit = dpi / units_per_in * shrink;
+    let (fcx, fcy) = (
+        (frame.left.units() + frame.right.units()) as f64 * 0.5,
+        (frame.top.units() + frame.bottom.units()) as f64 * 0.5,
+    );
+    let (pcx, pcy) = (f64::from(width) * 0.5, f64::from(height) * 0.5);
+    let sub = 1_024_i64;
+    let to_px_len = |px_val: f64| PixelLength::ratio((px_val * sub as f64).round() as i64, sub);
+    let place = |p: Point| {
+        let sx = pcx + (p.x.units() as f64 - fcx) * px_per_unit;
+        let sy = pcy + (p.y.units() as f64 - fcy) * px_per_unit;
+        Some(Place {
+            x: to_px_len(sx)?,
+            y: to_px_len(sy)?,
+        })
+    };
+    let outline = Outline {
+        segments: segments(commands, &place)?,
+        rule: match fill_rule {
+            FillRule::NonZero => ShadowRule::NonZero,
+            FillRule::EvenOdd => ShadowRule::EvenOdd,
+        },
+        stroke: PixelLength::ZERO,
+    };
+    let ext_px = to_px_len(total_ext * px_per_unit)?;
+    let bevel = three_d.bevel.and_then(|b| {
+        Some((
+            to_px_len(b.width.units() as f64 * px_per_unit)?,
+            to_px_len(b.height.units() as f64 * px_per_unit)?,
+            map_bevel_preset(b.preset),
+        ))
+    });
+    let camera = match three_d.camera {
+        CameraPreset::IsometricTopUp => EffectIsoCamera::TopUp,
+        CameraPreset::IsometricTopDown => EffectIsoCamera::TopDown,
+    };
+    let picture = Picture {
+        width,
+        height,
+        scene: Scene::Iso3D(EffectIso3D::new(
+            outline,
+            [fill.r, fill.g, fill.b, u8::MAX],
+            camera,
+            ext_px,
+            bevel,
+            map_light_rig(three_d.light_rig),
+            EffectAngle::from_sixty_thousandths(three_d.light_angle.sixty_thousandths()),
+        )),
+    };
+    let placed_w = Length::from_units((f64::from(width) / px_per_unit).round() as i64);
+    let placed_h = Length::from_units((f64::from(height) / px_per_unit).round() as i64);
+    // Keep the top face anchored so extrusion extends downward and bevel height centers neatly.
+    let ext_shift_y = (ext + bh * 2.0) * z_y * 0.5;
+    Some(Item::Image(ImageItem {
+        x: Length::from_units((fcx - placed_w.units() as f64 * 0.5).round() as i64),
+        y: Length::from_units((fcy + ext_shift_y - placed_h.units() as f64 * 0.5).round() as i64),
+        width: placed_w,
+        height: placed_h,
         clip: None,
         turn: None,
         image: Image {

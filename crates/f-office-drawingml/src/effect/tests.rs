@@ -489,3 +489,24 @@ fn reads_theme_fill_gradient_shadow_and_bevel() {
         )
     );
 }
+
+#[test]
+fn reads_isometric_three_d_camera_extrusion_and_bevel() {
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="isometricTopUp"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d extrusionH="127000"><a:bevelT w="101600" h="101600" prst="circle"/></a:sp3d></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let td = super::ShapeThreeD::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    assert_eq!(td.camera, super::CameraPreset::IsometricTopUp);
+    assert_eq!(td.extrusion_height, Length::from_emus(127_000).unwrap());
+    let bevel = td.bevel.unwrap();
+    assert_eq!(bevel.width, Length::from_emus(101_600).unwrap());
+    assert_eq!(bevel.preset, super::BevelPreset::Circle);
+
+    let persp = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="perspectiveFront"/></a:scene3d></a:spPr>"#
+    );
+    let pdoc = Document::parse(persp.as_bytes(), &Limits::default()).unwrap();
+    assert!(super::ShapeThreeD::read(&pdoc, pdoc.root().unwrap(), &mut warnings).is_none());
+}

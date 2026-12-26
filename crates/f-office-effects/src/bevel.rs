@@ -115,7 +115,7 @@ const EDGE_NORMAL_EPSILON: f64 = 1e-9;
 
 /// Flattened boundary segment with an axis-aligned bounding box expanded by the bevel width for
 /// fast interior-pixel culling.
-struct BoundedEdge {
+pub(crate) struct BoundedEdge {
     ax: f64,
     ay: f64,
     bx: f64,
@@ -127,7 +127,7 @@ struct BoundedEdge {
 }
 
 impl BoundedEdge {
-    fn from_edge(((ax, ay), (bx, by)): Edge, margin: f64) -> Self {
+    pub(crate) fn from_edge(((ax, ay), (bx, by)): Edge, margin: f64) -> Self {
         Self {
             ax,
             ay,
@@ -169,13 +169,13 @@ struct Light {
 }
 
 /// Precomputed lighting parameters for a [`LightRig`] rotated by `light_angle`.
-struct RigLights {
+pub(crate) struct RigLights {
     ambient: f64,
     lights: [Light; 2],
 }
 
 impl RigLights {
-    fn of(rig: LightRig, light_angle: Angle) -> Self {
+    pub(crate) fn of(rig: LightRig, light_angle: Angle) -> Self {
         let (sin_a, cos_a) = sin_cos(light_angle.0);
         let spec = match rig {
             LightRig::ThreePt => &THREE_PT_RIG,
@@ -201,7 +201,7 @@ impl RigLights {
     }
 
     /// Evaluates `(diffuse_multiplier, specular_add_0_to_1)` for unit normal `normal`.
-    fn shade(&self, normal: [f64; 3]) -> (f64, f64) {
+    pub(crate) fn shade(&self, normal: [f64; 3]) -> (f64, f64) {
         let mut diff = self.ambient;
         let mut spec = 0.0;
         for light in &self.lights {
@@ -290,7 +290,7 @@ fn shade_pixel(
 }
 
 /// Returns `(distance, closest_x, closest_y)` to the closest boundary edge within `max_dist`.
-fn nearest_edge(
+pub(crate) fn nearest_edge(
     (px, py): (f64, f64),
     bounded: &[BoundedEdge],
     max_dist: f64,
@@ -311,7 +311,7 @@ fn nearest_edge(
 }
 
 /// Bevel height-profile slope `dz/dd` at normalized inward distance `u` in `0.0..=1.0`.
-fn profile_slope(preset: BevelPreset, u: f64, ratio: f64) -> f64 {
+pub(crate) fn profile_slope(preset: BevelPreset, u: f64, ratio: f64) -> f64 {
     if u >= 1.0 {
         return 0.0;
     }
@@ -361,7 +361,7 @@ fn eval_fill(fill: &BevelFill, point: (f64, f64), boundary: &[Edge]) -> [u8; 4] 
     clippy::cast_sign_loss,
     reason = "lit RGB and alpha channels are clamped to 0.0..=255.0"
 )]
-fn lit_pixel([r, g, b, a]: [u8; 4], (diff, spec): (f64, f64), cover: f64) -> [u8; 4] {
+pub(crate) fn lit_pixel([r, g, b, a]: [u8; 4], (diff, spec): (f64, f64), cover: f64) -> [u8; 4] {
     let add = spec * 255.0;
     let lit = |ch: u8| -> u8 { (f64::from(ch) * diff + add + 0.5).floor().clamp(0.0, 255.0) as u8 };
     let alpha = (f64::from(a) * cover + 0.5).floor().clamp(0.0, 255.0) as u8;
