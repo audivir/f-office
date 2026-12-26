@@ -11034,12 +11034,12 @@ fn off_equation_size_math_runs_take_ink_room() {
     let matched_face = shaper.face(&matched_props, true).unwrap();
     let off_room = shaper.faces[off_face.0].math.room;
     let matched_room = shaper.faces[matched_face.0].math.room;
-    // Operators has MathLeading = 125 / 1000; without math_script, math_leading uses full_size
-    // (22 pt = 44 half-points -> 2.75 pt).
+    // Operators has MathLeading = 125 / 1000, which counts at the size of the equation
+    // (11 pt = 22 half-points -> 1.375 pt), not at the size of the run.
     assert_eq!(
         off_room,
         MathRoom::Ink {
-            leading: hundredths(275)
+            leading: Length::from_units(11 * Length::UNITS_PER_POINT / 8)
         }
     );
     assert_eq!(matched_room, MathRoom::Lines);

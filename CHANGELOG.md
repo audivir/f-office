@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Numbered equations inside other structures**: a line no longer breaks between an equation array and the parentheses, root or array around it.
 - **Numbered equations in tables**: an equation array with `m:maxDist` in a table that fits its columns to their content keeps the width of its grid columns.
 - **Overlong display equations**: when a part without a place to break is wider than the first line, the later lines lose their indent. When such a part is wider than the room that the paragraph's indents leave, the whole equation is laid out without the indents.
+- **Math in another size than its equation**: the gap above larger or smaller letters takes the math font's leading at the size of the equation, as in Word, and not at the size of the letters.
 
 ## [0.15.0] - 2026-12-26
 
