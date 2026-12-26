@@ -1,19 +1,18 @@
 //! The layout's target decisions on the variants of their quirks.
 
 use super::{
-    AskedCell, ChartUnits, ColumnAsk, GridTies, PercentLeast, PercentTakeBack, SingleUnderline,
-    SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, WidestHold,
-    aligned_check_box_end, aligned_object_end, aligned_picture_shift, area_share, box_top_inset,
-    chart_unit_label, chart_units, check_box_cross, check_box_square_top, check_box_strokes,
-    check_box_top, compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room,
-    grid_single_parts, grows_exact_page_row, inline_picture_cut, justifies_east_asian,
-    kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
-    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
-    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
-    top_band_rows, translucent_paint, unhung_mark_lead, unnamed_east_asian_breaks, upright_across,
-    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step,
-    wraps_upward,
+    AskedCell, ChartUnits, ColumnAsk, GridTies, PercentLeast, SingleUnderline, SliceStroke,
+    SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, aligned_object_end,
+    aligned_picture_shift, area_share, box_top_inset, chart_unit_label, chart_units,
+    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
+    end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark,
+    lone_mark_start, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
+    own_size_share, play_emf, play_wmf, property_date, run_marks_follow_steps, screen_form_share,
+    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
+    unhung_mark_lead, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
+    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -1804,7 +1803,7 @@ fn shares_narrowed_percent_twips_in_the_form_of_each_variant() {
 }
 
 #[test]
-fn takes_back_the_twips_of_rounded_up_percent_shares_from_the_columns_of_each_variant() {
+fn counts_the_least_width_over_columns_in_percents_as_each_variant_says() {
     let least = |variant: PercentSpanLeast| {
         TableRules::of(&Profile::base().with_variant(variant).quirks()).percent_least()
     };
@@ -1812,34 +1811,8 @@ fn takes_back_the_twips_of_rounded_up_percent_shares_from_the_columns_of_each_va
         least(PercentSpanLeast::WhatTheyLack),
         PercentLeast::WhatTheyLack
     );
-    for (variant, take_back) in [
-        (
-            PercentSpanLeast::PercentSharesTakenBack,
-            PercentTakeBack::Always,
-        ),
-        (
-            PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds,
-            PercentTakeBack::UnlessEachHolds,
-        ),
-        (
-            PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether,
-            PercentTakeBack::UnlessTogetherHold,
-        ),
-        (PercentSpanLeast::PercentSharesKept, PercentTakeBack::Never),
-    ] {
-        assert_eq!(least(variant), PercentLeast::SharesTakenBack(take_back));
-    }
-    // Where the columns' widest widths hold the shares only together, only the cell of
-    // `PercentSharesKeptWhereWidestHoldTogether` keeps its twips; where each holds its own, the
-    // cell of `PercentSharesKeptWhereEachWidestHolds` keeps them too.
-    let kept = |giving: PercentTakeBack| {
-        [WidestHold::Short, WidestHold::Together, WidestHold::Each].map(|h| !giving.takes_back(h))
-    };
-    assert_eq!(kept(PercentTakeBack::Always), [false, false, false]);
-    assert_eq!(kept(PercentTakeBack::UnlessEachHolds), [false, false, true]);
     assert_eq!(
-        kept(PercentTakeBack::UnlessTogetherHold),
-        [false, true, true]
+        least(PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds),
+        PercentLeast::RoundedShares
     );
-    assert_eq!(kept(PercentTakeBack::Never), [true, true, true]);
 }

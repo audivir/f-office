@@ -2042,57 +2042,12 @@ pub(in crate::layout) enum PercentLeast {
     /// its percent, rounded up; where it passes only their least widths, they take what they lack
     /// from what they ask for beyond them.
     WhatTheyLack,
-    /// Each column takes its share in proportion to its percent, rounded as the inner rule says,
-    /// wherever that is more than its own least width.
-    Shares(SpanShare),
-    /// Each column takes its share in proportion to its percent, rounded up, after the twips by
-    /// which the shares pass the cell's least width are taken back from the last column where the
-    /// inner rule says; a column whose own least width passes its share grows from that share by
-    /// its least width less its exact share, rounded up.
-    SharesTakenBack(PercentTakeBack),
-}
-
-/// Whether a cell over several columns that all ask for a percent takes back the twips by which
-/// their rounded-up shares of its least width pass it (`PercentLeast::SharesTakenBack`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::layout) enum PercentTakeBack {
-    /// Every cell.
-    Always,
-    /// A cell where at least one column, at its widest so far, is narrower than its share; where
-    /// each column holds its share (`WidestHold::Each`), the cell keeps the twips.
-    UnlessEachHolds,
-    /// A cell where the columns, at their widest so far, are narrower together than the shares
-    /// together; where they hold them together (`WidestHold::Together` or `WidestHold::Each`),
-    /// the cell keeps the twips.
-    UnlessTogetherHold,
-    /// No cell.
-    Never,
-}
-
-impl PercentTakeBack {
-    /// Whether a cell takes the twips back, where `hold` says how far its columns' widest widths,
-    /// as the cells counted before it leave them, hold its shares rounded up.
-    pub(in crate::layout) const fn takes_back(self, hold: WidestHold) -> bool {
-        match self {
-            Self::Always => true,
-            Self::UnlessEachHolds => !matches!(hold, WidestHold::Each),
-            Self::UnlessTogetherHold => matches!(hold, WidestHold::Short),
-            Self::Never => false,
-        }
-    }
-}
-
-/// How far the widest widths of the columns of a cell over several columns, as the cells counted
-/// before it leave them, hold that cell's shares of its least width rounded up
-/// (`PercentTakeBack::takes_back`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::layout) enum WidestHold {
-    /// Together they are narrower than the shares together.
-    Short,
-    /// Together they hold the shares together, but at least one is narrower than its own share.
-    Together,
-    /// Each holds its own share.
-    Each,
+    /// Each column takes its share in proportion to its percent, rounded up; where at least one
+    /// column, at its widest as the cells of the rows before leave it, is narrower than its share,
+    /// the twips by which the shares pass the cell's least width are taken back from the last
+    /// column. A column whose own least width passes its share grows from that share by its least
+    /// width less its exact share, rounded up.
+    RoundedShares,
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -2170,35 +2125,15 @@ impl TableRules {
     /// How the least width of a cell over several columns that all ask for a percent counts in
     /// their least widths, where it passes them together: in proportion to their percents,
     /// rounded up, where it passes what they ask for together, else as what they lack
-    /// (`PercentSpanLeast::WhatTheyLack`); or each column's share in proportion to its percent,
-    /// rounded as `span_share` says, wherever that is more than the column's own
-    /// (`PercentShares`); or each column's share rounded up, with the twips that the shares
-    /// pass the cell's least width by taken back from the last column in every cell
-    /// (`PercentSharesTakenBack`), in a cell where a column at its widest so far is narrower
-    /// than its share (`PercentSharesKeptWhereEachWidestHolds`), in a cell where the columns at
-    /// their widest so far are narrower together than the shares together
-    /// (`PercentSharesKeptWhereWidestHoldTogether`), or in none (`PercentSharesKept`).
+    /// (`PercentSpanLeast::WhatTheyLack`); or each column's share rounded up, with the twips that
+    /// the shares pass the cell's least width by taken back from the last column in a cell where
+    /// a column at its widest so far is narrower than its share
+    /// (`PercentSharesKeptWhereEachWidestHolds`).
     pub(in crate::layout) const fn percent_least(self) -> PercentLeast {
         match self.0.percent_span_least {
             PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
-            // quirk: PercentSpanLeast::PercentShares (src/quirks.rs)
-            PercentSpanLeast::PercentShares => PercentLeast::Shares(self.span_share()),
-            // quirk: PercentSpanLeast::PercentSharesTakenBack (src/quirks.rs)
-            PercentSpanLeast::PercentSharesTakenBack => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::Always)
-            }
             // quirk: PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds (src/quirks.rs)
-            PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::UnlessEachHolds)
-            }
-            // quirk: PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether (src/quirks.rs)
-            PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::UnlessTogetherHold)
-            }
-            // quirk: PercentSpanLeast::PercentSharesKept (src/quirks.rs)
-            PercentSpanLeast::PercentSharesKept => {
-                PercentLeast::SharesTakenBack(PercentTakeBack::Never)
-            }
+            PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds => PercentLeast::RoundedShares,
         }
     }
 

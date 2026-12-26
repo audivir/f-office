@@ -15,8 +15,8 @@ use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::{
-    AskedCell, ColumnAsk, PercentLeast, PercentTakeBack, SpanAsk, SpanLeast, SpanOrder, SpanShare,
-    SpanText, TableRules, TwipShares, WidestHold, spread_from_first,
+    AskedCell, ColumnAsk, PercentLeast, SpanAsk, SpanLeast, SpanOrder, SpanShare, SpanText,
+    TableRules, TwipShares, spread_from_first,
 };
 use crate::mode::ModeRules;
 use crate::params::{
@@ -2082,12 +2082,8 @@ fn propagate_one_span_min(
             .map(|spec| spec.asked.percent_fiftieths().unwrap_or(0).max(0))
             .collect();
         match rules.percent_least() {
-            PercentLeast::Shares(share) => {
-                apply_weighted_span_min(mut_slice, eff_min, &weights, share);
-                return;
-            }
-            PercentLeast::SharesTakenBack(giving) => {
-                apply_percent_shares_taken_back(mut_slice, eff_min, &weights, giving);
+            PercentLeast::RoundedShares => {
+                apply_rounded_percent_shares(mut_slice, eff_min, &weights);
                 return;
             }
             PercentLeast::WhatTheyLack if eff_min > cur_asked => {
@@ -2198,20 +2194,14 @@ fn apply_weighted_span_min(
 
 /// Raises the least width of each column of `slice`, and its widest width with it, to its share
 /// of a spanning cell's least width `total` in proportion to `weights`, each rounded up to whole
-/// twips, after the twips by which those shares together pass `total` in whole twips are taken
-/// back where `giving` says, one from each column in turn, from the last and again from the last
-/// while twips are left. Whether they are taken back may depend on how far the columns' widest
-/// widths, as the cells counted before this one leave them, hold the shares rounded up
-/// (`widest_hold`). A column whose own least width in whole twips passes its share grows from
-/// that share by its least width less its exact share, rounded up, so that it ends one twip wider
-/// than its least width where its share kept all its twips. A column of no weight takes nothing
-/// and gives nothing back.
-fn apply_percent_shares_taken_back(
-    slice: &mut [ColumnSpec],
-    total: Length,
-    weights: &[i64],
-    giving: PercentTakeBack,
-) {
+/// twips. Where at least one column, at its widest as the cells counted before this one leave
+/// it, is narrower than its share (`each_widest_holds`), the twips by which those shares together
+/// pass `total` in whole twips are first taken back, one from each column in turn, from the last
+/// and again from the last while twips are left. A column whose own least width in whole twips
+/// passes its share grows from that share by its least width less its exact share, rounded up,
+/// so that it ends one twip wider than its least width where its share kept all its twips. A
+/// column of no weight takes nothing and gives nothing back.
+fn apply_rounded_percent_shares(slice: &mut [ColumnSpec], total: Length, weights: &[i64]) {
     let w_sum: i64 = weights.iter().copied().filter(|&w| w > 0).sum();
     if w_sum <= 0 {
         return;
@@ -2231,10 +2221,10 @@ fn apply_percent_shares_taken_back(
         .rev()
         .filter(|&k| weights.get(k).is_some_and(|&w| w > 0))
         .collect();
-    let mut excess = if giving.takes_back(widest_hold(slice, &parts)) {
-        parts.iter().sum::<i64>() - total_t
-    } else {
+    let mut excess = if each_widest_holds(slice, &parts) {
         0
+    } else {
+        parts.iter().sum::<i64>() - total_t
     };
     while excess > 0 {
         let before = excess;
@@ -2268,22 +2258,13 @@ fn apply_percent_shares_taken_back(
     }
 }
 
-/// How far the widest widths of the columns of `slice` hold the shares `parts` of a spanning
-/// cell's least width, in whole twips: each column's its own share, the columns' together the
-/// shares together, or neither.
-fn widest_hold(slice: &[ColumnSpec], parts: &[i64]) -> WidestHold {
-    let holds = |widest: Length, part: i64| Length::from_twips(part).is_some_and(|p| widest >= p);
-    if slice
+/// Whether the widest width of each column of `slice` is at least its share in `parts` of a
+/// spanning cell's least width, in whole twips.
+fn each_widest_holds(slice: &[ColumnSpec], parts: &[i64]) -> bool {
+    slice
         .iter()
         .zip(parts)
-        .all(|(spec, &part)| holds(spec.max, part))
-    {
-        WidestHold::Each
-    } else if holds(slice.iter().map(|spec| spec.max).sum(), parts.iter().sum()) {
-        WidestHold::Together
-    } else {
-        WidestHold::Short
-    }
+        .all(|(spec, &part)| Length::from_twips(part).is_some_and(|p| spec.max >= p))
 }
 
 fn apply_weighted_span_min_ceil(slice: &mut [ColumnSpec], total: Length, weights: &[i64]) {
@@ -4620,7 +4601,7 @@ mod tests {
     fn cells_over_columns_in_percents_take_their_shares_where_the_target_says() {
         // With the shares, the second cell gives the third column its half of 2,410 twips in
         // either order, whatever the first cell gave the second column.
-        let shares = PercentSpanLeast::PercentShares;
+        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
         assert_eq!(
             percent_least_widths(shares, 2_410, true, 650),
             [1_532, 1_532, 1_205]
@@ -4647,50 +4628,38 @@ mod tests {
         // The halves of 2,411 twips round up to 1,206 each, one twip more than the cell's least
         // width, which the last column gives back. Below the first cell, the second column keeps
         // its 1,532 twips, more than its share: it grows from its share of 1,206 by 1,532 less
-        // 1,205.5, rounded up, to 1,533. Above it, no column keeps more than its share.
-        let taken_back = PercentSpanLeast::PercentSharesTakenBack;
+        // 1,205.5, rounded up, to 1,533. Above it, no column keeps more than its share. The third
+        // column is only 650 twips wide at its widest, so the twip is taken back in either order.
+        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
         assert_eq!(
-            percent_least_widths(taken_back, 2_411, true, 650),
+            percent_least_widths(shares, 2_411, true, 650),
             [1_532, 1_533, 1_205]
         );
         assert_eq!(
-            percent_least_widths(taken_back, 2_411, false, 650),
+            percent_least_widths(shares, 2_411, false, 650),
             [1_532, 1_532, 1_205]
         );
     }
 
     #[test]
-    fn shares_rounded_up_keep_their_twips_where_the_widest_widths_hold_them_if_the_target_says() {
-        let each = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
-        let together = PercentSpanLeast::PercentSharesKeptWhereWidestHoldTogether;
-        let kept = [1_532, 1_533, 1_206];
-        let taken_back = [1_532, 1_533, 1_205];
+    fn shares_rounded_up_keep_their_twips_where_each_column_is_as_wide_at_its_widest() {
+        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
         // Below the first cell, the second column is 1,532 twips wide at its widest. Where the
-        // third is 1,206 wide, each column holds its share of 1,206, and both keep the twip.
-        for variant in [each, together] {
-            assert_eq!(percent_least_widths(variant, 2_411, true, 1_206), kept);
-        }
-        // Where the third is 1,205 wide, only the two together hold the shares.
-        assert_eq!(percent_least_widths(each, 2_411, true, 1_205), taken_back);
-        assert_eq!(percent_least_widths(together, 2_411, true, 1_205), kept);
-        // Where it is 650 wide, 2,182 twips together fall short of the shares' 2,412.
-        for variant in [each, together] {
-            assert_eq!(percent_least_widths(variant, 2_411, true, 650), taken_back);
-        }
-        // Above the first cell, the second column is only 650 twips wide, and 1,856 twips
-        // together fall short too.
-        for variant in [each, together] {
-            assert_eq!(
-                percent_least_widths(variant, 2_411, false, 1_206),
-                [1_532, 1_532, 1_205]
-            );
-        }
-        // Where no twip is taken back, the third column keeps it whatever its widest width.
-        let never = PercentSpanLeast::PercentSharesKept;
-        assert_eq!(percent_least_widths(never, 2_411, true, 650), kept);
+        // third is 1,206 wide, each column holds its share of 1,206, and the third keeps its
+        // twip; where it is 1,205 wide, the third gives it back.
         assert_eq!(
-            percent_least_widths(never, 2_411, false, 650),
-            [1_532, 1_532, 1_206]
+            percent_least_widths(shares, 2_411, true, 1_206),
+            [1_532, 1_533, 1_206]
+        );
+        assert_eq!(
+            percent_least_widths(shares, 2_411, true, 1_205),
+            [1_532, 1_533, 1_205]
+        );
+        // Above the first cell, the second column is only 650 twips wide at its widest, and the
+        // third gives its twip back whatever its own widest width.
+        assert_eq!(
+            percent_least_widths(shares, 2_411, false, 1_206),
+            [1_532, 1_532, 1_205]
         );
     }
 

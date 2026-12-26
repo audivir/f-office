@@ -7676,53 +7676,19 @@ pub enum PercentSpanLeast {
     #[default]
     WhatTheyLack,
     /// Where the cell's least width passes the columns' least widths together, each column takes
-    /// its share of it in proportion to its percent, rounded as the shares of a spanning cell
-    /// round, wherever that share is more than its own least width: what another cell gave one
-    /// of the columns takes nothing from the shares of the others, so that the order of the
-    /// cells changes nothing.
+    /// its share of it in proportion to its percent, rounded up to a whole twip. Where each
+    /// column, at its widest as the cells of the rows before leave it, is at least as wide as its
+    /// share, the shares keep those twips; else the twips by which they pass the cell's least
+    /// width, rounded up, are taken back, one from each column in turn, from the last. A column
+    /// whose own least width passes its share grows from that share by its least width less its
+    /// exact share, rounded up: one twip wider than its least width where its share kept all its
+    /// twips.
     ///
     /// - class: undocumented
     /// - status: measured
-    PercentShares,
-    /// Where the cell's least width passes the columns' least widths together, each column takes
-    /// its share of it in proportion to its percent, rounded up, after the twips by which the
-    /// shares together pass the cell's least width are taken back, one from each column in turn,
-    /// from the last. A column whose own least width passes its share grows from that share by
-    /// its least width less its exact share, rounded up: one twip wider than its least width
-    /// where its share kept all its twips.
-    ///
-    /// - class: undocumented
-    /// - status: fitted
-    PercentSharesTakenBack,
-    /// As `PercentSharesTakenBack`, but where each column, at its widest as the cells counted
-    /// before this one leave it, is at least as wide as its share rounded up, no column gives a
-    /// twip back, and the shares keep their rounded-up twips.
-    ///
-    /// - class: undocumented
-    /// - status: fitted
     PercentSharesKeptWhereEachWidestHolds,
-    /// As `PercentSharesTakenBack`, but where the columns, at their widest as the cells counted
-    /// before this one leave them, are together at least as wide as the shares rounded up
-    /// together, no column gives a twip back, and the shares keep their rounded-up twips.
-    ///
-    /// - class: undocumented
-    /// - status: fitted
-    PercentSharesKeptWhereWidestHoldTogether,
-    /// As `PercentSharesTakenBack`, but no column gives a twip back, so that the shares keep their
-    /// rounded-up twips in every cell.
-    ///
-    /// - class: undocumented
-    /// - status: fitted
-    PercentSharesKept,
 }
-quirk!(
-    PercentSpanLeast: WhatTheyLack,
-    PercentShares,
-    PercentSharesTakenBack,
-    PercentSharesKeptWhereEachWidestHolds,
-    PercentSharesKeptWhereWidestHoldTogether,
-    PercentSharesKept
-);
+quirk!(PercentSpanLeast: WhatTheyLack, PercentSharesKeptWhereEachWidestHolds);
 
 /// How the text of a cell over several columns of a table of automatic layout counts toward the
 /// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).
