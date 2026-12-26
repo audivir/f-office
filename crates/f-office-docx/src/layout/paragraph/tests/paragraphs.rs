@@ -8,8 +8,8 @@ use f_office_units::Length;
 use crate::body::{Body, Sections};
 use crate::grid::DOT;
 use crate::layout::testing::{
-    self, AnchoredShape, DEEP, Fake, FakeMath, NORMAL, ShapeText, TALL, base, base_context, du,
-    find, find_all, lay_out, p, parse, table,
+    self, AnchoredShape, DEEP, EAST_ASIAN_FAKE, Fake, FakeMath, LETTER, NORMAL, ShapeText, TALL,
+    base, base_context, du, find, find_all, lay_out, p, parse, table,
 };
 use crate::layout::{Context, Layout, SectionLayout};
 use crate::ns::W;
@@ -69,6 +69,40 @@ fn draws_a_text_box_that_fits_its_text_as_tall_as_the_text() {
     let fitted = outline_height(&lay_out(&text_box("<a:spAutoFit/>"), "", None));
     assert!(fitted < 40 * point, "{fitted}");
     assert!(fitted > 25 * point, "{fitted}");
+}
+
+#[test]
+fn hangs_no_punctuation_in_a_text_box() {
+    // Four cells of 5 pt fill a line of 20 pt, and the comma after them hangs past it in the
+    // body. In a text box it takes the cell before it to the next line.
+    let text = |right: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:ind w:right="{right}"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>永永永永、国国</w:t></w:r></w:p>"#
+        )
+    };
+    let boxed = AnchoredShape {
+        across: ("margin", 0),
+        down: ("margin", 0),
+        size: (254_000, 1_270_000),
+        wrap: "<wp:wrapNone/>",
+        outline: None,
+        text: Some(ShapeText {
+            blocks: &text(0),
+            body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+        }),
+    };
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults>"#
+    );
+    let comma_below = |body: &str| {
+        let list = lay_out(&(body.to_owned() + LETTER), &styles, None);
+        find(&list, '、').2 != find(&list, '永').2
+    };
+    assert!(!comma_below(&text(8_960)));
+    assert!(comma_below(&format!(
+        "<w:p><w:r>{}</w:r></w:p>",
+        boxed.drawing()
+    )));
 }
 
 #[test]

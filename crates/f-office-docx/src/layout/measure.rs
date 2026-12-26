@@ -2907,7 +2907,7 @@ impl Layout<'_> {
     }
 
     /// Whether overflowing trailing punctuation marks hang past the right margin (`w:overflowPunct`)
-    /// rather than wrapping: outside table cells, in left-to-right paragraphs with `w:overflowPunct`
+    /// rather than wrapping: outside table cells and text boxes, in left-to-right paragraphs with `w:overflowPunct`
     /// on, when `w:docDefaults` names an East Asian font, and either the compatibility mode precedes
     /// `HANGING_PUNCTUATION_JUSTIFIED_MODE` (all alignments, regardless of `w:kinsoku`) or the
     /// paragraph is justified with `w:kinsoku` enabled.
@@ -2923,7 +2923,12 @@ impl Layout<'_> {
             .settings
             .mode_rules
             .hangs_punctuation_on_all_alignments();
+        let in_text_box = matches!(
+            self.story.as_ref().map(|story| &story.kind),
+            Some(super::StoryKind::TextBox { .. })
+        );
         let active = self.column.cell.is_none()
+            && !in_text_box
             && !flags.bidi
             && self
                 .shaper
