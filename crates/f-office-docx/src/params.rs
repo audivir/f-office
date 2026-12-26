@@ -6258,7 +6258,7 @@ pub const EMPHASIS_MINGLIU_X: (i64, i64) = (1, 2);
 /// - status: measured
 pub const EMPHASIS_MINGLIU_Y: (i64, i64) = (-577, 1000);
 
-/// Horizontal device-unit ratio `(dot_num, hm_num, pad_num)` for the SVG-to-EMF Form XObject
+/// Horizontal device-unit ratio `(dot_num, hm_num, pad_num)` for the SVG-to-EMF Form `XObject`
 /// bounding box on a 600 DPI US Letter device (`szlDevice.cx = 5100`, `szlMillimeters.cx = 216`):
 /// `1` dot = `72/600` pt, `1` HIMETRIC (`0.01 mm`) = `17/600` pt, left offset = `3` HIMETRIC
 /// (`51/600` pt), and total width = `(ceil(72 * w_px / 17) * 17 + 72) / 600` pt.
@@ -6267,7 +6267,7 @@ pub const EMPHASIS_MINGLIU_Y: (i64, i64) = (-577, 1000);
 /// - status: derived
 pub const SVG_EMF_BOX_X: (i128, i128, i128) = (72, 17, 51);
 
-/// Vertical device-unit ratio `(dot_num, hm_num, pad_num)` for the SVG-to-EMF Form XObject
+/// Vertical device-unit ratio `(dot_num, hm_num, pad_num)` for the SVG-to-EMF Form `XObject`
 /// bounding box on a 600 DPI US Letter device (`szlDevice.cy = 6600`, `szlMillimeters.cy = 279`):
 /// `1` dot = `93/775` pt, `1` HIMETRIC (`0.01 mm`) = `22/775` pt, top offset = `3` HIMETRIC
 /// (`66/775` pt), and total height = `(ceil(93 * h_px / 22) * 22 + 93) / 775` pt.

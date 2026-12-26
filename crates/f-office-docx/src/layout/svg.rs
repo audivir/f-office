@@ -185,7 +185,7 @@ impl Layout<'_> {
     }
 }
 
-/// Insets an SVG [`Frame`] to match the Word for Windows 600 DPI US Letter EMF Form XObject
+/// Insets an SVG [`Frame`] to match the Word for Windows 600 DPI US Letter EMF Form `XObject`
 /// bounding box (`SVG_EMF_BOX_X`, `SVG_EMF_BOX_Y`), using `ceil` of the SVG viewport CSS pixel
 /// dimensions and pure `i128` integer arithmetic.
 fn svg_emf_inset_frame(bytes: &[u8], frame: Frame) -> Option<Frame> {
