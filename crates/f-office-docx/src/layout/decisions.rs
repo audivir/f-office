@@ -3465,6 +3465,13 @@ fn emf_span(quirks: &Quirks, from_vml: bool) -> f_office_emf::FrameSpan {
     }
 }
 
+/// Returns `true` when the target exports SVG pictures through a 600 DPI US Letter EMF Form
+/// XObject whose bounding box rounds up to whole HIMETRIC units plus one device dot and shifts
+/// the canvas inward by 3 HIMETRIC on the left and top.
+pub(in crate::layout) fn insets_svg_emf_frame(quirks: &Quirks) -> bool {
+    matches!(quirks.emf_frame_span, EmfFrameSpan::InclusivePlainDrawingMl)
+}
+
 /// Plays an EMF picture into `frame` using the target's `EmfFrameSpan` rule: under
 /// `EmfFrameSpan::InclusivePlainDrawingMl`, DrawingML EMF pictures holding plain GDI records
 /// without text, palette creation or realization, or an `EMF+` dual comment map `rclFrame`

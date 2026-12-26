@@ -10,9 +10,9 @@ use f_office_paint::{
     PathCommand, Point,
 };
 use f_office_svg::{Drawing, Frame, PlayOptions, SvgText, TextAnchor};
-use f_office_units::{Length, div_round};
+use f_office_units::{Length, div_round, div_round_i128};
 
-use super::Layout;
+use super::{Layout, decisions};
 use crate::picture::Picture;
 use crate::props::{FontRef, RunProps};
 
@@ -70,6 +70,11 @@ impl Layout<'_> {
         }
         let Some(bytes) = svg_image.load_bytes() else {
             return (!has_raster_fallback).then(Vec::new);
+        };
+        let frame = if decisions::insets_svg_emf_frame(&self.context.quirks) {
+            svg_emf_inset_frame(&bytes, frame).unwrap_or(frame)
+        } else {
+            frame
         };
         let Ok(played) = f_office_svg::play(&bytes, frame, &opts) else {
             return (!has_raster_fallback).then(Vec::new);
@@ -177,6 +182,102 @@ impl Layout<'_> {
             effect: false,
             turn: text.turn,
         }))
+    }
+}
+
+/// Insets an SVG [`Frame`] to match the Word for Windows 600 DPI US Letter EMF Form XObject
+/// bounding box (`SVG_EMF_BOX_X`, `SVG_EMF_BOX_Y`), using `ceil` of the SVG viewport CSS pixel
+/// dimensions and pure `i128` integer arithmetic.
+fn svg_emf_inset_frame(bytes: &[u8], frame: Frame) -> Option<Frame> {
+    let info = f_office_svg::inspect(bytes).ok()?;
+    let w_px = svg_ceil_px(info.width_px)?;
+    let h_px = svg_ceil_px(info.height_px)?;
+    let (x, width) = svg_inset_axis(frame.x, frame.width, w_px, crate::params::SVG_EMF_BOX_X)?;
+    let (y, height) = svg_inset_axis(frame.y, frame.height, h_px, crate::params::SVG_EMF_BOX_Y)?;
+    Some(Frame {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+fn svg_ceil_px(value: f32) -> Option<i128> {
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let ceiled = f64::from(value.ceil());
+    if ceiled > f64::from(u32::MAX) {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "verified finite, positive, and at most u32::MAX"
+    )]
+    let px = ceiled as u32;
+    Some(i128::from(px.max(1)))
+}
+
+fn svg_inset_axis(
+    origin: Length,
+    span: Length,
+    px: i128,
+    (dot, hm, pad): (i128, i128, i128),
+) -> Option<(Length, Length)> {
+    let exact = dot.checked_mul(px)?;
+    let bbox = ((exact + hm - 1) / hm).checked_mul(hm)?.checked_add(dot)?;
+    let span_u = i128::from(span.units());
+    let shift = div_round_i128(span_u.checked_mul(pad)?, bbox);
+    let inner = div_round_i128(span_u.checked_mul(exact)?, bbox);
+    Some((
+        origin + Length::from_units(i64::try_from(shift).ok()?),
+        Length::from_units(i64::try_from(inner).ok()?),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insets_svg_frame_to_himetric_emf_bbox() {
+        let frame = Frame {
+            x: Length::from_units(0),
+            y: Length::from_units(0),
+            width: Length::from_units(3_200_400),
+            height: Length::from_units(1_600_200),
+        };
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120"/>"#;
+        let inset = svg_emf_inset_frame(svg, frame).expect("valid SVG");
+        // 240 x 120: BBox = 17361/600 x 11269/775 pt; pad_left = 51/600, pad_top = 66/775.
+        assert_eq!(
+            inset.x.units(),
+            i64::try_from(div_round_i128(3_200_400 * 51, 17_361)).unwrap_or(0)
+        );
+        assert_eq!(
+            inset.width.units(),
+            i64::try_from(div_round_i128(3_200_400 * 17_280, 17_361)).unwrap_or(0)
+        );
+        assert_eq!(
+            inset.y.units(),
+            i64::try_from(div_round_i128(1_600_200 * 66, 11_269)).unwrap_or(0)
+        );
+        assert_eq!(
+            inset.height.units(),
+            i64::try_from(div_round_i128(1_600_200 * 11_160, 11_269)).unwrap_or(0)
+        );
+        // Fractional dimensions ceil to integer pixels before HIMETRIC rounding (123.5 -> 124).
+        let frac = br#"<svg xmlns="http://www.w3.org/2000/svg" width="123.5" height="67.5" viewBox="0 0 123.5 67.5"/>"#;
+        let frac_inset = svg_emf_inset_frame(frac, frame).expect("valid fractional SVG");
+        assert_eq!(
+            frac_inset.width.units(),
+            i64::try_from(div_round_i128(3_200_400 * (72 * 124), 9_014)).unwrap_or(0)
+        );
+        assert_eq!(
+            frac_inset.height.units(),
+            i64::try_from(div_round_i128(1_600_200 * (93 * 68), 6_429)).unwrap_or(0)
+        );
     }
 }
 
