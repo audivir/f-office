@@ -118,6 +118,7 @@ const fn holds_no_story(content: &Content) -> bool {
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_)
+        | Content::Bidi(_)
         | Content::CheckBox(_)
         | Content::FieldCode(_)
         | Content::FieldSeparate

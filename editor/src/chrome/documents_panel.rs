@@ -1,25 +1,26 @@
-//! Compact top-right Files popover for the desktop app: Recent files and an in-UI local folder
-//! explorer.
+//! Compact top-right Files popover for the desktop app: Recent files, an in-UI local folder
+//! explorer, and the folders and Word files of the signed-in user's F-Office Drive.
 //!
 //! Opened from the top-bar folder button (`HostAction::OpenDocumentList`) when
 //! [`super::ChromeConfig::in_app_documents_panel`] is enabled. Web / embedded builds leave that
 //! flag off and continue forwarding `OpenDocumentList` directly to their JavaScript host.
 //!
 //! Anchored directly below the `header-files` button with no dark backdrop (matching web
-//! `QuickFiles`), dismissing on `Escape` or any click outside. Both the **Recent** tab and the
-//! **Files** folder explorer share one reusable explorer row component so a future F-Office Drive
-//! backend can plug into the exact same list and breadcrumb UI once desktop user accounts land.
+//! `QuickFiles`), dismissing on `Escape` or any click outside. The **Recent** tab, the **Files**
+//! folder explorer and the **Drive** tab share one explorer row component, and the two folder
+//! lists share one list and breadcrumb UI, whose clicks go to the computer or to the Drive by the
+//! list's [`Source`]. The Drive tab asks the person to sign in while nobody is signed in.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_base::actions::Cancel;
 use gpui_component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonRounded, ButtonVariants as _},
-    input::Escape,
+    input::{Escape, Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
 };
 
@@ -28,8 +29,8 @@ use super::command_table::{CONTEXT, RunCommand, label_for};
 use super::dialogs;
 use super::icons::Icon;
 use super::{
-    EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, PopoverFocus,
-    RecentDocument, surface, tagged,
+    AccountAction, AccountState, AccountStatus, EditorShell, FolderCrumb, FolderEntry,
+    FolderEntryKind, FolderListing, PopoverFocus, RecentDocument, surface, tagged,
 };
 use crate::contract::HostAction;
 use crate::i18n::{Catalog, MessageKey, t};
@@ -53,6 +54,23 @@ pub(super) enum DocumentsTab {
     #[default]
     Recent,
     Files,
+    /// The folders and Word files of the user's F-Office Drive, on a host with the account.
+    Drive,
+}
+
+/// Where the items of a folder list are, which decides where its clicks go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// The folders of this computer.
+    Computer,
+    /// The folders of the user's F-Office Drive.
+    Drive,
+}
+
+/// The search field of the Drive tab, which filters the shown folder's items by name.
+struct DriveSearch {
+    input: Entity<InputState>,
+    _events: Subscription,
 }
 
 /// State of the top-right Files popover.
@@ -62,6 +80,8 @@ pub(super) struct DocumentsPanelState {
     recent: Vec<RecentDocument>,
     folder: FolderListing,
     folder_loaded: bool,
+    /// The Drive tab's search field, made when the tab first opens.
+    drive_search: Option<DriveSearch>,
 }
 
 impl DocumentsPanelState {
@@ -72,6 +92,7 @@ impl DocumentsPanelState {
             recent: Vec::new(),
             folder: FolderListing::default(),
             folder_loaded: false,
+            drive_search: None,
         }
     }
 
@@ -108,6 +129,9 @@ impl EditorShell {
         self.close_toolbar_popups(cx);
         if self.connect_agent_popover.popover().is_open() {
             self.close_connect_agent_popover(window, cx);
+        }
+        if self.account_popover_open() {
+            self.close_account_popover(window, cx);
         }
         self.documents_panel.recent = (self.target.recent_documents)(cx);
         self.documents_panel.tab = DocumentsTab::Recent;
@@ -150,6 +174,76 @@ impl EditorShell {
         cx.notify();
     }
 
+    /// Opens the top-right Files popover directly on the **Drive** tab, which lists the shown
+    /// Drive folder again.
+    pub fn open_documents_drive_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.documents_panel.popover.open {
+            self.open_documents_panel(window, cx);
+        }
+        self.show_drive_tab(window, cx);
+    }
+
+    /// Shows the Drive tab: makes its search field once, and asks the host to list the shown
+    /// folder again while someone is signed in.
+    fn show_drive_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.documents_panel.drive_search.is_none() {
+            let placeholder = t(cx, MessageKey::EditorDocumentsDriveSearch);
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let events = cx.subscribe_in(
+                &input,
+                window,
+                |_: &mut EditorShell, _, event: &InputEvent, _, cx: &mut Context<EditorShell>| {
+                    if let InputEvent::Change = event {
+                        cx.notify();
+                    }
+                },
+            );
+            self.documents_panel.drive_search = Some(DriveSearch {
+                input,
+                _events: events,
+            });
+        }
+        self.documents_panel.tab = DocumentsTab::Drive;
+        if signed_in(self.frame_state(cx).account.as_ref()) {
+            (self.target.account_action)(AccountAction::RefreshDrive, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Lists the folder `path` of `source`.
+    fn browse_in(
+        &mut self,
+        source: Source,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match source {
+            Source::Computer => self.browse_folder(Some(path), cx),
+            Source::Drive => {
+                if let Some(search) = &self.documents_panel.drive_search {
+                    search
+                        .input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                let folder = SharedString::from(path.to_owned());
+                (self.target.account_action)(AccountAction::BrowseDrive(folder), window, cx);
+            }
+        }
+    }
+
+    /// Opens the document `path` of `source`.
+    fn open_in(&mut self, source: Source, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match source {
+            Source::Computer => self.open_recent_document(path, window, cx),
+            Source::Drive => {
+                self.close_documents_panel(window, cx);
+                let file = SharedString::from(path.to_owned());
+                (self.target.account_action)(AccountAction::OpenDriveFile(file), window, cx);
+            }
+        }
+    }
+
     fn set_documents_tab(&mut self, tab: DocumentsTab, cx: &mut Context<Self>) {
         let changed = self.documents_panel.tab != tab;
         self.documents_panel.tab = tab;
@@ -181,12 +275,16 @@ impl EditorShell {
             size::HEADER + 4.0
         };
 
-        let header = self.render_documents_header(tab, recent.len(), rtl, cx);
-        let body = match tab {
-            DocumentsTab::Recent => self.render_recent_list(recent, rtl, cx),
-            DocumentsTab::Files => {
-                self.render_folder_explorer(&self.documents_panel.folder, rtl, cx)
+        let account = self.frame_state(cx).account;
+        let header = self.render_documents_header(tab, recent.len(), account.is_some(), rtl, cx);
+        let body = match (tab, account.as_ref()) {
+            (DocumentsTab::Recent, _) | (DocumentsTab::Drive, None) => {
+                self.render_recent_list(recent, rtl, cx)
             }
+            (DocumentsTab::Files, _) => {
+                self.render_folder_explorer(&self.documents_panel.folder, Source::Computer, rtl, cx)
+            }
+            (DocumentsTab::Drive, Some(account)) => self.render_drive_tab(account, rtl, cx),
         };
         let footer = self.render_documents_footer(rtl, cx);
 
@@ -254,6 +352,7 @@ impl EditorShell {
         &self,
         active: DocumentsTab,
         recent_count: usize,
+        has_drive: bool,
         rtl: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -274,8 +373,12 @@ impl EditorShell {
                 .px(px(10.0))
                 .rounded(ButtonRounded::Size(px(7.0)))
                 .text_color(if is_active { active_fg } else { inactive_fg })
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.set_documents_tab(target_tab, cx);
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if target_tab == DocumentsTab::Drive {
+                        shell.show_drive_tab(window, cx);
+                    } else {
+                        shell.set_documents_tab(target_tab, cx);
+                    }
                 }))
                 .child(content);
             let btn = if is_active { btn.bg(active_bg) } else { btn };
@@ -320,6 +423,23 @@ impl EditorShell {
             ))
             .child(t(cx, MessageKey::EditorHeaderFiles));
 
+        let drive_label = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(13.0))
+            .child(Icon::CloudSaved.element(
+                14.0,
+                if active == DocumentsTab::Drive {
+                    active_fg
+                } else {
+                    inactive_fg
+                },
+            ))
+            .child(t(cx, MessageKey::EditorHeaderDrive));
+
         let mut tabs = div().flex().items_center().gap_1();
         tabs = if rtl {
             tabs.flex_row_reverse()
@@ -338,6 +458,14 @@ impl EditorShell {
             DocumentsTab::Files,
             files_label,
         ));
+        if has_drive {
+            tabs = tabs.child(tab_button(
+                "documents-tab-drive",
+                "documents-tab-drive",
+                DocumentsTab::Drive,
+                drive_label,
+            ));
+        }
 
         let mut actions = div().flex().items_center().gap_1();
         actions = if rtl {
@@ -696,11 +824,12 @@ impl EditorShell {
     fn render_folder_explorer(
         &self,
         listing: &FolderListing,
+        source: Source,
         rtl: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let breadcrumbs = self.render_folder_breadcrumbs(listing, rtl, cx);
-        let body = self.render_folder_entries(listing, rtl, cx);
+        let breadcrumbs = self.render_folder_breadcrumbs(listing, source, rtl, cx);
+        let body = self.render_folder_entries(listing, source, rtl, cx);
 
         div()
             .id("documents-files-pane")
@@ -717,6 +846,7 @@ impl EditorShell {
     fn render_folder_breadcrumbs(
         &self,
         listing: &FolderListing,
+        source: Source,
         rtl: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -749,8 +879,8 @@ impl EditorShell {
                 },
             ));
         if let Some(parent) = parent_path {
-            up_btn = up_btn.on_click(cx.listener(move |shell, _, _, cx| {
-                shell.browse_folder(Some(parent.as_ref()), cx);
+            up_btn = up_btn.on_click(cx.listener(move |shell, _, window, cx| {
+                shell.browse_in(source, parent.as_ref(), window, cx);
             }));
         }
 
@@ -820,8 +950,8 @@ impl EditorShell {
                         .text_color(palette.muted_foreground.hsla())
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover_bg))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.browse_folder(Some(target_path.as_ref()), cx);
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.browse_in(source, target_path.as_ref(), window, cx);
                         }))
                         .child(crumb.label.clone()),
                 );
@@ -850,6 +980,7 @@ impl EditorShell {
     fn render_folder_entries(
         &self,
         listing: &FolderListing,
+        source: Source,
         rtl: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -892,7 +1023,7 @@ impl EditorShell {
                     div()
                         .text_size(px(12.5))
                         .text_color(palette.muted_foreground.hsla())
-                        .child("No Word documents in this folder"),
+                        .child(t(cx, MessageKey::EditorDocumentsFolderEmpty)),
                 )
                 .into_any_element();
         }
@@ -921,7 +1052,8 @@ impl EditorShell {
                     i
                 }
             };
-            list = list.child(self.render_folder_entry_row(index, kind_idx, entry, rtl, cx));
+            list =
+                list.child(self.render_folder_entry_row((index, kind_idx), entry, source, rtl, cx));
         }
 
         list.into_any_element()
@@ -929,9 +1061,9 @@ impl EditorShell {
 
     fn render_folder_entry_row(
         &self,
-        index: usize,
-        kind_idx: usize,
+        (index, kind_idx): (usize, usize),
         entry: &FolderEntry,
+        source: Source,
         rtl: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -960,8 +1092,8 @@ impl EditorShell {
                         trailing: Some(chevron),
                     },
                     rtl,
-                    move |shell, _, _, cx| {
-                        shell.browse_folder(Some(path.as_ref()), cx);
+                    move |shell, _, window, cx| {
+                        shell.browse_in(source, path.as_ref(), window, cx);
                     },
                     cx,
                 )
@@ -986,11 +1118,123 @@ impl EditorShell {
                     },
                     rtl,
                     move |shell, _, window, cx| {
-                        shell.open_recent_document(path.as_ref(), window, cx);
+                        shell.open_in(source, path.as_ref(), window, cx);
                     },
                     cx,
                 )
             }
         }
     }
+
+    /// The Drive tab: a prompt to sign in while nobody is signed in; else the search field, the
+    /// refresh button and the shown Drive folder, whose items the search filters by name.
+    fn render_drive_tab(
+        &self,
+        account: &AccountState,
+        rtl: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = ChromeTheme::palette(cx);
+        if !matches!(account.status, AccountStatus::SignedIn(_)) {
+            let busy = matches!(account.status, AccountStatus::SigningIn { .. });
+            return div()
+                .id("documents-drive-signed-out")
+                .debug_selector(|| "documents-drive-signed-out".to_owned())
+                .py_8()
+                .px_4()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .child(
+                    Icon::CloudSaved.element(24.0, palette.muted_foreground.hsla().opacity(0.65)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_center()
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(t(cx, MessageKey::EditorDocumentsDriveSignIn)),
+                )
+                .child(tagged(
+                    "documents-drive-sign-in",
+                    Button::new("documents-drive-sign-in")
+                        .primary()
+                        .small()
+                        .h(px(28.0))
+                        .px(px(10.0))
+                        .disabled(busy)
+                        .label(t(cx, MessageKey::EditorAccountSignIn))
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            (shell.target.account_action)(AccountAction::SignIn, window, cx);
+                        })),
+                ))
+                .into_any_element();
+        }
+        let query = self
+            .documents_panel
+            .drive_search
+            .as_ref()
+            .map(|search| search.input.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let mut listing = account.drive.listing.clone();
+        if !query.is_empty() {
+            listing
+                .entries
+                .retain(|entry| entry.name.to_lowercase().contains(&query));
+        }
+        let mut tools = div().flex().items_center().gap(px(4.0)).px_1().pb(px(4.0));
+        tools = if rtl {
+            tools.flex_row_reverse()
+        } else {
+            tools.flex_row()
+        };
+        if let Some(search) = &self.documents_panel.drive_search {
+            tools = tools.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(|| "documents-drive-search".to_owned())
+                    .child(Input::new(&search.input).small()),
+            );
+        }
+        let refresh = Button::new("documents-drive-refresh")
+            .ghost()
+            .p_0()
+            .size(px(26.0))
+            .rounded(ButtonRounded::Size(px(6.0)))
+            .tooltip(t(cx, MessageKey::EditorDocumentsDriveRefresh))
+            .disabled(account.drive.loading)
+            .on_click(cx.listener(|shell, _, window, cx| {
+                (shell.target.account_action)(AccountAction::RefreshDrive, window, cx);
+            }))
+            .child(Icon::CloudSaving.element(14.0, palette.muted_foreground.hsla()));
+        tools = tools.child(tagged("documents-drive-refresh", refresh));
+        let mut pane = div()
+            .id("documents-drive-pane")
+            .debug_selector(|| "documents-drive-pane".to_owned())
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .gap(px(4.0))
+            .child(tools);
+        if account.drive.loading {
+            pane = pane.child(
+                div()
+                    .debug_selector(|| "documents-drive-loading".to_owned())
+                    .px_2()
+                    .text_size(px(11.5))
+                    .text_color(palette.muted_foreground.hsla())
+                    .child(t(cx, MessageKey::EditorDocumentsDriveLoading)),
+            );
+        }
+        pane.child(self.render_folder_explorer(&listing, Source::Drive, rtl, cx))
+            .into_any_element()
+    }
+}
+
+/// Whether someone is signed in to the account of `account`.
+fn signed_in(account: Option<&AccountState>) -> bool {
+    account.is_some_and(|account| matches!(account.status, AccountStatus::SignedIn(_)))
 }

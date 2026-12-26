@@ -9,7 +9,7 @@
 use f_office_drawingml::color::SchemeColors;
 use f_office_drawingml::pattern::PatternFill;
 use f_office_drawingml::shape::ShapeItems;
-use f_office_effects::{Picture, Pixels, Scene};
+use f_office_effects::{Picture, Pixels, Scene, SliceTile};
 use f_office_paint::{
     FillRule, Image, ImageColor, ImageFormat, InkConversion, Item, Opacity, PathCommand, Point,
     Rect, Rgb, TilingItem, divided_by_alpha,
@@ -17,6 +17,7 @@ use f_office_paint::{
 use f_office_units::Length;
 use f_office_units::scale::DRAWING_WHOLE;
 
+use crate::layout::line::color_emoji::blend_over_white;
 use crate::params::{
     PATTERN_BITMAPS, PATTERN_CELL, PATTERN_CELL_PIXELS, PATTERN_CELLS,
     PATTERN_OPACITY_INVERSE_BITS, PATTERN_OPACITY_ROUND_TRIPS, PATTERN_THIRD_COLOR_BESIDE_SHARE,
@@ -154,6 +155,19 @@ fn picture_pixels(rows: [u8; PATTERN_CELLS], cells: CellPixels) -> Vec<[u8; 4]> 
         }
     }
     rgba
+}
+
+/// The tile of `pattern`'s cells for the slices of a 3-D pie, whose picture mixes a translucent
+/// pixel with white itself, or `None` when a color does not resolve.
+pub(crate) fn slice_tile(pattern: &PatternFill, colors: &SchemeColors) -> Option<SliceTile> {
+    let rows = *PATTERN_BITMAPS.get(pattern.preset.index())?;
+    let over_white = |[r, g, b, alpha]: [u8; 4]| {
+        let Rgb { r, g, b } = blend_over_white(Rgb { r, g, b }, alpha);
+        [r, g, b]
+    };
+    let pixels = picture_pixels(rows, cell_pixels(pattern, colors)?);
+    let side = u32::try_from(PATTERN_CELLS * PATTERN_CELL_PIXELS).ok()?;
+    SliceTile::new(side, pixels.into_iter().map(over_white).collect())
 }
 
 /// The picture of `pattern`'s cells, with its colors resolved against `colors`, or `None` when

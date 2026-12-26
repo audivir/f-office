@@ -6,7 +6,9 @@ section: "Kılavuzlar"
 order: 4
 ---
 
-İki işleyici ancak birebir aynı glif genişliklerini ölçtüğünde satırları ve sayfaları tam olarak aynı yerlerden bölebilir. Microsoft Word'ün temel yazı tipleri (Calibri, Cambria, Aptos, Arial, Times New Roman ve diğerleri) yalnızca Windows ve Office ile birlikte geldiğinden, F-Office ücretsiz ve SIL Open Font License lisanslı metrik uyumlu açık yazı tipi ailesi [Compatifont](https://compatifont.com) ile birlikte çalışır.
+F-Office satırları ve sayfaları Word ile aynı yerlerden ancak her karakteri Word ile aynı genişlikte ölçtüğünde böler. Calibri, Cambria, Aptos, Arial ve Times New Roman gibi Word'ün kendi yazı tipleri yalnızca Windows ve Office ile gelir. Bir belge bunlardan birini istediğinde ve bilgisayarda o yazı tipi yoksa, F-Office onun yerine [Compatifont](https://compatifont.com)'tan bir yazı tipi kullanır. Compatifont, SIL Open Font License altında ücretsiz bir açık yazı tipi derlemesidir ve bu yazı tiplerinin her biri her karaktere, yerini aldığı Word yazı tipiyle aynı genişliği verir.
+
+Bu sayfa komut satırı aracının yazı tiplerini hangi sırayla aradığını açıklar ve Compatifont yazı tiplerini, yerlerini aldıkları Word yazı tipleriyle birlikte listeler. Ayrıca F-Office'in belgenin istediğinden başka bir yazı tipi kullandığında verdiği uyarıyı ve Rust kütüphanesine ve tarayıcı paketlerine yazı tiplerinin nasıl verileceğini anlatır.
 
 ## CLI'da yazı tipi yükleme sırası
 

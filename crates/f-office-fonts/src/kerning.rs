@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use skrifa::FontRef;
 use skrifa::GlyphId;
 use skrifa::font::Font;
 use skrifa::raw::tables::gpos::{
@@ -95,6 +96,15 @@ impl FontDb {
                     .unwrap_or(0)
             }
         }
+    }
+
+    /// Returns the size in bytes of a face's `kern` table, as the font's table directory gives
+    /// it, or `None` for an unknown face or a face without one.
+    #[must_use]
+    pub fn kern_table_bytes(&self, id: FontId) -> Option<usize> {
+        let face = self.face(id)?;
+        let font = FontRef::from_index(face.data()?, face.index).ok()?;
+        font.data_for_tag(KERN).map(|table| table.len())
     }
 
     /// Returns whether a face has a `kern` table with a horizontal subtable of pairs (format 0,

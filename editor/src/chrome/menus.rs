@@ -37,8 +37,10 @@ use super::command_table::{
     ClearRecentFiles, OpenRecentFile, RunCommand, TopMenu, row, rows, same_zoom, submenu_label,
 };
 use super::table_picker::TablePicker;
-use super::{ChromeState, EditorShell, RecentDocument};
-use crate::contract::{EditorCommand, HostAction, ListKind, SelectionFormat};
+use super::{ChromeConfig, ChromeState, EditorShell, RecentDocument};
+use crate::contract::{
+    EditingMode, EditorCommand, HostAction, ListKind, SelectionFormat, SyncStatus,
+};
 use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::size;
 
@@ -116,6 +118,10 @@ pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
         ) => state.in_table,
         Command::Editor(EditorCommand::DecreaseIndent) => can_decrease_indent(&state.format),
         Command::Editor(EditorCommand::PasteFormatting) => state.has_copied_formatting,
+        Command::Editor(EditorCommand::SetEditingMode(mode)) => state.access.allows(*mode),
+        Command::Editor(EditorCommand::OpenCommentDraft) => {
+            state.view.editing_mode != EditingMode::Viewing
+        }
         _ => true,
     }
 }
@@ -150,6 +156,7 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
         EditorCommand::TogglePagination(flag) => Some(has_pagination(format, *flag)),
         EditorCommand::SetColumns(columns) => Some(state.page_setup.columns == *columns),
         EditorCommand::TogglePaintFormat => Some(view.paint_format_active),
+        EditorCommand::SetEditingMode(mode) => Some(view.editing_mode == *mode),
         EditorCommand::SetBorderPenStyle(style) => Some(view.border_pen.style == *style),
         EditorCommand::SetBorderPenWidth(width) => {
             Some(view.border_pen.width_eighth_points == *width)
@@ -400,40 +407,63 @@ pub(super) fn entries_under(
 /// The group of the page's own items, after every group of the menu's own items.
 const CUSTOM_GROUP: u8 = u8::MAX;
 
+/// Builds the entries of a menu from the command table and the page's custom items, stably
+/// sorted by `top_group`. `Save to Drive` is hidden whenever the window is already bound to Drive.
+fn build_menu_entries(
+    menu: TopMenu,
+    state: &ChromeState,
+    config: &ChromeConfig,
+    available: impl Fn(&Command) -> bool,
+    cx: &App,
+) -> Vec<MenuEntry> {
+    let table = rows().iter().filter_map(|row| {
+        let place = row.place.filter(|place| place.menu == menu)?;
+        if !available(&row.command) {
+            return None;
+        }
+        Some(MenuEntry {
+            command: row.command.clone(),
+            label: label(&row.command, row.localized_label(cx), &state.format, cx),
+            path: place.path,
+            top_group: place.top_group,
+            group: place.group,
+            enabled: enabled(&row.command, state),
+            checked: checked(&row.command, state),
+        })
+    });
+    let page = config
+        .custom_items()
+        .iter()
+        .filter(|item| {
+            item.menu == menu
+                && (item.id.as_ref() != super::SAVE_TO_DRIVE_ITEM_ID
+                    || matches!(state.sync, SyncStatus::Local { .. }))
+        })
+        .map(|item| MenuEntry {
+            command: Command::Custom(item.id.clone()),
+            label: item.localized_label(cx),
+            path: &[],
+            top_group: item.top_group.unwrap_or(CUSTOM_GROUP),
+            group: 0,
+            enabled: true,
+            checked: None,
+        });
+    let mut entries: Vec<MenuEntry> = table.chain(page).collect();
+    entries.sort_by_key(|entry| entry.top_group);
+    entries
+}
+
 impl EditorShell {
     /// The items of a menu that the chrome offers, with their state, and the page's own items
-    /// in a last group.
+    /// placed in their assigned group or in a trailing group.
     fn menu_entries(&self, menu: TopMenu, state: &ChromeState, cx: &App) -> Vec<MenuEntry> {
-        let table = rows().iter().filter_map(|row| {
-            let place = row.place.filter(|place| place.menu == menu)?;
-            if !self.available(&row.command, cx) {
-                return None;
-            }
-            Some(MenuEntry {
-                command: row.command.clone(),
-                label: label(&row.command, row.localized_label(cx), &state.format, cx),
-                path: place.path,
-                top_group: place.top_group,
-                group: place.group,
-                enabled: enabled(&row.command, state),
-                checked: checked(&row.command, state),
-            })
-        });
-        let page = self
-            .config()
-            .custom_items()
-            .iter()
-            .filter(|item| item.menu == menu)
-            .map(|item| MenuEntry {
-                command: Command::Custom(item.id.clone()),
-                label: item.label.clone(),
-                path: &[],
-                top_group: CUSTOM_GROUP,
-                group: 0,
-                enabled: true,
-                checked: None,
-            });
-        table.chain(page).collect()
+        build_menu_entries(
+            menu,
+            state,
+            self.config(),
+            |cmd| self.available(cmd, cx),
+            cx,
+        )
     }
 
     /// The menus that hold at least one command that the chrome offers or an item of the page.
@@ -651,5 +681,97 @@ impl EditorShell {
                 }
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::chrome::{CustomItem, SAVE_TO_DRIVE_ITEM_ID, test_chrome_state};
+
+    #[gpui::test]
+    fn file_menu_orders_save_and_save_to_drive_in_group_one_and_hides_drive_item_when_bound(
+        cx: &mut TestAppContext,
+    ) {
+        let mut config = ChromeConfig::full();
+        config
+            .add_item(CustomItem {
+                id: SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID),
+                menu: TopMenu::File,
+                top_group: Some(1),
+                label: SharedString::new_static("Save to Drive"),
+                key: None,
+            })
+            .expect("saveToDrive item");
+        let state = test_chrome_state("Draft", None);
+
+        let local_entries: Vec<(String, u8)> = cx.read(|cx| {
+            build_menu_entries(TopMenu::File, &state, &config, |cmd| !config.hides(cmd), cx)
+                .into_iter()
+                .filter(|entry| entry.path.is_empty())
+                .map(|entry| (entry.label.to_string(), entry.top_group))
+                .collect()
+        });
+        assert_eq!(
+            local_entries,
+            vec![
+                ("New".to_owned(), 0),
+                ("Open…".to_owned(), 0),
+                ("Save".to_owned(), 1),
+                ("Save to Drive".to_owned(), 1),
+                ("Rename".to_owned(), 2),
+                ("Download (.docx)".to_owned(), 2),
+                ("Page setup".to_owned(), 3),
+                ("Print…".to_owned(), 3),
+                ("Move to trash".to_owned(), 4),
+                ("Close".to_owned(), 4),
+            ]
+        );
+
+        for bound_sync in [SyncStatus::Saved, SyncStatus::Saving] {
+            let mut bound_state = state.clone();
+            bound_state.sync = bound_sync;
+            let bound_entries: Vec<String> = cx.read(|cx| {
+                build_menu_entries(
+                    TopMenu::File,
+                    &bound_state,
+                    &config,
+                    |cmd| !config.hides(cmd),
+                    cx,
+                )
+                .into_iter()
+                .filter(|entry| entry.path.is_empty())
+                .map(|entry| entry.label.to_string())
+                .collect()
+            });
+            assert!(
+                !bound_entries.iter().any(|label| label == "Save to Drive"),
+                "Save to Drive must be hidden on Drive-bound windows"
+            );
+            assert!(
+                bound_entries.iter().any(|label| label == "Save"),
+                "Save remains visible on Drive-bound windows"
+            );
+        }
+
+        // Web viewers that hide SaveNow omit Save cleanly without disturbing other groups.
+        let mut hidden_save = ChromeConfig::full();
+        hidden_save.hide("save").expect("save command id");
+        let web_entries: Vec<String> = cx.read(|cx| {
+            build_menu_entries(
+                TopMenu::File,
+                &state,
+                &hidden_save,
+                |cmd| !hidden_save.hides(cmd),
+                cx,
+            )
+            .into_iter()
+            .filter(|entry| entry.path.is_empty())
+            .map(|entry| entry.label.to_string())
+            .collect()
+        });
+        assert!(!web_entries.iter().any(|label| label == "Save"));
     }
 }

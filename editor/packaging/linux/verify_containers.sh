@@ -66,8 +66,22 @@ if [[ "${1:-}" != "" && -f "${1:-}" ]]; then
 else
   BIN_V1="$WORK_DIR/f-office-v1"
   BIN_V2="$WORK_DIR/f-office-v2"
-  printf '#!/bin/sh\necho "f-office 0.12.3"\n' > "$BIN_V1"
-  printf '#!/bin/sh\necho "f-office 0.12.4"\n' > "$BIN_V2"
+  cat > "$BIN_V1" <<'SH'
+#!/bin/sh
+if [ "${1:-}" = "--self-check" ]; then
+  echo "ok 0.12.3"
+else
+  echo "f-office 0.12.3"
+fi
+SH
+  cat > "$BIN_V2" <<'SH'
+#!/bin/sh
+if [ "${1:-}" = "--self-check" ]; then
+  echo "ok 0.12.4"
+else
+  echo "f-office 0.12.4"
+fi
+SH
   chmod 755 "$BIN_V1" "$BIN_V2"
 fi
 
@@ -164,10 +178,12 @@ SRC
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends f-office
 
   test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.3"
+  test "$(/usr/libexec/f-office-desktop --self-check)" = "ok 0.12.3"
   test -x /usr/bin/foffice
   test "$(/usr/bin/foffice --version)" = "foffice 0.12.3"
   test ! -e /usr/bin/f-office
   test -f /usr/share/applications/f-office.desktop
+  grep -q "^Comment=A drop-in replacement for Microsoft Word\.$" /usr/share/applications/f-office.desktop
   grep -q "MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;" /usr/share/applications/f-office.desktop
   test -f /usr/share/icons/hicolor/scalable/apps/f-office.svg
   test -f /usr/share/icons/hicolor/512x512/apps/f-office.png
@@ -186,6 +202,7 @@ SRC
   DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade f-office
 
   test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.4"
+  test "$(/usr/libexec/f-office-desktop --self-check)" = "ok 0.12.4"
   test -x /usr/bin/foffice
   test "$(/usr/bin/foffice --version)" = "foffice 0.12.4"
   test ! -e /usr/bin/f-office
@@ -230,10 +247,12 @@ REPO
   dnf --disablerepo="*" --enablerepo="f-office" install -y f-office
 
   test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.3"
+  test "$(/usr/libexec/f-office-desktop --self-check)" = "ok 0.12.3"
   test -x /usr/bin/foffice
   test "$(/usr/bin/foffice --version)" = "foffice 0.12.3"
   test ! -e /usr/bin/f-office
   test -f /usr/share/applications/f-office.desktop
+  grep -q "^Comment=A drop-in replacement for Microsoft Word\.$" /usr/share/applications/f-office.desktop
   grep -q "MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;" /usr/share/applications/f-office.desktop
   test -f /usr/share/icons/hicolor/scalable/apps/f-office.svg
   test -f /usr/share/icons/hicolor/512x512/apps/f-office.png
@@ -251,6 +270,7 @@ REPO
   dnf --disablerepo="*" --enablerepo="f-office" upgrade -y --refresh f-office
 
   test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.4"
+  test "$(/usr/libexec/f-office-desktop --self-check)" = "ok 0.12.4"
   test -x /usr/bin/foffice
   test "$(/usr/bin/foffice --version)" = "foffice 0.12.4"
   test ! -e /usr/bin/f-office

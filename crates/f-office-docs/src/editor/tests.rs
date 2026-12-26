@@ -12,6 +12,7 @@ use super::*;
 mod clipboard_and_find;
 mod format;
 mod insert;
+mod review;
 mod selection_boundaries;
 mod text;
 

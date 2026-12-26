@@ -108,6 +108,12 @@ pub(super) enum HistoryStep {
     /// A step that left the history as it was, such as a change of the composition that the
     /// source shows.
     Kept,
+    /// A transaction outside the history, with the entries that it ended and their cost.
+    Cleared {
+        done: VecDeque<(Entry, usize)>,
+        undone: Vec<(Entry, usize)>,
+        bytes: usize,
+    },
 }
 
 /// The history of the transactions of a document's source.
@@ -155,8 +161,16 @@ impl History {
 
     /// Adds the entry of a new transaction, which joins the last entry under
     /// [`HistoryMode::Join`] when that entry made the version before it. A new transaction
-    /// ends the redo of every undone one.
+    /// ends the redo of every undone one. A transaction under [`HistoryMode::Outside`] adds no
+    /// entry and ends every entry.
     pub(super) fn push(&mut self, entry: Entry, mode: HistoryMode) -> HistoryStep {
+        if mode == HistoryMode::Outside {
+            return HistoryStep::Cleared {
+                done: std::mem::take(&mut self.done),
+                undone: std::mem::take(&mut self.undone),
+                bytes: std::mem::replace(&mut self.bytes, 0),
+            };
+        }
         let undone = std::mem::take(&mut self.undone);
         self.bytes -= undone.iter().map(|(_, cost)| cost).sum::<usize>();
         let joins = mode == HistoryMode::Join
@@ -217,6 +231,15 @@ impl History {
                 self.undo();
             }
             HistoryStep::Kept => {}
+            HistoryStep::Cleared {
+                done,
+                undone,
+                bytes,
+            } => {
+                self.done = done;
+                self.undone = undone;
+                self.bytes = bytes;
+            }
         }
     }
 

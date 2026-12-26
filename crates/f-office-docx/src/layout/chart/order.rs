@@ -323,9 +323,78 @@ pub(super) fn pieces(text: &str, lang: Option<&str>) -> Vec<Piece> {
     pieces.into_iter().map(|(piece, _)| piece).collect()
 }
 
+/// Whether `ch` is a digit of the extended Arabic digits, in which Persian writes its numbers.
+pub(super) const fn is_persian_digit(ch: char) -> bool {
+    matches!(ch, '\u{06F0}'..='\u{06F9}')
+}
+
+/// The label `text`, a number in Persian digits without a right-to-left letter, in the order in
+/// which it is drawn from left to right. A number keeps its order, with the separators and the
+/// percent sign that belong to it. What stands beside it, such as a minus sign or a bracket,
+/// changes sides and is mirrored, up to a letter from left to right, after which the line runs
+/// from left to right again until the next number.
+pub(super) fn beside_persian_numbers(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut kinds = kinds(&chars);
+    // The digits 0 to 9 are text of the format, and run as its letters do.
+    for (kind, ch) in kinds.iter_mut().zip(&chars) {
+        if ch.is_ascii_digit() {
+            *kind = Kind::LeftLetter;
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    // The parts since the last letter, each a number or a character beside one.
+    let mut parts: Vec<String> = Vec::new();
+    let mut in_number = false;
+    let mut after_letter = false;
+    let flush = |parts: &mut Vec<String>, out: &mut String| {
+        out.extend(parts.drain(..).rev());
+    };
+    for (&ch, kind) in chars.iter().zip(&kinds) {
+        let number = *kind == Kind::Number;
+        match (kind, parts.last_mut()) {
+            (Kind::LeftLetter, _) => {
+                flush(&mut parts, &mut out);
+                out.push(ch);
+                after_letter = true;
+            }
+            (Kind::Number, Some(last)) if in_number => last.push(ch),
+            (Kind::Number, _) => {
+                parts.push(ch.to_string());
+                after_letter = false;
+            }
+            _ if after_letter => out.push(ch),
+            _ => parts.push(crate::text::mirror(ch).to_string()),
+        }
+        in_number = number;
+    }
+    flush(&mut parts, &mut out);
+    out
+}
+
+/// For each character of `shown`, the Persian sign whose glyph draws it: a decimal point and a
+/// group separator between two Persian digits, and a percent sign after one.
+pub(super) fn persian_signs(shown: &str) -> Vec<Option<char>> {
+    let chars: Vec<char> = shown.chars().collect();
+    let digit = |at: Option<usize>| {
+        at.and_then(|at| chars.get(at))
+            .is_some_and(|ch| is_persian_digit(*ch))
+    };
+    let sign = |(at, ch): (usize, &char)| {
+        let (before, after) = (digit(at.checked_sub(1)), digit(at.checked_add(1)));
+        match ch {
+            '.' if before && after => Some('\u{066B}'),
+            ',' if before && after => Some('\u{066C}'),
+            '%' if before => Some('\u{066A}'),
+            _ => None,
+        }
+    };
+    chars.iter().enumerate().map(sign).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LetterScript, Piece, pieces};
+    use super::{LetterScript, Piece, beside_persian_numbers, persian_signs, pieces};
 
     /// The pieces' texts as drawn, each reversed piece in the reverse of its order, with the
     /// script of each piece in the complex script face.
@@ -352,6 +421,40 @@ mod tests {
 
     const AR: Option<LetterScript> = Some(LetterScript::Arabic);
     const HE: Option<LetterScript> = Some(LetterScript::Hebrew);
+
+    #[test]
+    fn takes_the_persian_signs_beside_persian_digits() {
+        let signs = |text| {
+            persian_signs(text)
+                .into_iter()
+                .flatten()
+                .collect::<String>()
+        };
+        assert_eq!(signs("\u{6F1},\u{6F2}.\u{6F3}%"), "\u{66C}\u{66B}\u{66A}");
+        assert_eq!(signs("\u{6F1}. %,\u{6F2}"), "");
+        assert_eq!(signs("1,2.3%"), "");
+    }
+
+    #[test]
+    fn puts_signs_and_brackets_beside_persian_numbers_on_the_other_side() {
+        for (text, shown) in [
+            ("-\u{6F6}\u{6F7}.\u{6F8}", "\u{6F6}\u{6F7}.\u{6F8}-"),
+            ("(\u{6F6}\u{6F8})", "(\u{6F6}\u{6F8})"),
+            ("(\u{6F6}", "\u{6F6})"),
+            ("no 7 \u{6F1}\u{6F2}", "no 7 \u{6F1}\u{6F2}"),
+            ("-\u{6F6}\u{6F0}%", "\u{6F6}\u{6F0}%-"),
+            (
+                "-\u{6F6}.\u{6F8}E+\u{6F0}\u{6F1}",
+                "\u{6F6}.\u{6F8}-E+\u{6F0}\u{6F1}",
+            ),
+            (
+                "\u{6F2}\u{6F0}/\u{6F3}/\u{6F1}",
+                "\u{6F2}\u{6F0}/\u{6F3}/\u{6F1}",
+            ),
+        ] {
+            assert_eq!(beside_persian_numbers(text), shown);
+        }
+    }
 
     #[test]
     fn reverses_a_line_of_right_to_left_words() {

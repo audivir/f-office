@@ -40,10 +40,10 @@ PACKAGE_NAME = _STABLE.linux_package
 MAINTAINER = "F-Office <packages@f-office.org>"
 HOMEPAGE = "https://f-office.org"
 LICENSE = "MIT"
-SUMMARY = "Word-accurate DOCX document editor"
+SUMMARY = "A drop-in replacement for Microsoft Word."
 DESCRIPTION = (
-    "F-Office is a local-first desktop Word (.docx) editor with Word-accurate\n"
-    " layout, tracked changes, redline comparison, and PDF export."
+    "F-Office is a drop-in replacement for Microsoft Word with local-first .docx\n"
+    " editing, tracked changes, redline comparison, and PDF export."
 )
 DEFAULT_APT_REPO_URL = _STABLE.linux_apt_repo_url
 DEFAULT_RPM_REPO_URL = _STABLE.linux_rpm_repo_url
@@ -173,12 +173,12 @@ def render_desktop_entry(channel: str = "stable") -> bytes:
         f"Type=Application\n"
         f"Name={spec.app_name}\n"
         f"GenericName=Word Processor\n"
-        f"Comment=Edit and review Microsoft Word (.docx) documents with Word-accurate layout\n"
-        f"Exec={spec.linux_desktop_bin} %F\n"
+        f"Comment=A drop-in replacement for Microsoft Word.\n"
+        f"Exec={spec.linux_desktop_bin} %U\n"
         f"Icon={spec.linux_desktop_id}\n"
         f"Terminal=false\n"
         f"Categories=Office;WordProcessor;\n"
-        f"MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;\n"
+        f"MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;x-scheme-handler/f-office;\n"
         f"StartupNotify=true\n"
         f"StartupWMClass={spec.linux_desktop_id}\n"
         f"Keywords=docx;word;document;office;redline;editor;\n"
@@ -380,7 +380,7 @@ def build_deb(
         f"Architecture: {deb_arch}\n"
         f"Maintainer: {MAINTAINER}\n"
         f"Installed-Size: {installed_kb}\n"
-        f"Depends: libc6, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0\n"
+        f"Depends: libc6, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0, ca-certificates\n"
         f"Section: editors\n"
         f"Priority: optional\n"
         f"Homepage: {HOMEPAGE}\n"
@@ -676,17 +676,19 @@ def build_rpm(
 
     require_names = [
         "/bin/sh",
+        "ca-certificates",
         "rpmlib(CompressedFileNames)",
         "rpmlib(FileDigests)",
         "rpmlib(PayloadFilesHavePrefix)",
     ]
     require_flags = [
         RPMSENSE_INTERP | RPMSENSE_PREREQ,
+        0,
         RPMSENSE_RPMLIB | RPMSENSE_LESS | RPMSENSE_EQUAL,
         RPMSENSE_RPMLIB | RPMSENSE_LESS | RPMSENSE_EQUAL,
         RPMSENSE_RPMLIB | RPMSENSE_LESS | RPMSENSE_EQUAL,
     ]
-    require_versions = ["", "3.0.4-1", "4.6.0-1", "4.0-1"]
+    require_versions = ["", "", "3.0.4-1", "4.6.0-1", "4.0-1"]
 
     rpm_summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "preview" else SUMMARY
     main_entries: list[tuple[int, int, object]] = [

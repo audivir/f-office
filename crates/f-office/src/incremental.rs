@@ -6,7 +6,6 @@ use std::sync::Arc;
 use f_office_docx::transaction::SourceDocument;
 use f_office_docx::{IncrementalLayout, LayoutStep, PreparedDocx};
 use f_office_fonts::FontDb;
-use f_office_opc::Package;
 use f_office_paint::DisplayList;
 
 use crate::{
@@ -46,10 +45,10 @@ impl PreparedDocument {
     ///
     /// Returns an error when the package, XML, or configuration cannot be read.
     pub fn open(docx: &[u8], options: &Options) -> Result<Self, Error> {
-        let package = f_office_docx::timing::span("open", || {
+        let opened = f_office_docx::timing::span("open", || {
             crate::open_package_bytes(docx, &options.limits)
         })?;
-        Self::from_package(package, options)
+        Self::from_package(opened, options)
     }
 
     /// Opens and parses a random-access DOCX `source` once for `options`.
@@ -61,14 +60,15 @@ impl PreparedDocument {
         source: Arc<dyn RandomAccessRead>,
         options: &Options,
     ) -> Result<Self, Error> {
-        let package = f_office_docx::timing::span("open", || {
+        let opened = f_office_docx::timing::span("open", || {
             crate::open_package_source(source, &options.limits)
         })?;
-        Self::from_package(package, options)
+        Self::from_package(opened, options)
     }
 
-    fn from_package(package: Package, options: &Options) -> Result<Self, Error> {
-        let inner = PreparedDocx::open(package, &options.layout()).map_err(map_docx_error)?;
+    fn from_package(opened: crate::OpenedPackage, options: &Options) -> Result<Self, Error> {
+        let layout = opened.layout(options.layout());
+        let inner = PreparedDocx::open(opened.package, &layout).map_err(map_docx_error)?;
         Ok(Self { inner })
     }
 

@@ -127,7 +127,7 @@ pub(crate) fn counted_lists(
     list: Counted,
 ) -> (Counted, Counted) {
     let flags = paragraph.props.flags();
-    if flags.section_end || flags.continuous_end {
+    if flags.section_end || flags.continuous_end || paragraph.props.internal.kept_continuous_end() {
         return (None, None);
     }
     let change = paragraph.props.mark_change;

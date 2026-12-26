@@ -5,26 +5,31 @@ use crate::table::{
     BorderDef, CellBorders, ShadingDef, parse_brc_new, parse_brc80, parse_shd_new, parse_shd80,
 };
 
-/// Legacy 16-color `Ico` palette (`[MS-DOC]` section 2.9.115).
-const ICO_PALETTE: [Option<&str>; 17] = [
-    None,           // 0: Auto
-    Some("000000"), // 1: Black
-    Some("0000FF"), // 2: Blue
-    Some("00FFFF"), // 3: Cyan
-    Some("00FF00"), // 4: Green
-    Some("FF00FF"), // 5: Magenta
-    Some("FF0000"), // 6: Red
-    Some("FFFF00"), // 7: Yellow
-    Some("FFFFFF"), // 8: White
-    Some("000080"), // 9: DarkBlue
-    Some("008080"), // 10: DarkCyan
-    Some("008000"), // 11: DarkGreen
-    Some("800080"), // 12: DarkMagenta
-    Some("800000"), // 13: DarkRed
-    Some("808000"), // 14: DarkYellow
-    Some("808080"), // 15: DarkGray
-    Some("C0C0C0"), // 16: LightGray
+/// Legacy 16-color `Ico` palette, from 1 (black) to 16
+/// (light gray); 0 is auto.
+const ICO_PALETTE: [&str; 16] = [
+    "000000", // 1: Black
+    "0000FF", // 2: Blue
+    "00FFFF", // 3: Cyan
+    "00FF00", // 4: Green
+    "FF00FF", // 5: Magenta
+    "FF0000", // 6: Red
+    "FFFF00", // 7: Yellow
+    "FFFFFF", // 8: White
+    "000080", // 9: DarkBlue
+    "008080", // 10: DarkCyan
+    "008000", // 11: DarkGreen
+    "800080", // 12: DarkMagenta
+    "800000", // 13: DarkRed
+    "808000", // 14: DarkYellow
+    "808080", // 15: DarkGray
+    "C0C0C0", // 16: LightGray
 ];
+
+/// `sprmCIco`, the text color as an index of [`ICO_PALETTE`].
+const SPRM_C_ICO: u16 = 0x2A42;
+/// `sprmCCv`, the text color as a `COLORREF`.
+const SPRM_C_CV: u16 = 0x6870;
 
 /// Highlight color names corresponding to `Ico` (`[MS-DOC]` `sprmCHighlight`).
 const ICO_HIGHLIGHT: [Option<&str>; 17] = [
@@ -68,6 +73,28 @@ impl ToggleVal {
     }
 }
 
+/// The text color that a run or a style sets (`sprmCIco` or `sprmCCv`).
+///
+/// Auto is a color of its own: it hides the color of the style below, as the `w:color` value
+/// `auto` of a DOCX run does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TextColor {
+    /// The automatic color (`Ico` 0, or a `COLORREF` whose `fAuto` byte is `0xFF`).
+    Auto,
+    /// An RGB hex string (`RRGGBB`).
+    Rgb(String),
+}
+
+impl TextColor {
+    /// The `w:val` of the DOCX `w:color` element.
+    pub(crate) fn ooxml_value(&self) -> &str {
+        match self {
+            Self::Auto => "auto",
+            Self::Rgb(rgb) => rgb,
+        }
+    }
+}
+
 /// Decoded character run properties (`CHPX`, `[MS-DOC]` section 2.6.2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CharProps {
@@ -102,8 +129,8 @@ pub(crate) struct CharProps {
     pub(crate) pos_hps: Option<i16>,
     /// Superscript/subscript code (`Iss`: 0=normal, 1=super, 2=sub).
     pub(crate) iss: Option<u8>,
-    /// RGB hex string (`RRGGBB`) from `sprmCCv` or `sprmCIco`.
-    pub(crate) color_rgb: Option<String>,
+    /// Text color from `sprmCCv`, or from `sprmCIco` in a `grpprl` without `sprmCCv`.
+    pub(crate) color: Option<TextColor>,
     /// Highlight color name from `sprmCHighlight`.
     pub(crate) highlight: Option<&'static str>,
     /// Font indices (`ftc`) into `SttbfFfn`.
@@ -133,10 +160,23 @@ pub(crate) struct CharProps {
     pub(crate) dttm_rmark: Option<u32>,
     /// Packed `DTTM` timestamp for deletion (`sprmCDttmRMarkDel`, `0x6864`).
     pub(crate) dttm_rmark_del: Option<u32>,
+    /// Revision ID of the editing session that inserted the text (`sprmCRsidText`,
+    /// `0x6816`).
+    pub(crate) rsid_text: Option<u32>,
+    /// Revision ID of the editing session that last changed the character properties
+    /// (`sprmCRsidProp`, `0x6815`).
+    pub(crate) rsid_prop: Option<u32>,
+    /// Revision ID of the editing session that deleted the text (`sprmCRsidRMDel`,
+    /// `0x6817`).
+    pub(crate) rsid_del: Option<u32>,
     /// Special character flag (`sprmCFSpec`, `0x0855`) used by inline/floating drawings.
     pub(crate) spec: bool,
     /// Offset of `PICF` inside the `Data` stream (`sprmCPicLocation`, `0x6A03`).
     pub(crate) pic_location: Option<u32>,
+    /// 0-based index into the `_PictureBullets` bookmark (`sprmCPbiIBullet`, `0x6887`).
+    pub(crate) pic_bullet_idx: Option<i32>,
+    /// Picture bullet flags (`sprmCPbiGrf`, `0x4888`, `[MS-DOC]` section 2.9.177: bit 0 `fPicBullet`).
+    pub(crate) pic_bullet_flags: Option<u16>,
 }
 
 /// Paragraph line spacing (`LSPD`, `[MS-DOC]` section 2.9.131).
@@ -436,6 +476,7 @@ const SECT_FLAG_UNEVEN_COLS: u8 = 1 << 2;
 const SECT_FLAG_BIDI: u8 = 1 << 3;
 const SECT_FLAG_RTL_GUTTER: u8 = 1 << 4;
 const SECT_FLAG_LINE_BETWEEN: u8 = 1 << 5;
+const SECT_FLAG_NO_ENDNOTE: u8 = 1 << 6;
 
 /// Decoded section properties (`SEPX`, `[MS-DOC]` section 2.6.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,6 +522,10 @@ pub(crate) struct SectProps {
     pub(crate) lnn_min: Option<u16>,
     /// Section text flow (`sprmSTextFlow`, `0x5033`: 0=lrTb, 1=tbRl, 3=btLr, 4=lrTbV, 5=tbRlV).
     pub(crate) text_flow: Option<u16>,
+    /// Section-level footnote numbering overrides (`sprmSRncFtn`/`sprmSNFtn`/`sprmSNfcFtnRef`).
+    pub(crate) footnote_pr: crate::dop::NoteNumProps,
+    /// Section-level endnote numbering overrides (`sprmSRncEdn`/`sprmSNEdn`/`sprmSNfcEdnRef`).
+    pub(crate) endnote_pr: crate::dop::NoteNumProps,
 }
 
 impl Default for SectProps {
@@ -515,6 +560,8 @@ impl Default for SectProps {
             lnc: None,
             lnn_min: None,
             text_flow: None,
+            footnote_pr: crate::dop::NoteNumProps::default(),
+            endnote_pr: crate::dop::NoteNumProps::default(),
         }
     }
 }
@@ -542,6 +589,10 @@ impl SectProps {
 
     pub(crate) const fn line_between(&self) -> bool {
         (self.flags & SECT_FLAG_LINE_BETWEEN) != 0
+    }
+
+    pub(crate) const fn no_endnote(&self) -> bool {
+        (self.flags & SECT_FLAG_NO_ENDNOTE) != 0
     }
 }
 
@@ -644,6 +695,19 @@ pub(crate) trait ApplySprm {
 }
 
 impl ApplySprm for CharProps {
+    /// Applies every `SPRM` in `grpprl` in order, except that `sprmCIco` counts for nothing in
+    /// a `grpprl` that holds `sprmCCv`: Word takes the RGB color, before or after the palette
+    /// color.
+    fn apply_grpprl(&mut self, grpprl: &[u8]) {
+        let sprms = iter_sprms(grpprl);
+        let has_cv = sprms.iter().any(|sprm| sprm.opcode == SPRM_C_CV);
+        for sprm in sprms {
+            if !(has_cv && sprm.opcode == SPRM_C_ICO) {
+                self.apply_sprm(sprm);
+            }
+        }
+    }
+
     fn apply_sprm(&mut self, sprm: Sprm<'_>) {
         if self.apply_toggle_sprm(sprm) {
             return;
@@ -663,13 +727,15 @@ impl ApplySprm for CharProps {
             0x484B => self.kern = read_u16(op, 0, "sprmCKern").ok(),
             0x4845 => self.pos_hps = read_i16(op, 0, "sprmCHpsPos").ok(),
             0x2A48 => self.iss = read_u8(op, 0, "sprmCIss").ok(),
-            0x2A42 => self.apply_ico(op),
-            0x6870 => self.apply_cv(op),
+            SPRM_C_ICO => self.apply_ico(op),
+            SPRM_C_CV => self.apply_cv(op),
             0x2A0C => self.apply_highlight(op),
             0x4A4F => self.ftc_ascii = read_u16(op, 0, "sprmCRgFtc0").ok(),
             0x4A3D => {
-                if self.ftc_ascii.is_none() {
-                    self.ftc_ascii = read_u16(op, 0, "sprmCFtcDefault").ok();
+                if let Ok(ftc) = read_u16(op, 0, "sprmCFtcDefault") {
+                    self.ftc_ascii.get_or_insert(ftc);
+                    self.ftc_fe.get_or_insert(ftc);
+                    self.ftc_other.get_or_insert(ftc);
                 }
             }
             0x4A50 => self.ftc_fe = read_u16(op, 0, "sprmCRgFtc1").ok(),
@@ -699,14 +765,28 @@ impl ApplySprm for CharProps {
             0x4863 => self.ibst_rmark_del = read_i16(op, 0, "sprmCIbstRMarkDel").ok(),
             0x6805 => self.dttm_rmark = read_u32(op, 0, "sprmCDttmRMark").ok(),
             0x6864 => self.dttm_rmark_del = read_u32(op, 0, "sprmCDttmRMarkDel").ok(),
+            0x6816 => self.rsid_text = read_u32(op, 0, "sprmCRsidText").ok(),
+            0x6815 => self.rsid_prop = read_u32(op, 0, "sprmCRsidProp").ok(),
+            0x6817 => self.rsid_del = read_u32(op, 0, "sprmCRsidRMDel").ok(),
             0x0855 => self.spec = read_u8(op, 0, "sprmCFSpec").is_ok_and(|b| b != 0),
             0x6A03 => self.pic_location = read_u32(op, 0, "sprmCPicLocation").ok(),
+            0x6887 => self.pic_bullet_idx = read_i32(op, 0, "sprmCPbiIBullet").ok(),
+            0x4888 => self.pic_bullet_flags = read_u16(op, 0, "sprmCPbiGrf").ok(),
             _ => {}
         }
     }
 }
 
 impl CharProps {
+    /// Returns the 0-based picture bullet index when `sprmCPbiGrf` bit 0 (`fPicBullet`) is set
+    /// and `sprmCPbiIBullet` holds a non-negative index.
+    pub(crate) fn pic_bullet_id(&self) -> Option<usize> {
+        let flags = self.pic_bullet_flags?;
+        if (flags & 0x0001) == 0 {
+            return None;
+        }
+        usize::try_from(self.pic_bullet_idx?).ok()
+    }
     /// Resets visual character formatting back to inherited defaults per `[MS-DOC]` section 2.6.1
     /// (`sprmCPlain` `0x2A33` and `sprmCIstd` `0x4A30`), preserving structural flags (`fSpec`,
     /// `pic_location`, `symbol`) and revision metadata.
@@ -719,6 +799,9 @@ impl CharProps {
             ibst_rmark_del: self.ibst_rmark_del,
             dttm_rmark: self.dttm_rmark,
             dttm_rmark_del: self.dttm_rmark_del,
+            rsid_text: self.rsid_text,
+            rsid_prop: self.rsid_prop,
+            rsid_del: self.rsid_del,
             spec: self.spec,
             pic_location: self.pic_location,
             ..Self::default()
@@ -749,11 +832,12 @@ impl CharProps {
 
     fn apply_ico(&mut self, op: &[u8]) {
         if let Ok(ico) = read_u8(op, 0, "sprmCIco") {
-            self.color_rgb = ICO_PALETTE
-                .get(usize::from(ico))
-                .copied()
-                .flatten()
-                .map(str::to_owned);
+            self.color = match ico {
+                0 => Some(TextColor::Auto),
+                _ => ICO_PALETTE
+                    .get(usize::from(ico) - 1)
+                    .map(|rgb| TextColor::Rgb((*rgb).to_owned())),
+            };
         }
     }
 
@@ -761,14 +845,14 @@ impl CharProps {
         // COLORREF: byte 0 = R, byte 1 = G, byte 2 = B, byte 3 = 0x00 (or 0xFF for auto).
         if let Ok(cv) = read_u32(op, 0, "sprmCCv") {
             let f_auto = (cv >> 24) & 0xFF;
-            if f_auto == 0xFF {
-                self.color_rgb = None;
+            self.color = Some(if f_auto == 0xFF {
+                TextColor::Auto
             } else {
                 let r = cv & 0xFF;
                 let g = (cv >> 8) & 0xFF;
                 let b = (cv >> 16) & 0xFF;
-                self.color_rgb = Some(format!("{r:02X}{g:02X}{b:02X}"));
-            }
+                TextColor::Rgb(format!("{r:02X}{g:02X}{b:02X}"))
+            });
         }
     }
 
@@ -897,12 +981,14 @@ impl ParaProps {
             0x2437 => &mut self.auto_space_de,
             0x2438 => &mut self.auto_space_dn,
             0x2441 => &mut self.bidi,
-            0x2447 => &mut self.mirror_indents,
+            // [MS-DOC] section 2.6.3: `sprmPFUsePgsuSettings` (`0x2447`) -> `w:snapToGrid`,
+            // `sprmPFMirrorIndents` (`0x2470`) -> `w:mirrorIndents`.
+            0x2447 => &mut self.snap_to_grid,
             0x2448 => &mut self.adjust_right_ind,
             0x245B => &mut self.before_auto,
             0x245C => &mut self.after_auto,
             0x246D => &mut self.contextual_spacing,
-            0x246F => &mut self.snap_to_grid,
+            0x2470 => &mut self.mirror_indents,
             _ => return false,
         };
         *slot = read_u8(sprm.operand, 0, "para flag").ok().map(|b| b != 0);
@@ -992,7 +1078,10 @@ impl ParaProps {
 
 impl ApplySprm for SectProps {
     fn apply_sprm(&mut self, sprm: Sprm<'_>) {
-        if self.apply_u16_sprm(sprm) || self.apply_col_border_sprm(sprm) {
+        if self.apply_u16_sprm(sprm)
+            || self.apply_col_border_sprm(sprm)
+            || self.apply_note_sprm(sprm)
+        {
             return;
         }
         let op = sprm.operand;
@@ -1047,6 +1136,29 @@ impl ApplySprm for SectProps {
 }
 
 impl SectProps {
+    fn apply_note_sprm(&mut self, sprm: Sprm<'_>) -> bool {
+        let op = sprm.operand;
+        match sprm.opcode {
+            0x3012 => set_bit_flag(
+                &mut self.flags,
+                SECT_FLAG_NO_ENDNOTE,
+                read_u8(op, 0, "sprmSFEndnote").is_ok_and(|b| b == 0),
+            ),
+            0x303C => self.footnote_pr.restart = read_u8(op, 0, "sprmSRncFtn").ok(),
+            0x303E => self.endnote_pr.restart = read_u8(op, 0, "sprmSRncEdn").ok(),
+            0x503F => {
+                self.footnote_pr.start = read_u16(op, 0, "sprmSNFtn").ok().filter(|&n| n > 0);
+            }
+            0x5040 => self.footnote_pr.nfc = read_u16(op, 0, "sprmSNfcFtnRef").ok(),
+            0x5041 => {
+                self.endnote_pr.start = read_u16(op, 0, "sprmSNEdn").ok().filter(|&n| n > 0);
+            }
+            0x5042 => self.endnote_pr.nfc = read_u16(op, 0, "sprmSNfcEdnRef").ok(),
+            _ => return false,
+        }
+        true
+    }
+
     fn apply_col_border_sprm(&mut self, sprm: Sprm<'_>) -> bool {
         let op = sprm.operand;
         match sprm.opcode {

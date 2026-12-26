@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::atomic::write_atomic;
+use super::http;
 use crate::channel::Channel;
 use crate::chrome::CustomItem;
 use crate::chrome::command_table::TopMenu;
@@ -61,6 +62,7 @@ pub fn check_for_updates_item() -> CustomItem {
     CustomItem {
         id: SharedString::new_static(CHECK_FOR_UPDATES_ITEM_ID),
         menu: TopMenu::Help,
+        top_group: None,
         label: SharedString::new_static("Check for updates…"),
         key: None,
     }
@@ -72,6 +74,7 @@ pub fn whats_new_item() -> CustomItem {
     CustomItem {
         id: SharedString::new_static(WHATS_NEW_ITEM_ID),
         menu: TopMenu::Help,
+        top_group: None,
         label: SharedString::new_static("What's New"),
         key: None,
     }
@@ -93,6 +96,17 @@ pub enum InstallKind {
     },
     /// User-writable standalone binary (e.g. `~/.local/bin/f-office` or development/test binary).
     StandaloneBinary(PathBuf),
+}
+
+/// Describes a Linux user-local / standalone binary that shadows the channel's system
+/// package-manager desktop binary (e.g. `~/.local/bin/f-office-desktop` shadowing
+/// `/usr/libexec/f-office-desktop`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShadowedInstall {
+    /// Path of the running standalone executable.
+    pub running_executable: PathBuf,
+    /// Path of the channel's system package-manager binary present on disk.
+    pub system_executable: PathBuf,
 }
 
 impl InstallKind {
@@ -182,6 +196,67 @@ pub fn current_install_kind() -> Option<InstallKind> {
         has_apt,
         has_rpm,
     ))
+}
+
+/// Detects whether `executable` is a Linux standalone binary shadowing an installed system
+/// package-manager desktop binary at `system_desktop_bin` for `channel`.
+#[must_use]
+pub fn detect_shadowed_install_for_channel(
+    channel: Channel,
+    executable: &Path,
+    target_os: &str,
+    system_desktop_bin: &Path,
+    system_desktop_bin_exists: bool,
+    has_apt_sources: bool,
+    has_rpm_repo: bool,
+) -> Option<ShadowedInstall> {
+    if target_os != "linux" || !system_desktop_bin_exists {
+        return None;
+    }
+    let kind = detect_install_kind_for_channel(
+        channel,
+        executable,
+        target_os,
+        has_apt_sources,
+        has_rpm_repo,
+    );
+    let InstallKind::StandaloneBinary(running) = kind else {
+        return None;
+    };
+    if running == system_desktop_bin {
+        return None;
+    }
+    if let (Ok(run_canon), Ok(sys_canon)) = (
+        fs::canonicalize(&running),
+        fs::canonicalize(system_desktop_bin),
+    ) && run_canon == sys_canon
+    {
+        return None;
+    }
+    Some(ShadowedInstall {
+        running_executable: running,
+        system_executable: system_desktop_bin.to_path_buf(),
+    })
+}
+
+/// Detects whether the current Linux process is running a standalone binary while the channel's
+/// system package-manager binary also exists on disk.
+#[must_use]
+pub fn current_shadowed_install() -> Option<ShadowedInstall> {
+    let exe = std::env::current_exe().ok()?;
+    let meta = Channel::CURRENT.meta();
+    let system_bin = Path::new(meta.linux_desktop_bin);
+    let has_apt = Path::new(meta.linux_apt_sources).is_file();
+    let has_rpm = Path::new(meta.linux_rpm_repo).is_file();
+    detect_shadowed_install_for_channel(
+        Channel::CURRENT,
+        &exe,
+        std::env::consts::OS,
+        system_bin,
+        system_bin.is_file(),
+        has_apt,
+        has_rpm,
+    )
 }
 
 /// Runs non-fatal interrupted-update recovery on desktop startup for the active install target.
@@ -521,13 +596,7 @@ pub fn validate_update_url(url: &str) -> Result<(), UpdateError> {
     }
     if let Some(rest) = trimmed.strip_prefix("http://") {
         let authority = rest.split('/').next().unwrap_or("");
-        let is_loopback = authority == "127.0.0.1"
-            || authority.starts_with("127.0.0.1:")
-            || authority == "localhost"
-            || authority.starts_with("localhost:")
-            || authority == "[::1]"
-            || authority.starts_with("[::1]:");
-        if is_loopback {
+        if super::auth::is_loopback_authority(authority) {
             return Ok(());
         }
     }
@@ -590,54 +659,19 @@ pub fn resolve_update_config() -> Result<UpdateConfig, UpdateError> {
     resolve_update_config_with(|key| std::env::var(key).ok())
 }
 
-/// Fetches raw bytes from an allowed HTTPS (or loopback HTTP) update URL using the platform's
-/// `curl` client with strict size and timeout limits.
+/// Fetches raw bytes from an allowed HTTPS (or loopback HTTP) update URL using the shared
+/// native HTTP client with strict size limits, timeout limits, and hop-validated redirects
+/// (never sending authentication headers).
 ///
 /// # Errors
 ///
-/// Returns [`UpdateError::Network`] if URL validation, transfer, HTTP status, or size check fails.
+/// Returns [`UpdateError::Network`] if URL validation, transfer, HTTP status, redirect, or size
+/// check fails.
 pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdateError> {
-    validate_update_url(url)?;
-    let max_size_arg = max_bytes.to_string();
-    let user_agent = format!("f-office/{}", crate::channel::APP_VERSION);
-    let output = Command::new("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            "=https,http",
-            "--max-time",
-            "30",
-            "--max-filesize",
-            &max_size_arg,
-            "--user-agent",
-            &user_agent,
-            "--",
-            url,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|err| UpdateError::Network(format!("could not run curl: {err}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if stderr.is_empty() {
-            format!("curl exited with {}", output.status)
-        } else {
-            stderr
-        };
-        return Err(UpdateError::Network(detail));
-    }
-    if output.stdout.len() > max_bytes {
-        return Err(UpdateError::Network(format!(
-            "download exceeded maximum allowed size of {max_bytes} bytes"
-        )));
-    }
-    Ok(output.stdout)
+    http::get_bytes_following_redirects(url, max_bytes, |candidate| {
+        validate_update_url(candidate).map_err(|err| err.to_string())
+    })
+    .map_err(|err| UpdateError::Network(err.to_string()))
 }
 
 /// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` against
@@ -1563,12 +1597,13 @@ mod tests {
     use super::test_bin::{exe_name, run_version, staged_file_name, stub_bytes, write_executable};
     use super::{
         DEFAULT_UPDATE_MANIFEST_URL, DEFAULT_UPDATE_PUBKEY_HEX, InstallKind,
-        MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest,
+        MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest, ShadowedInstall,
         TrustedPublicKey, UPDATE_MANIFEST_URL_ENV, UPDATE_PUBKEY_HEX_ENV, UpdateCheckOutcome,
         UpdateConfig, UpdateError, UpdatePaths, apply_verified_update, apply_verified_update_with,
-        check_for_update, detect_install_kind, download_and_install_update, is_newer_version,
-        probe_executable_for, recover_interrupted_update, resolve_update_config_with,
-        run_self_check_probe, sha256_hex, validate_update_url,
+        check_for_update, detect_install_kind, detect_shadowed_install_for_channel,
+        download_and_install_update, is_newer_version, probe_executable_for,
+        recover_interrupted_update, resolve_update_config_with, run_self_check_probe, sha256_hex,
+        validate_update_url,
     };
     use crate::channel::Channel;
 
@@ -2079,6 +2114,113 @@ mod tests {
     }
 
     #[test]
+    fn detects_linux_shadowed_standalone_install_when_system_binary_exists() {
+        let user_bin = Path::new("/home/alice/.local/bin/f-office-desktop");
+        let sys_bin = Path::new("/usr/libexec/f-office-desktop");
+
+        // Standalone binary on Linux while system package binary exists -> shadowed!
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                user_bin,
+                "linux",
+                sys_bin,
+                true,
+                true,
+                false,
+            ),
+            Some(ShadowedInstall {
+                running_executable: user_bin.to_path_buf(),
+                system_executable: sys_bin.to_path_buf(),
+            })
+        );
+
+        // Preview channel detects shadowed Preview system binary.
+        let preview_user = Path::new("/home/alice/.local/bin/f-office-preview-desktop");
+        let preview_sys = Path::new("/usr/libexec/f-office-preview-desktop");
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Preview,
+                preview_user,
+                "linux",
+                preview_sys,
+                true,
+                true,
+                false,
+            ),
+            Some(ShadowedInstall {
+                running_executable: preview_user.to_path_buf(),
+                system_executable: preview_sys.to_path_buf(),
+            })
+        );
+
+        // Running the system binary itself is NOT shadowed.
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                sys_bin,
+                "linux",
+                sys_bin,
+                true,
+                true,
+                false,
+            ),
+            None
+        );
+
+        // Standalone binary when no system package exists is NOT shadowed.
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                user_bin,
+                "linux",
+                sys_bin,
+                false,
+                false,
+                false,
+            ),
+            None
+        );
+
+        // Non-Linux OS never reports Linux package shadowing.
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                user_bin,
+                "macos",
+                sys_bin,
+                true,
+                true,
+                false,
+            ),
+            None
+        );
+
+        // A user-local symlink pointing directly to the system binary is NOT shadowed.
+        #[cfg(unix)]
+        {
+            let root = temp_dir("shadowed-symlink");
+            let fake_sys = root.join("system-f-office-desktop");
+            let fake_link = root.join("local-f-office-desktop");
+            fs::write(&fake_sys, b"stub").expect("write sys");
+            std::os::unix::fs::symlink(&fake_sys, &fake_link).expect("symlink");
+            assert_eq!(
+                detect_shadowed_install_for_channel(
+                    Channel::Stable,
+                    &fake_link,
+                    "linux",
+                    &fake_sys,
+                    true,
+                    true,
+                    false,
+                ),
+                None
+            );
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
     fn update_config_resolution_and_url_safety_guards() {
         let (signing, _) = test_keypair(0x55);
         let pub_hex = hex::encode(signing.verifying_key().to_bytes());
@@ -2116,7 +2258,10 @@ mod tests {
         assert!(validate_update_url("https://f-office.org/downloads/releases.json").is_ok());
         assert!(validate_update_url("http://127.0.0.1:9999/releases.json").is_ok());
         assert!(validate_update_url("http://localhost:8080/releases.json").is_ok());
+        assert!(validate_update_url("http://[::1]:8080/releases.json").is_ok());
         assert!(validate_update_url("http://example.com/releases.json").is_err());
+        assert!(validate_update_url("http://127.0.0.1.example.com/releases.json").is_err());
+        assert!(validate_update_url("http://localhost:80ab/releases.json").is_err());
         assert!(validate_update_url("file:///etc/passwd").is_err());
 
         let cfg = resolve_update_config_with(|key| match key {

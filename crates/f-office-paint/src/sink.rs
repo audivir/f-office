@@ -175,6 +175,18 @@ impl Page {
 }
 
 impl Item {
+    /// The items that output paints for this item, in painting order: the item itself, or the
+    /// items of a group between the start and the end of its clip and of its layer, or nothing
+    /// for a group that shows nothing. The painted items of a page's items, one item after
+    /// another, are [`Page::painted`]; a writer that marks each item of a page, such as the PDF
+    /// writer's marked content, walks them item by item.
+    #[must_use]
+    pub fn painted(&self) -> Vec<Painted<'_>> {
+        let mut painted = Vec::new();
+        self.paint_into(&mut painted);
+        painted
+    }
+
     /// Adds the items that output paints for this item to `painted`: the item itself, or the
     /// items of a group between the start and the end of its clip and of its layer, or nothing
     /// for a group that shows nothing.
@@ -358,6 +370,49 @@ mod tests {
         };
         assert_eq!(page().replay(&mut calls), Ok(()));
         assert_eq!(calls.made, [1, -7, 40_000, 2, 0, 9, -1000, -100, 3, 4]);
+    }
+
+    #[test]
+    fn paints_each_item_as_its_part_of_the_page() {
+        let page = page();
+        let kinds = |painted: &[crate::Painted<'_>]| -> Vec<&'static str> {
+            painted
+                .iter()
+                .map(|item| match item {
+                    crate::Painted::Rect(_) => "rect",
+                    crate::Painted::ClipStart(_) => "clip",
+                    crate::Painted::ClipEnd => "clip end",
+                    crate::Painted::LayerStart(_) => "layer",
+                    crate::Painted::LayerEnd => "layer end",
+                    _ => "other",
+                })
+                .collect()
+        };
+        let by_item: Vec<Vec<&str>> = page
+            .items
+            .iter()
+            .map(|item| kinds(&item.painted()))
+            .collect();
+        assert_eq!(
+            by_item,
+            [
+                vec!["rect"],
+                vec![
+                    "clip",
+                    "layer",
+                    "rect",
+                    "other",
+                    "other",
+                    "layer end",
+                    "clip end",
+                    "rect"
+                ],
+                vec!["rect"],
+                vec![],
+                vec![],
+            ]
+        );
+        assert_eq!(by_item.concat(), kinds(&page.painted()));
     }
 
     #[test]

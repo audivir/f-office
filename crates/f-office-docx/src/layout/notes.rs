@@ -1,12 +1,15 @@
 //! Footnotes at the bottom of pages.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use f_office_units::Length;
 
 use crate::body::{Block, Columns, Content, NoteId, NoteMark, Notes, Paragraph, Section};
 use crate::lines::{Line, NoteNumber, Piece};
 use crate::note_setup::{NoteLabel, NoteRestart, NoteSetup};
+use crate::numbering::ListCounters;
+use crate::story_lists::ListCount;
 use crate::table::Table;
 use crate::text::FontNotes;
 
@@ -135,16 +138,19 @@ pub(super) struct NumberedNote {
     /// counts from. It is its number, except in a section whose numbers start again on each
     /// page, where the running numbers go on through the pages.
     running: i64,
+    /// The counters with which its lists start, after those of the notes of its kind before it.
+    pub(super) list_start: Rc<ListCounters>,
 }
 
 impl NumberedNote {
-    /// Whether `other` is the same note with the same number: its ID, section, label and
-    /// running number, wherever its reference was measured.
+    /// Whether `other` is the same note with the same numbers: its ID, section, label, running
+    /// number and list counters, wherever its reference was measured.
     pub(super) fn numbers_as(&self, other: &Self) -> bool {
         self.id == other.id
             && self.section == other.section
             && self.label == other.label
             && self.running == other.running
+            && self.list_start == other.list_start
     }
 }
 
@@ -285,7 +291,8 @@ impl<'a> Layout<'a> {
         }
         let setup = self.section_layout(self.section_index).notes.footnotes;
         let places = Some(&self.context.earlier.note_places);
-        let note = self.numbered_note((id, mark), &self.output.notes.numbered, setup, places);
+        let before = (self.output.notes.numbered.as_slice(), &*self.context.notes);
+        let note = self.numbered_note((id, mark), before, setup, places);
         let number = NoteNumber::of_index(self.output.notes.count());
         self.output.notes.numbered.push(note);
         self.output.notes.numbers.insert(id, number);
@@ -301,8 +308,8 @@ impl<'a> Layout<'a> {
     }
 
     /// Numbers the note `id`, whose first reference comes now, after the notes `before` of
-    /// its kind, as `setup` numbers the notes of its kind in the current section (ECMA-376
-    /// Part 1, 17.11, `w:numRestart` and `w:numStart`): with numbers that go on, the running
+    /// its kind, whose text `notes` holds, as `setup` numbers the notes of its kind in the
+    /// current section (`w:numRestart` and `w:numStart`): with numbers that go on, the running
     /// number of the note before plus 1, or `setup.start` for the first note; with numbers
     /// that start again in each section, also `setup.start` for the first note of the
     /// section; with numbers that start again on each page, `setup.start` plus the note's
@@ -312,7 +319,7 @@ impl<'a> Layout<'a> {
     pub(super) fn numbered_note(
         &self,
         (id, mark): (NoteId, NoteMark),
-        before: &[NumberedNote],
+        (before, notes): (&[NumberedNote], &Notes),
         setup: NoteSetup,
         places: Option<&NotePlaces>,
     ) -> NumberedNote {
@@ -348,7 +355,21 @@ impl<'a> Layout<'a> {
                 format: setup.format,
             },
             running,
+            list_start: self.next_note_lists(before, notes),
         }
+    }
+
+    /// The counters with which the lists of the note after the notes `before` of its kind start,
+    /// whose text `notes` holds.
+    fn next_note_lists(&self, before: &[NumberedNote], notes: &Notes) -> Rc<ListCounters> {
+        let Some(last) = before.last() else {
+            return Rc::default();
+        };
+        let mut count = ListCount::from_start(&self.numbering, Rc::clone(&last.list_start));
+        if let Some(blocks) = notes.by_id.get(&last.id) {
+            count.count(blocks, self.context.styles);
+        }
+        count.reached()
     }
 
     /// The footnotes whose references are on a line and not yet on this page, and the
@@ -731,6 +752,7 @@ impl<'a> Layout<'a> {
         let story = super::Story {
             kind: super::StoryKind::FootnoteContinuationNotice,
             numbers: super::StoryNumbers::PAGE_ONE,
+            list_start: None,
         };
         let (items, _, lines) = self.placed_story(section, &blocks, top, story);
         self.items.extend(items);

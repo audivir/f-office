@@ -6,11 +6,32 @@ section: "Guides"
 order: 4
 ---
 
-F-Office is designed for coding agents that need to read, edit, and visually verify Word documents without Microsoft Word installed.
+Coding agents and chat assistants such as Claude, ChatGPT, Grok, Claude Code, Codex, Cursor, and Gemini CLI can use F-Office to read and edit Word documents without Microsoft Word. The agent reads the paragraphs and tables of a document by their addresses and changes only the blocks that it names. Then it draws the changed pages to look at them. Everything else in the file, such as the styles and the images, stays as it was.
 
-## Connect via MCP
+You can connect an agent in two ways: through the hosted remote MCP server at `https://f-office.org/mcp` for files in F-Office Drive, or locally through `foffice mcp` and the `foffice` CLI for files on your computer.
 
-`foffice mcp` exposes F-Office's commands as Model Context Protocol (MCP) tools over `stdin`/`stdout`. Always pass `--allow <DIR>` to sandbox every file read and write to your workspace:
+This page shows how to connect to the hosted MCP server, how to run the local MCP server or agent skill, and how the four-step edit loop works.
+
+## Hosted remote MCP (`https://f-office.org/mcp`)
+
+The hosted server gives any remote MCP client direct access to your F-Office Drive files and your open F-Office Docs tabs, with nothing to install locally.
+
+### Authentication: OAuth or connector URL
+
+- **OAuth (recommended for Claude, ChatGPT, Grok, and other remote MCP clients):** Add `https://f-office.org/mcp` as a remote MCP server. The server advertises standard OAuth 2.1 protected-resource and authorization metadata (`/.well-known/oauth-protected-resource`), opens a consent screen for your F-Office account, and issues scoped access tokens that you can revoke at any time in F-Office Docs.
+- **Connector URL (for clients without OAuth):** Sign in at [f-office.org/docs](https://f-office.org/docs), open **Connect agent**, and create a connector. It gives you a secret server URL of the form `https://f-office.org/mcp/<token>` (or a Bearer token for `https://f-office.org/mcp`). Keep that URL private and revoke it from the same panel whenever you are done.
+
+### Hosted tools
+
+Every file argument takes a Drive path from the root of My Drive (such as `Contracts/NDA.docx`) or the file's handle returned by `list`. Every result that names a Word file includes its editor link (`https://f-office.org/docs/<handle>`).
+
+- **Document tools (same eight base tools as `foffice mcp`):** `new`, `read`, `edit`, `check`, `convert`, `diff`, `redline`, `report`.
+- **Drive storage tools:** `list` (list a folder or the Trash), `new_folder`, `move` (rename or move), `trash`, `restore`, `upload` (signed 15-minute `PUT` URL), `download` (signed 15-minute link), `account` (signed-in owner, storage usage, and limits).
+- **Live viewer tools:** `status` (list your open F-Office Docs tabs, active document, current page, and connected agents), `open` (open a Drive Word file in your active browser tab), `focus` (scroll an open tab to a page number or block address such as `p12` or `t1/r2/c1/p1`).
+
+## Local MCP (`foffice mcp`)
+
+For local `.docx` files on disk, `foffice mcp` exposes F-Office's eight document tools over `stdin`/`stdout`. Always pass `--allow <DIR>` to sandbox every file read and write to your workspace:
 
 ### Claude Code
 

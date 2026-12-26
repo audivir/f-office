@@ -174,8 +174,8 @@ impl Layout<'_> {
     }
 
     /// Page-level eligibility for splitting a footnote (shared by body lines and cells of a
-    /// splitting table row).
-    fn may_split_page(&self) -> bool {
+    /// splitting or whole table row).
+    pub(in super::super) fn may_split_page(&self) -> bool {
         self.columns.len() <= 1
             && self.balance.is_none()
             && self.page_notes.part.is_none()
@@ -197,19 +197,34 @@ impl Layout<'_> {
         y + size.height + after > self.page_bottom() - notes
     }
 
+    /// Whether a line at `index` (`last` = last line of its paragraph) in a paragraph with
+    /// `widow_control` may defer its first overflowing footnote whole to the next page (a
+    /// zero-line continuation split) when the page already holds an earlier footnote and the
+    /// compatibility mode takes a line's footnotes in turn (below mode 15).
+    pub(in super::super) fn may_defer_first_note(
+        &self,
+        index: usize,
+        last: bool,
+        widow_control: bool,
+    ) -> bool {
+        !self.page_notes.page.is_empty() && (index == 0 || (widow_control && last))
+    }
+
     /// The part of a footnote of `numbers`, the new footnotes of a line, whose kept height
     /// satisfies `fits` (called with the added footnote room after subtracting trailing slack),
     /// and whose rest, with the footnotes that go on whole after it, fits on one page; and the
-    /// height that the footnotes of the line then add to the page. The footnote is the last of
-    /// `numbers`, below the others whole, unless the footnotes take the room `in_turn`: then it
-    /// is the first without room whole below those before it, its part may have no line when it
-    /// is not the first, and the footnotes after it go on whole.
+    /// height that the footnotes of the line then add to the page. From mode 15, the footnote
+    /// is the last of `numbers`, below the others whole. Below mode 15, the footnotes take the
+    /// room in turn: it is the first without room whole below those before it, its part may
+    /// have no line when it is not the first or when `defer_first` allows deferring the first
+    /// overflowing footnote, and the footnotes after it go on whole.
     fn split_part_matching(
         &mut self,
         numbers: &[NoteNumber],
         fits: impl Fn(&Self, Length) -> bool,
-        in_turn: bool,
+        defer_first: bool,
     ) -> Option<(Length, Part)> {
+        let in_turn = !self.settings.mode_rules.keeps_notes_of_line_together();
         let last_at = numbers.len().checked_sub(1)?;
         let at = if in_turn {
             self.first_without_room(numbers, &fits).unwrap_or(last_at)
@@ -255,7 +270,7 @@ impl Layout<'_> {
                 };
                 (before + at.height + notice, part)
             });
-        if part.is_some() || !in_turn || whole.is_empty() {
+        if part.is_some() || !in_turn || (whole.is_empty() && !defer_first) {
             return part;
         }
         let rest = self.note_size(number).0;
@@ -318,30 +333,35 @@ impl Layout<'_> {
         numbers: &[NoteNumber],
         (y, size, after): (Length, &LineBox, Length),
         reserve: Length,
+        defer_first: bool,
     ) -> Option<(Length, Part)> {
         if !self.may_split() {
             return None;
         }
-        let in_turn = !self.settings.mode_rules.keeps_notes_of_line_together();
         self.split_part_matching(
             numbers,
             |layout, room| !layout.part_lacks_room(y + reserve, (size, after), room),
-            in_turn,
+            defer_first,
         )
     }
 
-    /// Like [`Self::split_part`] for a line in a cell of a splitting table row whose part ends
-    /// at `cur_limit` (already reduced by earlier footnotes on the part).
+    /// Like [`Self::split_part`] for a line in a cell of a splitting or whole table row whose
+    /// bottom limit is `cur_limit` (already reduced by earlier footnotes on the part/page).
     pub(in super::super) fn split_part_for_limit(
         &mut self,
         numbers: &[NoteNumber],
         line_bottom: Length,
         cur_limit: Length,
+        defer_first: bool,
     ) -> Option<(Length, Part)> {
         if !self.may_split_page() {
             return None;
         }
-        self.split_part_matching(numbers, |_, room| line_bottom + room <= cur_limit, false)
+        self.split_part_matching(
+            numbers,
+            |_, room| line_bottom + room <= cur_limit,
+            defer_first,
+        )
     }
 
     /// What a line at the current position does at the foot of its page. `numbers` are its
@@ -353,6 +373,7 @@ impl Layout<'_> {
         (numbers, room): (&[NoteNumber], Length),
         (size, after): (&LineBox, Length),
         index: usize,
+        defer_first: bool,
     ) -> Foot {
         if let Some(part) = self.page_notes.part {
             return if part.bound > 0 {
@@ -362,12 +383,12 @@ impl Layout<'_> {
             };
         }
         let slack = self.note_trailing_slack(numbers);
-        if !self.lacks_room_at(self.y, size, after, room, slack) {
+        let reserve = self.reserve_at(index);
+        let height = reserve.map_or(Length::ZERO, |r| r.height);
+        if !self.lacks_room_at(self.y + height, size, after, room, slack) {
             return Foot::Stays;
         }
-        let reserve = self.page_notes.reserve.filter(|r| r.index == index);
-        let height = reserve.map_or(Length::ZERO, |r| r.height);
-        match self.split_part(numbers, (self.y, size, after), height) {
+        match self.split_part(numbers, (self.y, size, after), height, defer_first) {
             Some((room, part)) => {
                 let bound = reserve.map_or(0, |r| r.lines);
                 Foot::Splits(room, Part { bound, ..part })
@@ -405,15 +426,34 @@ impl Layout<'_> {
         self.page_notes.reserve = None;
     }
 
+    /// The room reserved for the lines that widow control binds to the line `index` of the
+    /// paragraph.
+    fn reserve_at(&self, index: usize) -> Option<Reserve> {
+        self.page_notes.reserve.filter(|r| r.index == index)
+    }
+
+    /// The height of the lines that widow control binds to the line `index` of the paragraph.
+    pub(in super::super) fn bound_height(&self, index: usize) -> Length {
+        self.reserve_at(index).map_or(Length::ZERO, |r| r.height)
+    }
+
+    /// The last line of `lines` that brings a new footnote to the page.
+    pub(in super::super) fn last_with_note(&mut self, lines: &[Line]) -> Option<usize> {
+        lines
+            .iter()
+            .rposition(|line| !self.new_notes(line).0.is_empty())
+    }
+
     /// Reserves room for the lines that widow control binds to the line with a reference
-    /// whose footnote goes on to the next page. `first` is the first line after it, where
-    /// the body of the page ends. A first line does not stay alone, so the second line stays
+    /// whose footnote goes on to the next page. `from` is the first line after it among `lines`,
+    /// which start at the line `start` of the paragraph, and `first` is the first line without
+    /// room. A first line does not stay alone, so the second line stays
     /// with it; a last line does not go alone, so it stays too.
     pub(in super::super) fn reserve_bound_lines(
         &mut self,
         lines: &[Line],
         (props, mark): (&ParaProps, Option<FaceIndex>),
-        first: usize,
+        (start, from, first): (usize, usize, usize),
     ) {
         let count = lines.len();
         let mut end = first;
@@ -423,17 +463,17 @@ impl Layout<'_> {
         if end + 1 == count {
             end = count;
         }
-        let bound = lines.get(first..end).unwrap_or_default();
+        let bound = lines.get(from..end).unwrap_or_default();
         let height = bound
             .iter()
             .enumerate()
             .map(|(offset, line)| {
-                let last = first + offset + 1 == count;
+                let last = from + offset + 1 == count;
                 self.line_box_of(line, (mark, last), props).height
             })
             .sum();
-        self.page_notes.reserve = first.checked_sub(1).map(|index| Reserve {
-            index,
+        self.page_notes.reserve = from.checked_sub(1).map(|index| Reserve {
+            index: start + index,
             lines: bound.len(),
             height,
         });

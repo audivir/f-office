@@ -10,6 +10,7 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 
 use crate::args::{UpdateArgs, UpdateHiddenArgs};
+use crate::channel::Channel;
 use crate::context::Context;
 use crate::failure::{ErrorKind, Failure};
 use crate::files::{self, BoundedReadError};
@@ -47,6 +48,8 @@ const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Debug, Deserialize)]
 struct ReleaseManifest {
     schema: u32,
+    #[serde(default)]
+    channel: Option<String>,
     generation: u32,
     version: String,
     #[serde(default)]
@@ -141,7 +144,7 @@ pub(crate) fn run(args: &UpdateArgs, context: &Context, out: &mut Out<'_>) -> Re
     let reply = execute_update(
         &sources,
         target,
-        env!("CARGO_PKG_VERSION"),
+        crate::channel::BUILD_VERSION,
         args,
         &exe_path,
         context.user_agent(),
@@ -169,7 +172,7 @@ fn run_background(user_agent: &str) {
     match execute_update(
         &sources,
         target,
-        env!("CARGO_PKG_VERSION"),
+        crate::channel::BUILD_VERSION,
         &args,
         &exe_path,
         user_agent,
@@ -418,10 +421,13 @@ fn fetch_release(
     target: &str,
     user_agent: &str,
 ) -> Result<ResolvedRelease, Failure> {
-    if let Some(manifest_url) = &sources.manifest_url
-        && let Ok(resolved) = fetch_manifest_release(agent, manifest_url, target, user_agent)
-    {
-        return Ok(resolved);
+    if let Some(manifest_url) = &sources.manifest_url {
+        match fetch_manifest_release(agent, manifest_url, target, user_agent) {
+            Ok(resolved) => return Ok(resolved),
+            // Never fall back to unsigned checksums on an explicit channel mismatch.
+            Err(err) if err.kind == ErrorKind::Usage => return Err(err),
+            Err(_) => {}
+        }
     }
     fetch_checksums_release(agent, &sources.checksums_base_url, target, user_agent)
 }
@@ -445,6 +451,18 @@ fn fetch_manifest_release(
             format!(
                 "{manifest_url}: unsupported manifest schema {}",
                 manifest.schema
+            ),
+        ));
+    }
+    if let Some(channel) = manifest.channel.as_deref().map(str::trim)
+        && !channel.is_empty()
+        && channel != Channel::CURRENT.as_str()
+    {
+        return Err(Failure::new(
+            ErrorKind::Usage,
+            format!(
+                "{manifest_url}: refusing cross-channel release manifest `{channel}` for `{}` build",
+                Channel::CURRENT.as_str()
             ),
         ));
     }

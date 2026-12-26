@@ -7,8 +7,8 @@ use f_office_warnings::Warnings;
 use f_office_xml::{Document, Limits};
 
 use super::{
-    BelowLines, Clusters, LabelLines, MarkerPart, Scale, SideLines, ValueAxis, deleted_room_units,
-    layout_edges, legend_props, marker_span, room_units,
+    BelowLines, Clusters, LabelLines, MarkerPart, Scale, SideLines, ValueAxis, layout_edges,
+    legend_props, marker_span, room_units, spare_room_units,
 };
 use crate::chart::{
     AxisForms, ChartGroup, Columns, DataLabelText, Decimal, LabelFormat, LayoutBox, LegendBox,
@@ -24,6 +24,11 @@ use crate::params::{
 use crate::props::FontRef;
 use crate::quirks::ChartDisplayUnits;
 use crate::quirks::{ChartAxisOrder, ChartAxisRoom, ChartDataLabels, ChartPlotArea};
+
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
 
 /// A chart of two series in two categories, with the file's `gap` and `overlap`.
 fn columns(gap: i64, overlap: i64) -> Columns {
@@ -49,8 +54,7 @@ fn columns(gap: i64, overlap: i64) -> Columns {
         },
         Some(Title {
             lines: 1,
-            size: 28,
-            exact_size: None,
+            size: half_points(28),
             font: crate::props::FontRef::MinorLatin,
             text: None,
             corner: None,
@@ -251,6 +255,7 @@ fn places_the_plot_area_of_a_manual_layout_in_the_frame() {
         size: points(10),
         line: points(12),
         top: points(9),
+        dot_top: points(9),
         single_top: points(9),
         single_line: points(12),
         taller_line: points(12),
@@ -258,6 +263,7 @@ fn places_the_plot_area_of_a_manual_layout_in_the_frame() {
     let sides = SideLines {
         left: Some(lines),
         below: lines,
+        left_values: true,
     };
     let chart = named_columns();
     let mut got = None;
@@ -328,8 +334,7 @@ fn named_columns() -> Columns {
 fn moves_the_plot_area_with_a_legend_at_the_top_and_the_title_on_font_lines() {
     let title = Some(Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: None,
         corner: None,
@@ -390,8 +395,7 @@ fn keeps_no_band_below_the_plot_area_when_the_category_labels_stand_inside_on_fo
 fn takes_the_room_of_a_legend_at_a_side_on_font_lines() {
     let title = Some(Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: None,
         corner: None,
@@ -428,6 +432,7 @@ fn places_the_axis_labels_from_the_label_lines() {
         size: points(10),
         line: points(12),
         top: points(9),
+        dot_top: points(9),
         single_top: points(9),
         single_line: points(12),
         taller_line: points(12),
@@ -503,8 +508,7 @@ fn says_whether_a_drawn_chart_holds_all_of_its_text() {
     let titled = Columns {
         title: Some(Title {
             lines: 1,
-            size: 28,
-            exact_size: None,
+            size: half_points(28),
             font: crate::props::FontRef::MinorLatin,
             text: None,
             corner: None,
@@ -838,7 +842,7 @@ fn gives_dashed_line_keys_a_wider_area_and_caps_a_keys_marker_below_the_legends_
         (48, 14),
     ] {
         let chart = Columns {
-            legend_size: half_points,
+            legend_size: self::half_points(half_points),
             ..lines_of(vec![marked.clone(); 2])
         };
         let (items, _) = font_line_items(&chart);
@@ -1008,8 +1012,7 @@ fn centers_the_rows_of_a_legend_at_the_right_in_its_area_below_the_title() {
     let chart = Columns {
         title: Some(Title {
             lines: 1,
-            size: 28,
-            exact_size: None,
+            size: half_points(28),
             font: crate::props::FontRef::MinorLatin,
             text: None,
             corner: None,
@@ -1032,7 +1035,7 @@ fn centers_the_rows_of_a_legend_at_the_right_in_its_area_below_the_title() {
     let mut title_line = None;
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
-        |layout| title_line = layout.chart_line(&chart, 28),
+        |layout| title_line = layout.chart_line(&chart, half_points(28)),
     );
     let area_top = title_line.unwrap() + points(9);
     let twice = keys[0].1 + keys[1].1 - (area_top + points(252));
@@ -1069,7 +1072,7 @@ fn the_labels_lines_limit_the_units_of_an_automatic_axis() {
 
 #[test]
 fn the_chart_texts_lines_limit_the_units_of_a_deleted_axis() {
-    let room = |height, line| deleted_room_units(hundredths(height), hundredths(line));
+    let room = |height, line| spare_room_units(hundredths(height), hundredths(line));
     // Calibri at 10 pt in a plot area of 87.03 pt without category labels: 7 lines fit, so
     // 5 units; in 85.03 pt 6 lines fit, so 4 units.
     assert_eq!(room(8_703, 1_221), 5);
@@ -1080,7 +1083,7 @@ fn the_chart_texts_lines_limit_the_units_of_a_deleted_axis() {
     // A plot area of fewer than three lines still takes one unit, and the limit is ten.
     assert_eq!(room(2_000, 1_221), 1);
     assert_eq!(room(50_000, 1_221), 10);
-    assert_eq!(deleted_room_units(hundredths(8_703), Length::ZERO), 10);
+    assert_eq!(spare_room_units(hundredths(8_703), Length::ZERO), 10);
 }
 
 #[test]
@@ -1094,7 +1097,7 @@ fn a_deleted_value_axis_takes_its_units_from_the_chart_text() {
         ..shown.clone()
     };
     let large_text = Columns {
-        text_size: 28,
+        text_size: half_points(28),
         ..deleted.clone()
     };
     let low_box = Columns {
@@ -1117,7 +1120,7 @@ fn a_deleted_value_axis_takes_its_units_from_the_chart_text() {
         ..shown.clone()
     };
     let unlabeled_large = Columns {
-        value_label_size: 40,
+        value_label_size: half_points(40),
         ..unlabeled.clone()
     };
     let charts = [
@@ -1172,15 +1175,14 @@ fn absent_value_labels_take_no_half_line_at_the_top() {
             value_labels: ValueLabels::Deleted,
             ..AxisForms::default()
         },
-        label_size: size,
-        value_label_size: size,
+        label_size: half_points(size),
+        value_label_size: half_points(size),
         title,
         ..drawn_text_columns()
     };
     let title = Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: None,
         corner: None,
@@ -1197,11 +1199,11 @@ fn absent_value_labels_take_no_half_line_at_the_top() {
     };
     let shown_large = Columns {
         axis_forms: AxisForms::default(),
-        value_label_size: 18,
+        value_label_size: half_points(18),
         ..large.clone()
     };
     let shown_large_values = Columns {
-        value_label_size: 40,
+        value_label_size: half_points(40),
         ..shown_large.clone()
     };
     let titled_small = deleted(18, Some(title.clone()));
@@ -1294,8 +1296,8 @@ fn counts_the_units_in_a_plot_area_of_the_value_labels_lines() {
             value_labels,
             ..AxisForms::default()
         },
-        label_size: category,
-        value_label_size: value,
+        label_size: half_points(category),
+        value_label_size: half_points(value),
         ..drawn_text_columns()
     };
     let charts: Vec<Columns> = [
@@ -1539,7 +1541,7 @@ fn labelled_columns(first: Decimal, (top, bottom): (Length, Length)) -> Columns 
         series.labels = SeriesLabels::Values(Box::new(DataLabelText {
             position: crate::chart::DataLabelPosition::Default,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -1713,8 +1715,7 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
     };
     let title = |lines: &[&str]| Title {
         lines: lines.len(),
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: Some(text(lines)),
         corner: None,
@@ -1732,7 +1733,7 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
         |layout| {
             let face = layout
                 .shaper
-                .face(&super::chart_props(&chart, 28), true)
+                .face(&super::chart_props(&chart, half_points(28)), true)
                 .and_then(|face| layout.shaper.faces().get(face).copied())
                 .unwrap();
             let (line, descent) = (face.line_height(), face.win_line() - face.win_top());
@@ -1753,7 +1754,7 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
             assert_eq!(runs[1].glyphs[0].y, first + line * 2);
             for (run, shown) in runs.iter().zip(["Ab", "Wide"]) {
                 let width = layout
-                    .chart_text(&super::chart_props(&chart, 28), shown)
+                    .chart_text(&super::chart_props(&chart, half_points(28)), shown)
                     .unwrap()
                     .width();
                 let middle = (frame.left + frame.right).div_toward_zero(2);
@@ -1782,7 +1783,7 @@ fn chart_text_draws_right_to_left_words_joined_in_the_chart_text_order() {
         &crate::layout::testing::LamAlef,
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::category_props(&chart, 20);
+            let props = super::category_props(&chart, half_points(20));
             let drawn = |layout: &mut crate::layout::Layout<'_>, text: &str| {
                 let shaped = layout.chart_text(&props, text).unwrap();
                 let glyphs: usize = shaped.runs.iter().map(|run| run.glyphs.len()).sum();
@@ -1827,12 +1828,17 @@ fn draws_chart_text_in_its_capitals() {
                 let shaped = layout.chart_text(&props, text).unwrap();
                 (shaped.plain_text(), shaped.width())
             };
-            let (capitals, kerned) = drawn(&super::category_props(&chart, 20), "Nova 15");
+            let (capitals, kerned) =
+                drawn(&super::category_props(&chart, half_points(20)), "Nova 15");
             assert_eq!(capitals, "NOVA 15");
             // The value axis' labels keep their letters, and capitals take their own room.
-            let (letters, unkerned) = drawn(&super::chart_props(&chart, 20), "Nova 15");
+            let (letters, unkerned) =
+                drawn(&super::chart_props(&chart, half_points(20)), "Nova 15");
             assert_eq!(letters, "Nova 15");
-            assert_eq!(drawn(&super::chart_props(&chart, 20), "NOVA 15").1, kerned);
+            assert_eq!(
+                drawn(&super::chart_props(&chart, half_points(20)), "NOVA 15").1,
+                kerned
+            );
             assert_ne!(kerned, unkerned);
             assert_eq!(drawn(&legend_props(&chart), "Sales").0, "SALES");
         },
@@ -1853,14 +1859,14 @@ fn draws_chart_small_capitals_at_four_fifths_of_the_size_with_full_spaces() {
             let mut width = |props: &crate::props::RunProps| {
                 layout.chart_text(props, "A b").map(|text| text.width())
             };
-            let small = width(&super::category_props(&chart, 18));
+            let small = width(&super::category_props(&chart, half_points(18)));
             assert_eq!(
                 small,
                 Some(Length::from_units(126 * Length::UNITS_PER_POINT / 10))
             );
             let body = crate::props::RunProps {
                 small_caps: Some(true),
-                ..super::chart_props(&chart, 18)
+                ..super::chart_props(&chart, half_points(18))
             };
             assert_eq!(
                 width(&body),
@@ -1886,9 +1892,9 @@ fn tall_complex_columns() -> Columns {
         category_names: Some(vec!["One".to_owned(), "Two".to_owned()]),
         category_complex_font: Some(FontRef::Name(TALL.family.to_owned())),
         legend_complex_font: Some(FontRef::Name(TALL.family.to_owned())),
-        label_size: 20,
-        legend_size: 20,
-        value_label_size: 20,
+        label_size: half_points(20),
+        legend_size: half_points(20),
+        value_label_size: half_points(20),
         ..named_columns()
     }
 }
@@ -1911,7 +1917,7 @@ fn takes_the_heights_of_arabic_or_hebrew_chart_text_from_the_faces_that_draw_it(
         &TALL,
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::category_props(&chart, 20);
+            let props = super::category_props(&chart, half_points(20));
             let mut heights = |text: &str| layout.chart_text(&props, text).unwrap().heights;
             let tall = Some(TextHeights {
                 top: points(10),
@@ -1995,8 +2001,7 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
     use crate::chart::{ComplexText, TitleText};
     let title = |line: &str| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -2005,6 +2010,7 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
             complex: ComplexText {
                 font: Some(FontRef::Name(TALL.family.to_owned())),
                 lang: None,
+                breaks_as: None,
             },
             bold: false,
             italic: false,
@@ -2084,7 +2090,7 @@ fn chart_text_steps_a_kerned_run_by_its_pair_kerning() {
             let mut width = |kern| {
                 let props = crate::props::RunProps {
                     kern: Some(kern),
-                    ..super::chart_props(&chart, 28)
+                    ..super::chart_props(&chart, half_points(28))
                 };
                 layout
                     .chart_text(&props, "AVATAR To")
@@ -2111,8 +2117,7 @@ fn puts_a_title_at_the_corner_of_its_manual_layout_centered_on_its_widest_line()
     };
     let title = |x| Title {
         lines: 2,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -2138,7 +2143,7 @@ fn puts_a_title_at_the_corner_of_its_manual_layout_centered_on_its_widest_line()
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::chart_props(&chart, 28);
+            let props = super::chart_props(&chart, half_points(28));
             let face = layout
                 .shaper
                 .face(&props, true)
@@ -2178,8 +2183,7 @@ fn breaks_a_title_wider_than_its_share_of_the_frame_at_its_spaces() {
     use crate::params::{CHART_TITLE_LINE_INSET, CHART_TITLE_LINE_SHARE};
     let title = |line: &str| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -2199,7 +2203,7 @@ fn breaks_a_title_wider_than_its_share_of_the_frame_at_its_spaces() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::chart_props(&chart, 28);
+            let props = super::chart_props(&chart, half_points(28));
             let two = layout.chart_text(&props, "Ab Cd").unwrap().width();
             let three = layout.chart_text(&props, "Ab Cd Ef").unwrap().width();
             // A frame whose share, less the inset, holds the first two words and not the third.
@@ -2278,8 +2282,7 @@ fn keeps_leading_and_double_spaces_and_trims_trailing_in_chart_titles() {
 
     let make_title = |lines: &[&str]| Title {
         lines: lines.len(),
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(plain_title_text(lines)),
         corner: None,
@@ -2302,7 +2305,7 @@ fn keeps_leading_and_double_spaces_and_trims_trailing_in_chart_titles() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::chart_props(&chart, 28);
+            let props = super::chart_props(&chart, half_points(28));
             let frame = frame_for(layout.chart_text(&props, "Ab Cd").unwrap().width());
             let wider = frame_for(layout.chart_text(&props, "Ab  Cd").unwrap().width());
             // Double spaces: dropped at the line break when they exceed `limit`, kept when they fit.
@@ -2369,8 +2372,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     let run = |text: &str, size: i64, bold: bool| TitleRun {
         kern: 0,
         text: text.to_owned(),
-        size,
-        exact_size: None,
+        size: half_points(size),
         font: FontRef::MinorLatin,
         complex: crate::chart::ComplexText::default(),
         bold,
@@ -2379,10 +2381,9 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         fill: None,
         baseline: 0,
     };
-    let para = |runs: Vec<TitleRun>, default_size: i64| TitleParagraph {
+    let para = |runs: Vec<TitleRun>, size: i64| TitleParagraph {
         runs,
-        default_size,
-        default_exact_size: None,
+        default_size: half_points(size),
     };
     let text = |lines: &[&str], styled: Vec<TitleParagraph>| TitleText {
         bold: true,
@@ -2391,8 +2392,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     };
     let styled_title = Title {
         lines: 2,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(text(
             &["Before after", "Sub"],
@@ -2414,7 +2414,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     let mut chart = columns(219, -27);
     chart.axis_titles = AxisTitles::Drawn {
         value: Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: text(
                 &["Sales (US$)"],
                 vec![para(
@@ -2423,11 +2423,12 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
                 )],
             ),
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         })),
         category: Some(Box::new(AxisTitle {
-            size: 24,
+            size: half_points(24),
             text: text(
                 &["Top", "Bot"],
                 vec![
@@ -2436,6 +2437,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
                 ],
             ),
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         })),
@@ -2449,31 +2451,18 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let h18 = layout.chart_line(&chart, 36).unwrap();
-            let h10 = layout.chart_line(&chart, 20).unwrap();
+            let h18 = layout.chart_line(&chart, half_points(36)).unwrap();
+            let h10 = layout.chart_line(&chart, half_points(20)).unwrap();
             let block = layout
                 .title_block_height(&styled_title, &chart.font, frame)
                 .unwrap();
             assert_eq!(block, h18 + h10);
             assert_eq!(layout.chart_title(&styled_title, frame).unwrap().len(), 4);
-            let (left_room, bottom_room) = layout.axis_title_rooms(&chart).unwrap();
+            let (left_room, bottom_room) = layout.axis_title_rooms(&chart, frame).unwrap();
             assert!(left_room > h10);
-            assert!(bottom_room > layout.chart_line(&chart, 24).unwrap());
+            assert!(bottom_room > layout.chart_line(&chart, half_points(24)).unwrap());
         },
     );
-}
-
-#[test]
-fn takes_as_many_x_units_as_the_frame_holds_at_seven_and_a_half_zeros() {
-    use super::scatter::x_units;
-    // Zeros of 5 pt need 37.5 pt for a unit: a frame of 172 pt less 22 pt holds exactly 4.
-    let zero = points(5);
-    assert_eq!(x_units(points(172), zero), 4);
-    assert_eq!(x_units(points(171), zero), 3);
-    // At least one unit, at most ten, and ten for a zero without an advance.
-    assert_eq!(x_units(points(10), zero), 1);
-    assert_eq!(x_units(points(1_000), zero), 10);
-    assert_eq!(x_units(points(172), Length::ZERO), 10);
 }
 
 /// One series of the values 3, 5, 1, 8 and 4 in a chart of `group` without a legend or a title.
@@ -2491,8 +2480,12 @@ fn five_points(group: ChartGroup) -> Columns {
 }
 
 /// The x values 0, 2.25, 4.5, 6.75 and 9 of the series of [`five_points`].
-fn quarter_x_values() -> Vec<Vec<Decimal>> {
-    vec![["0", "2.25", "4.5", "6.75", "9"].map(decimal).to_vec()]
+fn quarter_x_values() -> Vec<Vec<Option<Decimal>>> {
+    vec![
+        ["0", "2.25", "4.5", "6.75", "9"]
+            .map(|x| Some(decimal(x)))
+            .to_vec(),
+    ]
 }
 
 /// A line of 1 pt without markers.
@@ -2547,7 +2540,7 @@ fn draws_a_compound_series_line_as_its_bands_with_a_half_disc_at_each_end() {
 
 #[test]
 fn ends_a_scatter_charts_plot_area_half_its_last_x_label_left_of_its_twins() {
-    use super::scatter::x_units;
+    use super::steps::{UnitRoom, x_units};
     let scatter = five_points(ChartGroup::Scatter {
         looks: vec![plain_look()],
         x_values: quarter_x_values(),
@@ -2570,6 +2563,7 @@ fn ends_a_scatter_charts_plot_area_half_its_last_x_label_left_of_its_twins() {
             };
             let props = super::chart_props(&scatter, scatter.label_size);
             let zero = layout.chart_text(&props, "0").unwrap().width();
+            let unit = UnitRoom::of(zero, [decimal("9")]);
             let (axis, _, right) = layout
                 .x_axis(
                     &scatter,
@@ -2579,7 +2573,7 @@ fn ends_a_scatter_charts_plot_area_half_its_last_x_label_left_of_its_twins() {
                 .unwrap();
             // The axis over the quarter-step x values, from zero to the first multiple of its unit
             // at or above 1.05 times 9, in no more units than the frame holds.
-            assert!(axis.steps <= x_units(points(300), zero));
+            assert!(axis.steps <= x_units(points(300), unit));
             assert_eq!(axis.low, decimal("0"));
             assert!(axis.high >= decimal("9.45"));
             let last = all_digits(axis.label(axis.steps).unwrap());
@@ -3191,6 +3185,74 @@ fn draws_the_value_labels_of_horizontal_bars_across_the_bottom_and_the_categorie
 }
 
 #[test]
+fn keeps_wide_value_labels_of_horizontal_bars_on_one_line_inside_the_frame() {
+    let mut chart = three_reds(ChartGroup::Bars {
+        gap: 219,
+        overlap: -27,
+        stacking: crate::chart::BarStacking::Clustered,
+    });
+    let first_of = |chart: &Columns| {
+        let (items, _) = font_line_items(chart);
+        let runs = runs_of(&items);
+        let values: Vec<_> = (runs.iter())
+            .filter(|(text, _, _)| text.starts_with(|ch: char| ch.is_ascii_digit()))
+            .map(|(text, x, y)| ((*text).to_owned(), *x, *y))
+            .collect();
+        let north = run(&runs, "North").1;
+        (values, north)
+    };
+    let (plain, plain_north) = first_of(&chart);
+    let code = "0\" of a very long unit that no step can hold\"";
+    chart.value_format = LabelFormat::code(code, crate::NumberSeparators::default());
+    let (wide, wide_north) = first_of(&chart);
+    // Every value keeps its label on one baseline, over its neighbors, and the first label pushes
+    // the plot area with its category labels to the right.
+    assert_eq!(wide.len(), plain.len());
+    assert!(wide.iter().all(|label| label.2 == wide[0].2));
+    assert!(wide[0].0.ends_with("can hold") && wide_north > plain_north);
+}
+
+#[test]
+fn spaces_the_steps_of_an_axis_by_the_whole_digits_of_its_labels() {
+    let axis = |unit: &str, high: &str| ValueAxis {
+        low: decimal("0"),
+        high: decimal(high),
+        unit: decimal(unit),
+        steps: 5,
+        crossing: decimal("0"),
+        log_base: None,
+        reversed: false,
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let chart = three_reds(ChartGroup::Bars {
+                gap: 219,
+                overlap: -27,
+                stacking: crate::chart::BarStacking::Clustered,
+            });
+            let props = super::chart_props(&chart, chart.value_label_size);
+            let zero = layout.chart_text(&props, "0").unwrap().width();
+            let mut spaced = |axis: ValueAxis, zeros: i64, set: bool| {
+                let span = zero.checked_mul(zeros).unwrap();
+                let spaced = layout.spaced_steps(axis, &props, (span, set)).unwrap();
+                assert_eq!((spaced.low, spaced.high), (axis.low, axis.high));
+                (spaced.label(1).unwrap(), spaced.steps)
+            };
+            let large = axis("20000000", "100000000");
+            // Five labels of nine digits need 45 zeros; a third as many fit at each third unit.
+            assert_eq!(spaced(large, 46, false), (decimal("20000000"), 5));
+            assert_eq!(spaced(large, 40, false), (decimal("40000000"), 2));
+            assert_eq!(spaced(large, 16, false), (decimal("60000000"), 1));
+            assert_eq!(spaced(large, 16, true), (decimal("20000000"), 5));
+            // The digits after the point do not count.
+            let small = axis("0.00002", "0.0001");
+            assert_eq!(spaced(small, 6, false), (decimal("0.00002"), 5));
+        },
+    );
+}
+
+#[test]
 fn centers_the_data_labels_of_horizontal_bars_on_their_bars_and_keeps_the_gap_beyond_them() {
     // The first glyph of the label 1 of the first series in a text box of `insets`.
     let place = |insets: Edges<Length>| {
@@ -3202,7 +3264,7 @@ fn centers_the_data_labels_of_horizontal_bars_on_their_bars_and_keeps_the_gap_be
         chart.series[0].labels = SeriesLabels::Values(Box::new(DataLabelText {
             position: crate::chart::DataLabelPosition::Default,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -3355,6 +3417,111 @@ fn places_manual_inner_horizontal_bars_in_their_box_with_span_ticks_and_automati
         },
     );
     assert_eq!(outer_res, Some(()));
+}
+
+#[test]
+fn places_a_box_of_horizontal_bars_again_when_the_value_labels_do_not_fit_below_it() {
+    let mut chart = three_reds(ChartGroup::Bars {
+        gap: 219,
+        overlap: -27,
+        stacking: crate::chart::BarStacking::Clustered,
+    });
+    chart.category_names = Some(vec!["Dnipropetrovska".to_owned(), "South".to_owned()]);
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(340),
+        bottom: points(190),
+    };
+    let plot = |bottom, right| Edges {
+        left: points(54),
+        top: points(10),
+        right: points(right),
+        bottom: points(bottom),
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let props = super::chart_props(&chart, chart.value_label_size);
+            let axis = layout.bar_axis(&chart, &props, (None, frame)).unwrap();
+            let lines = ["Dniprope", "trovska"].map(str::to_owned).to_vec();
+            let broken = points(40);
+            let stack = |lines| super::wrap::WrappedLines {
+                lines,
+                widest: broken,
+                tail: Length::ZERO,
+            };
+            let rows = [stack(lines), stack(vec!["South".to_owned()])];
+            let mut replaced = |plot: Edges<Length>| {
+                let placed =
+                    layout.replaced_bar_box(&chart, (&axis, &props), (plot, &rows, None), frame);
+                placed.map(|(_, placed, names)| (placed, names))
+            };
+            // With room below and at the right, the box stays.
+            assert!(replaced(plot(150, 300)).is_none());
+            // Without room below, the box moves up with its height, each name takes one line, and
+            // the left edge moves by the width that the breaks had saved.
+            let low = plot(180, 300);
+            let (placed, (widest, rows)) = replaced(low).unwrap();
+            assert!(placed.bottom < low.bottom);
+            assert_eq!(placed.bottom - placed.top, low.bottom - low.top);
+            assert_eq!(
+                (placed.left, placed.right),
+                (low.left + widest - broken, low.right)
+            );
+            assert!(rows.iter().all(|row| row.lines.len() == 1));
+            // Without room at the right, the box moves left, and its height stays.
+            let wide = plot(150, 339);
+            let (placed, _) = replaced(wide).unwrap();
+            assert!(placed.right < wide.right);
+            assert_eq!((placed.top, placed.bottom), (wide.top, wide.bottom));
+        },
+    );
+}
+
+#[test]
+fn moves_the_top_of_a_box_placed_again_up_beside_many_names() {
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(340),
+        bottom: points(260),
+    };
+    let plot = Edges {
+        left: points(34),
+        top: points(26),
+        right: points(337),
+        bottom: points(208),
+    };
+    let top_beside = |count: usize| {
+        let mut chart = three_reds(ChartGroup::Bars {
+            gap: 219,
+            overlap: -27,
+            stacking: crate::chart::BarStacking::Clustered,
+        });
+        chart.category_names = Some(vec!["South".to_owned(); count]);
+        let mut top = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let props = super::chart_props(&chart, chart.value_label_size);
+                let axis = layout.bar_axis(&chart, &props, (None, frame)).unwrap();
+                let (_, rows) = layout.one_line_names(&chart).unwrap();
+                let placed =
+                    layout.replaced_bar_box(&chart, (&axis, &props), (plot, &rows, None), frame);
+                top = placed.map(|(_, placed, _)| {
+                    assert_eq!(placed.bottom, plot.bottom);
+                    placed.top
+                });
+            },
+        );
+        top.unwrap()
+    };
+    // Few names have room in their rows. Of many, 24 reach further than 48, whose rows differ less
+    // between the box and the box with its labels.
+    assert_eq!(top_beside(4), plot.top);
+    assert!(top_beside(24) < top_beside(48));
+    assert!(top_beside(48) < plot.top);
 }
 
 #[test]
@@ -4017,6 +4184,20 @@ fn places_3d_pie_labels_at_inner_end_and_outer_end() {
     let outer_back = at(PieLabelPlace::OuterEnd, 270).unwrap();
     assert!(outer_front.y > inner_front.y && outer_back.y < inner_back.y);
     assert_eq!(at(PieLabelPlace::BestFit, 0), None);
+    let small = super::best_fit::FitText {
+        size,
+        lines: Vec::new(),
+    };
+    let bf_right = picture.best_fit((0, 90 * 60_000), 0, &small).unwrap();
+    assert!(bf_right.x > center_right.x && bf_right.x < outer_right.x);
+    let wide = super::best_fit::FitText {
+        size: (points(60), points(24)),
+        lines: Vec::new(),
+    };
+    let bf_front_out = picture
+        .best_fit((90 * 60_000, 8 * 60_000), 0, &wide)
+        .unwrap();
+    assert!(bf_front_out.y > inner_front.y);
 }
 
 #[test]
@@ -4482,6 +4663,7 @@ fn gives_turned_labels_the_height_of_their_line_box_less_a_line() {
         size: points(9),
         line: points(12),
         top: points(9),
+        dot_top: points(9),
         single_top: points(9),
         single_line: points(12),
         taller_line: points(12),
@@ -4523,7 +4705,7 @@ fn axis_title_charts() -> (Columns, Columns, Columns) {
     use crate::chart::{AxisTitle, AxisTitles, TitleAlong, TitleText};
     let title = |line: &str| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: vec![line.to_owned()],
@@ -4536,6 +4718,7 @@ fn axis_title_charts() -> (Columns, Columns, Columns) {
                 styled_lines: None,
             },
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         }))
@@ -4586,7 +4769,9 @@ fn axis_title_layout(fonts: &dyn crate::Fonts) -> AxisTitleLayout {
             };
             let plots = [plot(&plain), plot(&titled)];
             let axis = ValueAxis::of(&titled).unwrap();
-            let lines = layout.lines_of(&super::chart_props(&plain, 20)).unwrap();
+            let lines = layout
+                .lines_of(&super::chart_props(&plain, half_points(20)))
+                .unwrap();
             let items = layout
                 .axis_title_items(&titled, (&axis, plots[1]), frame)
                 .unwrap();
@@ -4611,8 +4796,8 @@ fn takes_the_room_of_axis_titles_from_the_plot_area() {
             (room, room)
         );
         assert_eq!((after.top, after.right), (before.top, before.right));
-        // A title longer than its side of the plot area is not drawn.
-        assert_eq!(long_items, None);
+        // A title longer than its part of the chart breaks and is drawn.
+        assert!(long_items.is_some());
     }
     // The single line of the face with a gap holds an external leading of 100 units at 10 pt
     // beyond its win line, and the room takes it.
@@ -4703,7 +4888,7 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
     let (plain, _, _) = axis_title_charts();
     let make = |lines: &[&str]| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: lines.iter().map(|s| (*s).to_owned()).collect(),
@@ -4716,6 +4901,7 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
                 styled_lines: None,
             },
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         }))
@@ -4737,7 +4923,9 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
             let items = layout
                 .axis_title_items(&multi, (&axis, after), frame)
                 .unwrap();
-            let lines = layout.lines_of(&super::chart_props(&plain, 20)).unwrap();
+            let lines = layout
+                .lines_of(&super::chart_props(&plain, half_points(20)))
+                .unwrap();
             result = Some((before, after, lines, items));
         },
     );
@@ -5076,6 +5264,84 @@ fn scales_stacked_combo_across_both_groups_and_draws_wide_bar_legend_keys() {
 }
 
 #[test]
+fn holds_automatic_axis_titles_inside_the_frame_beside_a_manual_plot_area() {
+    use crate::chart::{AxisTitle, AxisTitles, PlotLayout, PlotPlace, TitleText};
+    use crate::params::CHART_TITLE_CORNER_TOP;
+    let title = |text: &str| {
+        Some(Box::new(AxisTitle {
+            size: half_points(20),
+            text: TitleText {
+                kern: 0,
+                lines: vec![text.to_owned()],
+                font: FontRef::MinorLatin,
+                complex: crate::chart::ComplexText::default(),
+                bold: false,
+                italic: false,
+                caps: crate::chart::TextCaps::None,
+                fill: None,
+                styled_lines: None,
+            },
+            corner: None,
+            turn: None,
+            along: crate::chart::TitleAlong::Middle,
+            overlay: false,
+        }))
+    };
+    let frame = axis_title_frame();
+    let chart = |left: &str, height: &str| Columns {
+        legend: None,
+        title: None,
+        plot_place: PlotPlace::Manual(PlotLayout {
+            inner: true,
+            edges: LayoutBox::edge(
+                decimal(left),
+                decimal("0.05"),
+                decimal("0.60"),
+                decimal(height),
+            ),
+        }),
+        axis_titles: AxisTitles::Drawn {
+            value: title("Amount"),
+            category: title("Quarter"),
+        },
+        ..columns(219, -27)
+    };
+    // How far the box of the left title starts inside the frame, and that of the bottom one ends.
+    let rooms = |left, height| {
+        let mut rooms = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let chart = chart(left, height);
+                let axis = ValueAxis::of(&chart).unwrap();
+                let plot = layout.font_line_plot(&chart, &axis, frame).unwrap();
+                let items = layout
+                    .axis_title_items(&chart, (&axis, plot), frame)
+                    .unwrap();
+                let lines = layout
+                    .lines_of(&super::chart_props(&chart, half_points(20)))
+                    .unwrap();
+                let [Item::Glyphs(value), Item::Glyphs(category)] = &items[..] else {
+                    panic!("expected two axis title glyph runs");
+                };
+                rooms = Some((
+                    value.glyphs[0].x - lines.single_top - frame.left,
+                    frame.bottom - (category.glyphs[0].y - lines.single_top + lines.single_line),
+                ));
+            },
+        );
+        rooms.unwrap()
+    };
+    // Two plot areas that leave too little room give one place at the frame's edges.
+    let held = (CHART_TITLE_CORNER_TOP, CHART_TITLE_CORNER_TOP);
+    assert_eq!(rooms("0.03", "0.84"), held);
+    assert_eq!(rooms("0.05", "0.85"), held);
+    // One with enough room keeps the titles beside the labels.
+    let (left, bottom) = rooms("0.35", "0.50");
+    assert!(left > held.0 && bottom > held.1, "{left:?} {bottom:?}");
+}
+
+#[test]
 fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
     use crate::chart::{AxisTitle, AxisTitles, LayoutCorner, PlotLayout, PlotPlace, TitleText};
     use crate::layout::testing::Fake;
@@ -5083,7 +5349,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
     let corner = |x, y| LayoutCorner::edge(decimal(x), decimal(y));
     let mk = |text: &str, c| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: vec![text.to_owned()],
@@ -5096,6 +5362,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
                 styled_lines: None,
             },
             corner: Some(c),
+            turn: None,
             along: crate::chart::TitleAlong::Middle,
             overlay: false,
         }))
@@ -5119,7 +5386,11 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
             marker: None,
             compound: CompoundLine::Single,
         }],
-        x_values: vec![vec![decimal("1"), decimal("2"), decimal("3")]],
+        x_values: vec![vec![
+            Some(decimal("1")),
+            Some(decimal("2")),
+            Some(decimal("3")),
+        ]],
         x_scale: SetScale::default(),
     });
     sc.plot_place = PlotPlace::Manual(PlotLayout {
@@ -5135,7 +5406,9 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
             let items = layout
                 .axis_title_items(&chart, (&axis, plot), frame)
                 .unwrap();
-            let lines = layout.lines_of(&super::chart_props(&chart, 20)).unwrap();
+            let lines = layout
+                .lines_of(&super::chart_props(&chart, half_points(20)))
+                .unwrap();
             let (left_x, _) = super::layout_corner(frame, vc).unwrap();
             let (cat_x, cat_y) = super::layout_corner(frame, cc).unwrap();
             let [Item::Glyphs(v), Item::Glyphs(c)] = &items[..] else {
@@ -5155,7 +5428,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
                 .x_axis(
                     &sc,
                     (
-                        &[vec![decimal("1"), decimal("2"), decimal("3")]],
+                        &[["1", "2", "3"].map(|x| Some(decimal(x))).to_vec()],
                         SetScale::default(),
                         None,
                     ),
@@ -5206,11 +5479,11 @@ fn applies_explicit_scatter_x_scale_and_keeps_unclamped_clipped_slope() {
         ..SetScale::default()
     };
     let xs = vec![vec![
-        decimal("0"),
-        decimal("3"),
-        decimal("5"),
-        decimal("7"),
-        decimal("10"),
+        Some(decimal("0")),
+        Some(decimal("3")),
+        Some(decimal("5")),
+        Some(decimal("7")),
+        Some(decimal("10")),
     ]];
     let scatter = five_points(ChartGroup::Scatter {
         looks: vec![plain_look()],
@@ -5248,7 +5521,7 @@ fn bar_data_label_values(position: crate::chart::DataLabelPosition, size: i64) -
     SeriesLabels::Values(Box::new(DataLabelText {
         position,
         turn: crate::chart::DataLabelTurn::None,
-        size,
+        size: half_points(size),
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
@@ -5469,6 +5742,48 @@ fn stacks_lines_algebraically_treats_blanks_as_zero_and_reverses_side_legend() {
 }
 
 #[test]
+fn a_side_legend_lists_stacked_columns_and_areas_from_the_top_down() {
+    let columns = |stacking| ChartGroup::Columns {
+        gap: 150,
+        overlap: 100,
+        stacking,
+    };
+    let areas = |stacking| ChartGroup::Areas {
+        stacking,
+        mid_cat: true,
+        outlines: Vec::new(),
+        drop_lines: None,
+    };
+    let order = |group, legend| {
+        let mut chart = three_reds(group);
+        chart.legend = Some(legend);
+        let names = super::bars::legend_order(&chart)
+            .into_iter()
+            .filter_map(|series| series.name.clone());
+        names.collect::<String>()
+    };
+    for stacking in [BarStacking::Stacked, BarStacking::PercentStacked] {
+        for group in [columns(stacking), areas(stacking)] {
+            for (side, names) in [
+                (LegendPlace::Right, "CBA"),
+                (LegendPlace::Left, "CBA"),
+                (LegendPlace::TopRight, "CBA"),
+                (LegendPlace::Top, "ABC"),
+                (LegendPlace::Bottom, "ABC"),
+            ] {
+                assert_eq!(order(group.clone(), side), names);
+            }
+        }
+    }
+    for group in [
+        columns(BarStacking::Clustered),
+        areas(BarStacking::Clustered),
+    ] {
+        assert_eq!(order(group, LegendPlace::Right), "ABC");
+    }
+}
+
+#[test]
 fn lays_out_combo_secondary_right_axis_with_independent_scale_and_right_legend() {
     let chart = combo_with_secondary_title(Some(LegendPlace::Right), None);
 
@@ -5527,7 +5842,7 @@ fn formats_pie_whole_percents_and_two_line_default_separator() {
         labels: SeriesLabels::Values(Box::new(DataLabelText {
             position: DataLabelPosition::Center,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -5572,6 +5887,85 @@ fn formats_pie_whole_percents_and_two_line_default_separator() {
     assert!(y_46 > y_a);
 }
 
+#[test]
+fn best_fit_pie_narrows_multi_word_labels_inside_and_reverts_outside() {
+    use crate::chart::{DataLabelPosition, PieExplosion, PieLabelPlace};
+    use crate::quirks::{ChartLabelWrap, ChartPies};
+
+    let render_texts = |pos: DataLabelPosition, pie_pos: PieLabelPlace| {
+        let mut chart = drawn_text_columns();
+        chart.group = ChartGroup::Pie {
+            first_angle: 0,
+            view: None,
+            fills: vec![crate::chart::SliceFill::Color(DrawColor::rgb(Rgb::default())); 5],
+            outlines: vec![None; 5],
+            labels: pie_pos,
+            explosion: PieExplosion {
+                series: 0,
+                slices: vec![0; 5],
+            },
+            leaders: None,
+        };
+        chart.legend = None;
+        chart.title = None;
+        chart.category_names = Some(vec![
+            "Alpha Beta Gamma".into(),
+            "One Two Three".into(),
+            "Red Blue Green".into(),
+            "Cat Dog Fox".into(),
+            "Sun Sky Sea".into(),
+        ]);
+        let mut label_text = outside_end_values_text();
+        label_text.position = pos;
+        label_text.parts.show_cat_name = true;
+        label_text.parts.show_val = false;
+        chart.series = vec![Series {
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::default())),
+            values: [49, 24, 18, 8, 1]
+                .map(|v| Some(decimal(&v.to_string())))
+                .to_vec(),
+            name: Some("S1".into()),
+            labels: SeriesLabels::Values(Box::new(label_text)),
+        }];
+        let frame = Edges {
+            left: Length::ZERO,
+            top: Length::ZERO,
+            right: points(432),
+            bottom: points(288),
+        };
+        let mut texts = Vec::new();
+        with_layout_on(
+            |p| {
+                p.with_variant(ChartPlotArea::FontLines)
+                    .with_variant(ChartPies::Inscribed)
+                    .with_variant(ChartLabelWrap::FifthOfFrame)
+            },
+            |layout| {
+                let (items, _) = layout.columns(&chart, frame).unwrap();
+                texts = runs_of(&items)
+                    .into_iter()
+                    .map(|(t, _, _)| t.to_owned())
+                    .collect();
+            },
+        );
+        texts
+    };
+
+    let bf_texts = render_texts(DataLabelPosition::BestFit, PieLabelPlace::BestFit);
+    // 8% slice ("Cat Dog Fox") wraps narrower to fit inside ("Cat Dog" / "Fox"), while the tiny
+    // 1% slice ("Sun Sky Sea") cannot fit inside even wrapped and falls back to its single line.
+    assert!(bf_texts.iter().any(|t| t == "Cat Dog"), "{bf_texts:?}");
+    assert!(bf_texts.iter().any(|t| t == "Fox"), "{bf_texts:?}");
+    assert!(bf_texts.iter().any(|t| t == "Sun Sky Sea"), "{bf_texts:?}");
+
+    // outEnd never wraps narrower than fifth-of-frame.
+    let out_texts = render_texts(DataLabelPosition::OutsideEnd, PieLabelPlace::OuterEnd);
+    assert!(
+        out_texts.iter().any(|t| t == "Cat Dog Fox"),
+        "{out_texts:?}"
+    );
+}
+
 /// The text of value labels at the outer end, 9 pt in the minor face, without overrides.
 fn outside_end_values_text() -> DataLabelText {
     use crate::chart::{DataLabelParts, DataLabelPosition, PercentMode};
@@ -5579,7 +5973,7 @@ fn outside_end_values_text() -> DataLabelText {
     DataLabelText {
         position: DataLabelPosition::OutsideEnd,
         turn: crate::chart::DataLabelTurn::None,
-        size: 18,
+        size: half_points(18),
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
@@ -5725,7 +6119,7 @@ fn lays_out_and_paints_chart_data_table_borders_keys_and_cells() {
                     points(1),
                 )),
             ),
-            text_size: 18,
+            text_size: half_points(18),
             text_font: crate::props::FontRef::MinorLatin,
             text_fill: None,
             bold: false,
@@ -5820,7 +6214,7 @@ fn places_manual_inner_data_table_and_clamps_narrow_left_margin() {
                     points(1),
                 )),
             ),
-            text_size: 18,
+            text_size: half_points(18),
             text_font: crate::props::FontRef::MinorLatin,
             text_fill: None,
             bold: false,
@@ -5990,7 +6384,7 @@ fn places_manual_3d_columns_in_their_layout_box_with_automatic_right_legend() {
 fn manual_category_columns(inner: bool, h: &str, cats: &[&str]) -> Columns {
     Columns {
         legend: None,
-        label_size: 18,
+        label_size: half_points(18),
         plot_place: PlotPlace::Manual(PlotLayout {
             inner,
             edges: LayoutBox::edge(
@@ -6226,6 +6620,374 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
 }
 
 #[test]
+fn puts_the_ascent_of_a_label_on_dots_and_keeps_the_start_of_its_line() {
+    let lines = |top| super::LabelLines {
+        size: points(9),
+        line: points(12),
+        top: points(9),
+        dot_top: top,
+        single_top: points(9),
+        single_line: points(12),
+        taller_line: points(12),
+    };
+    let dot = Length::from_units(3_048);
+    let (exact, up) = (lines(points(9)), lines(points(9) + dot));
+    // The baselines go with the rounded ascent, and the line's start, from which turned labels
+    // hang, does not.
+    assert_eq!(
+        up.value_baseline(),
+        exact.value_baseline().map(|at| at + dot)
+    );
+    assert_eq!(
+        up.category_baseline(),
+        exact.category_baseline().map(|at| at + dot)
+    );
+    assert_eq!(up.category_start(), exact.category_start());
+    assert_eq!(exact.category_start(), Some(points(6)));
+    // The layout gives a face's labels their ascent on the dots of its device.
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            for size in [15, 17, 19, 21] {
+                let chart = Columns {
+                    label_size: half_points(size),
+                    ..columns(219, -27)
+                };
+                let lines = layout.label_lines(&chart).unwrap();
+                assert_eq!(lines.dot_top, layout.device.snap(lines.top), "{size}");
+            }
+        },
+    );
+}
+
+#[test]
+fn steps_wrapped_category_labels_by_the_single_line() {
+    use super::categories::CategoryForm;
+    // A face whose single line holds 2 pt of external leading above its win line.
+    let lines = super::LabelLines {
+        size: points(9),
+        line: points(10),
+        top: points(8),
+        dot_top: points(8),
+        single_top: points(9),
+        single_line: points(12),
+        taller_line: points(12),
+    };
+    let rows = |count: usize| CategoryForm::Upright(vec![vec!["a".to_owned(); count]]);
+    assert_eq!(rows(1).room(lines), Some(Length::ZERO));
+    assert_eq!(rows(3).room(lines), Some(points(24)));
+}
+
+#[test]
+fn steps_wrapped_arabic_labels_by_the_height_of_the_faces_that_draw_them() {
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = long_last_columns(20, 'm', false);
+            let axis = layout.label_lines(&chart).unwrap();
+            // The axis' face with external leading, which an Arabic row does not take over.
+            let axis = super::LabelLines {
+                single_line: axis.line + points(3),
+                ..axis
+            };
+            let latin = layout.category_row(&chart, axis).unwrap();
+            assert_eq!(latin.single_line, axis.single_line);
+            chart.category_names = Some(vec!["\u{0627}\u{0628}".to_owned(); 6]);
+            let arabic = layout.category_row(&chart, axis).unwrap();
+            assert_eq!(arabic.single_line, arabic.line);
+        },
+    );
+}
+
+#[test]
+fn stands_a_label_in_east_asian_letters_by_the_faces_that_draw_it() {
+    use super::labels::{ChartText, TextHeights};
+    let device = crate::grid::Device::per_inch(600).unwrap();
+    let lines = super::LabelLines {
+        size: points(9),
+        line: points(12),
+        top: points(9),
+        dot_top: points(9),
+        single_top: points(9),
+        single_line: points(12),
+        taller_line: points(12),
+    };
+    let text = |top, descent| ChartText {
+        runs: Vec::new(),
+        lead: Length::ZERO,
+        trail: Length::ZERO,
+        heights: None,
+        east_asian: Some(TextHeights { top, descent }),
+    };
+    // A top 3 pt taller lowers the label by it, on whole dots of 0.12 pt.
+    assert_eq!(
+        text(points(12), points(3)).category_lower(lines, &device),
+        points(3)
+    );
+    // A face lower than the axis' own changes nothing.
+    let low = text(points(6), points(2));
+    assert_eq!(low.category_lower(lines, &device), Length::ZERO);
+    assert_eq!(low.legend_lower(lines, &device), Length::ZERO);
+    // A legend entry centers its line: 3 pt more above and 1 pt more below lower it by 1 pt.
+    assert_eq!(
+        text(points(12), points(4)).legend_lower(lines, &device),
+        points(1)
+    );
+}
+
+#[test]
+fn steps_wrapped_east_asian_labels_by_the_faces_that_draw_them() {
+    use super::categories::CategoryForm;
+    use super::labels::TextHeights;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = long_last_columns(20, 'm', false);
+            let lines = layout.label_lines(&chart).unwrap();
+            // The larger top of the one face and the larger descent of the other.
+            let own = TextHeights {
+                top: lines.top + points(1),
+                descent: lines.line - lines.top + points(2),
+            };
+            let row = own.row(lines);
+            assert_eq!(row.single_line, lines.line + points(3));
+            assert_eq!((row.top, row.dot_top), (lines.top, lines.dot_top));
+            // The labels of the axis' own face, turned labels and Arabic ones keep its lines.
+            let upright = CategoryForm::Upright(Vec::new());
+            let turned = CategoryForm::Diagonal(Vec::new());
+            let mut drawn = |chart: &Columns, form: &CategoryForm| {
+                layout.drawn_category_lines(chart, form, lines).unwrap()
+            };
+            assert_eq!(drawn(&chart, &upright), lines);
+            assert_eq!(drawn(&chart, &turned), lines);
+            chart.category_names = Some(vec!["\u{0627}\u{0628}".to_owned(); 6]);
+            assert_eq!(drawn(&chart, &upright), lines);
+        },
+    );
+}
+
+#[test]
+fn thins_upright_labels_by_the_widest_word_of_all_labels() {
+    use crate::chart::CategoryRotation;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    // Twelve labels of which only the second holds a long word, which an interval leaves out.
+    let mut names: Vec<String> = (0..12).map(|k| format!("M{k:02}")).collect();
+    names[1] = "Of Manufacturing".to_owned();
+    let mut chart = Columns {
+        categories: 12,
+        category_names: Some(names),
+        ..long_last_columns(20, 'm', false)
+    };
+    chart.axis_forms.category_rotation = CategoryRotation::Upright;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let props = super::category_props(&chart, chart.label_size);
+            let word = layout.chart_text(&props, "Manufacturing").unwrap().width();
+            let mut skip =
+                |chart: &Columns, width| layout.below_form(chart, width, frame).unwrap().skip;
+            // The axis holds as many words as every category, every second and every third one
+            // has, and then a little less.
+            let less = points(1);
+            assert_eq!(skip(&chart, word * 12), 1);
+            assert_eq!(skip(&chart, word * 12 - less), 2);
+            assert_eq!(skip(&chart, word * 6), 2);
+            assert_eq!(skip(&chart, word * 6 - less), 3);
+            // Five words: every third category, though three together hold more than one word.
+            assert_eq!(skip(&chart, word * 5), 3);
+            // No room for one word.
+            assert_eq!(skip(&chart, less), 12);
+            // A written interval stays.
+            chart.axis_forms.category_label_skip = Some(1);
+            assert_eq!(skip(&chart, word * 6), 1);
+        },
+    );
+}
+
+#[test]
+fn ends_the_plot_area_by_the_last_drawn_label() {
+    use crate::chart::CategoryRotation;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    // Every second of six labels: the last drawn one is short, and a wide one stands before it.
+    let names = ["Wide", "b", "Transportation", "d", "Mm", "f"];
+    let mut chart = Columns {
+        categories: 6,
+        category_names: Some(names.map(str::to_owned).to_vec()),
+        ..long_last_columns(20, 'm', false)
+    };
+    chart.axis_forms.category_rotation = CategoryRotation::Upright;
+    chart.axis_forms.category_label_skip = Some(2);
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let props = super::category_props(&chart, chart.label_size);
+            let half = |layout: &mut super::Layout<'_>, text: &str| {
+                let width = layout.chart_text(&props, text).unwrap().width();
+                width.div_toward_zero(2)
+            };
+            let (last, first) = (half(layout, "Mm"), half(layout, "Wide"));
+            let lines = layout.label_lines(&chart).unwrap();
+            let form = layout.below_form(&chart, points(396), frame).unwrap();
+            let share = points(2);
+            let past = |share, reversed| form.right_overhang(share, lines, reversed).unwrap();
+            assert_eq!(past(share, false), last - points(1));
+            assert_eq!(past(share, true), first - points(1));
+            assert_eq!(past(points(66), false), Length::ZERO);
+        },
+    );
+}
+
+#[test]
+fn turns_date_categories_by_the_width_of_the_first_label() {
+    use super::categories::CategoryForm;
+    use crate::chart::CategoryKind;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let base = long_last_columns(20, 'm', false);
+            let chart = |names: [&str; 6], category_kind| Columns {
+                category_names: Some(names.map(str::to_owned).to_vec()),
+                axis_forms: AxisForms {
+                    category_kind,
+                    ..base.axis_forms
+                },
+                ..base.clone()
+            };
+            let long_first = ["100000", "1", "1", "1", "1", "1"];
+            let long_last = ["1", "1", "1", "1", "1", "100000"];
+            let props = super::category_props(&base, base.label_size);
+            let width = layout.chart_text(&props, "100000").unwrap().width();
+            let mut level = |chart: &Columns, fifths: i64| {
+                let slot = width.checked_mul(fifths).unwrap().div_toward_zero(50);
+                let span = slot.checked_mul(6).unwrap();
+                let form = layout.below_form(chart, span, frame).unwrap().form;
+                matches!(form, CategoryForm::Upright(_))
+            };
+            // Level from 1.2 times the first label's width on, in fiftieths of that width.
+            assert!(!level(&chart(long_first, CategoryKind::UnspacedDates), 59));
+            assert!(level(&chart(long_first, CategoryKind::UnspacedDates), 61));
+            // Another long label and other categories need no more than their own width.
+            assert!(level(&chart(long_last, CategoryKind::UnspacedDates), 51));
+            assert!(level(&chart(long_first, CategoryKind::Other), 51));
+        },
+    );
+}
+
+#[test]
+fn spaces_turned_dates_by_six_fifths_of_their_line() {
+    use super::categories::CategoryForm;
+    use crate::chart::CategoryKind;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let base = long_last_columns(20, 'm', false);
+            let chart = |category_kind, category_label_skip| Columns {
+                category_names: Some(vec!["Jan-2020".to_owned(); 20]),
+                categories: 20,
+                axis_forms: AxisForms {
+                    category_label_skip,
+                    category_kind,
+                    ..base.axis_forms
+                },
+                ..base.clone()
+            };
+            let names = chart(CategoryKind::Other, None);
+            let dates = chart(CategoryKind::UnspacedDates, None);
+            let given = chart(CategoryKind::UnspacedDates, Some(1));
+            let line = layout.label_lines(&names).unwrap().line;
+            // The interval, and whether the labels stand at 45 degrees, in tenths of a line.
+            let mut turned = |chart: &Columns, tenths| {
+                let width = line.checked_mul(tenths).unwrap().div_toward_zero(10);
+                let span = width.checked_mul(20).unwrap();
+                let layout = layout.below_form(chart, span, frame).unwrap();
+                (
+                    layout.skip,
+                    matches!(layout.form, CategoryForm::Diagonal(_)),
+                )
+            };
+            assert_eq!((turned(&names, 11).0, turned(&dates, 11).0), (1, 2));
+            assert_eq!((turned(&names, 13).0, turned(&dates, 13).0), (1, 1));
+            // An interval that the file gives stands as it is.
+            assert_eq!(turned(&given, 11).0, 1);
+            // The square root of two of a line turns names by 45 degrees, and 1.70 lines dates.
+            assert_eq!((turned(&names, 15).1, turned(&dates, 15).1), (true, false));
+            assert!(turned(&dates, 18).1);
+        },
+    );
+}
+
+#[test]
+fn cuts_turned_category_labels_by_the_room_below_an_axis_inside_the_plot_area() {
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    // The plot area ends 25.2 pt above the frame's bottom, too low for a label of 10 letters.
+    let chart = |letters| Columns {
+        plot_place: PlotPlace::Manual(PlotLayout {
+            inner: true,
+            edges: LayoutBox::edge(
+                decimal("0.12"),
+                decimal("0.10"),
+                decimal("0.80"),
+                decimal("0.80"),
+            ),
+        }),
+        ..long_last_columns(letters, 'm', false)
+    };
+    // The letters that the last label keeps below an axis at `anchor`, `None` when it is whole.
+    let kept = |letters, anchor| {
+        let mut kept = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let form = layout
+                    .below_form_at(&chart(letters), points(345), frame, Some(points(anchor)))
+                    .unwrap();
+                kept = form.turned_cuts.last().cloned().flatten();
+            },
+        );
+        kept.map(|text| text.chars().count())
+    };
+    let at_bottom = kept(140, 227).unwrap();
+    let inside = kept(140, 180).unwrap();
+    assert!(at_bottom < inside, "{at_bottom} {inside}");
+    // Half of the frame's height, 126 pt, stays the limit of an axis high in the plot area.
+    assert_eq!(kept(140, 100), kept(140, 60));
+    // A label that the room below the plot area would cut is whole below the axis.
+    assert!(kept(20, 227).is_some());
+    assert_eq!(kept(20, 126), None);
+}
+
+#[test]
 fn draws_turned_category_labels_below_manual_inner_plot_areas() {
     use super::categories::CategoryForm;
     let frame = Edges {
@@ -6314,6 +7076,40 @@ fn draws_turned_category_labels_below_manual_inner_plot_areas() {
     );
 }
 
+/// Checks what the count of the units leaves out: nothing for the overlaid title of `overlaid`,
+/// the gap but for the insets of its box for the title of `normal`, and the whole room `below`
+/// that it takes where the plot area is placed by hand.
+fn assert_uncounted_title_rooms(
+    layout: &mut crate::layout::Layout<'_>,
+    (overlaid, normal): (&Columns, &Columns),
+    below: Length,
+) {
+    let by_hand = Columns {
+        plot_place: PlotPlace::Manual(PlotLayout {
+            inner: true,
+            edges: LayoutBox::edge(
+                decimal("0.1"),
+                decimal("0.1"),
+                decimal("0.8"),
+                decimal("0.6"),
+            ),
+        }),
+        ..normal.clone()
+    };
+    let mut left_out = |chart| {
+        layout
+            .uncounted_title_room(chart, axis_title_frame())
+            .unwrap()
+    };
+    let insets = crate::params::CHART_TITLE_CORNER_TOP * 2;
+    assert_eq!(left_out(overlaid), Length::ZERO);
+    assert_eq!(
+        left_out(normal),
+        crate::params::CHART_AXIS_TITLE_GAP - insets
+    );
+    assert_eq!(left_out(&by_hand), below);
+}
+
 #[test]
 fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
     use crate::chart::{AxisTitle, AxisTitles, Title, TitleAlong, TitleText};
@@ -6336,8 +7132,7 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
     };
     let mk_title = |overlay| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(title_text("Overlay")),
         corner: None,
@@ -6345,9 +7140,10 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
     };
     let mk_axis = |overlay| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: title_text("Axis"),
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay,
         }))
@@ -6387,12 +7183,14 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
             let sides = SideLines {
                 left: Some(lines),
                 below: lines,
+                left_values: true,
             };
             let u_top = layout.title_room(&untitled, sides, frame).unwrap();
             let o_top = layout.title_room(&overlaid, sides, frame).unwrap();
             let n_top = layout.title_room(&normal, sides, frame).unwrap();
-            let o_ax = layout.axis_title_rooms(&overlaid).unwrap();
-            let n_ax = layout.axis_title_rooms(&normal).unwrap();
+            let o_ax = layout.axis_title_rooms(&overlaid, frame).unwrap();
+            let n_ax = layout.axis_title_rooms(&normal, frame).unwrap();
+            assert_uncounted_title_rooms(layout, (&overlaid, &normal), n_ax.1);
             let o_drawn = layout
                 .chart_title(overlaid.title.as_ref().unwrap(), frame)
                 .is_some();
@@ -6465,6 +7263,7 @@ fn skips_dense_category_labels_and_honors_explicit_skip_and_rotation() {
                 .right_overhang(
                     span.div_toward_zero(61),
                     layout.label_lines(&skipped_upright).unwrap(),
+                    false,
                 )
                 .unwrap();
             out = Some((
@@ -6782,7 +7581,13 @@ fn label_rows_of(name: &str, wrap: crate::quirks::ChartLabelWrap) -> Vec<(String
         |layout| {
             let line_metrics = layout.lines_of(&props).unwrap();
             let lines = layout
-                .data_label_lines(&props, labels, &point, (points(432), None, line_metrics))
+                .data_label_lines(
+                    &props,
+                    labels,
+                    &point,
+                    (points(432), None, line_metrics),
+                    None,
+                )
                 .unwrap();
             for (text, _) in lines.into_iter().flatten() {
                 rows.push((text.plain_text(), text.width()));
@@ -6907,7 +7712,7 @@ fn pie_value_label(position: crate::chart::DataLabelPosition) -> DataLabelText {
     DataLabelText {
         position,
         turn: crate::chart::DataLabelTurn::None,
-        size: 20,
+        size: half_points(20),
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
@@ -7027,6 +7832,34 @@ fn lay_out_pie(
         },
     );
     result.unwrap()
+}
+
+#[test]
+fn keeps_a_moved_pie_label_of_every_position_inside_the_frame() {
+    use crate::chart::{
+        DataLabelPosition, PieLabelPlace, PointLabelLayout, PointLabelOverride, PointLabelSpec,
+    };
+
+    for position in [
+        DataLabelPosition::Center,
+        DataLabelPosition::InsideEnd,
+        DataLabelPosition::OutsideEnd,
+        DataLabelPosition::BestFit,
+    ] {
+        let mut label = pie_value_label(position);
+        let spec = PointLabelSpec {
+            label: label.clone(),
+            rich_lines: None,
+            layout: PointLabelLayout::Offset {
+                dx: decimal("0"),
+                dy: decimal("-1.0"),
+            },
+        };
+        label.point_overrides = vec![(1, PointLabelOverride::Custom(Box::new(spec)))];
+        let (drawn, glyphs) = lay_out_pie_labels(&[40, 60], label, PieLabelPlace::OuterEnd);
+        // Its baseline stays in the frame's first 20 pt.
+        assert!(drawn && glyphs[1].2 > Length::ZERO && glyphs[1].2 < points(20));
+    }
 }
 
 #[test]
@@ -7872,7 +8705,7 @@ fn applies_per_entry_legend_txpr_color_and_max_size_scaling() {
                 index: 0,
                 deleted: false,
                 style: Some(LegendEntryStyle {
-                    size: Some(24),
+                    size: Some(half_points(24)),
                     bold: Some(true),
                     italic: None,
                     caps: None,
@@ -7988,7 +8821,7 @@ fn places_top_right_and_overlaid_legends() {
 
 fn combo_with_secondary_title(
     legend: Option<LegendPlace>,
-    title: Option<crate::chart::SecondaryAxisTitle>,
+    title: Option<crate::chart::AxisTitle>,
 ) -> Columns {
     let mut chart = Columns::plain(
         vec![
@@ -8044,26 +8877,29 @@ fn secondary_title(
     lines: &[&str],
     upward: bool,
     corner: Option<crate::chart::LayoutCorner>,
-) -> crate::chart::SecondaryAxisTitle {
-    crate::chart::SecondaryAxisTitle {
-        title: crate::chart::AxisTitle {
-            size: 20,
-            text: crate::chart::TitleText {
-                kern: 0,
-                lines: lines.iter().map(|s| (*s).into()).collect(),
-                font: FontRef::Name("Calibri".into()),
-                complex: crate::chart::ComplexText::default(),
-                bold: false,
-                italic: false,
-                caps: crate::chart::TextCaps::None,
-                fill: None,
-                styled_lines: None,
-            },
-            corner,
-            along: crate::chart::TitleAlong::Middle,
-            overlay: false,
+) -> crate::chart::AxisTitle {
+    use crate::chart::AxisTitleTurn;
+    crate::chart::AxisTitle {
+        size: half_points(20),
+        text: crate::chart::TitleText {
+            kern: 0,
+            lines: lines.iter().map(|s| (*s).into()).collect(),
+            font: FontRef::Name("Calibri".into()),
+            complex: crate::chart::ComplexText::default(),
+            bold: false,
+            italic: false,
+            caps: crate::chart::TextCaps::None,
+            fill: None,
+            styled_lines: None,
         },
-        upward,
+        corner,
+        turn: Some(if upward {
+            AxisTitleTurn::Upward
+        } else {
+            AxisTitleTurn::Downward
+        }),
+        along: crate::chart::TitleAlong::Middle,
+        overlay: false,
     }
 }
 
@@ -8187,14 +9023,78 @@ fn keeps_right_legend_outside_secondary_axis_title_and_places_manual_corner() {
 }
 
 #[test]
+fn gives_chart_rectangles_as_paths_of_the_same_outline() {
+    let rect = f_office_paint::Rect {
+        x: points(10),
+        y: points(20),
+        width: points(30),
+        height: points(1),
+        color: Rgb::BLACK,
+    };
+    let group = Item::Group(f_office_paint::Group::new(vec![Item::Rect(rect.clone())]));
+    let placed = super::in_place(vec![Item::Rect(rect.clone()), group]);
+    let commands = super::rect_commands(&rect).unwrap();
+    let is_path = |item: &Item| matches!(item, Item::Path(path) if path.commands == commands && path.color == Rgb::BLACK);
+    let [first, Item::Group(group)] = placed.as_slice() else {
+        panic!("{placed:?}");
+    };
+    assert!(is_path(first) && group.items.iter().all(is_path));
+}
+
+#[test]
+fn takes_half_a_line_at_the_top_for_value_labels_only() {
+    let lines = super::LabelLines {
+        size: points(20),
+        line: points(24),
+        top: points(18),
+        dot_top: points(18),
+        single_top: points(18),
+        single_line: points(24),
+        taller_line: points(24),
+    };
+    let sides = |left_values| SideLines {
+        left: Some(lines),
+        below: lines,
+        left_values,
+    };
+    assert_eq!(sides(true).untitled_edge(), points(17));
+    assert_eq!(sides(true).value_half_line(), points(12));
+    // The category labels of horizontal bars lie beside the plot area.
+    assert_eq!(sides(false).untitled_edge(), points(11));
+    assert_eq!(sides(false).value_half_line(), Length::ZERO);
+}
+
+#[test]
+fn measures_labels_at_the_size_as_written() {
+    // 8.75 pt lies between the half points 8.5 and 9.
+    let size = Length::from_units(875 * (Length::UNITS_PER_POINT / 100));
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut width = |size: Length| {
+                let chart = Columns {
+                    label_size: size,
+                    ..columns(219, -27)
+                };
+                let props = super::category_props(&chart, chart.label_size);
+                let lines = layout.label_lines(&chart).unwrap();
+                assert_eq!(lines.size, size);
+                layout.chart_text(&props, "Mmmm").unwrap().width()
+            };
+            let (below, own, above) = (width(half_points(17)), width(size), width(points(9)));
+            assert!(below < own && own < above, "{below:?} {own:?} {above:?}");
+        },
+    );
+}
+
+#[test]
 fn sizes_chart_title_at_sub_half_point_exact_length() {
     use crate::chart::TitleText;
 
     let exact_14_4 = Length::from_units(1440 * 254);
-    let make = |size: i64, exact_size: Option<Length>| Title {
+    let make = |size: Length| Title {
         lines: 1,
         size,
-        exact_size,
         font: FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -8210,9 +9110,9 @@ fn sizes_chart_title_at_sub_half_point_exact_length() {
         corner: None,
         overlay: false,
     };
-    let t14 = make(28, None);
-    let t14_4 = make(29, Some(exact_14_4));
-    let t14_5 = make(29, None);
+    let t14 = make(half_points(28));
+    let t14_4 = make(exact_14_4);
+    let t14_5 = make(half_points(29));
     let frame = axis_title_frame();
 
     let mut out = None;
@@ -8563,6 +9463,188 @@ fn lays_out_stacked_3d_columns_with_reversed_side_legend_centered_labels_walls_a
     assert!(y30 < y20);
 }
 
+/// The items of a chart of three series of 3-D columns, or bars when `horizontal`, of `shape` in a
+/// view with `perspective`, the last series with the fill `fill`; `None` when it is left out.
+fn columns_3d_with_fill(
+    fill: SeriesFill,
+    (horizontal, shape, perspective): (bool, crate::chart::BarShape, Option<i64>),
+) -> Option<Vec<Item>> {
+    use crate::chart::{ColumnView, WallLook};
+    let mut chart = three_reds(ChartGroup::Columns3D {
+        horizontal,
+        gap: 150,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: false,
+        view: ColumnView {
+            tilt: 15,
+            turn: 20,
+            depth: 100,
+            height_percent: None,
+            perspective,
+        },
+        walls: Box::new([
+            WallLook::default(),
+            WallLook::default(),
+            WallLook::default(),
+        ]),
+        shapes: vec![shape; 3],
+    });
+    chart.series[2].fill = fill;
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let mut out = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::TranslucentPaint::Layered)
+        },
+        |layout| out = layout.columns(&chart, frame),
+    );
+    out.map(|(items, _)| items)
+}
+
+#[test]
+fn draws_a_gradient_on_the_upright_boxes_of_a_right_angle_view_only() {
+    use crate::chart::BarShape;
+    let gradient = || SeriesFill::Gradient(upward_gradient());
+    let items = columns_3d_with_fill(gradient(), (false, BarShape::Box, None)).unwrap();
+    let Item::Image(picture) = &items[0] else {
+        panic!("expected the picture of the columns");
+    };
+    let drawn = f_office_effects::draw(&picture.image.load_bytes().unwrap(), u64::MAX).unwrap();
+    // The rows of the fronts' brightest red, green and blue: the gradient runs upward.
+    let row_of = |channel: usize| {
+        let at = (drawn.pixels.as_chunks::<4>().0.iter())
+            .position(|pixel| {
+                pixel[3] == 255 && (0..3).all(|c| (pixel[c] > 230) == (c == channel)) && {
+                    pixel[(channel + 1) % 3] < 60 && pixel[(channel + 2) % 3] < 60
+                }
+            })
+            .unwrap();
+        at / usize::try_from(drawn.width).unwrap()
+    };
+    assert!(row_of(2) < row_of(1) && row_of(1) < row_of(0));
+    for form in [
+        (true, BarShape::Box, None),
+        (false, BarShape::Cylinder, None),
+        (false, BarShape::Box, Some(30)),
+    ] {
+        assert!(columns_3d_with_fill(gradient(), form).is_none());
+        let plain = SeriesFill::Color(DrawColor::rgb(Rgb { r: 9, g: 0, b: 0 }));
+        assert!(columns_3d_with_fill(plain, form).is_some());
+    }
+}
+
+/// The picture of three series of upright 3-D boxes over two categories, in rows when `rows`, with
+/// gaps of `gap` percent between the columns the outline `floor` of the
+/// floor and the outline `outline` of the last series.
+fn picture_of_3d_columns(
+    rows: bool,
+    gap: i64,
+    (floor, outline): (Option<ShapeLook>, Option<ShapeLook>),
+) -> f_office_paint::ImageItem {
+    use crate::chart::{ColumnView, WallLook};
+    let floor = WallLook {
+        line: floor,
+        ..WallLook::default()
+    };
+    let mut chart = three_reds(ChartGroup::Columns3D {
+        horizontal: false,
+        gap,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: rows,
+        view: ColumnView {
+            tilt: 15,
+            turn: 20,
+            depth: 100,
+            height_percent: None,
+            perspective: None,
+        },
+        walls: Box::new([floor, WallLook::default(), WallLook::default()]),
+        shapes: Vec::new(),
+    });
+    chart.series_outlines = vec![None, None, outline];
+    let (items, _) = font_line_items(&chart);
+    let Some(Item::Image(picture)) = items.into_iter().next() else {
+        panic!("expected the picture of the columns");
+    };
+    picture
+}
+
+#[test]
+fn rows_of_3d_columns_are_as_deep_whatever_the_gap_between_the_columns() {
+    let figure = |rows, gap| {
+        let picture = picture_of_3d_columns(rows, gap, (None, None));
+        (picture.width, picture.height)
+    };
+    assert_eq!(figure(true, 50), figure(true, 300));
+    // Clustered columns are as deep as they are wide, so a wider gap makes a flatter figure.
+    assert_ne!(figure(false, 50), figure(false, 300));
+}
+
+#[test]
+fn boxes_of_a_right_angle_view_keep_the_opacity_of_their_fill() {
+    use crate::chart::BarShape;
+    let xml = format!(
+        r#"<a:solidFill xmlns:a="{}"><a:srgbClr val="00C800"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#,
+        crate::ns::A
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let color = DrawColor::read(&doc, doc.root().unwrap(), &mut Warnings::new()).unwrap();
+    let clear = || SeriesFill::Color(color.clone());
+    let alphas = |form| {
+        let items = columns_3d_with_fill(clear(), form).unwrap();
+        let Item::Image(picture) = &items[0] else {
+            panic!("expected the picture of the columns");
+        };
+        let drawn = f_office_effects::draw(&picture.image.load_bytes().unwrap(), u64::MAX);
+        let pixels = drawn.unwrap().pixels;
+        (pixels.as_chunks::<4>().0.iter())
+            .filter(|pixel| pixel[1] > 150 && pixel[0] < 10 && pixel[3] == 128)
+            .count()
+    };
+    assert!(alphas((false, BarShape::Box, None)) > 1_000);
+    assert!(alphas((true, BarShape::Box, None)) > 1_000);
+    // Other shapes and boxes in perspective are opaque.
+    assert_eq!(alphas((false, BarShape::Cylinder, None)), 0);
+    assert_eq!(alphas((false, BarShape::Box, Some(30))), 0);
+}
+
+#[test]
+fn draws_the_outline_of_a_series_of_3d_columns_at_least_a_point_wide() {
+    let green = Rgb { r: 0, g: 255, b: 0 };
+    let drawn = |width| {
+        let outline = ShapeLook::plain(Geometry::Line, None, Some((green, width)));
+        let picture = picture_of_3d_columns(false, 150, (None, Some(outline)));
+        f_office_effects::draw(&picture.image.load_bytes().unwrap(), u64::MAX)
+            .unwrap()
+            .pixels
+    };
+    let greens = |pixels: &[u8]| {
+        (pixels.as_chunks::<4>().0.iter())
+            .filter(|pixel| **pixel == [0, 255, 0, 255])
+            .count()
+    };
+    let point = drawn(points(1));
+    assert!(greens(&point) > 1_000);
+    assert_eq!(drawn(points(1).div_toward_zero(4)), point);
+    assert!(greens(&drawn(points(3))) > 2 * greens(&point));
+}
+
+#[test]
+fn draws_3d_columns_whose_floor_line_has_no_style_in_the_theme() {
+    let bare = ShapeLook::plain(Geometry::Line, None, None);
+    let without = picture_of_3d_columns(false, 150, (None, None));
+    let picture = picture_of_3d_columns(false, 150, (Some(bare), None));
+    assert_eq!(picture.image.load_bytes(), without.image.load_bytes());
+}
+
 /// Returns `(item_index, rect)` for every filled rectangle in `items` matching `color`.
 fn rects_of_color(items: &[Item], color: Rgb) -> Vec<(usize, &f_office_paint::Rect)> {
     items
@@ -8689,6 +9771,43 @@ fn draws_stacked_line_drop_and_hi_low_lines() {
         assert_eq!(drops[i].1.y, hi_lows[i].1.y);
         assert!(drops[i].1.height > hi_lows[i].1.height);
     }
+}
+
+#[test]
+fn stacks_a_category_without_any_value_at_zero() {
+    use crate::chart::BarStacking;
+
+    let values = || vec![Some(decimal("15")), None, Some(decimal("20")), None];
+    for stacking in [BarStacking::Stacked, BarStacking::PercentStacked] {
+        let chart = line_extras_chart(stacking, [values(), values()], (Rgb::BLACK, Rgb::BLACK));
+        for line in super::bars::stacked_line_values(&chart).unwrap() {
+            assert_eq!((line[1], line[3]), (Some(decimal("0")), Some(decimal("0"))));
+        }
+    }
+}
+
+#[test]
+fn turns_labels_away_only_from_an_axis_that_the_file_puts_at_the_end() {
+    use crate::chart::CategoryCrossing;
+
+    let below = [decimal("-7"), decimal("-2")];
+    let mut axis = ValueAxis::over(below.into_iter(), SetScale::default(), 10).unwrap();
+    assert!(axis.crossing_at_end());
+    let mut chart = columns(219, -27);
+    for (crossing, away) in [
+        (None, false),
+        (Some(CategoryCrossing::AutoZero), false),
+        (Some(CategoryCrossing::At(decimal("0"))), false),
+        (Some(CategoryCrossing::Max), true),
+    ] {
+        chart.category_crossing = crossing;
+        assert_eq!(super::turns_away_at_end(&chart, &axis), away);
+        assert_eq!(super::category_labels_above(&chart, &axis), away);
+    }
+    // A reversed axis has its lowest value at the top, and the labels stand beside it.
+    chart.category_crossing = Some(CategoryCrossing::AutoZero);
+    (axis.reversed, axis.crossing) = (true, axis.low);
+    assert!(super::turns_away_at_end(&chart, &axis));
 }
 
 #[test]
@@ -9032,7 +10151,7 @@ fn draws_stacked_and_percent_area_charts_with_data_labels() {
         series.labels = SeriesLabels::Values(Box::new(DataLabelText {
             position: DataLabelPosition::Default,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -9469,12 +10588,20 @@ fn shapes_and_paints_multiface_chart_text_continuously_upright_and_turned() {
     let make = || ChartText {
         runs: vec![
             ChartTextRun {
+                cell: super::labels::TextHeights {
+                    top: points(9),
+                    descent: points(2),
+                },
                 font: FontId::from_index(1),
                 size: points(9),
                 glyphs: vec![(10, "A".into())],
                 advances: vec![points(6)],
             },
             ChartTextRun {
+                cell: super::labels::TextHeights {
+                    top: points(9),
+                    descent: points(2),
+                },
                 font: FontId::from_index(2),
                 size: points(9),
                 glyphs: vec![(20, "\u{4E2D}".into())],
@@ -9484,6 +10611,7 @@ fn shapes_and_paints_multiface_chart_text_continuously_upright_and_turned() {
         lead: points(2),
         trail: Length::ZERO,
         heights: None,
+        east_asian: None,
     };
     let text = make();
     assert_eq!(text.width(), points(17));
@@ -9541,6 +10669,10 @@ fn chart_text_at_45_degrees_shows_no_text_and_quarter_turns_keep_it() {
 
     let make = || ChartText {
         runs: vec![ChartTextRun {
+            cell: super::labels::TextHeights {
+                top: points(9),
+                descent: points(2),
+            },
             font: FontId::from_index(1),
             size: points(9),
             glyphs: vec![(10, "A".into()), (11, "b".into())],
@@ -9549,6 +10681,7 @@ fn chart_text_at_45_degrees_shows_no_text_and_quarter_turns_keep_it() {
         lead: Length::ZERO,
         trail: Length::ZERO,
         heights: None,
+        east_asian: None,
     };
     let run = |turn| {
         let items = make()
@@ -9763,7 +10896,7 @@ fn places_left_axis_title_after_non_overlay_left_legend() {
         chart.legend_overlay = overlay;
         chart.axis_titles = AxisTitles::Drawn {
             value: Some(Box::new(AxisTitle {
-                size: 20,
+                size: half_points(20),
                 text: TitleText {
                     kern: 0,
                     lines: vec!["Revenue".to_owned()],
@@ -9776,6 +10909,7 @@ fn places_left_axis_title_after_non_overlay_left_legend() {
                     styled_lines: None,
                 },
                 corner: None,
+                turn: None,
                 along: TitleAlong::Middle,
                 overlay: false,
             })),
@@ -9791,7 +10925,7 @@ fn places_left_axis_title_after_non_overlay_left_legend() {
         |layout| {
             let axis = ValueAxis::of(&non_overlay).unwrap();
             let leg_lines = layout.legend_lines(&non_overlay).unwrap();
-            let side = layout.side_legend(&non_overlay, leg_lines).unwrap();
+            let side = layout.side_legend(&non_overlay, leg_lines, frame).unwrap();
 
             let (left_non_overlay, _) = layout
                 .left_axis_title_anchor(
@@ -9860,7 +10994,7 @@ fn paints_3d_column_data_table_on_front_and_reverses_stacked_rows() {
             },
             keys: true,
             border: ShapeLook::plain(Geometry::Line, None, Some((border_rgb, points(1)))),
-            text_size: 20,
+            text_size: half_points(20),
             text_font: crate::props::FontRef::MinorLatin,
             text_fill: None,
             bold: false,
@@ -10247,7 +11381,7 @@ fn draws_coexisting_primary_and_secondary_display_unit_labels() {
     use crate::quirks::ChartUnitLabel;
     let make_label = |text: &str, along: TitleAlong| {
         Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: vec![text.to_owned()],
@@ -10260,6 +11394,7 @@ fn draws_coexisting_primary_and_secondary_display_unit_labels() {
                 styled_lines: None,
             },
             corner: None,
+            turn: None,
             along,
             overlay: false,
         })
@@ -10342,7 +11477,7 @@ fn wrapped_data_table_items(group: ChartGroup, categories: Vec<String>) -> Vec<I
         },
         keys: true,
         border: ShapeLook::plain(Geometry::Line, None, Some((Rgb::BLACK, points(1)))),
-        text_size: 18,
+        text_size: half_points(18),
         text_font: crate::props::FontRef::MinorLatin,
         text_fill: None,
         bold: false,
@@ -10462,11 +11597,11 @@ fn wraps_data_table_category_headers_on_2d_and_3d_charts() {
 fn places_scatter_x_labels_at_zero_crossing_when_y_spans_negative_values() {
     let mut scatter = five_points(ChartGroup::Scatter {
         x_values: vec![vec![
-            decimal("1"),
-            decimal("2"),
-            decimal("3"),
-            decimal("4"),
-            decimal("5"),
+            Some(decimal("1")),
+            Some(decimal("2")),
+            Some(decimal("3")),
+            Some(decimal("4")),
+            Some(decimal("5")),
         ]],
         looks: vec![plain_look()],
         x_scale: SetScale::default(),
@@ -10509,11 +11644,11 @@ fn scatter_x_gridlines_suppresses_crossing_only_when_value_axis_drawn() {
     let gray = Rgb::from_hex("868686").unwrap();
     let mut scatter = five_points(ChartGroup::Scatter {
         x_values: vec![vec![
-            decimal("1"),
-            decimal("2"),
-            decimal("3"),
-            decimal("4"),
-            decimal("5"),
+            Some(decimal("1")),
+            Some(decimal("2")),
+            Some(decimal("3")),
+            Some(decimal("4")),
+            Some(decimal("5")),
         ]],
         looks: vec![plain_look()],
         x_scale: SetScale::default(),
@@ -10553,6 +11688,31 @@ fn scatter_x_gridlines_suppresses_crossing_only_when_value_axis_drawn() {
     let with_val_axis = count_red_vertical(&scatter);
     assert!(without_val_axis >= 2);
     assert_eq!(without_val_axis, with_val_axis + 1);
+}
+
+#[test]
+fn takes_the_room_of_a_legend_only_at_a_side_that_it_reserves() {
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = columns(150, 0);
+            for series in &mut chart.series {
+                series.name = Some("One".into());
+            }
+            let mut room = |legend, overlay| {
+                chart.legend = legend;
+                chart.legend_overlay = overlay;
+                layout.beside_legend_room(&chart, test_frame()).unwrap()
+            };
+            let right = room(Some(LegendPlace::Right), false);
+            assert!(right > Length::ZERO);
+            assert_eq!(room(Some(LegendPlace::Left), false), right);
+            assert_eq!(room(Some(LegendPlace::TopRight), false), right);
+            assert_eq!(room(Some(LegendPlace::Right), true), Length::ZERO);
+            assert_eq!(room(Some(LegendPlace::Bottom), false), Length::ZERO);
+            assert_eq!(room(None, false), Length::ZERO);
+        },
+    );
 }
 
 #[test]
@@ -12014,6 +13174,7 @@ fn scales_auto_axis_for_polynomial_trendline_and_places_auto_and_manual_labels()
             None,
             Some((Rgb::BLACK, points(1))),
         )),
+        dash: None,
         forward: decimal("0"),
         backward: decimal("0"),
         intercept: None,
@@ -12021,7 +13182,7 @@ fn scales_auto_axis_for_polynomial_trendline_and_places_auto_and_manual_labels()
         disp_rsqr: true,
         label: Some(TrendlineLabel {
             rich_lines: None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -12166,8 +13327,7 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
     let tall_font = FontRef::Name(TALL.family.to_owned());
     let plain_title = |font: FontRef, styled_lines: Option<Vec<TitleParagraph>>| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: font.clone(),
         text: Some(TitleText {
             kern: 0,
@@ -12185,8 +13345,7 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
     };
     let make_run = |text: &str, font: FontRef| TitleRun {
         text: text.to_owned(),
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         kern: 0,
         bold: false,
         italic: false,
@@ -12201,8 +13360,7 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
             make_run("Base ", FontRef::MinorLatin),
             make_run("Tall", tall_font.clone()),
         ],
-        default_size: 28,
-        default_exact_size: None,
+        default_size: half_points(28),
     };
 
     let base_chart = tall_complex_columns();
@@ -12542,6 +13700,7 @@ fn strokes_doughnut_slices_and_pie_legend_swatches_from_style_outlines() {
     let mut chart = three_reds(ChartGroup::Doughnut {
         first_angle: 0,
         hole_size: 50,
+        ring_outlines: Vec::new(),
     });
     chart.categories = 3;
     chart.series.truncate(1);
@@ -12577,6 +13736,7 @@ fn strokes_doughnut_slices_and_pie_legend_swatches_from_style_outlines() {
         ));
         3
     ];
+    let ring_outlines = vec![chart.series_outlines.clone()];
     let mut items = Vec::new();
     with_layout_on(
         |p| {
@@ -12590,7 +13750,10 @@ fn strokes_doughnut_slices_and_pie_legend_swatches_from_style_outlines() {
                 right: points(300),
                 bottom: points(200),
             };
-            items = layout.doughnut(&chart, (0, 50), frame).unwrap().0;
+            items = layout
+                .doughnut(&chart, (0, 50, &ring_outlines), frame)
+                .unwrap()
+                .0;
         },
     );
     let white_paths = items
@@ -12609,6 +13772,115 @@ fn strokes_doughnut_slices_and_pie_legend_swatches_from_style_outlines() {
         white_swatch_rects, 12,
         "each of the 3 legend swatches gets 4 white border edge rects"
     );
+}
+
+fn doughnut_percent_labels() -> SeriesLabels {
+    use crate::chart::{
+        DataLabelParts, DataLabelPosition, DataLabelText, DataLabelTextAlign, DataLabelTurn,
+        PercentMode, TextCaps,
+    };
+    SeriesLabels::Values(Box::new(DataLabelText {
+        position: DataLabelPosition::Default,
+        turn: DataLabelTurn::None,
+        size: half_points(18),
+        font: FontRef::MinorLatin,
+        bold: false,
+        italic: false,
+        caps: TextCaps::None,
+        fill: None,
+        insets: Edges {
+            left: Length::ZERO,
+            top: Length::ZERO,
+            right: Length::ZERO,
+            bottom: Length::ZERO,
+        },
+        format: LabelFormat::all_digits(),
+        parts: DataLabelParts {
+            show_val: false,
+            percent: PercentMode::Integer,
+            ..DataLabelParts::default()
+        },
+        show_default: true,
+        point_formats: Vec::new(),
+        point_overrides: Vec::new(),
+        leader_lines: None,
+        box_look: None,
+        text_align: DataLabelTextAlign::default(),
+        manual_size: None,
+    }))
+}
+
+#[test]
+fn doughnut_all_zero_spacer_ring_preserves_band_and_paints_labels_above_all_rings() {
+    use crate::chart::{Series, SeriesFill};
+    use f_office_drawingml::color::DrawColor;
+    let blue = Rgb {
+        r: 91,
+        g: 155,
+        b: 213,
+    };
+    let orange = Rgb {
+        r: 237,
+        g: 125,
+        b: 49,
+    };
+    let ring_fill = || SeriesFill::Points(vec![DrawColor::rgb(blue), DrawColor::rgb(orange)]);
+    let mut chart = three_reds(ChartGroup::Doughnut {
+        first_angle: 0,
+        hole_size: 50,
+        ring_outlines: Vec::new(),
+    });
+    chart.categories = 2;
+    chart.legend = None;
+    chart.title = None;
+    chart.series = vec![
+        Series {
+            fill: ring_fill(),
+            values: vec![Some(decimal("50")), Some(decimal("50"))],
+            name: Some("Inner".into()),
+            labels: doughnut_percent_labels(),
+        },
+        Series {
+            fill: ring_fill(),
+            values: vec![Some(decimal("0")), Some(decimal("0"))],
+            name: Some("Spacer".into()),
+            labels: doughnut_percent_labels(),
+        },
+        Series {
+            fill: ring_fill(),
+            values: vec![Some(decimal("50")), Some(decimal("50"))],
+            name: Some("Outer".into()),
+            labels: SeriesLabels::Hidden,
+        },
+    ];
+    let ring_outlines = vec![vec![None; 2]; 3];
+    let mut items = Vec::new();
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::ChartPies::Inscribed)
+        },
+        |layout| {
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(300),
+                bottom: points(300),
+            };
+            items = layout
+                .doughnut(&chart, (0, 50, &ring_outlines), frame)
+                .unwrap()
+                .0;
+        },
+    );
+    let is_slice = |it: &Item| matches!(it, Item::Path(p) if p.color == blue || p.color == orange);
+    let last_slice = items.iter().rposition(is_slice).expect("slice paths drawn");
+    let first_glyph = items
+        .iter()
+        .position(|it| matches!(it, Item::Glyphs(_)))
+        .expect("data labels drawn");
+    assert!(first_glyph > last_slice);
+    assert_eq!(items.iter().filter(|it| is_slice(it)).count(), 4);
 }
 
 fn render_perspective_3d_test(horizontal: bool, turn: i64, perspective: Option<i64>) -> Vec<Item> {
@@ -12840,7 +14112,7 @@ fn lays_out_outer_manual_data_table_with_capped_wrapping_stub_and_factor_title()
         },
         keys: true,
         text_font: chart.font.clone(),
-        text_size: 20,
+        text_size: half_points(20),
         bold: false,
         italic: false,
         caps: crate::chart::TextCaps::None,
@@ -12884,8 +14156,7 @@ fn lays_out_outer_manual_data_table_with_capped_wrapping_stub_and_factor_title()
     // Factor-mode title shifts relative to automatic title top & center.
     let make_title = |corner| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: chart.font.clone(),
         text: Some(TitleText {
             lines: vec!["Factor Title".to_owned()],
@@ -12972,6 +14243,7 @@ fn lays_out_varied_multilevel_bar_and_trendline_suppressed_legends() {
         kind: TrendlineType::Linear,
         display_name: "Linear (Series 1)".into(),
         look: None,
+        dash: None,
         forward: decimal("0"),
         backward: decimal("0"),
         intercept: None,
@@ -12982,6 +14254,115 @@ fn lays_out_varied_multilevel_bar_and_trendline_suppressed_legends() {
     let tl_entries = super::legend::legend_entries(&bar_tl);
     let tl_names: Vec<_> = tl_entries.iter().map(|e| e.name.as_deref()).collect();
     assert_eq!(tl_names, vec![Some("Series 1"), Some("Linear (Series 1)")]);
+}
+
+#[test]
+fn trendline_dash_widens_legend_keys_and_auto_label_clamps_to_plot() {
+    use crate::chart::{LineDash, Trendline, TrendlineLabel, TrendlineType};
+    use crate::params::{CHART_LINE_KEY_AREA, CHART_LINE_KEY_DASHED_AREA};
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+
+    let make_tl = |look, dash| Trendline {
+        kind: TrendlineType::Linear,
+        display_name: "Linear (S1)".into(),
+        look,
+        dash,
+        forward: decimal("0"),
+        backward: decimal("0"),
+        intercept: None,
+        disp_eq: true,
+        disp_rsqr: true,
+        label: Some(TrendlineLabel {
+            rich_lines: None,
+            size: half_points(20),
+            font: FontRef::MinorLatin,
+            bold: false,
+            italic: false,
+            fill: None,
+            box_look: None,
+            manual_layout: None,
+        }),
+    };
+    let solid_look = || {
+        Some(ShapeLook::plain(
+            Geometry::Line,
+            None,
+            Some((Rgb::BLACK, points(1))),
+        ))
+    };
+
+    let mut chart = Columns::plain(
+        vec![Series {
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::BLACK)),
+            values: [29, 39, 49, 59]
+                .map(|v| Some(decimal(&v.to_string())))
+                .to_vec(),
+            name: Some("S1".into()),
+            labels: SeriesLabels::Hidden,
+        }],
+        4,
+        ChartGroup::Columns {
+            gap: 150,
+            overlap: 0,
+            stacking: crate::chart::BarStacking::Clustered,
+        },
+        None,
+    );
+    chart.category_names = Some((1..=4).map(|i| format!("C{i}")).collect());
+    chart.legend = Some(LegendPlace::Bottom);
+    chart.scale.min = Some(decimal("0"));
+    chart.scale.max = Some(decimal("60"));
+
+    // Hidden trendline keeps square keys; solid uses CHART_LINE_KEY_AREA; dashed uses DASHED_AREA.
+    chart.series_trendlines = vec![vec![make_tl(None, None)]];
+    assert_eq!(
+        super::legend::Keys::of(&chart),
+        super::legend::Keys::Squares
+    );
+
+    chart.series_trendlines = vec![vec![make_tl(solid_look(), None)]];
+    assert_eq!(
+        super::legend::Keys::of(&chart),
+        super::legend::Keys::Lines(CHART_LINE_KEY_AREA)
+    );
+
+    chart.series_trendlines = vec![vec![make_tl(solid_look(), Some(LineDash::Dash))]];
+    assert_eq!(
+        super::legend::Keys::of(&chart),
+        super::legend::Keys::Lines(CHART_LINE_KEY_DASHED_AREA)
+    );
+
+    // Near-top endpoint (y=59 of 60) clamps the auto trendline label inside plot.top + 6 pt.
+    let (items_top, _) = font_line_items(&chart);
+    let eq_top_y = runs_of(&items_top)
+        .into_iter()
+        .find(|(t, _, _)| t.contains("10x"))
+        .map(|(_, _, y)| y)
+        .expect("near-top equation label");
+
+    // Constant series formats "y = 30" and "R² = #N/A" without "0x +".
+    chart.series[0].values = [30, 30, 30, 30]
+        .map(|v| Some(decimal(&v.to_string())))
+        .to_vec();
+    let (items_flat, _) = font_line_items(&chart);
+    let flat_runs = runs_of(&items_flat);
+    assert!(
+        flat_runs.iter().any(|(t, _, _)| *t == "y = 30"),
+        "{flat_runs:?}"
+    );
+    assert!(
+        flat_runs.iter().any(|(t, _, _)| *t == "R\u{00B2} = #N/A"),
+        "{flat_runs:?}"
+    );
+    let eq_mid_y = flat_runs
+        .into_iter()
+        .find(|(t, _, _)| *t == "y = 30")
+        .map(|(_, _, y)| y)
+        .expect("mid-plot flat equation");
+    assert!(
+        eq_top_y < eq_mid_y && eq_top_y > points(15),
+        "clamped top label y={eq_top_y:?} should sit inside plot above mid y={eq_mid_y:?}"
+    );
 }
 
 #[test]
@@ -13008,7 +14389,11 @@ fn lays_out_varied_scatter_x_value_legend_and_marker_colors() {
             dash: None,
             compound: CompoundLine::Single,
         }],
-        x_values: vec![vec![decimal("1"), decimal("2.5"), decimal("4")]],
+        x_values: vec![vec![
+            Some(decimal("1")),
+            Some(decimal("2.5")),
+            Some(decimal("4")),
+        ]],
         x_scale: SetScale::default(),
     });
     scatter.series.truncate(1);
@@ -13187,7 +14572,7 @@ fn lays_out_negative_x_scatter_charts() {
             labels: SeriesLabels::Values(Box::new(DataLabelText {
                 position: DataLabelPosition::Top,
                 turn: DataLabelTurn::None,
-                size: 18,
+                size: half_points(18),
                 font: FontRef::MinorLatin,
                 bold: false,
                 italic: false,
@@ -13223,7 +14608,7 @@ fn lays_out_negative_x_scatter_charts() {
                 form: crate::chart::LineForm::Straight,
                 marker: None,
             }],
-            x_values: vec![vec![decimal("-4"), decimal("0"), decimal("5")]],
+            x_values: vec![["-4", "0", "5"].map(Decimal::parse).to_vec()],
             x_scale: SetScale::default(),
         },
         None,
@@ -13292,7 +14677,7 @@ fn lays_out_2d_bubble_charts() {
             labels: SeriesLabels::Values(Box::new(DataLabelText {
                 position: DataLabelPosition::Top,
                 turn: DataLabelTurn::None,
-                size: 18,
+                size: half_points(18),
                 font: FontRef::MinorLatin,
                 bold: false,
                 italic: false,
@@ -13322,7 +14707,7 @@ fn lays_out_2d_bubble_charts() {
         2,
         ChartGroup::Bubble(Box::new(BubbleGroup {
             outlines: vec![None],
-            x_values: vec![vec![decimal("2"), decimal("9.5")]],
+            x_values: vec![vec![Some(decimal("2")), Some(decimal("9.5"))]],
             sizes: vec![vec![Some(decimal("-12")), Some(decimal("48"))]],
             x_scale: SetScale::default(),
             bubble_scale: 100,
@@ -13600,7 +14985,7 @@ fn scales_3d_depth_series_front_height() {
         shapes: Vec::new(),
     });
     base_chart.categories = 4;
-    // 3-axis height factor max(C - 1, S) / C: C=4, S=1 -> 3/4 * 200 = 150 pt.
+    // The height factor floor((C + S) / 2) / C: C=4, S=3 -> 3/4 * 200 = 150 pt.
     assert_eq!(
         super::columns_3d::front_height(&base_chart, view, plot, true),
         Some(points(150))
@@ -13614,6 +14999,19 @@ fn scales_3d_depth_series_front_height() {
         super::columns_3d::front_height(&base_chart, hp60, plot, true),
         Some(points(180))
     );
+    // Series and categories count alike: with 3 series, C=2 -> 2/2, C=5 -> 4/5, C=7 -> 5/7.
+    for (categories, height) in [
+        (2, points(200)),
+        (5, points(160)),
+        (7, points(1000).div_toward_zero(7)),
+    ] {
+        let mut chart = base_chart.clone();
+        chart.categories = categories;
+        assert_eq!(
+            super::columns_3d::front_height(&chart, view, plot, true),
+            Some(height)
+        );
+    }
     // 2-axis chart keeps full plot height (200 pt) and full hPercent (240 pt).
     assert_eq!(
         super::columns_3d::front_height(&base_chart, view, plot, false),
@@ -13974,8 +15372,7 @@ fn draws_3d_perspective_axis_paths_and_serax_ticks() {
 fn baseline_title_run(text: &str, size: i64, baseline: i64) -> crate::chart::TitleRun {
     crate::chart::TitleRun {
         text: text.to_owned(),
-        size,
-        exact_size: None,
+        size: half_points(size),
         font: FontRef::MinorLatin,
         complex: crate::chart::ComplexText::default(),
         bold: false,
@@ -13993,10 +15390,9 @@ fn baseline_title_text(
 ) -> crate::chart::TitleText {
     let styled = runs_per_line
         .into_iter()
-        .map(|(default_size, runs)| crate::chart::TitleParagraph {
+        .map(|(size, runs)| crate::chart::TitleParagraph {
             runs,
-            default_size,
-            default_exact_size: None,
+            default_size: half_points(size),
         })
         .collect();
     crate::chart::TitleText {
@@ -14010,8 +15406,7 @@ fn baseline_title_text(
 fn lays_out_chart_title_baseline_shifts_and_script_scale() {
     let base_title = Title {
         lines: 2,
-        size: 36,
-        exact_size: None,
+        size: half_points(36),
         font: FontRef::MinorLatin,
         text: Some(baseline_title_text(
             &["CO2m3", "SUP"],
@@ -14041,7 +15436,7 @@ fn lays_out_chart_title_baseline_shifts_and_script_scale() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let h18 = layout.chart_line(&chart, 36).unwrap();
+            let h18 = layout.chart_line(&chart, half_points(36)).unwrap();
             let block = layout
                 .title_block_height(&base_title, &chart.font, frame)
                 .unwrap();
@@ -14080,7 +15475,7 @@ fn lays_out_chart_title_baseline_shifts_and_script_scale() {
             super::title::title_text_looks(
                 base_title.text.as_ref().unwrap(),
                 &base_title.font,
-                (base_title.size, base_title.exact_size),
+                base_title.size,
                 &mut |props, txt| {
                     if txt.is_some() {
                         visited.push(props.exact_size);
@@ -14094,9 +15489,10 @@ fn lays_out_chart_title_baseline_shifts_and_script_scale() {
 
 fn baseline_axis_title(label: &str, runs: Vec<crate::chart::TitleRun>) -> crate::chart::AxisTitle {
     crate::chart::AxisTitle {
-        size: 20,
+        size: half_points(20),
         text: baseline_title_text(&[label], vec![(20, runs)]),
         corner: None,
+        turn: None,
         along: crate::chart::TitleAlong::Middle,
         overlay: false,
     }
@@ -14108,7 +15504,7 @@ fn baseline_secondary_axis(
     Box::new(crate::chart::SecondaryValueAxis {
         scale: crate::chart::SetScale::default(),
         format: crate::chart::LabelFormat::all_digits(),
-        label_size: 18,
+        label_size: half_points(18),
         font: FontRef::MinorLatin,
         style: crate::chart::AxisTextStyle::default(),
         label_fill: None,
@@ -14120,9 +15516,9 @@ fn baseline_secondary_axis(
         ticks: crate::chart::AxisTicks::default(),
         labels_hidden: false,
         display_units: None,
-        title: Some(crate::chart::SecondaryAxisTitle {
-            title,
-            upward: false,
+        title: Some(crate::chart::AxisTitle {
+            turn: Some(crate::chart::AxisTitleTurn::Downward),
+            ..title
         }),
         unit_label: None,
         gridlines: None,
@@ -14212,6 +15608,350 @@ fn lays_out_rotated_and_bottom_axis_title_baseline_shifts() {
                 ),
                 (drop_25, lift_30, drop_25, lift_30, lift_30, drop_25)
             );
+        },
+    );
+}
+
+#[test]
+fn casts_explicit_line_series_shadows_before_strokes_without_markers_or_style_inheritance() {
+    use crate::chart::{Marker, MarkerSymbol, PointEffect, SeriesShadows};
+    use crate::quirks::ChartShadows;
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let make_line = |marker: Option<Marker>| {
+        let mut chart = five_points(ChartGroup::Lines {
+            looks: vec![LineLook {
+                marker,
+                ..plain_look()
+            }],
+            stacking: crate::chart::BarStacking::Clustered,
+            extras: None,
+            secondary: None,
+        });
+        chart.series_shadows = vec![SeriesShadows {
+            series: PointEffect::Own(Some(outer_shadow(WORD_2007_SHADOW))),
+            points: Vec::new(),
+        }];
+        chart
+    };
+    let render_shadow_images = |chart: &Columns, shadows: ChartShadows| -> Vec<(Length, Length)> {
+        let mut painted = None;
+        with_layout_on(
+            |p| {
+                p.with_variant(ChartPlotArea::FontLines)
+                    .with_variant(shadows)
+            },
+            |layout| painted = layout.columns(chart, frame),
+        );
+        let (items, _) = painted.unwrap();
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Group(group)
+                    if group.clip.is_some()
+                        && group.places == f_office_paint::GroupPlaces::Own
+                        && !group.items.is_empty()
+                        && group.items.iter().all(is_picture) =>
+                {
+                    Some(
+                        group
+                            .items
+                            .iter()
+                            .filter_map(|i| match i {
+                                Item::Image(img) => Some((img.width, img.height)),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+
+    // Explicit shadow casts one clipped picture on ChartShadows::Picture and none on Unknown.
+    let bare = make_line(None);
+    let bare_imgs = render_shadow_images(&bare, ChartShadows::Picture);
+    assert_eq!(bare_imgs.len(), 1);
+    assert_eq!(
+        render_shadow_images(&bare, ChartShadows::Unknown),
+        Vec::new()
+    );
+
+    // Series-level shadow casts from the line stroke only: adding markers keeps the exact same
+    // shadow bitmap dimensions.
+    let with_marker = make_line(Some(Marker {
+        symbol: MarkerSymbol::Square,
+        size: Some(points(9)),
+        fill: None,
+        gradient: None,
+        outline: None,
+        style_color: None,
+    }));
+    assert_eq!(
+        render_shadow_images(&with_marker, ChartShadows::Picture),
+        bare_imgs
+    );
+
+    // Unstyled line series under style row 2 (style_effect_index = Some(1)) do not inherit theme
+    // effectStyleLst shadows, while explicit outerShdw on the same row still casts.
+    let mut style_unstyled = make_line(None);
+    style_unstyled.series_shadows.clear();
+    style_unstyled.style_effect_index = Some(1);
+    assert_eq!(
+        render_shadow_images(&style_unstyled, ChartShadows::Picture),
+        Vec::new()
+    );
+
+    let mut style_explicit = make_line(None);
+    style_explicit.style_effect_index = Some(1);
+    assert_eq!(
+        render_shadow_images(&style_explicit, ChartShadows::Picture),
+        bare_imgs
+    );
+}
+
+#[test]
+fn casts_multiple_sharp_line_shadows_in_series_order_before_strokes() {
+    use crate::chart::{PointEffect, SeriesShadows};
+    use crate::quirks::ChartShadows;
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let mut chart = five_points(ChartGroup::Lines {
+        looks: vec![plain_look(), plain_look()],
+        stacking: crate::chart::BarStacking::Clustered,
+        extras: None,
+        secondary: None,
+    });
+    chart.series.push(chart.series[0].clone());
+    chart.series_shadows = vec![
+        SeriesShadows {
+            series: PointEffect::Own(Some(outer_shadow(SHARP_RED_SHADOW))),
+            points: Vec::new(),
+        },
+        SeriesShadows {
+            series: PointEffect::Own(Some(outer_shadow(SHARP_RED_SHADOW))),
+            points: Vec::new(),
+        },
+    ];
+    let mut painted = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartShadows::Picture)
+        },
+        |layout| painted = layout.columns(&chart, frame),
+    );
+    let (items, _) = painted.unwrap();
+    let red = Rgb::from_hex("FF0000").unwrap();
+    let shadow_group = items.iter().position(|item| {
+        matches!(
+            item,
+            Item::Group(g)
+                if g.clip.is_some()
+                    && g.places == f_office_paint::GroupPlaces::Own
+                    && g.items.len() == 2
+                    && g.items.iter().all(|i| matches!(i, Item::Path(p) if p.color == red))
+        )
+    });
+    assert!(
+        shadow_group.is_some(),
+        "expected one clipped shadow group holding both sharp red line shadow paths"
+    );
+}
+
+#[test]
+fn formats_scatter_x_axis_labels_and_overhangs_with_x_format() {
+    use crate::chart::{Decimal, LabelFormat};
+    use crate::quirks::ChartScatter;
+    let mut plain = five_points(ChartGroup::Scatter {
+        looks: vec![plain_look()],
+        x_values: vec![vec![Decimal::parse("0"), Decimal::parse("1")]],
+        x_scale: crate::chart::SetScale::default(),
+    });
+    plain.series[0].values = vec![Decimal::parse("10"), Decimal::parse("20")];
+    plain.x_format = None;
+
+    let mut percent = plain.clone();
+    percent.x_format =
+        Some(LabelFormat::code("0.00%", crate::NumberSeparators::default()).unwrap());
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let run = |chart: &Columns| {
+        let mut out = None;
+        with_layout_on(
+            |p| {
+                p.with_variant(ChartPlotArea::FontLines)
+                    .with_variant(ChartScatter::Drawn)
+            },
+            |layout| out = layout.columns(chart, frame).map(|(items, _)| items),
+        );
+        out.unwrap()
+    };
+    let plain_items = run(&plain);
+    let pct_items = run(&percent);
+    let has_text = |items: &[Item], needle: &str| {
+        items
+            .iter()
+            .any(|i| matches!(i, Item::Glyphs(g) if g.text == needle))
+    };
+    assert!(has_text(&plain_items, "1"));
+    assert!(has_text(&pct_items, "100.00%"));
+    assert!(!has_text(&pct_items, "1"));
+}
+
+#[test]
+fn reserves_inset_only_room_for_axis_title_without_value_labels() {
+    use crate::chart::ValueLabels;
+    use crate::params::{CHART_AXIS_TITLE_GAP, CHART_TITLE_CORNER_TOP};
+    let (_, shown, _) = axis_title_charts();
+    let mut hidden = shown.clone();
+    hidden.axis_forms.value_labels = ValueLabels::Hidden;
+    let mut deleted = shown.clone();
+    deleted.axis_forms.value_labels = ValueLabels::Deleted;
+
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let (shown_left, _) = layout.axis_title_rooms(&shown, axis_title_frame()).unwrap();
+            let (hidden_left, _) = layout
+                .axis_title_rooms(&hidden, axis_title_frame())
+                .unwrap();
+            let (deleted_left, _) = layout
+                .axis_title_rooms(&deleted, axis_title_frame())
+                .unwrap();
+            let expected_diff =
+                CHART_AXIS_TITLE_GAP - (CHART_TITLE_CORNER_TOP + CHART_TITLE_CORNER_TOP);
+            assert_eq!(shown_left - hidden_left, expected_diff);
+            assert_eq!(hidden_left, deleted_left);
+        },
+    );
+}
+
+#[test]
+fn breaks_long_names_beside_the_plot_area_at_a_third_of_the_frame() {
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = columns(150, 0);
+            chart.legend = Some(crate::chart::LegendPlace::Right);
+            for series in &mut chart.series {
+                series.name = Some("One".into());
+            }
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(300),
+                bottom: points(200),
+            };
+            let lines = layout.legend_lines(&chart).unwrap();
+            let short = layout.side_legend(&chart, lines, frame).unwrap();
+            chart.series[0].name = Some("One One One One One One One One One One One".into());
+            let broken = layout.side_names(&chart, lines, frame).unwrap();
+            assert!(broken.most_lines() > 1);
+            assert!(broken.widest < points(100));
+            assert_eq!(
+                broken.further_lines(lines).unwrap(),
+                lines
+                    .of_line(990 * (i64::try_from(broken.most_lines()).unwrap() - 1))
+                    .unwrap()
+            );
+            let long = layout.side_legend(&chart, lines, frame).unwrap();
+            assert!(short < long && long < points(120));
+            // In a chart three times as wide the name stands on one line.
+            let wide = Edges {
+                right: points(1_200),
+                ..frame
+            };
+            let whole = layout.side_names(&chart, lines, wide).unwrap();
+            assert_eq!(whole.most_lines(), 1);
+            assert_eq!(whole.further_lines(lines), Some(Length::ZERO));
+        },
+    );
+}
+
+#[test]
+fn draws_downward_category_labels_from_the_axis_and_moves_them_by_their_offset() {
+    use crate::chart::CategoryRotation;
+    use f_office_paint::Item;
+
+    let frame = test_frame();
+    let plot = Edges {
+        left: points(43),
+        top: points(15),
+        right: points(414),
+        bottom: points(166),
+    };
+    let mut upward = manual_category_columns(true, "0.60", &["Harbour", "Quay", "Mill", "Weir"]);
+    upward.axis_forms.category_rotation = CategoryRotation::Vertical;
+    let mut downward = upward.clone();
+    downward.axis_forms.category_rotation = CategoryRotation::Downward;
+    let mut far = downward.clone();
+    far.axis_forms.category_label_offset = Some(300);
+
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let lines = layout.label_lines(&upward).unwrap();
+            let mut first = |chart: &Columns| {
+                let items = layout
+                    .category_labels(chart, (plot, plot.bottom, frame, false), lines)
+                    .unwrap();
+                match items.into_iter().next() {
+                    Some(Item::Glyphs(run)) => (run.turn, run.glyphs[0].x, run.glyphs[0].y),
+                    other => panic!("no glyphs: {other:?}"),
+                }
+            };
+            let (up_turn, up_x, _) = first(&upward);
+            let (down_turn, down_x, down_y) = first(&downward);
+            let (_, far_x, far_y) = first(&far);
+            assert_eq!(up_turn, Some(super::categories::UPWARD));
+            assert_eq!(down_turn, Some(super::categories::DOWNWARD));
+            let middle = plot.left + (plot.right - plot.left).div_toward_zero(8);
+            assert_eq!(up_x - middle, middle - down_x);
+            assert_eq!(down_y, plot.bottom + lines.category_start().unwrap());
+            let step = lines.line.div_toward_zero(4).max(points(3));
+            assert_eq!((far_x, far_y), (down_x, down_y + step * 2));
+        },
+    );
+}
+
+#[test]
+fn leaves_room_at_the_right_for_labels_that_their_flow_turns() {
+    use crate::chart::CategoryRotation;
+
+    let names = ["Mill", "Quay", "Weir", "Harbour office and stores"];
+    let mut chart = manual_category_columns(true, "0.60", &names);
+    chart.plot_place = PlotPlace::Automatic;
+    chart.axis_forms.category_rotation = CategoryRotation::Downward;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let lines = layout.label_lines(&chart).unwrap();
+            let mut overhang = |chart: &Columns| {
+                layout
+                    .below_form(chart, points(200), test_frame())
+                    .unwrap()
+                    .right_overhang(points(50), lines, false)
+                    .unwrap()
+            };
+            assert_eq!(overhang(&chart), Length::ZERO);
+            chart.axis_forms.category_turned_by = crate::chart::LabelTurnedBy::Flow;
+            assert!(overhang(&chart) > points(25));
         },
     );
 }

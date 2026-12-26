@@ -108,7 +108,7 @@ impl Device {
         // A device that draws no border for the empty paragraph that ends a section before a
         // new page leaves that paragraph without one.
         // quirk: SectionEndBorders::Dropped (src/quirks.rs)
-        if props.flags().section_end
+        if (props.flags().section_end || props.internal.kept_continuous_end())
             && self.quirks.section_end_borders == SectionEndBorders::Dropped
         {
             props.drop_borders();

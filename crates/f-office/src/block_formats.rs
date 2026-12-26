@@ -18,8 +18,9 @@ use crate::{BlockFormats, Error, Options};
 /// When the file is not a readable DOCX package or breaks a limit of `options`, a part does
 /// not read, or the configuration or the target's profile does not read.
 pub fn block_formats(docx: &[u8], options: &Options) -> Result<BlockFormats, Error> {
-    let package = crate::open_package_bytes(docx, &options.limits)?;
-    f_office_docx::read_block_formats(&package, &options.layout()).map_err(|error| match error {
+    let opened = crate::open_package_bytes(docx, &options.limits)?;
+    let layout = opened.layout(options.layout());
+    f_office_docx::read_block_formats(&opened.package, &layout).map_err(|error| match error {
         f_office_docx::Error::Configuration(error) => Error::Configuration(error),
         error => Error::Docx(error),
     })

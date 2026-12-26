@@ -109,7 +109,7 @@ impl FlatLight {
 
     /// The share of each channel that a face whose direction is `normal` keeps, and its white
     /// part in whole levels.
-    fn parts(&self, normal: Vector) -> (f64, u8) {
+    pub(super) fn parts(&self, normal: Vector) -> (f64, u8) {
         let lit = dot(normal, self.toward_light);
         let share = AMBIENT + DIFFUSE * lit.max(0.0);
         let white = if lit > 0.0 {

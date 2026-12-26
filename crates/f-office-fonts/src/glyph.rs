@@ -155,6 +155,17 @@ impl FontDb {
         font.tables().hmtx().ok()?.advance(GlyphId::new(glyph))
     }
 
+    /// Returns the advance height of `glyph` from `vmtx`, in font units: how far down a vertical
+    /// line the glyph takes. Returns `None` when the face lacks vertical metrics.
+    #[must_use]
+    pub fn vertical_advance(&self, id: FontId, glyph: u32) -> Option<u16> {
+        let font = self.face(id)?.font()?;
+        if glyph >= font.num_glyphs() {
+            return None;
+        }
+        font.tables().vmtx().ok()?.advance(GlyphId::new(glyph))
+    }
+
     /// Returns the vertical origin Y coordinate of `glyph` in font units above the horizontal
     /// baseline, from `VORG` (for CFF fonts) or `glyf` `yMax + vmtx` `topSideBearing` (for
     /// TrueType fonts). Returns `None` when the face lacks vertical metrics or outline bounds.
