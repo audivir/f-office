@@ -49,6 +49,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Space before display equations**: on `word-win`, a display equation stands lower by the space before that its paragraph adds, and the text after it stays, as in Word for Windows. At the top of a page it stands on its line.
 - **Display equations after a page break**: a display equation that starts a page after a page break keeps the part of its space before that is larger than the space after of the paragraph before the break, as in Word, which leaves out that of text.
 - **Equations beside each other**: adjacent equations of a line, also those of one display, are spaced as one equation, such as with a thin space between a fraction and the equation after it, as in Word.
+=======
 - **Math in another size than its equation**: the gap above larger or smaller letters takes the math font's leading at the size of the equation, as in Word, and not at the size of the letters.
 
 ## [0.15.0] - 2026-12-26
