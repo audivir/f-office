@@ -3,7 +3,7 @@ use std::sync::Arc;
 use f_office_jpeg::{Samples, coefficients, decode, encode};
 use f_office_paint::{
     AlphaMix, ColorEffectsOrder, DisplayList, Image, ImageFault, ImageFormat, ImageItem, Item,
-    LinearLimit, MAX_DECODED_BYTES, MAX_DECODED_BYTES_TO_WRITE_AGAIN, Orientation, Page,
+    LinearLimit, MAX_DECODED_BYTES, MAX_DECODED_BYTES_TO_WRITE_AGAIN, Opacity, Orientation, Page,
     PaletteClass, PictureCrop, Resampler, decode_file, testing::zero_png,
 };
 
