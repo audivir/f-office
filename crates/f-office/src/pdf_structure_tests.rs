@@ -69,43 +69,53 @@ fn sequence_kinds(content: &[u8]) -> Vec<String> {
     kinds
 }
 
-/// Writes the element `id` and its descendants into `tree`, with the pages of their content by
-/// the place of each page's reference in `pages`.
-fn write_element(xref: &XRef, id: ObjRef, pages: &[ObjRef], tree: &mut String) {
-    let element = xref.get::<Dict<'_>>(id.into()).unwrap();
-    assert_eq!(name(&element, b"Type").as_deref(), Some("StructElem"));
-    tree.push_str(&name(&element, b"S").unwrap());
+/// The page of the marked-content reference `reference`, by the place of the page's reference
+/// in `pages`.
+fn content_page(reference: &Dict<'_>, pages: &[ObjRef]) -> usize {
+    assert_eq!(name(reference, b"Type").as_deref(), Some("MCR"));
+    assert!(reference.get::<i32>(b"MCID").is_some());
+    let page = reference.get_ref(b"Pg").unwrap();
+    pages.iter().position(|found| *found == page).unwrap()
+}
+
+/// The pages of the marked content of `element`, a run of one page once, and its child
+/// elements.
+fn kids(element: &Dict<'_>, pages: &[ObjRef]) -> (Vec<usize>, Vec<ObjRef>) {
     let mut content_pages = Vec::new();
     let mut children = Vec::new();
     for child in element.get::<Array<'_>>(b"K").unwrap().raw_iter() {
         match child {
             MaybeRef::Ref(child) => children.push(child),
             MaybeRef::NotRef(object) => {
-                let reference = object.into_dict().unwrap();
-                assert_eq!(name(&reference, b"Type").as_deref(), Some("MCR"));
-                let page = reference.get_ref(b"Pg").unwrap();
-                let page = pages.iter().position(|found| *found == page).unwrap();
-                assert!(reference.get::<i32>(b"MCID").is_some());
+                let page = content_page(&object.into_dict().unwrap(), pages);
                 if content_pages.last() != Some(&page) {
                     content_pages.push(page);
                 }
             }
         }
     }
+    (content_pages, children)
+}
+
+/// The element `id` and its descendants as [`Read::tree`] gives them, with the pages of their
+/// content by the place of each page's reference in `pages`.
+fn element_tree(xref: &XRef, id: ObjRef, pages: &[ObjRef]) -> String {
+    let element = xref.get::<Dict<'_>>(id.into()).unwrap();
+    assert_eq!(name(&element, b"Type").as_deref(), Some("StructElem"));
+    let mut tree = name(&element, b"S").unwrap();
+    let (content_pages, children) = kids(&element, pages);
     if !content_pages.is_empty() {
         let listed: Vec<String> = content_pages.iter().map(usize::to_string).collect();
         let _ = write!(tree, "@{}", listed.join(","));
     }
     if !children.is_empty() {
-        tree.push('(');
-        for (index, child) in children.into_iter().enumerate() {
-            if index > 0 {
-                tree.push(' ');
-            }
-            write_element(xref, child, pages, tree);
-        }
-        tree.push(')');
+        let children: Vec<String> = children
+            .into_iter()
+            .map(|child| element_tree(xref, child, pages))
+            .collect();
+        let _ = write!(tree, "({})", children.join(" "));
     }
+    tree
 }
 
 /// Reads the structure of the PDF `bytes`.
@@ -130,12 +140,12 @@ fn read(bytes: &[u8]) -> Read {
             sequence_kinds(&stream.decoded().unwrap())
         })
         .collect();
-    let mut tree = String::new();
-    if let Some(tree_root) = catalog.get_ref(b"StructTreeRoot") {
-        let root = xref.get::<Dict<'_>>(tree_root.into()).unwrap();
-        let element = root.get_ref(b"K").unwrap();
-        write_element(xref, element, &page_refs, &mut tree);
-    }
+    let tree = catalog
+        .get_ref(b"StructTreeRoot")
+        .map_or_else(String::new, |tree_root| {
+            let root = xref.get::<Dict<'_>>(tree_root.into()).unwrap();
+            element_tree(xref, root.get_ref(b"K").unwrap(), &page_refs)
+        });
     Read {
         lang: catalog
             .get::<PdfString<'_>>(b"Lang")
@@ -294,8 +304,10 @@ fn words(lines: usize) -> String {
     vec!["The quick brown fox jumps over the lazy dog."; lines].join(" ")
 }
 
-#[test]
-fn keeps_one_element_for_each_paragraph_through_kept_split_and_moved_lines_on_many_pages() {
+/// The body of a document of many narrow pages: a heading, paragraphs kept with the next
+/// beside list items of two levels, a paragraph kept whole and with the next, a paragraph of 14
+/// lines, a table of 24 rows and a paragraph after a page break.
+fn many_pages() -> String {
     let row = |text: &str| {
         format!(
             r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{}</w:tc><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr>"#,
@@ -313,11 +325,16 @@ fn keeps_one_element_for_each_paragraph_through_kept_split_and_moved_lines_on_ma
         body.push(paragraph(kept, &words(2)));
         body.push(item(1, index % 2, &words(1)));
     }
-    body.push(paragraph(r#"<w:keepNext/><w:keepLines/>"#, &words(6)));
+    body.push(paragraph("<w:keepNext/><w:keepLines/>", &words(6)));
     body.push(paragraph("", &words(14)));
     body.push(table);
-    body.push(paragraph(r#"<w:pageBreakBefore/>"#, "After the break"));
-    let document = open(&docx(&body.concat(), (r#"<w:lang w:val="en-GB"/>"#, "")));
+    body.push(paragraph("<w:pageBreakBefore/>", "After the break"));
+    body.concat()
+}
+
+#[test]
+fn keeps_one_element_for_each_paragraph_through_kept_split_and_moved_lines_on_many_pages() {
+    let document = open(&docx(&many_pages(), (r#"<w:lang w:val="en-GB"/>"#, "")));
     assert!(document.page_count() >= 6, "{}", document.page_count());
     let read = read(&tagged_pdf(&document));
     assert_eq!(read.lang.as_deref(), Some("en-GB"));

@@ -521,6 +521,13 @@ fn scan_run_item(
 }
 
 /// Output of one [`IncrementalLayout::step`] slice.
+// Boxing either variant only moves the difference between them, and each slice returns one
+// step that moves once. The lint fires only where pointers are wide enough, so it is allowed,
+// not expected.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "both variants hold about a kilobyte, and their gap varies with the pointer width"
+)]
 pub enum LayoutStep {
     /// Incremental progress while pagination is still running.
     Progress {

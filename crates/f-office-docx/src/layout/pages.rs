@@ -436,7 +436,8 @@ impl<'a> Layout<'a> {
                 right: section.width - section.right,
                 bottom,
             };
-            let ((missing_art, missing_pieces), limited) = page_borders(
+            // The borders count the items before them toward the limit of dashed items.
+            let (undrawn, limited) = page_borders(
                 &borders,
                 (&section, &self.device, drawing),
                 (text, pictures),
@@ -445,31 +446,37 @@ impl<'a> Layout<'a> {
             items
                 .sources
                 .resize(items.items.len(), ItemSource::Decoration);
-            if limited {
-                self.output.warnings.push(crate::Warning::LimitReached {
-                    part: (*self.body_part).clone(),
-                    limit: crate::warnings::Limit::DashedItems,
-                });
-            }
-            for (style, size) in missing_art {
-                self.output
-                    .warnings
-                    .push(crate::Warning::ArtBorderNotDrawn {
-                        style: style.name(),
-                        size,
-                    });
-            }
-            for (style, size) in missing_pieces {
-                self.output
-                    .warnings
-                    .push(crate::Warning::BorderPiecesNotDrawn {
-                        style: style.name(),
-                        size,
-                    });
-            }
+            self.warn_of_page_borders(undrawn, limited);
         }
         self.story_page = None;
         (items, lines)
+    }
+
+    /// Warns of the sides of the page borders that the layout could not draw, `undrawn`, and,
+    /// when `limited`, of the dashed items that it left out at their limit.
+    fn warn_of_page_borders(&mut self, (missing_art, missing_pieces): UndrawnSides, limited: bool) {
+        if limited {
+            self.output.warnings.push(crate::Warning::LimitReached {
+                part: (*self.body_part).clone(),
+                limit: crate::warnings::Limit::DashedItems,
+            });
+        }
+        for (style, size) in missing_art {
+            self.output
+                .warnings
+                .push(crate::Warning::ArtBorderNotDrawn {
+                    style: style.name(),
+                    size,
+                });
+        }
+        for (style, size) in missing_pieces {
+            self.output
+                .warnings
+                .push(crate::Warning::BorderPiecesNotDrawn {
+                    style: style.name(),
+                    size,
+                });
+        }
     }
 
     /// Lays out a separator of the footnotes from `top` on one endless page, and returns its
@@ -1322,8 +1329,8 @@ impl<'a> Layout<'a> {
         let body = start..items.len();
         items.extend(stacked(std::mem::take(&mut self.front)));
         sources.resize(items.len(), ItemSource::Other);
-        let placed = SourcedItems { items, sources };
-        (placed, BodyPlaces::new(prefix, places), body)
+        let places = BodyPlaces::new(prefix, places);
+        (SourcedItems { items, sources }, places, body)
     }
 
     /// Whether the layout is laying out the top-level document body (outside nested stories and

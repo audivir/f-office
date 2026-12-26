@@ -142,13 +142,12 @@ impl Builder {
     /// The element whose content an item that shows `shown` is, which it adds when no item
     /// showed the paragraph before.
     fn element(&mut self, shown: &ShownParagraph) -> usize {
-        let nodes = match self.paragraphs.get(&shown.paragraph) {
-            Some(nodes) => *nodes,
-            None => {
-                let nodes = self.open_paragraph(shown);
-                self.paragraphs.insert(shown.paragraph, nodes);
-                nodes
-            }
+        let nodes = if let Some(nodes) = self.paragraphs.get(&shown.paragraph) {
+            *nodes
+        } else {
+            let nodes = self.open_paragraph(shown);
+            self.paragraphs.insert(shown.paragraph, nodes);
+            nodes
         };
         match (shown.part, nodes.item) {
             (ParagraphPart::Label, Some(item)) => self.label(shown.paragraph, nodes, item),

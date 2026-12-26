@@ -1459,7 +1459,8 @@ impl Layout<'_> {
     }
 
     /// Draws one placed `line` of a paragraph with `props`, setting the per-line centered-middle
-    /// and text-piece-length state for the duration of `emit_aligned`.
+    /// and text-piece-length state for the duration of `emit_aligned`. The line's items show
+    /// its paragraph's text, and its label where they show the label alone.
     fn emit_for_line(
         &mut self,
         line: &Line,
@@ -1468,6 +1469,8 @@ impl Layout<'_> {
         align: (Alignment, Length),
         place: &LinePlace,
     ) -> draw::DrawnSteps {
+        let shown = ShownParagraph::text_of(place.paragraph, props);
+        let outside = self.items.set_source(ItemSource::Paragraph(shown));
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
         self.centered_middle = self.centered_line(line, props).map(|c| c.middle);
         self.text_piece_length = self.piece_length(props);
@@ -1479,6 +1482,7 @@ impl Layout<'_> {
         let drawn = self.emit_aligned(line, origin, align, (place.width, has_kashida, display));
         self.text_piece_length = None;
         self.centered_middle = None;
+        self.items.set_source(outside);
         drawn
     }
 
@@ -1577,11 +1581,7 @@ impl Layout<'_> {
             self.free_space_and_rounding(line, &shift, origin.space_extra);
         let item = self.record_item();
         let entry_start = self.items.len();
-        // The line's items show its paragraph's text, and its label where they show it alone.
-        let shown = ShownParagraph::text_of(place.paragraph, props);
-        let outside = self.items.set_source(ItemSource::Paragraph(shown));
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
-        self.items.set_source(outside);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
         self.output.placed.push(super::PlacedLine {
@@ -1624,12 +1624,25 @@ impl Layout<'_> {
             markup_scale: None,
             text: self.placed_text(line, (origin.x, &drawn.edges), &drawn.order, place.last),
         });
-        // A line's number and its change bar decorate the page.
+        self.decorate_line(line, props, base, (mark, before), (&size, &place, paginate));
+        self.move_past_line(line, &size, &place, paginate);
+    }
+
+    /// Draws the number of `line`, whose baseline is at `base`, and its change bar, as
+    /// [`Self::line_change_bar`] takes them; both decorate the page and show no text of the
+    /// document.
+    fn decorate_line(
+        &mut self,
+        line: &Line,
+        props: &ParaProps,
+        base: Length,
+        bar: (Option<FaceIndex>, Length),
+        at: (&LineBox, &LinePlace, bool),
+    ) {
         let outside = self.items.set_source(ItemSource::Decoration);
         self.line_number(props, line, base);
-        self.line_change_bar(line, props, (mark, before), (&size, &place, paginate));
+        self.line_change_bar(line, props, bar, at);
         self.items.set_source(outside);
-        self.move_past_line(line, &size, &place, paginate);
     }
 
     /// Moves the cursor past the body line `line` of the box `size` at `place`: down by its

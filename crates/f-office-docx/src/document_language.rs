@@ -113,14 +113,18 @@ mod tests {
 
     #[test]
     fn writes_each_subtag_in_its_canonical_case() {
-        assert_eq!(canonical("en-us").as_deref(), Some("en-US"));
-        assert_eq!(canonical("TR-tr").as_deref(), Some("tr-TR"));
-        assert_eq!(canonical("zh-hans-cn").as_deref(), Some("zh-Hans-CN"));
-        assert_eq!(canonical("tzm-ARAB-ma").as_deref(), Some("tzm-Arab-MA"));
-        assert_eq!(canonical("es-419").as_deref(), Some("es-419"));
-        assert_eq!(canonical("sl-ROZAJ").as_deref(), Some("sl-rozaj"));
-        assert_eq!(canonical("en-a-BC").as_deref(), Some("en-a-bc"));
-        assert_eq!(canonical("de").as_deref(), Some("de"));
+        for (tag, written) in [
+            ("en-us", "en-US"),
+            ("TR-tr", "tr-TR"),
+            ("zh-hans-cn", "zh-Hans-CN"),
+            ("tzm-ARAB-ma", "tzm-Arab-MA"),
+            ("es-419", "es-419"),
+            ("sl-ROZAJ", "sl-rozaj"),
+            ("en-a-BC", "en-a-bc"),
+            ("de", "de"),
+        ] {
+            assert_eq!(canonical(tag).as_deref(), Some(written), "{tag}");
+        }
     }
 
     #[test]
