@@ -403,16 +403,19 @@ impl Layout<'_> {
             let adjusted = origin.space_extra != Length::ZERO
                 && order.is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO);
             steps.piece(placed, adjusted);
+            let mut_state = (
+                &mut edge_steps,
+                &mut steps,
+                &mut objects,
+                &mut device_stretches,
+            );
+            let ro = (&from_right, trailing, &parts, &marks);
+            let out = (&mut run, &mut drawn, &mut line_marks);
             let Some(glyph) = self.next_drawn_glyph(
                 (line, origin, index, placed, x, stretch),
-                (
-                    &mut edge_steps,
-                    &mut steps,
-                    &mut objects,
-                    &mut device_stretches,
-                ),
-                (&from_right, trailing, &parts, &marks),
-                (&mut run, &mut drawn, &mut line_marks),
+                mut_state,
+                ro,
+                out,
             ) else {
                 continue;
             };
@@ -463,22 +466,31 @@ impl Layout<'_> {
                 run.as_mut(),
                 pdf_steps.at,
             );
-            let next = (line, exact.as_slice(), index, at);
-            self.flush_to_step(ended_before.take(), next, origin, &mut line_marks);
-            let records = edge_steps.records(stepped, from_right.take_check(index));
-            drawn = Some(Drawn { at, ..pdf_steps });
-            if stepped {
-                steps.placed(edge_steps.edge.started(), glyph.ch.is_whitespace());
-            }
-            steps.glyph(&glyph, (x, at), records);
-            self.write_glyph(
-                (line, index, placed, &glyph),
-                (at, size, right_to_left),
-                (index >= written, index >= spanned),
-                (&mut run, &mut parts, &mut edge_steps),
+            let mut_out = (
+                &mut edge_steps,
+                &mut steps,
+                &mut parts,
+                &mut run,
+                &mut drawn,
+                &mut line_marks,
             );
-            let split = ((&glyph, in_rtl), (at, placed.advance));
-            self.note_split(split, &mut run, origin, (&mut edge_steps, &mut line_marks));
+            let flags = (index >= written, index >= spanned);
+            let placed_info = (
+                x,
+                at,
+                size,
+                in_rtl,
+                right_to_left,
+                stepped,
+                pdf_steps,
+                flags,
+            );
+            self.finish_drawn_glyph(
+                (line, exact.as_slice(), origin, index, placed, &glyph),
+                placed_info,
+                (from_right.take_check(index), ended_before.take()),
+                mut_out,
+            );
         }
         let close = (steps, edge_steps, line_marks);
         let closed = self.close_line(line, &exact, run, close, origin, written);
@@ -1704,6 +1716,54 @@ impl Layout<'_> {
             steps.object_started(objects.reason(), glyph_run, glyph);
         }
         started
+    }
+
+    /// Flushes waiting run marks, records stepping results, writes `glyph`, and notes splits.
+    fn finish_drawn_glyph(
+        &mut self,
+        (line, exact, origin, index, placed, glyph): (
+            &Line,
+            &[(Length, Length)],
+            &Origin,
+            usize,
+            &Placed,
+            &crate::text::Glyph,
+        ),
+        (x, at, size, in_rtl, right_to_left, stepped, pdf_steps, flags): (
+            Length,
+            Length,
+            Length,
+            bool,
+            bool,
+            bool,
+            Drawn,
+            (bool, bool),
+        ),
+        (check, ended_before): (Option<grid::EdgeCheck>, Option<RunBuilder>),
+        (edge_steps, steps, parts, run, drawn, line_marks): (
+            &mut EdgeGlyphs,
+            &mut Steps,
+            &mut LigatureParts,
+            &mut Option<RunBuilder>,
+            &mut Option<Drawn>,
+            &mut rules::LineMarks,
+        ),
+    ) {
+        self.flush_to_step(ended_before, (line, exact, index, at), origin, line_marks);
+        let records = edge_steps.records(stepped, check);
+        *drawn = Some(Drawn { at, ..pdf_steps });
+        if stepped {
+            steps.placed(edge_steps.edge.started(), glyph.ch.is_whitespace());
+        }
+        steps.glyph(glyph, (x, at), records);
+        self.write_glyph(
+            (line, index, placed, glyph),
+            (at, size, right_to_left),
+            flags,
+            (run, parts, edge_steps),
+        );
+        let split = ((glyph, in_rtl), (at, placed.advance));
+        self.note_split(split, run, origin, (edge_steps, line_marks));
     }
 
     /// Emits any non-glyph prefix for `placed`, stepping unshown `m:phant` glyphs without ink,
