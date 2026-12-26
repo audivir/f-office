@@ -1830,6 +1830,87 @@ fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
 }
 
 #[test]
+fn iso3d_three_pt_local_lighting_symmetry_and_colors() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let dominant_colors = |fill: [u8; 4], camera: IsoCamera, deg: i64| -> Vec<[u8; 3]> {
+        let pic = Picture {
+            width: 220,
+            height: 180,
+            scene: Scene::Iso3D(Iso3D::new(
+                Outline {
+                    segments: vec![
+                        Segment::MoveTo(Place {
+                            x: px(40),
+                            y: px(40),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(160),
+                            y: px(40),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(160),
+                            y: px(100),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(40),
+                            y: px(100),
+                        }),
+                        Segment::Close,
+                    ],
+                    rule: FillRule::NonZero,
+                    stroke: PixelLength::ZERO,
+                },
+                fill,
+                camera,
+                px(36),
+                None,
+                LightRig::ThreePt,
+                Angle::from_sixty_thousandths(deg * DEGREE),
+            )),
+        };
+        let encoded = pic.encode();
+        let rgba = draw(&encoded, u64::MAX).expect("iso3d should draw");
+        let mut counts = std::collections::BTreeMap::<[u8; 3], usize>::new();
+        for chunk in rgba.pixels.as_chunks::<4>().0 {
+            if chunk[3] == 255 {
+                *counts.entry([chunk[0], chunk[1], chunk[2]]).or_default() += 1;
+            }
+        }
+        let mut entries: Vec<_> = counts.into_iter().collect();
+        entries.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        entries.into_iter().take(3).map(|(rgb, _)| rgb).collect()
+    };
+    let gray = [128, 128, 128, 255];
+    // TopDown(t, r, b, l) must equal TopUp(r, b, l, t) exactly on every face.
+    for (dn_deg, up_deg) in [(0, -90), (-90, 180), (180, 90), (90, 0)] {
+        let mut dn = dominant_colors(gray, IsoCamera::TopDown, dn_deg);
+        let mut up = dominant_colors(gray, IsoCamera::TopUp, up_deg);
+        dn.sort_unstable();
+        up.sort_unstable();
+        assert_eq!(
+            dn, up,
+            "TopDown({dn_deg}) should match TopUp({up_deg}) face colors"
+        );
+    }
+    let close = |got: [u8; 3], exp: [u8; 3]| {
+        for c in 0..3 {
+            assert!(
+                got[c].abs_diff(exp[c]) <= 2,
+                "got {got:?}, expected {exp:?}"
+            );
+        }
+    };
+    let blue = dominant_colors([68, 114, 196, 255], IsoCamera::TopUp, 0);
+    close(blue[0], [72, 120, 205]);
+    close(blue[1], [66, 113, 193]);
+    close(blue[2], [40, 67, 114]);
+    let red_dn = dominant_colors([192, 0, 0, 255], IsoCamera::TopDown, 0);
+    close(red_dn[0], [252, 53, 53]);
+    close(red_dn[1], [233, 44, 44]);
+    close(red_dn[2], [22, 0, 0]);
+}
+
+#[test]
 fn fits_a_pie_together_with_the_disc_under_it_as_word_does() {
     let mut picture = picture();
     // Word draws the pie of a chart of 432 by 360 pt at a tilt of 30 with 1,109 by 653 pixels

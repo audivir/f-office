@@ -368,7 +368,7 @@ pub(crate) fn lit_pixel([r, g, b, a]: [u8; 4], (diff, spec): (f64, f64), cover: 
     [lit(r), lit(g), lit(b), alpha]
 }
 
-fn normalize([x, y, z]: [f64; 3]) -> [f64; 3] {
+pub(crate) fn normalize([x, y, z]: [f64; 3]) -> [f64; 3] {
     let len = (x * x + y * y + z * z).sqrt();
     if len <= 0.0 {
         [0.0, 0.0, 1.0]

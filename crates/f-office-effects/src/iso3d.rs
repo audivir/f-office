@@ -1,12 +1,110 @@
 //! Orthographic isometric 3-D shape rendering (`isometricTopUp`, `isometricTopDown`):
 //! extrudes a flattened shape contour along local `-Z`, draws camera-facing side walls back to
-//! front, and shades the projected top face (with optional top bevel) using the shared Blinn-Phong
-//! lighting rigs from [`crate::bevel`].
+//! front, and shades the projected top face (with optional top bevel) using a shape-local
+//! three-point Phong lighting rig (and the shared rigs from [`crate::bevel`] for other presets).
 
-use crate::bevel::{BoundedEdge, RigLights, lit_pixel, nearest_edge, profile_slope};
+use crate::bevel::{BoundedEdge, RigLights, lit_pixel, nearest_edge, normalize, profile_slope};
+use crate::columns::dot;
 use crate::gradient::pixel_center;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels};
-use crate::{BevelPreset, DrawError, Iso3D, IsoCamera};
+use crate::trig::sin_cos;
+use crate::{Angle, BevelPreset, DrawError, Iso3D, IsoCamera, LightRig};
+
+/// One directional light in shape-local `(x right, y up, z out)` coordinates.
+struct IsoLight {
+    dir: [f64; 3],
+    diffuse: f64,
+    specular: f64,
+}
+
+/// Shape-local three-point Phong rig (`threePt`, shininess `8`, zero ambient, pure white additive
+/// specular in sRGB) rotated around `+Z` by the light-rig direction angle.
+const ISO_THREE_PT_LIGHTS: [IsoLight; 3] = [
+    IsoLight {
+        dir: [-0.28141, 0.70367, 0.65243],
+        diffuse: 1.0553,
+        specular: 0.3268,
+    },
+    IsoLight {
+        dir: [-0.28883, -0.59524, -0.74984],
+        diffuse: 0.9951,
+        specular: 0.2714,
+    },
+    IsoLight {
+        dir: [0.22733, -0.72970, 0.64487],
+        diffuse: 0.5312,
+        specular: 0.1340,
+    },
+];
+
+/// Lighting model for isometric 3-D shapes.
+enum IsoRig {
+    LocalThreePt {
+        lights: [IsoLight; 3],
+        view: [f64; 3],
+    },
+    Fallback(RigLights),
+}
+
+impl IsoRig {
+    fn of(rig: LightRig, light_angle: Angle, basis: &Basis) -> Self {
+        if rig == LightRig::ThreePt {
+            let (sin_a, cos_a) = sin_cos(light_angle.0);
+            let lights = ISO_THREE_PT_LIGHTS.map(|light| {
+                let [lx, ly, lz] = light.dir;
+                let dir = normalize([lx * cos_a - ly * sin_a, lx * sin_a + ly * cos_a, lz]);
+                IsoLight {
+                    dir,
+                    diffuse: light.diffuse,
+                    specular: light.specular,
+                }
+            });
+            Self::LocalThreePt {
+                lights,
+                view: [basis.ex[2], basis.ey[2], basis.ez[2]],
+            }
+        } else {
+            Self::Fallback(RigLights::of(rig, light_angle))
+        }
+    }
+
+    /// Evaluates `(diffuse_multiplier, specular_add_0_to_1)` for a unit `local_normal`.
+    fn shade_local(&self, local_normal: [f64; 3], basis: &Basis) -> (f64, f64) {
+        match self {
+            Self::LocalThreePt { lights, view } => {
+                let mut diff = 0.0;
+                let mut spec = 0.0;
+                for light in lights {
+                    let ndotl = dot(local_normal, light.dir);
+                    if ndotl > 0.0 {
+                        diff += light.diffuse * ndotl;
+                        let two_ndotl = 2.0 * ndotl;
+                        let reflect = [
+                            two_ndotl * local_normal[0] - light.dir[0],
+                            two_ndotl * local_normal[1] - light.dir[1],
+                            two_ndotl * local_normal[2] - light.dir[2],
+                        ];
+                        let rdotv = dot(reflect, *view);
+                        if rdotv > 0.0 {
+                            let r2 = rdotv * rdotv;
+                            let r4 = r2 * r2;
+                            spec += light.specular * (r4 * r4);
+                        }
+                    }
+                }
+                (diff, spec)
+            }
+            Self::Fallback(rig) => {
+                let [lnx, lny, lnz] = local_normal;
+                rig.shade([
+                    basis.ex[0] * lnx + basis.ey[0] * lny + basis.ez[0] * lnz,
+                    basis.ex[1] * lnx + basis.ey[1] * lny + basis.ez[1] * lnz,
+                    basis.ex[2] * lnx + basis.ey[2] * lny + basis.ez[2] * lnz,
+                ])
+            }
+        }
+    }
+}
 
 /// Exact orthonormal basis `(e_x, e_y, e_z)` in camera coordinates (`+x` right, `+y` up, `+z`
 /// toward the viewer) for an isometric orthographic camera.
@@ -132,7 +230,7 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
     let wall_bot = -(bevel_h + ext_px);
     let winding = signed_area(&local_edges);
     let (tx, ty) = projection_offset(&local_edges, &basis, (top_z, wall_bot), center);
-    let rig = RigLights::of(iso.light_rig, iso.light_angle);
+    let rig = IsoRig::of(iso.light_rig, iso.light_angle, &basis);
     let walls = visible_walls(
         &local_edges,
         winding,
@@ -144,9 +242,9 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
         .iter()
         .map(|&e| BoundedEdge::from_edge(e, bevel_px.map_or(0.0, |(w, _, _)| w)))
         .collect();
-    let flat_shade = rig.shade(basis.ez);
+    let flat_shade = rig.shade_local([0.0, 0.0, 1.0], &basis);
     let mut out = vec![0_u8; columns.saturating_mul(rows).saturating_mul(4)];
-    paint_walls(&mut out, (columns, rows), &walls, iso.fill, &rig);
+    paint_walls(&mut out, (columns, rows), &walls, iso.fill, &rig, &basis);
     paint_top(
         &mut out,
         (columns, rows),
@@ -226,7 +324,7 @@ fn projection_offset(
 
 struct WallQuad {
     depth: f64,
-    normal: [f64; 3],
+    local_normal: [f64; 3],
     poly: [(f64, f64); 4],
     min_x: f64,
     max_x: f64,
@@ -276,7 +374,7 @@ fn visible_walls(
         let max_y = poly.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
         walls.push(WallQuad {
             depth,
-            normal,
+            local_normal: [nx, ny, 0.0],
             poly,
             min_x,
             max_x,
@@ -293,10 +391,11 @@ fn paint_walls(
     (columns, rows): (usize, usize),
     walls: &[WallQuad],
     fill: [u8; 4],
-    rig: &RigLights,
+    rig: &IsoRig,
+    basis: &Basis,
 ) {
     for wall in walls {
-        let shade = rig.shade(wall.normal);
+        let shade = rig.shade_local(wall.local_normal, basis);
         let col_lo = floor_clamp(wall.min_x, columns);
         let col_hi = ceil_clamp(wall.max_x, columns);
         let row_lo = floor_clamp(wall.min_y, rows);
@@ -319,7 +418,7 @@ struct TopSurface<'a> {
     fill: [u8; 4],
     bevel: Option<(f64, f64, BevelPreset)>,
     camera: IsoCamera,
-    rig: &'a RigLights,
+    rig: &'a IsoRig,
     flat_shade: (f64, f64),
 }
 
@@ -396,7 +495,7 @@ fn trace_bevel(
     (local_edges, bounded): (&[Edge], &[BoundedEdge]),
     (w_px, h_px, preset): (f64, f64, BevelPreset),
     basis: &Basis,
-    rig: &RigLights,
+    rig: &IsoRig,
     flat_shade: (f64, f64),
 ) -> Option<(f64, f64)> {
     const STEPS: usize = 24;
@@ -460,7 +559,7 @@ fn shade_top(
     bounded: &[BoundedEdge],
     (w_px, h_px, preset): (f64, f64, BevelPreset),
     basis: &Basis,
-    rig: &RigLights,
+    rig: &IsoRig,
     flat_shade: (f64, f64),
 ) -> (f64, f64) {
     if w_px <= 0.0 || h_px <= 0.0 {
@@ -481,14 +580,8 @@ fn shade_top(
     }
     let nz = 1.0 / (1.0 + slope * slope).sqrt();
     let nt = slope * nz;
-    // Transform local y-up beveled normal into camera coordinates.
-    let (lnx, lny) = ((ox / olen) * nt, (oy / olen) * nt);
-    let cam_n = [
-        basis.ex[0] * lnx + basis.ey[0] * lny + basis.ez[0] * nz,
-        basis.ex[1] * lnx + basis.ey[1] * lny + basis.ez[1] * nz,
-        basis.ex[2] * lnx + basis.ey[2] * lny + basis.ez[2] * nz,
-    ];
-    rig.shade(cam_n)
+    let local_n = [(ox / olen) * nt, (oy / olen) * nt, nz];
+    rig.shade_local(local_n, basis)
 }
 
 fn inside_quad(px: f64, py: f64, poly: &[(f64, f64); 4]) -> bool {
