@@ -74,6 +74,9 @@ struct Sides<T> {
 struct Diagonals {
     tl2br: Option<Border>,
     tr2bl: Option<Border>,
+    /// Whether the cell's borders, after the style cascade, name a diagonal side at all, also
+    /// one that draws no line, such as `nil`.
+    named: bool,
 }
 
 impl Diagonals {
@@ -522,14 +525,34 @@ fn heavier(own: Option<Border>, other: Option<Border>) -> Option<Border> {
     }
 }
 
-/// Where two cells meet, the line that the table draws: the wider of their two lines, a line over
-/// no line, and of two lines of one width, `own` of the cell that lays out the line and `other`
-/// of the cell beside it, the one that the target draws ([`TableRules::tie_line`]).
+/// Where two cells meet, the line that the table draws: a line over no line, and of two lines,
+/// `own` of the cell that lays out the line and `other` of the cell beside it, the one that the
+/// target draws ([`TableRules::meeting_line`]).
 fn drawn_line(rules: &TableRules, own: Option<Border>, other: Option<Border>) -> Option<Border> {
     match (own, other) {
-        (Some(a), Some(b)) if a.width == b.width => Some(rules.tie_line(a, b)),
+        (Some(a), Some(b)) => Some(rules.meeting_line(a, b)),
         _ => heavier(own, other),
     }
+}
+
+/// The part of a table that its column or page holds from a place on.
+#[derive(Clone, Copy, Debug)]
+struct FlowPart {
+    /// The part's height, with the line that closes it.
+    height: Length,
+    /// Whether the rows break there, or the whole table fits.
+    breaks: bool,
+    /// Whether no row and no line of the first has room there.
+    empty: bool,
+}
+
+/// How the part of a floating table ends on the page where the table starts.
+#[derive(Clone, Copy, Debug)]
+struct StartPart {
+    /// How far the end of the rows' room lies below the body's end.
+    shift: Length,
+    /// Whether the first row stays without room.
+    first_part: FirstPart,
 }
 
 /// Outcomes of laying out a table's rows for floating-table wrap bookkeeping.
@@ -1367,20 +1390,21 @@ impl Layout<'_> {
 
     /// Lays out the rows of a table like [`Self::rows`], preserving `whole_overflow_offset` below
     /// `column_top` when row 0 moves whole onto the next column or page, moving the end of the
-    /// rows' room where the table starts by `start_shift`, and returning the shifted starting
+    /// rows' room where the table starts as `start` says, and returning the shifted starting
     /// `(page, column)` and top if row 0 moved whole.
     fn rows_with_overflow_offset(
         &mut self,
         shape: &mut Shape,
         (paging, around): (Paging, Option<Around<'_>>),
         whole_overflow_offset: Length,
-        start_shift: Option<Length>,
+        start: Option<StartPart>,
     ) -> RowsOutcome {
         let area = (self.output.pages.len(), self.column_index);
         let mut merges = Merges {
             paginate: paging != Paging::Whole,
             whole_overflow_offset,
-            start_shift: start_shift.map(|shift| (area, shift)),
+            start_shift: start.map(|start| (area, start.shift)),
+            first_part: start.map_or(FirstPart::GoesOn, |start| start.first_part),
             ..Merges::default()
         };
         self.laid_rows(shape, around, &mut merges);
@@ -1390,27 +1414,31 @@ impl Layout<'_> {
         }
     }
 
-    /// The part of `shape`'s table that the column or page holds where its rows start at the
-    /// current place and break at the column's end as the rows of a table in the flow do: the
-    /// bottom of the part above that end, or of the whole table where it fits, and whether the
-    /// rows break there. A trial, which leaves the layout as it found it and starts no column or
-    /// page.
-    fn flow_part(&mut self, shape: &mut Shape) -> (Length, bool) {
+    /// The part of `shape`'s table that the column or page holds where its rows start at `top`
+    /// and break at the column's end as the rows of a table in the flow do, with the first row
+    /// kept there where `first_part` says so. A trial, which leaves the layout as it found it
+    /// and starts no column or page.
+    fn flow_part(&mut self, shape: &mut Shape, top: Length, first_part: FirstPart) -> FlowPart {
         let mark = self.mark();
         let trial = self.output.start_trial();
+        self.move_to(top);
         let mut merges = Merges {
             paginate: true,
-            first_part: FirstPart::Measured,
+            first_part,
             ..Merges::default()
         };
         self.laid_rows(shape, None, &mut merges);
-        let part = match merges.first_part {
+        let (bottom, breaks) = match merges.first_part {
             FirstPart::EndsAt(bottom) => (bottom, true),
-            FirstPart::GoesOn | FirstPart::Measured => (self.y, false),
+            _ => (self.y, false),
         };
         self.output.end_trial(trial, false);
         self.rewind(&mark);
-        part
+        FlowPart {
+            height: bottom - top,
+            breaks,
+            empty: breaks && bottom - top <= shape.foot_border(0),
+        }
     }
 
     /// Lays out the rows of `shape`'s table from the current place with `merges`, which says

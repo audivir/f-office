@@ -137,7 +137,8 @@ pub struct StoryParagraph {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ParagraphHead {
-    /// Its address, which every paragraph of a story has but a note separator's.
+    /// Its address, which every paragraph of a story has but a note separator's and a note
+    /// continuation notice's.
     pub address: Option<Address>,
     /// The bytes at the start of its text that its list label shows: the label's characters
     /// and the tab, space or gap after them; zero when it shows no label.

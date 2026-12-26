@@ -160,6 +160,60 @@ impl MeasurementUnit {
     }
 }
 
+/// How the session takes a person's edits (**Editing mode**), as the mode menu at the right end
+/// of the toolbar switches it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum EditingMode {
+    /// The edits change the document, as tracked changes while the document tracks its
+    /// changes.
+    #[default]
+    Editing,
+    /// The edits become tracked changes of the person, as Word's Track Changes does for one
+    /// writer (**Suggesting mode**).
+    Suggesting,
+    /// No command changes the document.
+    Viewing,
+}
+
+/// What a person may do with a document (**Editing access**), from their role in the room
+/// that shares it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum EditingAccess {
+    /// Every editing mode, and the review of every change and comment.
+    #[default]
+    Edit,
+    /// Suggesting and Viewing: suggestions and comments, the rejection of the person's own
+    /// suggestions and the removal of their own comments.
+    Comment,
+    /// Viewing alone.
+    View,
+}
+
+impl EditingAccess {
+    /// Whether the access allows the editing mode `mode`.
+    #[must_use]
+    pub const fn allows(self, mode: EditingMode) -> bool {
+        match self {
+            Self::Edit => true,
+            Self::Comment => !matches!(mode, EditingMode::Editing),
+            Self::View => matches!(mode, EditingMode::Viewing),
+        }
+    }
+
+    /// The editing mode that a person with the access starts in: the first that it allows of
+    /// Editing, Suggesting and Viewing.
+    #[must_use]
+    pub const fn first_mode(self) -> EditingMode {
+        match self {
+            Self::Edit => EditingMode::Editing,
+            Self::Comment => EditingMode::Suggesting,
+            Self::View => EditingMode::Viewing,
+        }
+    }
+}
+
 /// Modal dialog or popover requested by a UI command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiDialog {
@@ -187,6 +241,8 @@ pub enum UiDialog {
     MenuSearch,
     /// Keyboard shortcuts dialog.
     KeyboardShortcuts,
+    /// The card of a new comment.
+    CommentDraft,
 }
 
 /// The text that an input method composes (**IME composition**): it stands in the document as
@@ -230,6 +286,8 @@ pub struct EditorViewState {
     pub active_dialog: Option<UiDialog>,
     /// The line that the table border commands draw.
     pub border_pen: BorderPen,
+    /// How the session takes the person's edits.
+    pub editing_mode: EditingMode,
 }
 
 impl Default for EditorViewState {
@@ -245,6 +303,7 @@ impl Default for EditorViewState {
             unit: MeasurementUnit::Inches,
             active_dialog: None,
             border_pen: BorderPen::default(),
+            editing_mode: EditingMode::default(),
         }
     }
 }
@@ -621,6 +680,43 @@ pub enum EditorCommand {
     /// Close the find bar while preserving the current selection.
     CloseFind,
 
+    // --- Review ---
+    /// Switch the editing mode, as the person's [`EditingAccess`] allows: Suggesting turns on
+    /// the tracking of the person's own edits, under their name.
+    SetEditingMode(EditingMode),
+    /// Accept the tracked changes that the range meets.
+    AcceptChange(EditRange),
+    /// Reject the tracked changes that the range meets.
+    RejectChange(EditRange),
+    /// Add a comment of the person on the selection, or on the word at the caret.
+    AddComment {
+        /// The comment's text.
+        text: String,
+        /// The comment's date, as `w:date` holds it, from the host's clock.
+        date: Option<String>,
+    },
+    /// Add a reply of the person to the thread of a comment.
+    ReplyToComment {
+        /// The ID of the comment that the reply answers.
+        comment: String,
+        /// The reply's text.
+        text: String,
+        /// The reply's date, as `w:date` holds it, from the host's clock.
+        date: Option<String>,
+    },
+    /// Resolve the thread of a comment, or open it again.
+    ResolveComment {
+        /// The ID of the thread's comment.
+        comment: String,
+        /// Whether the thread is resolved.
+        resolved: bool,
+    },
+    /// Remove a comment with every reply of its thread.
+    DeleteComment(String),
+    /// Open the card of a new comment on the selection, or on the word at the caret, which it
+    /// selects (`Ctrl+Alt+M`); Viewing refuses it.
+    OpenCommentDraft,
+
     // --- View & Dialog Chrome Commands ---
     /// Toggle horizontal and vertical rulers.
     ToggleRuler,
@@ -733,7 +829,8 @@ command_kinds! {
     TogglePagination, ToggleBulletedList, ToggleNumberedList, ApplyBullets, ApplyNumbering,
     AddTabStop, MoveTabStop, RemoveTabStop, InsertOrEditLink, ApplyLink, RemoveLink, CopyLink,
     SetPageSetup, SetMargins, SetColumns, SetFindQuery, FindNext, FindPrevious, ReplaceCurrent,
-    ReplaceAll, CloseFind, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
+    ReplaceAll, CloseFind, SetEditingMode, AcceptChange, RejectChange, AddComment,
+    ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
     ToggleWordCountPill, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,

@@ -1280,7 +1280,9 @@ fn generate_desktop_step(
     rig: &DesktopRig,
     cx: &mut VisualTestContext,
 ) -> DesktopStep {
-    if rig.shell.read_with(cx, |s, _| s.documents_panel_open()) {
+    if rig.shell.read_with(cx, |s, _| {
+        s.documents_panel_open() || s.connect_agent_popover_open()
+    }) {
         return DesktopStep::Escape;
     }
     let has_dialog = rig
@@ -1347,8 +1349,8 @@ fn generate_desktop_step(
             DesktopStep::DocumentsPanel(flow)
         }
         // Desktop HostActions: New, Open, DownloadDocx, ExportPdf/Docx/Text/Md, About,
-        // CloseDocument guard, OpenUrl (20%)
-        72..=91 => match rng.usize(10) {
+        // CloseDocument guard, Connect agent (closed by the next step's Escape), OpenUrl (20%)
+        72..=91 => match rng.usize(11) {
             0 => DesktopStep::ShellCommand(Command::Host(HostAction::NewDocument)),
             1 => DesktopStep::ShellCommand(Command::Host(HostAction::OpenFile)),
             2 => DesktopStep::ShellCommand(Command::Host(HostAction::DownloadDocx)),
@@ -1358,6 +1360,7 @@ fn generate_desktop_step(
             6 => DesktopStep::ShellCommand(Command::Host(HostAction::ExportMarkdown)),
             7 => DesktopStep::ShellCommand(Command::Host(HostAction::About)),
             8 => DesktopStep::CloseDocumentGuard,
+            9 => DesktopStep::ShellCommand(Command::Host(HostAction::ConnectAgent)),
             _ => DesktopStep::OpenUrl,
         },
         // Open Recent actions, Compare Documents, Check for Updates, Insert Image (8%)

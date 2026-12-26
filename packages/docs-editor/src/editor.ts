@@ -13,10 +13,13 @@ import {
   compactOf,
   errorOf,
   familiesOf,
+  followOf,
   formatOf,
   inOwnBuffer,
+  localPresenceOf,
   mimeTypeOf,
   pageStateOf,
+  presenceFields,
   revisionOf,
   savedFileOf,
   stateFields,
@@ -27,8 +30,10 @@ import type {
   DocsEditorAction,
   DocsEditorCallbacks,
   DocsEditorError,
+  DocsEditorLocalPresence,
   DocsEditorOptions,
   DocsEditorPageState,
+  DocsEditorPresence,
   DocsEditorTheme,
   DocsEditorUpdate,
 } from "./types.js";
@@ -58,6 +63,15 @@ export const GLUE_FUNCTIONS = [
   "insert_image",
   "focus_editor",
   "set_locale",
+  "set_remote_presences",
+  "local_presence",
+  "jump_to_collaborator",
+  "set_following_collaborator",
+  "collab_state_vector",
+  "collab_join",
+  "collab_apply_update",
+  "collab_leave",
+  "collab_take_update",
   "destroy_editor",
 ] as const;
 
@@ -182,6 +196,7 @@ class EditorHandle implements DocsEditor {
   readonly #source: EditorFontSource;
   #callbacks: DocsEditorCallbacks;
   #hearsFormat = false;
+  #hearsPresence = false;
   #ended = false;
   #markStarted: (started: boolean) => void = () => {};
   /** Whether the editor started: the fonts that it asks for wait for its start. */
@@ -244,11 +259,23 @@ class EditorHandle implements DocsEditor {
         this.#callbacks.onFontsNeeded?.(families);
         void this.#loadFonts(families);
       },
+      onFollowChange: (value: unknown) => {
+        const state = followOf(value);
+        if (state !== undefined) this.#callbacks.onFollowChange?.(state);
+      },
+      onCollabChange: () => {
+        this.#callbacks.onCollabChange?.();
+      },
     };
-    // The editor works out the selection's formatting only for a host that hears of it.
+    // The editor works out the selection's formatting and the reader's presence only for a
+    // host that hears of them.
     if (this.#callbacks.onFormatChange !== undefined) {
       callbacks["onFormatChange"] = this.#formatChange;
       this.#hearsFormat = true;
+    }
+    if (this.#callbacks.onPresenceChange !== undefined) {
+      callbacks["onPresenceChange"] = this.#presenceChange;
+      this.#hearsPresence = true;
     }
     return callbacks;
   }
@@ -256,6 +283,11 @@ class EditorHandle implements DocsEditor {
   readonly #formatChange = (value: unknown): void => {
     const format = formatOf(value);
     if (format !== null) this.#callbacks.onFormatChange?.(format);
+  };
+
+  readonly #presenceChange = (value: unknown): void => {
+    const presence = localPresenceOf(value);
+    if (presence !== null) this.#callbacks.onPresenceChange?.(presence);
   };
 
   #action(value: unknown): void {
@@ -310,6 +342,10 @@ class EditorHandle implements DocsEditor {
     if (callbacks.onFormatChange !== undefined && !this.#hearsFormat) {
       fields["onFormatChange"] = this.#formatChange;
       this.#hearsFormat = true;
+    }
+    if (callbacks.onPresenceChange !== undefined && !this.#hearsPresence) {
+      fields["onPresenceChange"] = this.#presenceChange;
+      this.#hearsPresence = true;
     }
     if (Object.keys(fields).length > 0) this.#glue.set_host_state(fields);
   }
@@ -366,6 +402,54 @@ class EditorHandle implements DocsEditor {
   async focus(): Promise<void> {
     this.#check();
     await settled(this.#glue.focus_editor());
+  }
+
+  async setRemotePresences(presences: readonly DocsEditorPresence[]): Promise<void> {
+    this.#check();
+    await settled(this.#glue.set_remote_presences(presences.map(presenceFields)));
+  }
+
+  async getLocalPresence(): Promise<DocsEditorLocalPresence> {
+    this.#check();
+    const presence = localPresenceOf(await settled(this.#glue.local_presence()));
+    if (presence === null) throw new Error("the editor gave a presence that does not read");
+    return presence;
+  }
+
+  async jumpToCollaborator(actorId: string): Promise<boolean> {
+    this.#check();
+    return settled(this.#glue.jump_to_collaborator(actorId));
+  }
+
+  async setFollowingCollaborator(actorId: string | null): Promise<boolean> {
+    this.#check();
+    return settled(this.#glue.set_following_collaborator(actorId));
+  }
+
+  async getCollabStateVector(): Promise<Uint8Array> {
+    this.#check();
+    return settled(this.#glue.collab_state_vector());
+  }
+
+  async joinCollab(state: Uint8Array): Promise<void> {
+    this.#check();
+    await settled(this.#glue.collab_join(state));
+  }
+
+  async applyCollabUpdate(update: Uint8Array): Promise<void> {
+    this.#check();
+    await settled(this.#glue.collab_apply_update(update));
+  }
+
+  async leaveCollab(): Promise<void> {
+    this.#check();
+    await settled(this.#glue.collab_leave());
+  }
+
+  async takeCollabUpdate(): Promise<Uint8Array | null> {
+    this.#check();
+    const update = await settled(this.#glue.collab_take_update());
+    return update === undefined || update.length === 0 ? null : update;
   }
 
   destroy(): void {

@@ -105,7 +105,7 @@ pub(crate) fn send(agent: &ureq::Agent, request: &HttpRequest) -> Result<HttpRes
 /// Builds a `User-Agent` header value identifying `foffice` and any detected agent harness.
 #[must_use]
 pub(crate) fn user_agent(agent_name: Option<&str>) -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::channel::BUILD_VERSION;
     match agent_name {
         Some(harness) => format!("foffice/{version} agent/{harness}"),
         None => format!("foffice/{version}"),
@@ -237,4 +237,19 @@ fn escape_quoted(value: &str) -> String {
         .filter(|ch| *ch != '\r' && *ch != '\n')
         .map(|ch| if ch == '"' { '\'' } else { ch })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::user_agent;
+
+    #[test]
+    fn user_agent_uses_build_version() {
+        let version = crate::channel::BUILD_VERSION;
+        assert_eq!(user_agent(None), format!("foffice/{version}"));
+        assert_eq!(
+            user_agent(Some("codex")),
+            format!("foffice/{version} agent/codex")
+        );
+    }
 }

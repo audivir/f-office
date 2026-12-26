@@ -6,18 +6,17 @@
 
 use std::ops::Range;
 
-use f_office_opc::{Limits, Package};
+use f_office_opc::Limits;
 
 use super::super::{
     BreakKind, BuiltInStyle, Edit, EditPosition, EditRange, HistoryMode, Refusal, SourceDocument,
 };
 use super::package::{
-    all_paragraphs, apply_checked, apply_checked_by, body, open, part_text, word_package,
+    all_paragraphs, apply_checked, apply_checked_by, body, open, open_accepted, part_text,
+    word_package,
 };
-use crate::revisions::MarkupMode;
 use crate::testing::WordParts;
 use crate::text_source::Affinity;
-use crate::{Options, PreparedDocx};
 
 /// The revision author of the tests' tracked edits.
 const AUTHOR: &str = "Alice";
@@ -260,6 +259,38 @@ fn an_undo_keeps_the_revision_author() {
 }
 
 #[test]
+fn own_tracking_tracks_the_writers_edits_and_leaves_the_settings_switch_off() {
+    let original = with_settings(r#"<w:zoom w:percent="100"/>"#);
+    let mut source = open(&original);
+    source.set_own_tracking(true);
+    assert!(source.own_tracking() && source.tracks_edits() && !source.tracks_revisions());
+    let edit = typed(&source, "New ");
+    assert_eq!(
+        source.apply(std::slice::from_ref(&edit), None, HistoryMode::New),
+        Err(Refusal::MissingRevisionAuthor)
+    );
+    source.set_revision_author(Some(AUTHOR.to_owned()));
+    source.apply(&[edit], None, HistoryMode::New).unwrap();
+    assert!(
+        body(&source).contains(concat!(
+            r#"w:author="Alice"><w:r><w:t xml:space="preserve">New </w:t></w:r></w:ins>"#,
+            "<w:r><w:t>Part one</w:t></w:r>"
+        )),
+        "{}",
+        body(&source)
+    );
+    let bytes = source.write_package(&original, &Limits::default()).unwrap();
+    let settings = part_text(&bytes, "word/settings.xml").unwrap();
+    assert!(!settings.contains("trackRevisions"), "{settings}");
+    source.undo().unwrap();
+    assert!(source.own_tracking());
+    source.set_own_tracking(false);
+    let untracked = typed(&source, "Old ");
+    source.apply(&[untracked], None, HistoryMode::New).unwrap();
+    assert!(!body(&source).contains("w:ins"), "{}", body(&source));
+}
+
+#[test]
 fn typed_text_is_an_insertion_of_the_revision_author() {
     let original = tracking("<w:p><w:r><w:t>Part one</w:t></w:r></w:p>");
     let (body, text, caret) = tracked(&original, |source| typed(source, "New "));
@@ -405,7 +436,7 @@ fn text_typed_at_the_end_of_deleted_text_goes_after_its_deletion() {
 }
 
 #[test]
-fn a_tracked_edit_refuses_deleted_text_elements_and_other_paragraphs() {
+fn a_tracked_edit_refuses_deleted_text_and_elements_in_its_range() {
     let original = tracking(concat!(
         r#"<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r>"#,
         r#"<w:del w:id="3" w:author="Bob"><w:r><w:delText>old</w:delText></w:r></w:del></w:p>"#,
@@ -431,15 +462,176 @@ fn a_tracked_edit_refuses_deleted_text_elements_and_other_paragraphs() {
     assert_eq!(source.main().to_bytes(), before);
 }
 
-/// The source of the package `bytes` in the view of the text with every change accepted.
-fn open_accepted(bytes: &[u8]) -> SourceDocument {
-    let package = Package::open(bytes, &Limits::default()).unwrap();
-    let mut options = Options::base();
-    options.markup_mode = MarkupMode::NoMarkup;
-    PreparedDocx::open(package, &options)
-        .unwrap()
-        .source_document()
-        .unwrap()
+/// The edit that ends the first paragraph of `source` at its byte `offset`, as Enter does.
+fn entered(source: &SourceDocument, offset: usize) -> Edit {
+    Edit::SplitParagraph {
+        at: EditPosition::new(all_paragraphs(source)[0], offset, Affinity::After),
+    }
+}
+
+/// The edit that joins the second paragraph of `source` to the first, as Backspace does at its
+/// start.
+fn joined(source: &SourceDocument) -> Edit {
+    let paragraphs = all_paragraphs(source);
+    Edit::MergeParagraphs {
+        first: paragraphs[0],
+        second: paragraphs[1],
+    }
+}
+
+#[test]
+fn enter_marks_the_mark_that_ends_the_text_before_the_caret_inserted() {
+    let original = tracking("<w:p><w:r><w:t>Part one</w:t></w:r></w:p>");
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| vec![entered(source, 5)]);
+    let body = body(&applied.source);
+    let paragraphs = all_paragraphs(&applied.source);
+    assert_eq!(paragraphs.len(), 2, "{body}");
+    assert!(
+        body.starts_with(concat!(
+            r#"<w:p><w:pPr><w:rPr><w:ins w:id="0" w:author="Alice"/></w:rPr></w:pPr>"#,
+            r#"<w:r><w:t xml:space="preserve">Part </w:t></w:r></w:p>"#
+        )),
+        "{body}"
+    );
+    assert_eq!(body.matches("w:ins").count(), 1, "{body}");
+    assert_eq!(
+        applied.commit.selection.unwrap().end.paragraph,
+        paragraphs[1]
+    );
+}
+
+#[test]
+fn a_rejected_enter_joins_the_paragraphs_again_and_an_accepted_one_keeps_them() {
+    let original = tracking("<w:p><w:r><w:t>Part one</w:t></w:r></w:p>");
+    for (reject, paragraphs) in [(true, 1), (false, 2)] {
+        let mut source = open(&original);
+        source.set_revision_author(Some(AUTHOR.to_owned()));
+        let enter = entered(&source, 5);
+        source.apply(&[enter], None, HistoryMode::New).unwrap();
+        let both = all_paragraphs(&source);
+        let mark = EditRange::new(
+            EditPosition::new(both[0], 5, Affinity::After),
+            EditPosition::new(both[1], 0, Affinity::Before),
+        );
+        let review = if reject {
+            Edit::RejectRevisions { range: mark }
+        } else {
+            Edit::AcceptRevisions { range: mark }
+        };
+        source.apply(&[review], None, HistoryMode::New).unwrap();
+        let body = body(&source);
+        assert_eq!(all_paragraphs(&source).len(), paragraphs, "{body}");
+        assert!(!body.contains("w:ins"), "{body}");
+    }
+}
+
+#[test]
+fn enter_in_a_paragraph_whose_mark_is_inserted_moves_that_insertion_to_the_text_after() {
+    let original = tracking(concat!(
+        r#"<w:p><w:pPr><w:rPr><w:ins w:id="7" w:author="Bob"/></w:rPr></w:pPr>"#,
+        "<w:r><w:t>Part one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p>"
+    ));
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| vec![entered(source, 5)]);
+    let body = body(&applied.source);
+    let alice = body.find(r#"w:author="Alice""#).unwrap();
+    let bob = body.find(r#"<w:ins w:id="7" w:author="Bob"/>"#).unwrap();
+    let second = body.find("one</w:t>").unwrap();
+    assert!(alice < bob && bob < second, "{body}");
+    assert_eq!(body.matches(r#"w:author="Bob""#).count(), 1, "{body}");
+}
+
+#[test]
+fn a_join_marks_the_mark_between_the_paragraphs_deleted() {
+    let original = tracking(concat!(
+        "<w:p><w:r><w:t>Part one</w:t></w:r></w:p>",
+        "<w:p><w:r><w:t>Part two</w:t></w:r></w:p>"
+    ));
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| vec![joined(source)]);
+    let body = body(&applied.source);
+    assert!(
+        body.starts_with(
+            r#"<w:p><w:pPr><w:rPr><w:del w:id="0" w:author="Alice"/></w:rPr></w:pPr>"#
+        ),
+        "{body}"
+    );
+    assert_eq!(all_paragraphs(&applied.source).len(), 2);
+    let caret = applied.commit.selection.unwrap().end;
+    assert_eq!(
+        (caret.paragraph, caret.offset),
+        (all_paragraphs(&applied.source)[0], 8)
+    );
+}
+
+#[test]
+fn a_join_removes_a_mark_that_the_revision_author_inserted() {
+    let original = tracking(concat!(
+        r#"<w:p><w:pPr><w:rPr><w:ins w:id="3" w:author="Alice"/></w:rPr></w:pPr>"#,
+        r#"<w:r><w:t xml:space="preserve">Part </w:t></w:r></w:p>"#,
+        "<w:p><w:r><w:t>one</w:t></w:r></w:p>"
+    ));
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| vec![joined(source)]);
+    let body = body(&applied.source);
+    assert!(!body.contains("w:ins") && !body.contains("w:del"), "{body}");
+    assert_eq!(applied.source.plain_text(None), "Part one");
+}
+
+#[test]
+fn a_join_marks_a_mark_that_another_author_inserted_deleted_in_its_insertion() {
+    let original = tracking(concat!(
+        r#"<w:p><w:pPr><w:rPr><w:ins w:id="3" w:author="Bob"/></w:rPr></w:pPr>"#,
+        "<w:r><w:t>Part</w:t></w:r></w:p><w:p><w:r><w:t>one</w:t></w:r></w:p>"
+    ));
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| vec![joined(source)]);
+    let body = body(&applied.source);
+    assert!(
+        body.contains(r#"<w:ins w:id="3" w:author="Bob"/><w:del w:id="4" w:author="Alice"/>"#),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_deletion_across_paragraphs_marks_their_text_and_the_mark_between_deleted() {
+    let original = tracking(concat!(
+        "<w:p><w:r><w:t>Part one</w:t></w:r></w:p>",
+        "<w:p><w:r><w:t>Part two</w:t></w:r></w:p>"
+    ));
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| {
+        let across = EditRange::new(range(source, 0, 5..5).start, range(source, 1, 4..4).end);
+        vec![Edit::ReplaceText {
+            range: across,
+            text: "x".to_owned(),
+        }]
+    });
+    let body = body(&applied.source);
+    for markup in [
+        "<w:pPr><w:rPr><w:del w:id=",
+        "<w:delText>one</w:delText>",
+        "<w:delText>Part</w:delText>",
+        "<w:t>x</w:t></w:r></w:ins>",
+    ] {
+        assert!(body.contains(markup), "{markup}: {body}");
+    }
+    assert_eq!(all_paragraphs(&applied.source).len(), 2);
+    let caret = applied.commit.selection.unwrap().end;
+    assert_eq!(
+        (caret.paragraph, caret.offset),
+        (all_paragraphs(&applied.source)[1], 5)
+    );
+}
+
+#[test]
+fn enter_in_an_empty_list_item_has_no_tracked_form() {
+    let original = tracking(concat!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+        "</w:p>"
+    ));
+    let mut source = open(&original);
+    source.set_revision_author(Some(AUTHOR.to_owned()));
+    let edit = entered(&source, 0);
+    assert_eq!(
+        source.apply(&[edit], None, HistoryMode::New),
+        Err(Refusal::UntrackedEdit)
+    );
 }
 
 #[test]

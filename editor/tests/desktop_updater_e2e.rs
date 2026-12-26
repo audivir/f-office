@@ -37,8 +37,9 @@ use f_office_editor::host::desktop::update_controller::{
     DesktopUpdateGlobal, trigger_download_available, trigger_update_check,
 };
 use f_office_editor::host::desktop::updater::{
-    InstallKind, UpdateCheckOutcome, check_for_update, current_platform_target,
-    download_and_install_update,
+    InstallKind, ShadowedInstall, UpdateCheckOutcome, check_for_update, commit_staged_update,
+    current_platform_target, detect_install_kind, detect_shadowed_install_for_channel,
+    download_and_install_update, download_and_stage_update,
 };
 use gpui::TestAppContext;
 
@@ -266,6 +267,73 @@ fn e2e_linux_standalone_tarball_install_and_rollback(cx: &mut TestAppContext) {
     let _ = fs::remove_dir_all(&pack_bad_dir);
 }
 
+/// Verifies the exact release `.tar.gz` member layout produced by `build_packages.py --tarball`
+/// (`./f-office-desktop` inside `F-Office-99.0.0-<target>.tar.gz`) end-to-end through
+/// `check_for_update` -> `stage_verified_update` -> `--self-check` -> `commit_staged_update` ->
+/// `--version`.
+#[cfg(unix)]
+#[test]
+fn e2e_linux_dot_slash_tarball_stage_self_check_commit_version() {
+    let bins = compiled_binaries();
+    let target = current_platform_target();
+    let root = temp_dir("e2e-linux-dotslash-tarball");
+    let installed_bin = root.join("f-office-desktop");
+    write_native_executable(&installed_bin, &bins.v1);
+    assert_eq!(
+        run_probe_output(&installed_bin, &["--version"]),
+        "f-office 0.13.1"
+    );
+
+    // Pack `./f-office-desktop` explicitly, matching `build_packages.py::_make_tar_gz`.
+    let pack_dir = temp_dir("e2e-linux-dotslash-pack");
+    write_native_executable(&pack_dir.join("f-office-desktop"), &bins.v2_good);
+    let tar_bytes = pack_tar_gz(&pack_dir, "./f-office-desktop");
+
+    let server = LocalManifestServer::start(0x75);
+    let tar_name = format!("F-Office-99.0.0-{target}.tar.gz");
+    server.serve_signed_release(
+        "99.0.0",
+        "### Fixed\n- Linux ./f-office-desktop tarball unpacking.",
+        &[(&target, &tar_name, &tar_bytes)],
+    );
+
+    let outcome =
+        check_for_update(APP_VERSION, &target, &server.update_config()).expect("check update");
+    let UpdateCheckOutcome::Available(avail) = outcome else {
+        panic!("expected Available, got {outcome:?}");
+    };
+
+    let staged = download_and_stage_update(
+        &avail,
+        &InstallKind::StandaloneBinary(installed_bin.clone()),
+    )
+    .expect("stage verified ./f-office-desktop tarball");
+    assert!(staged.staged_path.is_file());
+    assert_eq!(
+        run_probe_output(&staged.staged_path, &["--self-check"]),
+        "ok 99.0.0"
+    );
+    // Installed v1 remains untouched until commit.
+    assert_eq!(
+        run_probe_output(&installed_bin, &["--version"]),
+        "f-office 0.13.1"
+    );
+
+    let applied = commit_staged_update(&staged).expect("commit staged update");
+    assert_eq!(applied.version, "99.0.0");
+    assert_eq!(
+        run_probe_output(&installed_bin, &["--version"]),
+        "f-office 99.0.0"
+    );
+    assert_eq!(
+        run_probe_output(&installed_bin, &["--self-check"]),
+        "ok 99.0.0"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&pack_dir);
+}
+
 /// Verifies macOS `.app` bundle layout (`F-Office.app/Contents/MacOS/f-office-desktop` packed in
 /// `.tar.gz`): automatic check, `.F-Office.app.new.noindex` staging, atomic swap, `--self-check`,
 /// and rollback on broken N+1.
@@ -355,26 +423,45 @@ fn e2e_macos_app_bundle_tarball_install_and_rollback(cx: &mut TestAppContext) {
 }
 
 /// Verifies Linux `.deb` / `.rpm` managed install against a signed manifest with zero Linux
-/// standalone artifact entries (both UpToDate and Available with cached release notes).
+/// standalone artifact entries (both UpToDate and Available with cached release notes, plus
+/// `detect_install_kind` classification for `/usr/libexec/f-office-desktop`).
 #[gpui::test]
 fn e2e_linux_managed_deb_rpm_manifest_check(cx: &mut TestAppContext) {
     let server = LocalManifestServer::start(0x74);
-    for (manager, upgrade_cmd) in [
+    for (manager, has_apt, has_rpm, upgrade_cmd) in [
         (
             "apt",
-            "sudo apt update && sudo apt install --only-upgrade f-office",
+            true,
+            false,
+            f_office_editor::channel::Channel::CURRENT.apt_upgrade_command(),
         ),
-        ("dnf", "sudo dnf upgrade f-office"),
+        (
+            "dnf",
+            false,
+            true,
+            f_office_editor::channel::Channel::CURRENT.dnf_upgrade_command(),
+        ),
     ] {
+        let detected = detect_install_kind(
+            std::path::Path::new("/usr/libexec/f-office-desktop"),
+            "linux",
+            has_apt,
+            has_rpm,
+        );
+        assert_eq!(
+            detected,
+            InstallKind::ManagedByPackageManager {
+                manager,
+                upgrade_command: upgrade_cmd,
+                binary: PathBuf::from("/usr/libexec/f-office-desktop"),
+            }
+        );
+
         let root = temp_dir(&format!("e2e-managed-{manager}"));
         let config = DesktopConfigStore::open_at(root.join("config.json"));
         let platform = Arc::new(TempDesktopPlatform::new(root.clone()));
         platform.set_update_behavior(TempUpdateBehavior::LiveConfig {
-            install_kind: InstallKind::ManagedByPackageManager {
-                manager,
-                upgrade_command: upgrade_cmd,
-                binary: PathBuf::from("/usr/libexec/f-office-desktop"),
-            },
+            install_kind: detected,
             config: server.update_config(),
         });
 
@@ -395,7 +482,11 @@ fn e2e_linux_managed_deb_rpm_manifest_check(cx: &mut TestAppContext) {
             UpdateStatus::UpToDate
         );
 
-        server.serve_signed_release("99.3.0", "### Fixed\n- Managed package update notes.", &[]);
+        server.serve_signed_release(
+            "99.3.0",
+            "### Added\n- **Linux repos**: Signed apt and dnf packages.\n\n### Fixed\n- Managed package update notes.",
+            &[],
+        );
         cx.update(|cx| trigger_update_check(true, cx));
         wait_for_controller(cx);
         let snap = cx.read(|cx| cx.global::<DesktopUpdateGlobal>().snapshot());
@@ -408,6 +499,67 @@ fn e2e_linux_managed_deb_rpm_manifest_check(cx: &mut TestAppContext) {
             }
         );
         assert_eq!(snap.releases[0].version.as_ref(), "99.3.0");
+        assert_eq!(snap.releases[0].highlights[0].title.as_ref(), "Linux repos");
+        assert_eq!(
+            snap.releases[0].also_fixed[0].as_ref(),
+            "Managed package update notes."
+        );
         let _ = fs::remove_dir_all(&root);
     }
+}
+
+/// Verifies Linux shadowed/duplicate install detection end-to-end from filesystem paths through
+/// `DesktopUpdateGlobal::snapshot()`.
+#[gpui::test]
+fn e2e_linux_shadowed_install_detection_surfaces_in_about_snapshot(cx: &mut TestAppContext) {
+    let root = temp_dir("e2e-linux-shadowed");
+    let local_bin = root.join(".local/bin/f-office-desktop");
+    let sys_bin = root.join("usr/libexec/f-office-desktop");
+    write_native_executable(&local_bin, b"#!/bin/sh\necho v1\n");
+    write_native_executable(&sys_bin, b"#!/bin/sh\necho v2\n");
+
+    let detected = detect_shadowed_install_for_channel(
+        f_office_editor::channel::Channel::Stable,
+        &local_bin,
+        "linux",
+        &sys_bin,
+        sys_bin.is_file(),
+        true,
+        false,
+    )
+    .expect("must detect shadowed standalone binary");
+    assert_eq!(
+        detected,
+        ShadowedInstall {
+            running_executable: local_bin.clone(),
+            system_executable: sys_bin.clone(),
+        }
+    );
+
+    let config = DesktopConfigStore::open_at(root.join("config.json"));
+    let platform = Arc::new(TempDesktopPlatform::new(root.clone()));
+    platform.set_shadowed_install(Some(detected));
+    cx.update(|cx| {
+        cx.set_global(DesktopUpdateGlobal::new(
+            config.clone(),
+            Arc::clone(&platform) as Arc<dyn DesktopPlatform>,
+            None,
+            None,
+            APP_VERSION,
+        ));
+    });
+    let snap = cx.read(|cx| cx.global::<DesktopUpdateGlobal>().snapshot());
+    let notice = snap
+        .shadowed_install
+        .expect("About snapshot must expose shadowed install notice");
+    assert_eq!(
+        notice.running_executable.as_ref(),
+        local_bin.display().to_string()
+    );
+    assert_eq!(
+        notice.system_executable.as_ref(),
+        sys_bin.display().to_string()
+    );
+
+    let _ = fs::remove_dir_all(&root);
 }

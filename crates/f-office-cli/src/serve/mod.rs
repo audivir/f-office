@@ -306,7 +306,7 @@ async fn serve_async(
 
     let record = ServerRecord {
         protocol_version: PROTOCOL_VERSION,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::channel::BUILD_VERSION.to_owned(),
         session: session.clone(),
         pid: std::process::id(),
         url: url.clone(),
@@ -320,7 +320,7 @@ async fn serve_async(
 
     let initial_state = AppState {
         server: ServerMeta {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: crate::channel::BUILD_VERSION.to_owned(),
             protocol_version: PROTOCOL_VERSION,
             session: session.clone(),
             pid: std::process::id(),
@@ -605,7 +605,7 @@ impl TestServerHandle {
         let base_url = format!("http://{addr}");
         let initial = AppState {
             server: ServerMeta {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
+                version: crate::channel::BUILD_VERSION.to_owned(),
                 protocol_version: PROTOCOL_VERSION,
                 session: "test".to_owned(),
                 pid: std::process::id(),

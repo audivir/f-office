@@ -26,6 +26,60 @@ const WW8_DEFAULT_COPTS_EXT1: u32 = 0x0000_DFDF;
 /// OOXML `<w:compat>` quirk is OFF; when `0`, the legacy quirk is ON.
 const DEFAULT_COPTS80: u32 = (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 20);
 
+/// Footnote or endnote placement and numbering properties shared between `DOP`
+/// (`[MS-DOC]` sections 2.7.2 & 2.7.4) and `SEPX` (`[MS-DOC]` section 2.6.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NoteNumProps {
+    /// Placement (`fpc`: `0=sectEnd, 1=pageBottom, 2=beneathText`; `epc`: `0=sectEnd, 3=docEnd`).
+    pub(crate) pos: Option<u8>,
+    /// Numbering format code (`MSONFC`, `[MS-DOC]` section 2.9.150).
+    pub(crate) nfc: Option<u16>,
+    /// Starting number (`nFtn` / `nEdn`, `>= 1`).
+    pub(crate) start: Option<u16>,
+    /// Restart mode (`rnc`: `0=continuous, 1=eachSect, 2=eachPage`).
+    pub(crate) restart: Option<u8>,
+}
+
+/// Emits `<w:footnotePr>` or `<w:endnotePr>` in ECMA-376 `CT_FtnProps` / `CT_EdnProps` order
+/// (`pos`, `numFmt`, `numStart`, `numRestart`) when at least one property is present.
+pub(crate) fn emit_note_pr(xml: &mut String, tag: &str, props: NoteNumProps, is_endnote: bool) {
+    let pos = props.pos.and_then(|v| match (is_endnote, v) {
+        (_, 0) => Some("sectEnd"),
+        (false, 1) => Some("pageBottom"),
+        (false, 2) => Some("beneathText"),
+        (true, 3) => Some("docEnd"),
+        _ => None,
+    });
+    let fmt = props
+        .nfc
+        .and_then(|v| u8::try_from(v).ok())
+        .map(crate::lists::ooxml_num_fmt);
+    let start = props.start.filter(|&n| n > 0);
+    let restart = props.restart.and_then(|v| match (is_endnote, v) {
+        (_, 0) => Some("continuous"),
+        (_, 1) => Some("eachSect"),
+        (false, 2) => Some("eachPage"),
+        _ => None,
+    });
+    if pos.is_none() && fmt.is_none() && start.is_none() && restart.is_none() {
+        return;
+    }
+    let _ = write!(xml, "<w:{tag}>");
+    if let Some(p) = pos {
+        let _ = write!(xml, "<w:pos w:val=\"{p}\"/>");
+    }
+    if let Some(f) = fmt {
+        let _ = write!(xml, "<w:numFmt w:val=\"{f}\"/>");
+    }
+    if let Some(s) = start {
+        let _ = write!(xml, "<w:numStart w:val=\"{s}\"/>");
+    }
+    if let Some(r) = restart {
+        let _ = write!(xml, "<w:numRestart w:val=\"{r}\"/>");
+    }
+    let _ = write!(xml, "</w:{tag}>");
+}
+
 /// Parsed `[MS-DOC]` Document Properties subset for `word/settings.xml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DocProps {
@@ -39,12 +93,18 @@ pub(crate) struct DocProps {
     flags: u16,
     /// `DopTypography` flags (`[MS-DOC]` section 2.7.10, offset 90) when `Dop97+` is present.
     dop_typo: Option<u16>,
+    /// Document-level footnote placement and numbering (`DopBase` / `Dop97`).
+    pub(crate) footnote_pr: NoteNumProps,
+    /// Document-level endnote placement and numbering (`DopBase` / `Dop97`).
+    pub(crate) endnote_pr: NoteNumProps,
     /// Word 95/97 compatibility bitmask (`Copts80`, offset 84 or `Copts60` at offset 8).
     pub(crate) copts80: u32,
     /// Word 2000–2003 extended compatibility bitmask (`Copts` bytes 4..8, offset 512).
     pub(crate) copts_ext1: u32,
     /// Word 2003 extended compatibility bitmask (`Copts` bytes 8..12, offset 516).
     pub(crate) copts_ext2: u32,
+    /// Document East Asian language ID (`FibRgW97.lidFE`, `[MS-DOC]` section 2.5.5).
+    pub(crate) lid_fe: u16,
 }
 
 impl Default for DocProps {
@@ -55,9 +115,12 @@ impl Default for DocProps {
             c_consec_hyp_lim: 0,
             flags: 0,
             dop_typo: None,
+            footnote_pr: NoteNumProps::default(),
+            endnote_pr: NoteNumProps::default(),
             copts80: DEFAULT_COPTS80,
             copts_ext1: 0,
             copts_ext2: 0,
+            lid_fe: 0,
         }
     }
 }
@@ -103,8 +166,46 @@ impl DocProps {
             props.set_flag(FLAG_GUTTER_AT_TOP, (flags_off82 & 0x8000) != 0);
         }
         props.copts80 = u32::from(copts60);
+        props.parse_note_props(data);
         props.parse_extended(data, copts60);
         props
+    }
+
+    fn parse_note_props(&mut self, data: &[u8]) {
+        // [MS-DOC] section 2.7.2 `DopBase`:
+        // offset 0 bits 5..=6 = `fpc` (0=sectEnd, 1=pageBottom [default], 2=beneathText);
+        // offset 2 bits 0..=1 = `rncFtn` (0=continuous, 1=eachSect, 2=eachPage),
+        // offset 2 bits 2..=15 = `nFtn` (default 1).
+        let w0 = read_u16(data, 0, "DopBase flags0").unwrap_or(0);
+        let fpc = ((w0 >> 5) & 0x03) as u8;
+        self.footnote_pr.pos = (fpc == 0 || fpc == 2).then_some(fpc);
+        let w2 = read_u16(data, 2, "DopBase rncFtn/nFtn").unwrap_or(0);
+        let rnc_ftn = (w2 & 0x03) as u8;
+        self.footnote_pr.restart = (rnc_ftn == 1 || rnc_ftn == 2).then_some(rnc_ftn);
+        self.footnote_pr.start = (w2 >> 2 > 1).then_some(w2 >> 2);
+        self.parse_endnote_and_note_fmts(data);
+    }
+
+    fn parse_endnote_and_note_fmts(&mut self, data: &[u8]) {
+        if data.len() < 56 {
+            return;
+        }
+        let w52 = read_u16(data, 52, "DopBase rncEdn/nEdn").unwrap_or(0);
+        self.endnote_pr.restart = ((w52 & 0x03) == 1).then_some(1);
+        self.endnote_pr.start = (w52 >> 2 > 1).then_some(w52 >> 2);
+        let w54 = read_u16(data, 54, "DopBase epc/nfcRef1").unwrap_or(3);
+        self.endnote_pr.pos = (w54.trailing_zeros() >= 2).then_some(0);
+        let (nfc_ftn, nfc_edn) = if data.len() >= 496 {
+            (
+                read_u16(data, 492, "Dop97 nfcFtnRef").unwrap_or(0),
+                read_u16(data, 494, "Dop97 nfcEdnRef").unwrap_or(2),
+            )
+        } else {
+            let e1 = (w54 >> 6) & 0x0F;
+            ((w54 >> 2) & 0x0F, if e1 == 0 { 2 } else { e1 })
+        };
+        self.footnote_pr.nfc = (nfc_ftn != 0).then_some(nfc_ftn);
+        self.endnote_pr.nfc = (nfc_edn != 2).then_some(nfc_edn);
     }
 
     fn parse_extended(&mut self, data: &[u8], copts60: u16) {
@@ -136,8 +237,14 @@ impl DocProps {
         }
     }
 
+    /// Attaches the document East Asian language ID (`FibRgW97.lidFE`).
+    pub(crate) const fn with_lid_fe(mut self, lid_fe: u16) -> Self {
+        self.lid_fe = lid_fe;
+        self
+    }
+
     /// Emits a schema-valid `word/settings.xml` preserving `dxaTab`, `CT_Compat` flags in
-    /// ECMA-376 sequence order, and Word 2003 `compatibilityMode = 11`.
+    /// ECMA-376 sequence order, Word 2003 `compatibilityMode = 11`, and `w:themeFontLang`.
     pub(crate) fn emit_settings_xml(&self) -> String {
         let mut xml = String::with_capacity(512);
         let _ = write!(
@@ -157,13 +264,19 @@ impl DocProps {
             xml.push_str("<w:evenAndOddHeaders/>");
         }
         self.emit_typography_settings(&mut xml);
+        emit_note_pr(&mut xml, "footnotePr", self.footnote_pr, false);
+        emit_note_pr(&mut xml, "endnotePr", self.endnote_pr, true);
         xml.push_str("<w:compat>");
         self.emit_compat_flags(&mut xml);
         xml.push_str(
             "<w:compatSetting w:name=\"compatibilityMode\" \
              w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"11\"/>\
-             </w:compat></w:settings>",
+             </w:compat>",
         );
+        if let Some(tag) = crate::sprm::lcid_to_bcp47(self.lid_fe) {
+            let _ = write!(xml, "<w:themeFontLang w:eastAsia=\"{tag}\"/>");
+        }
+        xml.push_str("</w:settings>");
         xml
     }
 
@@ -232,7 +345,7 @@ impl DocProps {
             ("spaceForUL", !b80(20)),
             ("noColumnBalance", b80(5)),
             ("balanceSingleByteDoubleByteWidth", !b80(15)),
-            ("noExtraLineSpacing", b80(22)),
+            ("noExtraLineSpacing", b80(27)),
             ("doNotLeaveBackslashAlone", !b80(12)),
             ("ulTrailSpace", !b80(14)),
             ("doNotExpandShiftReturn", !b80(13)),
@@ -245,8 +358,8 @@ impl DocProps {
             ("subFontBySize", b80(24)),
             ("suppressBottomSpacing", b80(28)),
             ("suppressTopSpacing", b80(7)),
-            ("suppressSpacingAtTopOfPage", b80(27)),
-            ("suppressTopSpacingWP", b80(16)),
+            ("suppressSpacingAtTopOfPage", b80(16)),
+            ("suppressTopSpacingWP", b80(22)),
             ("suppressSpBfAfterPgBrk", b80(2)),
             ("swapBordersFacingPages", b80(11)),
             ("convMailMergeEsc", b80(6)),

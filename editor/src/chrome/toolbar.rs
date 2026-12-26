@@ -25,8 +25,8 @@ use super::command::{
     border_width_label, highlight_label, pressed, style_label_for,
 };
 use super::command_table::{
-    CONTEXT, RunCommand, TopMenu, ZOOM_LEVELS, alignment_label, label_for, same_zoom,
-    submenu_label, zoom_label_for,
+    CONTEXT, EDITING_MODES, RunCommand, TopMenu, ZOOM_LEVELS, alignment_label, label_for,
+    mode_label_for, same_zoom, submenu_label, zoom_label_for,
 };
 use super::icons::Icon;
 use super::menus::{enabled, entries_under, fill};
@@ -36,8 +36,8 @@ use super::palette::{
 };
 use super::{ChromeState, EditorShell};
 use crate::contract::{
-    Alignment, BorderPen, BuiltInStyle, CellBorderSides, EditorCommand, HighlightColor, HostAction,
-    LineSpacingPreset, ListKind, TriState, ZoomLevel,
+    Alignment, BorderPen, BuiltInStyle, CellBorderSides, EditingMode, EditorCommand,
+    HighlightColor, HostAction, LineSpacingPreset, ListKind, TriState, ZoomLevel,
 };
 use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::{ChromeTheme, Palette, size};
@@ -247,13 +247,15 @@ pub enum Control {
     LineWeight,
     /// The color of the border pen, with its palette.
     PenColor,
+    /// The editing mode, a button with the menu of Editing, Suggesting and Viewing.
+    Mode,
     /// Hide or show the menus.
     CompactChrome,
 }
 
 impl Control {
     /// Every control, in the toolbar's order.
-    pub const ALL: [Control; 29] = [
+    pub const ALL: [Control; 30] = [
         Control::Undo,
         Control::Redo,
         Control::Print,
@@ -282,6 +284,7 @@ impl Control {
         Control::LineStyle,
         Control::LineWeight,
         Control::PenColor,
+        Control::Mode,
         Control::CompactChrome,
     ];
 
@@ -303,7 +306,7 @@ impl Control {
             Control::Borders | Control::LineStyle | Control::LineWeight | Control::PenColor => {
                 ToolbarGroup::Table
             }
-            Control::CompactChrome => ToolbarGroup::RightEnd,
+            Control::Mode | Control::CompactChrome => ToolbarGroup::RightEnd,
         }
     }
 
@@ -320,7 +323,8 @@ impl Control {
             | Control::NumberedList
             | Control::BulletedList
             | Control::Borders
-            | Control::PenColor => size::BUTTON + ARROW,
+            | Control::PenColor
+            | Control::Mode => size::BUTTON + ARROW,
             _ => size::BUTTON,
         }
     }
@@ -339,6 +343,7 @@ impl Control {
             Control::Borders => editor(&mut BORDER_ITEMS.concat().into_iter().map(border_command)),
             Control::LineStyle => editor(&mut BORDER_STYLES.into_iter().map(E::SetBorderPenStyle)),
             Control::LineWeight => editor(&mut BORDER_WIDTHS.into_iter().map(E::SetBorderPenWidth)),
+            Control::Mode => editor(&mut EDITING_MODES.into_iter().map(E::SetEditingMode)),
             control => vec![control.command()],
         }
     }
@@ -375,8 +380,18 @@ impl Control {
             Control::LineStyle => E::SetBorderPenStyle(None),
             Control::LineWeight => E::SetBorderPenWidth(BorderPen::default().width_eighth_points),
             Control::PenColor => E::SetBorderPenColor(None),
+            Control::Mode => E::SetEditingMode(EditingMode::Editing),
             Control::CompactChrome => E::ToggleCompactChrome,
         })
+    }
+}
+
+/// The icon of an editing mode.
+pub fn mode_icon(mode: EditingMode) -> Icon {
+    match mode {
+        EditingMode::Suggesting => Icon::Suggest,
+        EditingMode::Viewing => Icon::Eye,
+        _ => Icon::Edit,
     }
 }
 
@@ -803,6 +818,57 @@ impl EditorShell {
             )
     }
 
+    /// The mode button: the icon of the editing mode and an arrow, which open the menu of the
+    /// three modes, each off where the access does not allow it. Suggesting fills the button.
+    fn render_mode(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
+        use EditorCommand as E;
+        let palette = ChromeTheme::palette(cx);
+        let fg = palette.foreground.hsla();
+        let current = state.view.editing_mode;
+        let access = state.access;
+        let document = self.target.focus.clone();
+        let modes: Vec<EditingMode> = EDITING_MODES
+            .into_iter()
+            .filter(|mode| self.available(&Command::Editor(E::SetEditingMode(*mode)), cx))
+            .collect();
+        let button = Button::new("editing-mode")
+            .ghost()
+            .px_0()
+            .h(px(size::BUTTON))
+            .w(px(Control::Mode.width()))
+            .when(current == EditingMode::Suggesting, |button| {
+                button.bg(palette.suggesting.hsla())
+            })
+            .tooltip(mode_label_for(current, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .child(mode_icon(current).element(size::ICON, fg))
+                    .child(Icon::ChevronDown.element(12.0, fg)),
+            )
+            .dropdown_menu(move |mut menu, _, cx| {
+                menu = menu.action_context(document.clone());
+                for mode in modes.iter().copied() {
+                    menu = menu.menu_with_check_and_disabled(
+                        mode_label_for(mode, cx),
+                        mode == current,
+                        Box::new(RunCommand(Command::Editor(E::SetEditingMode(mode)))),
+                        !access.allows(mode),
+                    );
+                }
+                menu
+            });
+        div()
+            .flex_none()
+            .debug_selector(|| "editing-mode".to_owned())
+            .child(button)
+            .into_any_element()
+    }
+
     fn render_control(
         &self,
         control: Control,
@@ -1092,6 +1158,7 @@ impl EditorShell {
                 cx,
             ),
             Control::PenColor => self.render_pen_color(state, cx),
+            Control::Mode => self.render_mode(state, cx),
             Control::CompactChrome => {
                 let (icon, tooltip) = if state.view.compact_chrome {
                     (Icon::ChevronDown, t(cx, MessageKey::EditorCmdShowMenus))

@@ -4,8 +4,10 @@
 
 use std::fmt::Write as _;
 
+use super::table_rows::assert_each_resume_lays_out_the_full_layout;
 use super::*;
 use crate::testing::{WordParts as _, docx};
+use crate::text_map::TextStory;
 use crate::{LaidOut, LayoutStep};
 
 /// A Letter page with a header and a footer of their own (`h1`, `f1`), as the inside of a
@@ -341,6 +343,167 @@ fn a_reflow_numbers_the_text_boxes_of_its_pages_as_a_whole_layout() {
     );
 }
 
+/// A list of one level with the labels `1.`, `2.` and so on, as the list 1.
+const LIST: &str = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;
+
+/// An item of [`LIST`] that holds `text`.
+fn list_item(text: &str) -> String {
+    let properties = r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#;
+    para(text).replacen("<w:p>", &format!("<w:p>{properties}"), 1)
+}
+
+/// An item of [`LIST`] with a text box of `items`, anchored to the page `top` EMUs down.
+fn item_with_box(top: u32, items: &[&str]) -> String {
+    let story: String = items.iter().map(|text| list_item(text)).collect();
+    text_box_paragraph(top, "BOX")
+        .replacen(&para("BOX"), &story, 1)
+        .replacen(
+            "<w:p>",
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+            1,
+        )
+}
+
+/// A document of `body` with [`LIST`].
+fn listed(body: &str) -> Vec<u8> {
+    docx(body)
+        .plain_styles()
+        .word_part("num", "numbering", "numbering.xml", "numbering", LIST)
+        .zip()
+        .unwrap()
+}
+
+/// Adds the labels of [`LIST`] among `items` to `found`, each with its place down the page.
+fn push_labels(items: &[f_office_paint::Item], found: &mut Vec<(f_office_units::Length, String)>) {
+    for item in items {
+        match item {
+            f_office_paint::Item::Glyphs(run) => {
+                let digits = run.text.strip_suffix('.');
+                if digits.is_some_and(|digits| digits.parse::<u32>().is_ok()) {
+                    found.extend(run.glyphs.first().map(|glyph| (glyph.y, run.text.clone())));
+                }
+            }
+            f_office_paint::Item::Group(group) => push_labels(&group.items, found),
+            _ => {}
+        }
+    }
+}
+
+/// The labels of [`LIST`] on the first page of `engine`, in their order down the page.
+fn labels(engine: &EditableLayoutEngine) -> Vec<String> {
+    let mut found = Vec::new();
+    push_labels(engine.pages()[0].items(), &mut found);
+    found.sort();
+    found.into_iter().map(|(_, text)| text).collect()
+}
+
+/// The lists of the text boxes count through all boxes in the order of the text, apart from the
+/// body, and an item more in one box moves the numbers of the box after it.
+#[test]
+fn an_edit_of_a_text_box_numbers_the_later_boxes_again() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    // The later box stands above the first one, below the items of the body.
+    let first = |items: &[&str]| item_with_box(6_858_000, items);
+    let body = |first: &str| {
+        format!(
+            "{first}{}{}",
+            list_item("two"),
+            item_with_box(4_572_000, &["c"])
+        )
+    };
+    let before = listed(&body(&first(&["a", "b"])));
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    assert_eq!(labels(&engine), ["1.", "2.", "3.", "3.", "1.", "2."]);
+
+    let edited = first(&["a", "b", "more"]);
+    engine.update_paragraph(0, &edited, (&fonts, &art)).unwrap();
+    assert_eq!(labels(&engine), ["1.", "2.", "3.", "4.", "1.", "2.", "3."]);
+    assert_matches_layout_of(&engine, &listed(&body(&edited)), &fonts, &art);
+}
+
+/// The boxes of the older markup count before the others, so an item more in one of them moves
+/// the numbers of a box that the text anchors before it.
+#[test]
+fn an_edit_of_an_older_text_box_numbers_the_boxes_before_it_again() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let older = |items: &[&str]| {
+        let story: String = items.iter().map(|text| list_item(text)).collect();
+        format!(
+            r#"<w:p><w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="position:absolute;margin-left:300pt;margin-top:540pt;width:100pt;height:80pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page"><v:textbox><w:txbxContent>{story}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#
+        )
+    };
+    let body = |last: &str| format!("{}{last}", item_with_box(4_572_000, &["c"]));
+    let before = listed(&body(&older(&["a"])));
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    assert_eq!(labels(&engine), ["1.", "2.", "1."]);
+
+    let edited = older(&["a", "b"]);
+    engine.update_paragraph(1, &edited, (&fonts, &art)).unwrap();
+    assert_eq!(labels(&engine), ["1.", "3.", "1.", "2."]);
+    assert_matches_layout_of(&engine, &listed(&body(&edited)), &fonts, &art);
+}
+
+/// The lists of a header and of the footnotes count apart from the body, those of the footnotes
+/// in the order of their references: an edit that adds a list item leaves the header's label,
+/// and one that adds the first reference moves the numbers in the later footnotes.
+#[test]
+fn an_edit_numbers_the_lists_of_the_footnotes_again() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let note = |id: u32| {
+        format!(
+            r#"<w:footnote w:id="{id}">{}</w:footnote>"#,
+            list_item("note")
+        )
+    };
+    let refer = |id: u32| {
+        para("text").replacen(
+            "</w:p>",
+            &format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r></w:p>"#),
+            1,
+        )
+    };
+    let section = r#"<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#;
+    let document = |first: &str| {
+        docx(&format!("{first}{}{}{section}", refer(1), refer(2)))
+            .plain_styles()
+            .word_part("num", "numbering", "numbering.xml", "numbering", LIST)
+            .word_part("h1", "header", "header1.xml", "hdr", &list_item("head"))
+            .word_part(
+                "notes",
+                "footnotes",
+                "footnotes.xml",
+                "footnotes",
+                &[1, 2, 3].map(note).concat(),
+            )
+            .zip()
+            .unwrap()
+    };
+    let mut engine = EditableLayoutEngine::open_bytes(
+        &document(&para("text")),
+        Options::default(),
+        (&fonts, &art),
+        None,
+    )
+    .unwrap();
+    assert_eq!(labels(&engine), ["1.", "1.", "2."]);
+
+    for (edited, expected) in [
+        (list_item("text"), ["1.", "1.", "1.", "2."]),
+        (refer(3), ["1.", "1.", "2.", "3."]),
+    ] {
+        engine.update_paragraph(0, &edited, (&fonts, &art)).unwrap();
+        assert_eq!(labels(&engine), expected);
+        assert_matches_layout_of(&engine, &document(&edited), &fonts, &art);
+    }
+}
+
 /// A Letter page whose section has a title page: its first page shows the header `h2`, and the
 /// later pages the header `h1`, as the inside of a section's `w:sectPr`.
 const TITLE_PAGE: &str = concat!(
@@ -619,19 +782,31 @@ fn fast_path_succeeds_in_block_content_control() {
     assert_matches_layout_of(&engine, &saved, &fonts, &art);
 }
 
-/// Compares two display-list items, comparing inline images by geometry and decoded bytes.
+/// Compares two display-list items, comparing inline images by geometry and decoded bytes, also
+/// inside groups, such as an inline picture under its cell's clip.
 fn assert_draw_item_matches(inc: &f_office_paint::Item, cold: &f_office_paint::Item) {
-    if let (f_office_paint::Item::Image(a), f_office_paint::Item::Image(b)) = (inc, cold) {
-        assert_eq!(
-            (a.x, a.y, a.width, a.height, a.clip, a.turn, a.image.format),
-            (b.x, b.y, b.width, b.height, b.clip, b.turn, b.image.format),
-        );
-        assert_eq!(
-            a.image.load_bytes().as_deref(),
-            b.image.load_bytes().as_deref()
-        );
-    } else {
-        assert_eq!(inc, cold);
+    match (inc, cold) {
+        (f_office_paint::Item::Image(a), f_office_paint::Item::Image(b)) => {
+            assert_eq!(
+                (a.x, a.y, a.width, a.height, a.clip, a.turn, a.image.format),
+                (b.x, b.y, b.width, b.height, b.clip, b.turn, b.image.format),
+            );
+            assert_eq!(
+                a.image.load_bytes().as_deref(),
+                b.image.load_bytes().as_deref()
+            );
+        }
+        (f_office_paint::Item::Group(a), f_office_paint::Item::Group(b)) => {
+            assert_eq!(
+                (&a.clip, a.places, a.opacity),
+                (&b.clip, b.places, b.opacity)
+            );
+            assert_eq!(a.items.len(), b.items.len());
+            for (inc, cold) in a.items.iter().zip(&b.items) {
+                assert_draw_item_matches(inc, cold);
+            }
+        }
+        _ => assert_eq!(inc, cold),
     }
 }
 
@@ -995,6 +1170,72 @@ fn table_cell_fast_path_preserves_row_end_twips_clipping() {
     assert_matches_layout_of(&engine, &saved, &fonts, &art);
 }
 
+/// Typing in a table cell that holds an inline picture stays on the cell's fast path and gives
+/// the pages of a cold layout: the picture's own clip parts the cell's group on the finished
+/// page into the text before it, the picture and the text after it, and the cell's slot takes
+/// those parts as its places.
+#[test]
+fn table_cell_fast_path_takes_a_cell_parted_by_an_inline_picture() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let left = inline_picture_run(1, "Left", "img1");
+    let right = inline_picture_run(2, "Right", "img1");
+    let border = r#"w:val="single" w:sz="4" w:space="0""#;
+    let body = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>"#,
+            r#"<w:top {border}/><w:left {border}/><w:bottom {border}/><w:right {border}/>"#,
+            r#"<w:insideH {border}/><w:insideV {border}/></w:tblBorders></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:trHeight w:val="3516"/></w:trPr>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>{left}</w:p>"#,
+            r#"<w:p/><w:p><w:r><w:t>Left text</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:p>{right}</w:p><w:p><w:r><w:t>Right text</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:r><w:t>After the table</w:t></w:r></w:p>"#,
+        ),
+        border = border,
+        left = left,
+        right = right,
+    );
+    let bytes = docx(&body)
+        .plain_styles()
+        .part("word/media/image1.png", TINY_PNG)
+        .relationship("word/document.xml", "img1", "image", "media/image1.png")
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let paras = engine.source().paragraphs();
+    // The text after the left cell's picture, the text before it in its own paragraph, and the
+    // text after the right cell's picture.
+    for (key, offset) in [(paras[2], 4), (paras[0], 2), (paras[4], 5)] {
+        let (_, update) = engine
+            .edit(
+                &[Edit::ReplaceText {
+                    range: EditRange::caret(EditPosition::new(key, offset, Affinity::After)),
+                    text: "s".to_owned(),
+                }],
+                (None, HistoryMode::New),
+                (&fonts, &art),
+            )
+            .unwrap();
+        assert!(
+            update.fast_path,
+            "an edit in a cell with an inline picture must stay on the fast path: {update:?}"
+        );
+        let saved = engine
+            .source()
+            .write_package(&bytes, &Limits::default())
+            .unwrap();
+        assert_all_pages_with_images_match(&engine, &cold_layout_of(&saved, &fonts, &art));
+    }
+}
+
 /// Recutting an open `vMerge` cell across a page break replaces the cell's `TextMap` lines in
 /// place rather than appending them after subsequent cells, preserving paragraph reading order.
 #[test]
@@ -1124,6 +1365,63 @@ fn moved_paragraph_after_page_wraps_reflows_matching_cold() {
             &[Edit::ReplaceText {
                 range: EditRange::caret(EditPosition::new(last_para, 4, Affinity::After)),
                 text: "\nSplit line".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// Pages of mirrored margins (`w:mirrorMargins`) whose left and right margins differ, numbered
+/// from an even number: each page takes the side margins of its page number's side, also where
+/// a reflow resumes from the page's checkpoint and where a typed letter lays out one paragraph
+/// of the page alone, on pages that a paragraph moved to whole starts.
+#[test]
+fn a_page_of_mirrored_margins_keeps_its_side_in_a_reflow_and_a_typed_letter() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let page = concat!(
+        r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1134" w:bottom="1440" w:left="1701" w:header="720" w:footer="720" w:gutter="0"/>"#,
+        r#"<w:pgNumType w:start="72"/>"#,
+    );
+    let bytes = docx(&format!("{}<w:sectPr>{page}</w:sectPr>", lines(0, 150)))
+        .plain_styles()
+        .word_part(
+            "rSettings",
+            "settings",
+            "settings.xml",
+            "settings",
+            "<w:mirrorMargins/>",
+        )
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert_matches_layout_of(&engine, &bytes, &fonts, &art);
+    assert!(engine.pages().len() >= 3, "{} pages", engine.pages().len());
+    assert_each_resume_lays_out_the_full_layout(&mut engine, "mirrored margins", (&fonts, &art));
+    let on_second_page = engine
+        .text_map()
+        .page(1)
+        .iter()
+        .find(|line| line.story == TextStory::Body)
+        .map(|line| line.paragraph)
+        .unwrap();
+    let paragraph = engine.source().paragraphs()[on_second_page + 1];
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(paragraph, 4, Affinity::After)),
+                text: "x".to_owned(),
             }],
             (None, HistoryMode::New),
             (&fonts, &art),

@@ -18,7 +18,7 @@ use f_office_xml::{Document, Limits as XmlLimits, NodeId, XmlPart};
 
 use super::comments_ops::{self, CommentExSpec};
 use super::{Comment, NewRelationship, PatchError, PatchFault, WholePartFault};
-use crate::kinds::Kind;
+use crate::kinds::{self, Kind};
 use crate::ns::{self, MC, W, W14, W15};
 use crate::part_names::{first_free, key};
 use crate::transaction::lower::numbers::NextNumbers;
@@ -30,14 +30,6 @@ use crate::transaction::{ImageFile, Refusal};
 /// The content type of a comments part (ECMA-376 Part 1, 11.3.2).
 const COMMENTS_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
-
-/// The content type of a commentsExtended part (MS-DOCX 2.5.3.2).
-const COMMENTS_EXTENDED_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml";
-
-/// The full relationship type URI of `word/commentsExtended.xml` (MS-DOCX).
-const COMMENTS_EXTENDED_REL: &str =
-    "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
 
 /// The content type of a settings part (ECMA-376 Part 1, 11.3.10).
 const SETTINGS_TYPE: &str =
@@ -445,8 +437,14 @@ impl<'a> Additions<'a> {
         }
         let name = self.unused_name("commentsExtended", ".xml");
         let main = self.main.to_owned();
-        self.relationship(edit, &main, COMMENTS_EXTENDED_REL, &name, None)?;
-        self.override_type(edit, &name, COMMENTS_EXTENDED_TYPE)?;
+        self.relationship(
+            edit,
+            &main,
+            kinds::COMMENTS_EXTENDED_RELATIONSHIP,
+            &name,
+            None,
+        )?;
+        self.override_type(edit, &name, kinds::COMMENTS_EXTENDED_CONTENT_TYPE)?;
         self.comments_ex_part = Some(CommentsPart::New { name });
         Ok(())
     }

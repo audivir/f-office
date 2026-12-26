@@ -3,14 +3,16 @@
 
 use f_office_drawingml::color::{DrawColor, SchemeSlot};
 use f_office_drawingml::shape::{Geometry, ShapeLook};
-use f_office_units::scale::{HALF_POINTS_PER_POINT, PERCENT, TENTHS};
+use f_office_units::Length;
+use f_office_units::scale::TENTHS;
 use f_office_warnings::Warnings;
 use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use super::{
-    ChartGroup, ChartText, DataLabelBox, Decimal, ElementLook, Flag, LayoutMode, ManualLayout,
-    StyleLineMode, line_look, read_label_box, read_value, text_font, text_size, val_case,
+    ChartGroup, ChartText, DataLabelBox, Decimal, ElementLook, Flag, LayoutMode, LineDash,
+    ManualLayout, PRESET_DASHES, SeriesDash, StyleLineMode, line_look, read_label_box, read_value,
+    size_of_hundredths, text_font, text_size, val_case,
 };
 use crate::ns::{A, C};
 use crate::params::CHART_TRENDLINE_MAX_ORDER;
@@ -58,8 +60,8 @@ pub(crate) struct TrendlineRichRun {
     pub(crate) text: String,
     /// Optional explicit font face (`<a:latin>`).
     pub(crate) font: Option<FontRef>,
-    /// Optional explicit font size in half-points (`sz`).
-    pub(crate) size: Option<i64>,
+    /// Optional explicit font size (`sz`).
+    pub(crate) size: Option<Length>,
     /// Optional bold override (`b`).
     pub(crate) bold: Option<bool>,
     /// Optional italic override (`i`).
@@ -75,8 +77,8 @@ pub(crate) struct TrendlineRichRun {
 pub(crate) struct TrendlineLabel {
     /// Explicit rich-text lines from `<c:tx><c:rich>`, or `None` to generate from the fit.
     pub(crate) rich_lines: Option<Vec<Vec<TrendlineRichRun>>>,
-    /// Default font size in half-points.
-    pub(crate) size: i64,
+    /// Default font size.
+    pub(crate) size: Length,
     /// Default font face.
     pub(crate) font: FontRef,
     /// Default bold flag.
@@ -100,6 +102,8 @@ pub(crate) struct Trendline {
     pub(crate) display_name: String,
     /// Resolved line look, or `None` when `<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>` hides it.
     pub(crate) look: Option<ShapeLook>,
+    /// Preset line dash (`<a:prstDash>`), or `None` for solid or hidden strokes.
+    pub(crate) dash: Option<LineDash>,
     /// Forward extrapolation in x-axis units (`<c:forward>`).
     pub(crate) forward: Decimal,
     /// Backward extrapolation in x-axis units (`<c:backward>`).
@@ -159,12 +163,12 @@ const TRENDLINE_TYPES: &Values<RawTrendlineType> = &Values::new(&[
 enum StrokeMarkup {
     Default,
     Hidden,
-    Explicit(Box<ElementLook>),
+    Explicit(Box<ElementLook>, Option<LineDash>),
 }
 
 struct TrendlineLabelMarkup {
     rich_lines: Option<Vec<Vec<TrendlineRichRun>>>,
-    size: Option<i64>,
+    size: Option<Length>,
     font: Option<FontRef>,
     bold: Option<bool>,
     italic: Option<bool>,
@@ -271,17 +275,20 @@ impl TrendlineMarkup {
         let display_name = self
             .name
             .unwrap_or_else(|| Trendline::default_name(self.kind, series_name));
-        let look = match self.stroke {
-            StrokeMarkup::Hidden => None,
-            StrokeMarkup::Default => Some(ShapeLook::in_line_style(
-                Geometry::Line,
+        let (look, dash) = match self.stroke {
+            StrokeMarkup::Hidden => (None, None),
+            StrokeMarkup::Default => (
+                Some(ShapeLook::in_line_style(
+                    Geometry::Line,
+                    None,
+                    (DrawColor::scheme(SchemeSlot::Dark1), 1),
+                )),
                 None,
-                (DrawColor::scheme(SchemeSlot::Dark1), 1),
-            )),
-            StrokeMarkup::Explicit(el) => {
+            ),
+            StrokeMarkup::Explicit(el, dash) => {
                 let resolved = el.drawn(doc, StyleLineMode::LegacyDarkAxes, (Geometry::Line, None));
                 warnings.extend(resolved.warnings, std::convert::identity);
-                Some(resolved.value)
+                (Some(resolved.value), dash)
             }
         };
         let label = if let Some(lbl) = self.label {
@@ -313,6 +320,7 @@ impl TrendlineMarkup {
             kind: self.kind,
             display_name,
             look,
+            dash,
             forward: self.forward,
             backward: self.backward,
             intercept: self.intercept,
@@ -333,8 +341,16 @@ fn read_trendline_stroke(doc: &Document, node: NodeId) -> StrokeMarkup {
     if doc.child(ln, A, "noFill").is_some() {
         return StrokeMarkup::Hidden;
     }
+    let dash = doc
+        .child(ln, A, "prstDash")
+        .and_then(|d| doc.attribute(d, None, "val"))
+        .and_then(|val| PRESET_DASHES.find(val))
+        .and_then(|(d, _, _)| match *d {
+            SeriesDash::Preset(preset) => Some(preset),
+            SeriesDash::Solid | SeriesDash::Other => None,
+        });
     let look = line_look(doc, node);
-    StrokeMarkup::Explicit(Box::new(look))
+    StrokeMarkup::Explicit(Box::new(look), dash)
 }
 
 fn read_label_markup(reader: &mut PartReader, lbl: NodeId) -> TrendlineLabelMarkup {
@@ -359,7 +375,7 @@ fn read_label_markup(reader: &mut PartReader, lbl: NodeId) -> TrendlineLabelMark
         .and_then(|t| doc.child(t, A, "p"))
         .and_then(|p| doc.child(p, A, "pPr"))
         .and_then(|pp| doc.child(pp, A, "defRPr"));
-    let font = tx_pr.and_then(|t| text_font(doc, t));
+    let font = text_font(doc, lbl);
     let bold = def_rpr
         .and_then(|r| doc.attribute(r, None, "b"))
         .map(f_office_drawingml::boolean);
@@ -371,7 +387,7 @@ fn read_label_markup(reader: &mut PartReader, lbl: NodeId) -> TrendlineLabelMark
         .child(lbl, C, "tx")
         .and_then(|tx| doc.child(tx, C, "rich"))
         .and_then(|rich| read_rich_lines(doc, rich));
-    let size = tx_pr.and_then(|t| text_size(reader, t));
+    let size = text_size(reader, lbl);
     TrendlineLabelMarkup {
         rich_lines,
         size,
@@ -432,7 +448,7 @@ fn push_split_rich_run(
         .and_then(|r| doc.attribute(r, None, "sz"))
         .and_then(|s| s.parse::<i64>().ok())
         .filter(|&s| s > 0)
-        .map(|s| s * HALF_POINTS_PER_POINT / PERCENT);
+        .map(size_of_hundredths);
     let bold = rpr
         .and_then(|r| doc.attribute(r, None, "b"))
         .map(f_office_drawingml::boolean);
@@ -511,20 +527,35 @@ pub(super) fn resolve_series_trendlines(
     }
 }
 
-/// Extra empty category slots required on the right of a category chart by `<c:forward>`.
-pub(super) fn extra_forward_categories(group: &ChartGroup, trendlines: &[Vec<Trendline>]) -> usize {
+/// Extra empty category slots `(backward, forward)` required on the left and right of a
+/// category chart by `<c:backward>` (`floor(backward)`) and `<c:forward>`
+/// (`ceil(max(0, forward - 0.5))`, i.e. round half down).
+pub(super) fn extra_forecast_categories(
+    group: &ChartGroup,
+    trendlines: &[Vec<Trendline>],
+) -> (usize, usize) {
     if group.is_xy_values() {
-        return 0;
+        return (0, 0);
     }
-    trendlines
+    let bwd = trendlines
         .iter()
         .flatten()
-        .map(|tl| decimal_ceil_usize(tl.forward))
+        .map(|tl| decimal_forecast_slots(tl.backward, false))
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    let fwd = trendlines
+        .iter()
+        .flatten()
+        .map(|tl| decimal_forecast_slots(tl.forward, true))
+        .max()
+        .unwrap_or(0);
+    (bwd, fwd)
 }
 
-fn decimal_ceil_usize(d: Decimal) -> usize {
+/// Converts a non-negative forecast decimal to extra category slots: `floor(d)` when
+/// `round_half_down` is `false` (`<c:backward>`), or `ceil(max(0, d - 0.5))` when `true`
+/// (`<c:forward>`).
+fn decimal_forecast_slots(d: Decimal, round_half_down: bool) -> usize {
     if d.digits <= 0 {
         return 0;
     }
@@ -543,9 +574,18 @@ fn decimal_ceil_usize(d: Decimal) -> usize {
             .ok()
             .and_then(|e| ten.checked_pow(e))
         else {
-            return 1;
+            return 0;
         };
-        (digits + pow - 1) / pow
+        if round_half_down {
+            let half = pow / 2;
+            if digits <= half {
+                0
+            } else {
+                (digits - half + pow - 1) / pow
+            }
+        } else {
+            digits / pow
+        }
     };
     usize::try_from(whole).unwrap_or(0)
 }

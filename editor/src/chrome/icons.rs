@@ -74,6 +74,8 @@ pub enum Icon {
     CloudSaved,
     /// Two arrows that go round in a circle: saving.
     CloudSaving,
+    /// A cloud with an upward arrow: save to Drive.
+    CloudUpload,
     /// A cloud with a cross: not saved.
     CloudError,
     /// A sun: the light theme, as the theme button of f-office.org draws it.
@@ -104,6 +106,13 @@ pub enum Icon {
     WindowMaximize,
     /// Window restore: two overlapping square frames.
     WindowRestore,
+    /// A person, a head over shoulders: the Sign in button of the header, as f-office.org's
+    /// header draws it.
+    Person,
+    /// A speech bubble with a pencil: Suggesting.
+    Suggest,
+    /// An eye: Viewing.
+    Eye,
 }
 
 /// One segment of a path on the 24-unit grid.
@@ -268,6 +277,15 @@ const WINDOW_RESTORE: &[Shape] = &[stroke(&[
     L(19.0, 5.0),
     L(19.0, 15.5),
     L(15.5, 15.5),
+])];
+
+const PERSON: &[Shape] = &[round(&[
+    M(12.0, 12.0),
+    A(4.0, true, false, 12.0, 4.0),
+    A(4.0, false, false, 12.0, 12.0),
+    Z,
+    M(5.0, 20.0),
+    A(7.0, false, true, 19.0, 20.0),
 ])];
 
 const PAINT_FORMAT: &[Shape] = &[stroke(&[
@@ -560,6 +578,17 @@ const CLOUD_SAVING: &[Shape] = &[round(&[
     L(15.5, 15.5),
 ])];
 
+const CLOUD_UPLOAD: &[Shape] = &[
+    CLOUD,
+    round(&[
+        M(12.0, 16.0),
+        L(12.0, 10.75),
+        M(9.5, 13.0),
+        L(12.0, 10.5),
+        L(14.5, 13.0),
+    ]),
+];
+
 const CLOUD_ERROR: &[Shape] = &[
     CLOUD,
     round(&[M(10.0, 11.5), L(14.0, 15.5), M(14.0, 11.5), L(10.0, 15.5)]),
@@ -672,6 +701,38 @@ const EDIT: &[Shape] = &[stroke(&[
     L(17.0, 10.0),
 ])];
 
+const SUGGEST: &[Shape] = &[
+    round(&[
+        M(4.0, 4.0),
+        L(20.0, 4.0),
+        L(20.0, 16.0),
+        L(8.0, 16.0),
+        L(4.0, 20.0),
+        Z,
+    ]),
+    round(&[
+        M(8.5, 12.5),
+        L(9.0, 10.5),
+        L(13.5, 6.0),
+        L(15.0, 7.5),
+        L(10.5, 12.0),
+        Z,
+    ]),
+];
+
+const EYE: &[Shape] = &[round(&[
+    M(2.0, 12.0),
+    C(4.5, 7.0, 8.0, 5.0, 12.0, 5.0),
+    C(16.0, 5.0, 19.5, 7.0, 22.0, 12.0),
+    C(19.5, 17.0, 16.0, 19.0, 12.0, 19.0),
+    C(8.0, 19.0, 4.5, 17.0, 2.0, 12.0),
+    Z,
+    M(9.0, 12.0),
+    A(3.0, true, true, 15.0, 12.0),
+    A(3.0, true, true, 9.0, 12.0),
+    Z,
+])];
+
 const UNLINK: &[Shape] = &[stroke(&[
     M(10.0, 8.0),
     L(7.0, 8.0),
@@ -705,7 +766,7 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 44] = [
+    pub const ALL: [Icon; 48] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -735,6 +796,7 @@ impl Icon {
         Icon::File,
         Icon::CloudSaved,
         Icon::CloudSaving,
+        Icon::CloudUpload,
         Icon::CloudError,
         Icon::Sun,
         Icon::Moon,
@@ -750,6 +812,9 @@ impl Icon {
         Icon::ChevronLeft,
         Icon::WindowMaximize,
         Icon::WindowRestore,
+        Icon::Person,
+        Icon::Suggest,
+        Icon::Eye,
     ];
 
     fn shapes(self) -> &'static [Shape] {
@@ -783,6 +848,7 @@ impl Icon {
             Icon::File => FILE,
             Icon::CloudSaved => CLOUD_SAVED,
             Icon::CloudSaving => CLOUD_SAVING,
+            Icon::CloudUpload => CLOUD_UPLOAD,
             Icon::CloudError => CLOUD_ERROR,
             Icon::Sun => SUN,
             Icon::Moon => MOON,
@@ -798,6 +864,9 @@ impl Icon {
             Icon::ChevronLeft => CHEVRON_LEFT,
             Icon::WindowMaximize => WINDOW_MAXIMIZE,
             Icon::WindowRestore => WINDOW_RESTORE,
+            Icon::Person => PERSON,
+            Icon::Suggest => SUGGEST,
+            Icon::Eye => EYE,
         }
     }
 

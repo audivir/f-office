@@ -4,6 +4,9 @@
 //! `stable`) so companion desktop launching and `agent.sock` notifications stay strictly isolated
 //! between Stable and Preview installs.
 
+/// Compiled-in version string (`F_OFFICE_BUILD_VERSION`, defaulting to `CARGO_PKG_VERSION`).
+pub(crate) const BUILD_VERSION: &str = env!("F_OFFICE_BUILD_VERSION");
+
 /// Compiled-in release channel (`F_OFFICE_CHANNEL`, defaulting to `stable`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Channel {
@@ -12,29 +15,56 @@ pub(crate) enum Channel {
 }
 
 impl Channel {
+    /// All known desktop release channels.
+    pub(crate) const ALL: [Self; 2] = [Self::Stable, Self::Preview];
+
     /// The release channel compiled into this `foffice` binary.
     pub(crate) const CURRENT: Self = match env!("F_OFFICE_CHANNEL").as_bytes() {
         b"preview" => Self::Preview,
         _ => Self::Stable,
     };
 
+    /// Canonical lowercase channel identifier (`"stable"` or `"preview"`).
+    #[must_use]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Preview => "preview",
+        }
+    }
+
+    /// Human-readable companion desktop application name for this channel.
+    #[must_use]
+    pub(crate) const fn app_name(self) -> &'static str {
+        match self {
+            Self::Stable => "F-Office",
+            Self::Preview => "F-Office Preview",
+        }
+    }
+
+    /// Companion desktop GUI executable filename for a specific platform suffix.
+    #[must_use]
+    pub(crate) const fn desktop_binary_filename(self, windows: bool) -> &'static str {
+        match (self, windows) {
+            (Self::Stable, false) => "f-office-desktop",
+            (Self::Preview, false) => "f-office-preview-desktop",
+            (Self::Stable, true) => "f-office-desktop.exe",
+            (Self::Preview, true) => "f-office-preview-desktop.exe",
+        }
+    }
+
+    /// All companion desktop GUI executable filenames across channels and platforms.
+    pub(crate) const ALL_DESKTOP_BINARY_NAMES: [&'static str; 4] = [
+        Self::Stable.desktop_binary_filename(false),
+        Self::Preview.desktop_binary_filename(false),
+        Self::Stable.desktop_binary_filename(true),
+        Self::Preview.desktop_binary_filename(true),
+    ];
+
     /// Companion desktop GUI executable filename for `PATH` / sibling lookup.
     #[must_use]
     pub(crate) const fn desktop_binary_name(self) -> &'static str {
-        #[cfg(windows)]
-        {
-            match self {
-                Self::Stable => "f-office-desktop.exe",
-                Self::Preview => "f-office-preview-desktop.exe",
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            match self {
-                Self::Stable => "f-office-desktop",
-                Self::Preview => "f-office-preview-desktop",
-            }
-        }
+        self.desktop_binary_filename(cfg!(windows))
     }
 
     /// Standard macOS bundle executable filename inside `Contents/MacOS/`.
@@ -43,6 +73,15 @@ impl Channel {
     pub(crate) const fn macos_bundle_binary_name(self) -> &'static str {
         let _ = self;
         "f-office-desktop"
+    }
+
+    /// Standard Linux package install path for the companion CLI executable.
+    #[must_use]
+    pub(crate) const fn linux_cli_path(self) -> &'static str {
+        match self {
+            Self::Stable => "/usr/bin/foffice",
+            Self::Preview => "/usr/bin/foffice-preview",
+        }
     }
 
     /// Standard Linux package install path for the companion GUI executable.
@@ -69,16 +108,6 @@ impl Channel {
         match self {
             Self::Stable => "Applications/F-Office.app/Contents/MacOS/f-office-desktop",
             Self::Preview => "Applications/F-Office Preview.app/Contents/MacOS/f-office-desktop",
-        }
-    }
-
-    /// Directory name under `~/Library/Application Support/` holding `agent.sock` on macOS.
-    #[cfg(unix)]
-    #[must_use]
-    pub(crate) const fn socket_dir_macos(self) -> &'static str {
-        match self {
-            Self::Stable => "F-Office",
-            Self::Preview => "F-Office Preview",
         }
     }
 

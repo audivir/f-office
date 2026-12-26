@@ -213,7 +213,7 @@ impl Previous {
             list: list_of(props),
             reading: props.html_auto_spacing.unwrap_or_default(),
             kept: flags.keep_next,
-            next_space: if flags.continuous_end {
+            next_space: if flags.continuous_end || props.internal.kept_continuous_end() {
                 NewPageSpace::Stays
             } else {
                 NewPageSpace::Goes
@@ -289,6 +289,7 @@ pub(super) fn shows_nothing(content: &Content, blank: bool) -> bool {
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_)
+        | Content::Bidi(_)
         | Content::FieldCode(_)
         | Content::FieldSeparate
         | Content::FieldEnd
@@ -329,13 +330,23 @@ impl Layout<'_> {
             .unwrap_or(false)
     }
 
-    /// Whether a paragraph shows nothing: its mark is hidden, and every run is empty or
-    /// hidden, from the paragraph's style, the run's character style or its own properties.
+    /// Whether a paragraph shows nothing: its mark is hidden and every run is empty or hidden,
+    /// or it is a continuous section end holding no inline content (allowing floating drawings
+    /// before mode 15, which are anchored at the section-end flow position without a line).
     pub(super) fn shows_nothing(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
         // A continuous section end shows nothing, with a list label or a paragraph border too.
         // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
-        (self.mark_hidden(resolved) || resolved.props.flags().continuous_end)
-            && self.runs_show_nothing(paragraph, resolved, false)
+        if resolved.props.flags().continuous_end {
+            paragraph.runs.iter().all(|run| {
+                self.run_hidden(run, resolved)
+                    || run
+                        .content
+                        .iter()
+                        .all(|c| shows_nothing(c, false) || matches!(c, Content::Floating(_)))
+            })
+        } else {
+            self.mark_hidden(resolved) && self.runs_show_nothing(paragraph, resolved, false)
+        }
     }
 
     /// Whether every run of a paragraph is empty or hidden, from the paragraph's style, the
@@ -418,7 +429,9 @@ impl Layout<'_> {
         let key = |i: usize| {
             resolved
                 .get(i)
-                .filter(|r| !r.props.flags().continuous_end)
+                .filter(|r| {
+                    !r.props.flags().continuous_end && !r.props.internal.kept_continuous_end()
+                })
                 .and_then(|r| BorderKey::of(&r.props))
         };
         let break_next = paragraphs
@@ -1260,6 +1273,22 @@ impl Layout<'_> {
         );
         let group = self.group_of(paragraphs, &state.resolved, index);
         if self.takes_no_room(paragraphs, &state.resolved, index, rest) {
+            if let Some(resolved) = state.resolved.get(index)
+                && resolved.props.flags().continuous_end
+                && paragraph.runs.iter().any(|run| {
+                    run.content
+                        .iter()
+                        .any(|c| matches!(c, Content::Floating(_)))
+                })
+            {
+                let top = self.y + gap_parts(self.previous.as_ref(), &resolved.props).after;
+                let _ = self.floating(
+                    paragraph,
+                    (top, &[], &resolved.props, None),
+                    &[],
+                    super::floating::FloatingFilter::All,
+                );
+            }
             self.clear_active_paragraph_mark();
             return false;
         }
@@ -1298,11 +1327,19 @@ impl Layout<'_> {
             self.y + gap_parts(self.previous.as_ref(), &resolved_paragraph.props).after;
         let floating_pushes = !self.page_has_no_line()
             && self.floating_overflows_page(paragraph, resolved_paragraph, None, drawings_top);
+        let mut filter = super::floating::FloatingFilter::All;
         if self.column.cell.is_none() {
             let section_note_pushes =
                 self.paragraph_footnote_lands_on_page(paragraph, resolved_paragraph);
             let keep_breaks = self.keep_breaks(paragraphs, &state.resolved, (index, chained), rest);
             if keep_breaks || floating_pushes || section_note_pushes {
+                let keep_only = keep_breaks && !floating_pushes && !section_note_pushes;
+                filter = self.preplace_legacy_column_keep_wraps(
+                    keep_only,
+                    paragraph,
+                    resolved_paragraph,
+                    drawings_top,
+                );
                 if section_note_pushes
                     || (keep_breaks
                         && self.blocks_section_footnotes_on_page()
@@ -1323,6 +1360,7 @@ impl Layout<'_> {
                 }
             }
         }
+        self.note_body_page_first_para(paragraph.id, true);
         let previous = Previous::of(&resolved_paragraph.props);
         if let Some(next) = state.resolved.get(index + 1) {
             self.following_after = Some(if drops_after(&previous, &next.props) {
@@ -1339,7 +1377,7 @@ impl Layout<'_> {
         self.kept_tail = self.kept_tail(paragraphs, &state.resolved, index, rest);
         self.begin_align_block();
         self.before_frame_band((paragraphs, &state.resolved), index, |layout| {
-            layout.paragraph(paragraph, resolved_paragraph, group);
+            layout.paragraph(paragraph, resolved_paragraph, group, filter);
         });
         self.finish_align_block(true);
         self.following_after = None;
@@ -1505,10 +1543,26 @@ impl Layout<'_> {
         &mut self,
         paragraphs: &[&Paragraph],
         resolved: &[Resolved],
+        from: (usize, bool),
+        rest: Rest<'_>,
+    ) -> bool {
+        // The chain records the footnotes that its lines bring, and the page gets its
+        // footnotes back as they were before it.
+        let notes = self.page_notes.clone();
+        let breaks = self.chain_runs_over(paragraphs, resolved, from, rest);
+        self.page_notes = notes;
+        breaks
+    }
+
+    /// As [`Self::chain_breaks_from`]. The footnotes that the lines of the chain bring stay
+    /// recorded on the page.
+    fn chain_runs_over(
+        &mut self,
+        paragraphs: &[&Paragraph],
+        resolved: &[Resolved],
         (index, whole_first): (usize, bool),
         rest: Rest<'_>,
     ) -> bool {
-        let bottom = self.body_end();
         let mut y = self.y;
         let mut previous = self.previous.clone();
         // The chain's first paragraph has the space above it that `space_before` gives it:
@@ -1520,6 +1574,7 @@ impl Layout<'_> {
             .filter(|p| p.next_space == NewPageSpace::Stays);
         let mut at = index;
         while let Some((paragraph, r)) = paragraphs.get(at).zip(resolved.get(at)) {
+            let bottom = self.body_end();
             // A run-on lead lays out with the paragraph after it.
             if r.runs_on() {
                 at += 1;
@@ -1572,7 +1627,7 @@ impl Layout<'_> {
             return false;
         };
         let top = y + previous.map_or(Length::ZERO, |p| p.after);
-        self.table_chain_breaks(table, (top, bottom), after)
+        self.table_chain_breaks(table, (top, self.body_end()), after)
     }
 
     /// Whether the lines that the paragraph `paragraph` needs at the foot of a page fit on this
@@ -1586,13 +1641,15 @@ impl Layout<'_> {
     ) -> bool {
         let gap = gap_parts(None, &r.props);
         let bottom = self.body_end();
-        self.link_end(
+        let notes = self.page_notes.clone();
+        let end = self.link_end(
             paragraph,
             (r, None),
             (top + gap.total(), gap.own()),
             (bottom, false),
-        )
-        .is_some()
+        );
+        self.page_notes = notes;
+        end.is_some()
     }
 
     /// Where the lines end that the paragraph `paragraph` needs on this page as a link of a
@@ -1682,7 +1739,96 @@ impl Layout<'_> {
         // From Word 2013 on, a kept paragraph that may split splits also when all its lines
         // fit, and its first lines end the chain.
         let splits = may_split && self.settings.mode_rules.splits_kept_paragraphs();
-        Some((y, page_break.is_some() || splits))
+        let fits = self.brought_notes_fit((&lines, needed), (y, own), kept(r) && !splits);
+        fits.then_some((y, page_break.is_some() || splits))
+    }
+
+    /// Whether the footnotes that the first `needed` of the lines `lines` of a link bring have room
+    /// on the page below them. The lines end at `y`, and the paragraph's space after `own` follows
+    /// its last line. The last footnote may have room in part, up to an allowed break, unless
+    /// `whole` asks for it whole because more must follow on the page. The footnotes stay
+    /// recorded on the page.
+    fn brought_notes_fit(
+        &mut self,
+        (lines, needed): (&[Line], usize),
+        (y, own): (Length, Length),
+        whole: bool,
+    ) -> bool {
+        if self.column.cell.is_some() || self.story.is_some() {
+            return true;
+        }
+        let after = if needed == lines.len() {
+            own
+        } else {
+            Length::ZERO
+        };
+        let end = y + after;
+        let brought = lines.get(..needed).unwrap_or_default();
+        let Some((last, before)) = self
+            .last_with_note(brought)
+            .and_then(|at| brought.get(..=at)?.split_last())
+        else {
+            return true;
+        };
+        for line in before {
+            let (numbers, room) = self.new_notes(line);
+            self.add_notes(numbers, room);
+        }
+        let (numbers, room) = self.new_notes(last);
+        let limit = self.body_end();
+        let needed = room - self.note_trailing_slack(&numbers);
+        let fits = end + needed <= limit
+            || (!whole
+                && self
+                    .split_part_for_limit(&numbers, end, limit, false)
+                    .is_some());
+        self.add_notes(numbers, room);
+        fits
+    }
+
+    /// Places wrapped floating drawings of `paragraph` in the current non-last column before a
+    /// pre-mode-15 `keepNext` column break when `keep_only` holds and the paragraph's own first
+    /// line fits in the column, returning the [`super::floating::FloatingFilter`] for laying out
+    /// the paragraph in the next column on the same page.
+    fn preplace_legacy_column_keep_wraps(
+        &mut self,
+        keep_only: bool,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+        drawings_top: Length,
+    ) -> super::floating::FloatingFilter {
+        use super::floating::FloatingFilter;
+        if !keep_only
+            || self.uses_modern_floating_layout()
+            || self.column_index + 1 >= self.columns.len()
+            || !super::floating::has_wrapped_floating(paragraph)
+        {
+            return FloatingFilter::All;
+        }
+        let (lines, mark, _) = self.prepare(paragraph, resolved);
+        let Some(first_line) = lines.first() else {
+            return FloatingFilter::All;
+        };
+        let gap = gap_parts(self.previous.as_ref(), &resolved.props);
+        let last = lines.len() == 1;
+        let size = self.line_box_of(first_line, (mark, last), &resolved.props);
+        let after = self.kept_after(&resolved.props, last);
+        let bottom = self.body_bottom_of(self.output.pages.len());
+        if self.y + gap.after + gap.before + needed_room(&size, after, self.body_notes()) > bottom {
+            return FloatingFilter::All;
+        }
+        let later = self.context.earlier.later_anchors.of(paragraph.id);
+        let waiting = self.floating(
+            paragraph,
+            (drawings_top, &lines, &resolved.props, mark),
+            &later,
+            FloatingFilter::WrappedOnly,
+        );
+        if waiting.placed_any {
+            FloatingFilter::UnwrappedOnly
+        } else {
+            FloatingFilter::All
+        }
     }
 
     fn push_link_wraps(
@@ -1693,6 +1839,7 @@ impl Layout<'_> {
     ) -> bool {
         if self.column.cell.is_some()
             || self.story.is_some()
+            || (!self.uses_modern_floating_layout() && self.column_index + 1 < self.columns.len())
             || self.skips_continuous_end_wrap(paragraph.id, lines, 0)
         {
             return false;
@@ -1850,7 +1997,8 @@ impl Layout<'_> {
     /// of the old one. Where the target takes the border with the paragraph
     /// ([`super::decisions::top_moves_with_paragraph`]), a paragraph of the body with a top
     /// border leaves too when widow control or keep lines together moves all its lines to the
-    /// next page ([`Self::moves_whole`]). An empty line that stays and a page break that leads
+    /// next page ([`Self::moves_whole`]), and so does a paragraph of the body with drawings
+    /// ([`Self::takes_along`]). An empty line that stays and a page break that leads
     /// the paragraph stay on their page, as they do without a border.
     fn first_leaves_page(
         &mut self,
@@ -1877,15 +2025,26 @@ impl Layout<'_> {
                     (lines, frame, props, mark),
                     (room, later),
                 ))
-            || (room > Length::ZERO
-                && !held
-                && self.column.cell.is_none()
-                && super::decisions::top_moves_with_paragraph(&self.context.quirks)
+            || (!held
+                && self.takes_along(anchors, room > Length::ZERO)
                 && self.moves_whole(lines, frame, props, mark));
         self.y -= room;
         if leaves {
             self.own_space_before = self.leave_column(self.own_space_before);
         }
+    }
+
+    /// Whether a paragraph that widow control or keep lines together moves whole to the next page
+    /// takes something along that would be placed before its lines: its drawings (`anchors`),
+    /// unless it goes to a column of the same page below mode 15, or its top border (`bordered`)
+    /// where the target moves it ([`super::decisions::top_moves_with_paragraph`]). In a cell the
+    /// rows decide.
+    fn takes_along(&self, anchors: bool, bordered: bool) -> bool {
+        let same_page =
+            self.column_index + 1 < self.columns.len() && !self.uses_modern_floating_layout();
+        let drawings = anchors && self.story.is_none() && !same_page;
+        let border = bordered && super::decisions::top_moves_with_paragraph(&self.context.quirks);
+        self.column.cell.is_none() && (drawings || border)
     }
 
     /// Whether existing wraps on the page together with `paragraph`'s own non-waiting wrapped
@@ -1993,6 +2152,10 @@ impl Layout<'_> {
         } else {
             BreakPrevious::None
         };
+        let prev_stays = self
+            .previous
+            .as_ref()
+            .is_some_and(|p| p.next_space == NewPageSpace::Stays);
         let prev_for_move = self.previous.clone();
         self.space_before(props);
         self.previous = None;
@@ -2019,7 +2182,7 @@ impl Layout<'_> {
                 }
             }
         }
-        self.new_page_space = if keep_display_space {
+        self.new_page_space = if keep_display_space || prev_stays {
             NewPageSpace::Stays
         } else {
             section_space
@@ -2092,7 +2255,13 @@ impl Layout<'_> {
         }
     }
 
-    fn paragraph(&mut self, paragraph: &Paragraph, resolved: &Resolved, group: &Group) {
+    fn paragraph(
+        &mut self,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+        group: &Group,
+        filter: super::floating::FloatingFilter,
+    ) {
         crate::work::count(crate::work::Counter::ParagraphsVisited, 1);
         self.note_format_changes(paragraph, resolved);
         self.note_comment_ranges(paragraph);
@@ -2132,7 +2301,7 @@ impl Layout<'_> {
                 paragraph,
                 (resolved, props, group, dropped_lead),
                 (lines, mark_face, features),
-                &[],
+                (&[], filter),
             );
             return;
         }
@@ -2142,7 +2311,7 @@ impl Layout<'_> {
             paragraph,
             (resolved, props, group, dropped_lead),
             lines,
-            &later,
+            (&later, filter),
         );
         for drawing in pages.later() {
             self.output.found_later.push((paragraph.id, drawing));
@@ -2160,7 +2329,7 @@ impl Layout<'_> {
         paragraph: &Paragraph,
         (resolved, props, group, dropped_lead): (&Resolved, ParaProps, &Group, bool),
         (lines, mark_face, features): (Vec<Line>, Option<FaceIndex>, RunFeatures),
-        later: &[usize],
+        (later, filter): (&[usize], super::floating::FloatingFilter),
     ) -> AnchorPages {
         let dropped_end = self.start_trailing_break_end(&props, &lines);
         let mut frame = self.frame_with(resolved, dropped_lead);
@@ -2190,8 +2359,12 @@ impl Layout<'_> {
         // The paragraph's drawings count from its top, above its top border.
         let drawings_top = self.y - self.own_space_before;
         let first_on_empty_page = self.page_has_no_line();
-        let mut waiting =
-            self.floating(paragraph, (drawings_top, &lines, &props, mark_face), later);
+        let mut waiting = self.floating(
+            paragraph,
+            (drawings_top, &lines, &props, mark_face),
+            later,
+            filter,
+        );
         let mut from = self.open_paragraph_box(
             (top, between),
             (&props, opening, group),
@@ -2242,17 +2415,12 @@ impl Layout<'_> {
             };
             let piece = narrow.get(index).copied().flatten();
             beside_drop_cap = self.lines_under_drop_cap(line, piece.is_some(), beside_drop_cap);
+            let first_empty_anchor = first_on_empty_page && anchors && index == 0;
+            self.note_body_page_first_para(paragraph.id, false);
             let (top, page, held) = self.draw_paragraph_line(
                 (paragraph, resolved, line_props),
                 (&lines, &frame, piece, now.normal),
-                (
-                    index,
-                    first,
-                    bidi,
-                    mark_face,
-                    anchors,
-                    first_on_empty_page && anchors && index == 0,
-                ),
+                (index, first, bidi, mark_face, anchors, first_empty_anchor),
                 (&mut pages, &mut widows, &mut overflow_previous, &mut from),
             );
             self.space_after_leading_breaks((index, widows.first_line), page, own_before);
@@ -2275,6 +2443,24 @@ impl Layout<'_> {
             (from, above),
         );
         pages
+    }
+
+    /// Records `paragraph` as the first body paragraph of the current page when in the main body
+    /// (optionally requiring the page to have no line yet).
+    fn note_body_page_first_para(
+        &mut self,
+        paragraph: crate::body::ParagraphId,
+        require_empty: bool,
+    ) {
+        if self.column.cell.is_none()
+            && self.story.is_none()
+            && self.page.is_none()
+            && (!require_empty || self.page_has_no_line())
+        {
+            self.output
+                .found
+                .note_page_first_para(self.output.pages.len(), paragraph);
+        }
     }
 
     /// Applies any pending widow break before line `index`, advances past column/page overflow,
@@ -2793,7 +2979,7 @@ impl Layout<'_> {
             .map(|line| self.line_box_of(line, (mark_face, true), props));
         let bottom_inner = bottom.map(|border| {
             let entry = self.open_box_line();
-            let inner = self.bottom_border(props, border, last, last_above);
+            let inner = self.bottom_border(props, border, last.as_ref(), last_above);
             let drawn = entry.map(|(entry, first)| DrawnLine {
                 entry,
                 places: (first, self.items.len()),
@@ -3459,10 +3645,15 @@ impl Layout<'_> {
                 let now = self.wrap_for(frame, (line_index, line_index == first_line), flags.bidi);
                 y = self.advance_forecast_wraps(y, &mut space_before, &size, after, now, true);
             }
+            let defer_first = self.may_defer_first_note(from + index, last, flags.widow_control);
             let over = if let Some(limit) = limit {
-                self.forecast_cell_over(line, (y, &size, after), (limit, first, had_part))
+                self.forecast_cell_over(
+                    line,
+                    (y, &size, after),
+                    (limit, first, had_part, defer_first),
+                )
             } else {
-                self.forecast_over(line, (y, &size, after), first)
+                self.forecast_over(line, (y, &size, after), (from + index, first), defer_first)
             };
             if over && !first {
                 return Some(index);
@@ -3483,7 +3674,7 @@ impl Layout<'_> {
         &mut self,
         line: &Line,
         (y, size, after): (Length, &super::line::height::LineBox, Length),
-        (limit, first, had_part): (Length, bool, bool),
+        (limit, first, had_part, defer_first): (Length, bool, bool, bool),
     ) -> bool {
         let line_bottom = y + self.line_room(size, after);
         if self.fragment_defers_notes() {
@@ -3501,7 +3692,7 @@ impl Layout<'_> {
             && room > Length::ZERO
             && line_bottom <= cur_limit
             && let Some((with_part, part)) =
-                self.split_part_for_limit(&numbers, line_bottom, cur_limit)
+                self.split_part_for_limit(&numbers, line_bottom, cur_limit, defer_first)
         {
             self.add_notes(numbers, with_part);
             self.keep_part(part);
@@ -3514,21 +3705,24 @@ impl Layout<'_> {
     /// Whether a line of the body at `y`, with the box `size` and the space `after`, has no
     /// room above the footnotes of the page, in a forecast: it records the line's footnotes.
     /// A line whose footnote goes on to the next page has room, and the lines after it have
-    /// none. `first` is the first line of a page, which stays in any case.
+    /// none. `index` is the line's index in its paragraph, and `first` is the first line of a
+    /// page, which stays in any case.
     fn forecast_over(
         &mut self,
         line: &Line,
         (y, size, after): (Length, &super::line::height::LineBox, Length),
-        first: bool,
+        (index, first): (usize, bool),
+        defer_first: bool,
     ) -> bool {
         let (numbers, room) = self.new_notes(line);
         if self.body_has_ended() {
             return true;
         }
         let slack = self.note_trailing_slack(&numbers);
-        let over = self.lacks_room_at(y, size, after, room, slack);
+        let bound = self.bound_height(index);
+        let over = self.lacks_room_at(y + bound, size, after, room, slack);
         let part = if over && !first {
-            self.split_part(&numbers, (y, size, after), Length::ZERO)
+            self.split_part(&numbers, (y, size, after), bound, defer_first)
         } else {
             None
         };
@@ -3577,12 +3771,47 @@ impl Layout<'_> {
         // control moves that break down: the lines that it binds to the line stay.
         if splits && !whole {
             if let Some(first) = first_break {
-                self.reserve_bound_lines(lines, (props, mark), first);
+                self.reserve_bound_lines(lines, (props, mark), (0, first, first));
             }
             return None;
         }
         let first_break = first_break.filter(|index| *index > 0)?;
-        widow_break_offset(first_break, lines.len(), whole)
+        let moved = widow_break_offset(first_break, lines.len(), whole)?;
+        let bound = if whole { lines.len() } else { first_break };
+        let stays = limit.is_none()
+            && self.splits_note_of_moved(
+                lines,
+                (frame, 0, first_line),
+                (props, mark),
+                (moved, first_break, bound),
+            );
+        (!stays).then_some(moved)
+    }
+
+    /// Whether the lines from `moved` on, which widow control or `w:keepLines` would take to the
+    /// next page because the line `first` has no room, stay: the footnote of the last of them
+    /// that brings one leaves room in part for the lines that must stay with its line, up to the
+    /// line `bound` and those that widow control binds to it. Then it reserves their room, so
+    /// that the footnote goes on to the next page.
+    fn splits_note_of_moved(
+        &mut self,
+        lines: &[Line],
+        (frame, from, first_line): (&Frame, usize, usize),
+        (props, mark): (&ParaProps, Option<FaceIndex>),
+        (moved, first, bound): (usize, usize, usize),
+    ) -> bool {
+        let before = lines.get(moved..first).unwrap_or_default();
+        let Some(at) = self.last_with_note(before) else {
+            return false;
+        };
+        let after = moved + at + 1;
+        let notes = self.page_notes.clone();
+        self.reserve_bound_lines(lines, (props, mark), (from, after, bound));
+        let reserved = self.page_notes.clone();
+        let found = self.first_break(lines, (frame, from, first_line), props, mark, None);
+        let splits = found == Some(after) && self.forecast_splits(&notes);
+        self.page_notes = if splits { reserved } else { notes };
+        splits
     }
 
     /// Forecasts a widow/orphan (or `w:keepLines` when `from == 0`) break for the remaining lines
@@ -3607,12 +3836,20 @@ impl Layout<'_> {
         self.page_notes = notes;
         if splits && !whole {
             if let Some(rel) = first_break {
-                self.reserve_bound_lines(remaining, (props, mark), rel);
+                self.reserve_bound_lines(remaining, (props, mark), (from, rel, rel));
             }
             return None;
         }
         let rel = first_break.filter(|index| *index > 0)?;
-        widow_break_offset(rel, remaining.len(), whole).map(|offset| from + offset)
+        let moved = widow_break_offset(rel, remaining.len(), whole)?;
+        let bound = if whole { remaining.len() } else { rel };
+        let stays = self.splits_note_of_moved(
+            remaining,
+            (frame, from, first_line),
+            (props, mark),
+            (moved, rel, bound),
+        );
+        (!stays).then_some(from + moved)
     }
 
     /// The widow break that a paragraph of the lines `lines` starts with: the forecast of its
@@ -3880,7 +4117,7 @@ impl Layout<'_> {
         &mut self,
         props: &ParaProps,
         border: Border,
-        last: Option<super::line::height::LineBox>,
+        last: Option<&super::line::height::LineBox>,
         last_above: Length,
     ) -> Length {
         let above = self.y;
@@ -3896,12 +4133,12 @@ impl Layout<'_> {
             } else {
                 Length::ZERO
             };
-            self.bottom_line_from_text_edge(&size, props, border, (Length::ZERO, after, last_above))
+            self.bottom_line_from_text_edge(size, props, border, (Length::ZERO, after, last_above))
         } else if let Some(size) = multiple {
             // The space after that follows the line joins the border's width and space.
             let after = self.kept_after(props, true);
             self.bottom_line_from_text_edge(
-                &size,
+                size,
                 props,
                 border,
                 (size.multiple_extra(), after, last_above),
@@ -3918,7 +4155,8 @@ impl Layout<'_> {
     /// `rule`. Below a top border: `rule` with the line's extra room from an at-least minimum
     /// above the text, rounded to the nearest dot, but no more than the line's height with
     /// `rule` and the bottom border's room that the side names, rounded to the nearest dot, less
-    /// the line's ascent and descent, each rounded to the nearest dot. Above a bottom border,
+    /// the line's ascent and descent, each rounded to the nearest dot, where the ascent of a line
+    /// whose height a taller inline object sets is the object's height. Above a bottom border,
     /// with the part `below` of the line below its text and the room `above` above its text that
     /// the side names: `rule` with `below`, rounded to the nearest dot, less `below` rounded to
     /// the nearest dot, but no more than the line's height with `rule` and `above`, rounded to
@@ -3932,7 +4170,10 @@ impl Layout<'_> {
     ) -> Length {
         let device = self.device;
         let extra = line_box.least_extra();
-        let glyphs = device.snap(line_box.ascent) + device.snap(line_box.descent);
+        // On a line whose height a taller inline object sets, the object's height stands in
+        // place of the text's ascent.
+        let ascent = line_box.single.map_or(line_box.ascent, |(top, _)| top);
+        let glyphs = device.snap(ascent) + device.snap(line_box.descent);
         let (outer, line) = match side {
             TextEdgeSide::Top(held) => (
                 device.snap(rule + extra),
@@ -3952,7 +4193,8 @@ impl Layout<'_> {
     /// Draws a paragraph's top border line from the rounded text edge below it, under
     /// `BorderTextEdge::Rounded`, above a first line of the box `size` that holds the room
     /// `held` of the paragraph's bottom border below its text: the place before the border
-    /// rounded to the nearest dot, plus the whole dots of [`Self::text_edge_room`], less
+    /// rounded to the nearest dot, plus the whole dots of [`Self::text_edge_room`], floored at
+    /// [`Self::drawn_room`] so that the drawn line never reaches above that rounded place, less
     /// the border's space and each of its lines and gaps rounded down to whole dots, a line or a
     /// gap at least one dot. It adds the border's width and space to the paragraph and returns
     /// the top and the bottom of the line as drawn.
@@ -3963,7 +4205,9 @@ impl Layout<'_> {
         border: Border,
     ) -> (Length, Length) {
         let rule = border.total_width() + border.space;
-        let room = self.text_edge_room(size, rule, TextEdgeSide::Top(held));
+        let room = self
+            .text_edge_room(size, rule, TextEdgeSide::Top(held))
+            .max(self.drawn_room(&self.drawn_parts(border), border));
         let edge = self.device.snap(self.y) + room;
         self.top_line_above(edge, props, border)
     }
@@ -3992,8 +4236,7 @@ impl Layout<'_> {
         let rule = border.total_width() + border.space;
         let edges = self.border_edges(props);
         let parts = self.drawn_parts(border);
-        let room = parts.iter().copied().sum::<Length>() + self.device.floor(border.space);
-        let top = edge - room;
+        let top = edge - self.drawn_room(&parts, border);
         let bottom = self.stacked_lines(&parts, edges, top, border);
         self.y += rule;
         (top, bottom)
@@ -4019,7 +4262,7 @@ impl Layout<'_> {
     ) -> Length {
         let rule = border.space + border.total_width();
         let parts = self.drawn_parts(border);
-        let drawn_room = parts.iter().copied().sum::<Length>() + self.device.floor(border.space);
+        let drawn_room = self.drawn_room(&parts, border);
         let room = self
             .text_edge_room(size, rule + after, TextEdgeSide::Bottom { below, above })
             .max(drawn_room);
@@ -4059,6 +4302,12 @@ impl Layout<'_> {
     /// gaps between them ([`Border::touches`]).
     fn drawn_parts(&self, border: Border) -> Vec<Length> {
         box_corners::drawn_parts_of(&self.device, border)
+    }
+
+    /// The whole dots that the drawn lines and gaps `parts` of `border` and its space rounded
+    /// down to whole dots take together, between its outer edge and its text edge.
+    fn drawn_room(&self, parts: &[Length], border: Border) -> Length {
+        parts.iter().copied().sum::<Length>() + self.device.floor(border.space)
     }
 
     /// The thickness of a paragraph border's line as drawn: rounded down to whole device dots,

@@ -152,6 +152,15 @@ impl Camera {
         })
     }
 
+    /// How large a length at the point `(x, y, z)` looks: 1 over its depth in perspective, and the
+    /// same everywhere without it.
+    pub(crate) fn magnification(&self, point: (f64, f64, f64)) -> f64 {
+        match self.projection {
+            Projection::Perspective { .. } => 1.0 / self.project(point).depth,
+            Projection::Orthographic { .. } => 1.0,
+        }
+    }
+
     /// The point `(x, y, z)` of the pie in the picture: `x` to the right, `y` away from the
     /// viewer and `z` up, in radii from the center of the bottom face.
     pub(crate) fn project(&self, (x, y, z): (f64, f64, f64)) -> Projected {

@@ -6,12 +6,12 @@ use f_office_units::Length;
 
 use crate::grid::DOT;
 use crate::layout::testing::{
-    EAST_ASIAN_FAKE, LETTER, NORMAL, at, base, du, find, lay_out, on_base_with, p, pass_with,
-    rects, table,
+    EAST_ASIAN_FAKE, LETTER, NORMAL, at, base, du, find, find_all, lay_out, on_base_with, p,
+    pass_with, rects, table,
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
-    GridMultipleLine, GridPitchUnit, GridSingleLine, GridStepsTop, NoBreakSpaceShare,
+    GridBand, GridMultipleLine, GridPitchUnit, GridSingleLine, GridStepsTop, NoBreakSpaceShare,
     TwipLengthUnit,
 };
 
@@ -579,6 +579,31 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
     assert_eq!(make_at_least(398, 0), 366);
     assert_eq!(make_at_least(398, 5), 365);
     assert_eq!(make_at_least(400, 5), 366);
+}
+
+#[test]
+fn centers_at_least_grid_text_between_its_exact_top_and_bottom_dots() {
+    // At 300 dpi on pitch = 312 twips (65 dots), a line of at least `min` without space after,
+    // whose minimum is taller than its one grid step. The text's exact top lies at
+    // `min - 65 + extra` and its exact bottom at `min - extra`, each rounded to the nearest dot;
+    // the rounded ascent and descent stand centered between those dots, a half dot down the
+    // page, and the descent never ends below the dot of the bottom of the minimum.
+    let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
+    let make = |min: u32, size: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{min}" w:lineRule="atLeast" w:after="0"/><w:rPr><w:sz w:val="{size}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        at(&list, 'a').1
+    };
+    // 10.5 pt: ascent 35 dots, descent 8.75 (9), extra 10.625. min = 402 twips (83.75 dots):
+    // top round(29.375) = 29, bottom 84 - 11 = 73, free 73 - 29 - 44 = 0 -> 29 + 35 = 64. The
+    // grown line's descent below the minimum's whole dots would give 84 - 19 = 65.
+    assert_eq!(make(402, 21), 364);
+    // 15.5 pt: ascent 51.667 (52), descent 12.917 (13), extra 0.208. min = 400 twips (83.333
+    // dots): top round(18.542) = 19, bottom 83 - 0 = 83, free -1 -> 19 + 52 = 71, but the
+    // descent would end on dot 84, below the minimum's dot 83, so 83 - 13 = 70.
+    assert_eq!(make(400, 31), 370);
 }
 
 #[test]
@@ -2026,6 +2051,59 @@ fn east_asian_auto_space_applies_negative_extra_pitch_and_clamps_at_zero() {
     );
 }
 
+/// A justified line spreads its room over the gaps between its letters with `w:wordWrap` off beside
+/// an East Asian default font, in every mode.
+#[test]
+fn spreads_room_between_letters_with_word_wrap_off() {
+    let widened = |wrap: &str, fonts: &str, mode| {
+        let body = format!(
+            r#"<w:p><w:pPr>{wrap}<w:jc w:val="both"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+            "a".repeat(100)
+        );
+        let list = lay_out(&body, &run_defaults(fonts), mode);
+        let places = find_all(&list, 'a');
+        let first: Vec<i64> = places
+            .iter()
+            .filter(|place| place.2 == places[0].2)
+            .map(|place| place.1)
+            .collect();
+        let unspread = places[places.len() - 1].1 - places[places.len() - 2].1;
+        (first[first.len() - 1] - first[0]) > unspread * i64::try_from(first.len() - 1).unwrap()
+    };
+    let off = r#"<w:wordWrap w:val="0"/>"#;
+    let named = r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/>"#;
+    for mode in [Some(15), Some(14), Some(12)] {
+        assert!(widened(off, named, mode), "{mode:?}");
+        assert!(!widened("", named, mode), "{mode:?}");
+        assert!(!widened(off, "", mode), "{mode:?}");
+    }
+}
+
+/// With `w:wordWrap` off, a word that would fit on the next line breaks from mode 14 on, and in
+/// every mode beside an East Asian default font of a language other than Korean.
+#[test]
+fn breaks_words_with_word_wrap_off_in_old_modes_only_beside_an_east_asian_default() {
+    let body = format!(
+        r#"<w:p><w:pPr><w:wordWrap w:val="0"/></w:pPr><w:r><w:t>{} b{}</w:t></w:r></w:p>"#,
+        "a".repeat(60),
+        "c".repeat(60)
+    );
+    let breaks = |fonts: &str, mode| {
+        let list = lay_out(&body, &run_defaults(fonts), mode);
+        find(&list, 'a').2 == find(&list, 'b').2
+    };
+    let named = r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/>"#;
+    let korean = r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/><w:lang w:eastAsia="ko-KR"/>"#;
+    for mode in [Some(15), Some(14)] {
+        assert!(breaks("", mode) && breaks(named, mode), "{mode:?}");
+        assert!(!breaks(korean, mode), "{mode:?}");
+    }
+    for mode in [Some(12), Some(11), None] {
+        assert!(!breaks("", mode) && !breaks(korean, mode), "{mode:?}");
+        assert!(breaks(named, mode), "{mode:?}");
+    }
+}
+
 #[test]
 fn keeps_trailing_spaces_and_balances_all_spaces_under_east_asian_word_wrap_off() {
     use crate::body::Body;
@@ -2463,6 +2541,61 @@ fn tiles_single_short_multiple_and_exact_highlight_bands_to_line_box() {
 }
 
 #[test]
+fn fills_the_exact_line_box_with_the_highlight_band_also_on_a_line_grid() {
+    // On a grid of lines, an exact line of 18 pt fills its whole box with its band, as off the
+    // grid, and a single line keeps the text band around its baseline.
+    let grid = r#"<w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#;
+    let rects = |body: &str| page_rect_items(&lay_out(body, NORMAL, None));
+    let exact = rects(&format!(
+        "{}{grid}",
+        highlighted_para(r#"w:line="360" w:lineRule="exact""#, "exact 18pt")
+    ));
+    assert_eq!(exact[0].height, Length::from_points(18).unwrap());
+    let single = rects(&format!(
+        "{}{grid}",
+        highlighted_para(r#"w:line="240" w:lineRule="auto""#, "single")
+    ));
+    let off_grid = rects(&highlighted_para(
+        r#"w:line="240" w:lineRule="auto""#,
+        "single",
+    ));
+    assert_eq!(single[0].height, off_grid[0].height);
+}
+
+#[test]
+fn starts_the_band_of_a_grid_line_at_its_centered_text_top_where_the_target_does() {
+    // A single line of the fake font at 10 pt (33.333 dots above the baseline and 8.333 below,
+    // a text of 41.667) on a grid of 317 twips, 66.042 dots: its parts, 33 and 8, leave 25 of
+    // the steps' 66 dots, so its baseline lies 33 + 13 below the steps' top. Its text centered
+    // in the steps has its exact top 12.188 dots below that top, on dot 12: the band starts 34
+    // dots above the baseline where the target starts it at that top, and 33, the top of the
+    // text band, where it does not. Its bottom stays the 8 dots of the descent below.
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{}</w:p>{}"#,
+        styled_run(r#"<w:sz w:val="20"/><w:highlight w:val="yellow"/>"#, "a"),
+        grid_section(317)
+    );
+    for (variant, above) in [(GridBand::TextBand, 33), (GridBand::CenteredText, 34)] {
+        let target = on_base_with(|profile| {
+            profile
+                .with_variant(TwipLengthUnit::Nearest4096ths)
+                .with_variant(GridSingleLine::PartsRounded)
+                .with_variant(variant)
+        });
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        let baseline = at(&list, 'a').1 * DOT;
+        let band = page_rect_items(&list);
+        assert_eq!(band.len(), 1, "{variant:?}");
+        assert_eq!(baseline - band[0].y.units(), above * DOT, "{variant:?}");
+        assert_eq!(
+            band[0].y.units() + band[0].height.units() - baseline,
+            8 * DOT,
+            "{variant:?}"
+        );
+    }
+}
+
+#[test]
 fn anchors_multiple_and_at_least_highlight_bands_to_box_edges() {
     let rects = |body: &str| page_rect_items(&lay_out(body, NORMAL, None));
     let single = rects(&highlighted_para(
@@ -2483,6 +2616,43 @@ fn anchors_multiple_and_at_least_highlight_bands_to_box_edges() {
         at_least[0].y + at_least[0].height,
         single[0].y + Length::from_points(18).unwrap()
     );
+}
+
+#[test]
+fn equation_highlight_band_includes_below_text_room_on_spaced_and_at_least_lines() {
+    let shd_eq = |spacing: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" {spacing}/></w:pPr><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath><m:r><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:shd w:val="clear" w:fill="FFF2CC"/></w:rPr><m:t>A=</m:t></m:r><m:f><m:num><m:r><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><m:t>x+1</m:t></m:r></m:num><m:den><m:r><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><m:t>y-1</m:t></m:r></m:den></m:f></m:oMath></m:oMathPara></w:p>"#
+        )
+    };
+    let outer_height = |spacing: &str| {
+        let yellow = f_office_paint::Rgb {
+            r: 255,
+            g: 242,
+            b: 204,
+        };
+        page_rect_items(&crate::layout::testing::lay_out_as(
+            &shd_eq(spacing),
+            None,
+            15,
+            crate::quirks::HeldBoxRoom::RoomBelow,
+        ))
+        .into_iter()
+        .filter(|r| r.color == yellow)
+        .map(|r| r.height)
+        .max()
+        .unwrap_or(Length::ZERO)
+    };
+    let single = outer_height(r#"w:after="0" w:line="240" w:lineRule="auto""#);
+    assert!(single > Length::ZERO);
+    let spaced_after = outer_height(r#"w:after="120" w:line="240" w:lineRule="auto""#);
+    let mult_2x = outer_height(r#"w:after="0" w:line="480" w:lineRule="auto""#);
+    let at_least = outer_height(r#"w:after="0" w:line="800" w:lineRule="atLeast""#);
+    let diff = |a: Length, b: Length| (a.units() - b.units()).abs();
+    let one_dot = Length::from_points(1).unwrap().units() / 8;
+    assert!(diff(spaced_after, single) <= one_dot);
+    assert!(diff(mult_2x, single) <= one_dot);
+    assert!(diff(at_least, single) <= one_dot);
 }
 
 #[test]
@@ -2761,6 +2931,26 @@ fn fit_text_groups_by_id_overrides_spacing_and_stays_atomic() {
 }
 
 #[test]
+fn fit_text_counts_negative_spacing_and_refits_a_stale_fit() {
+    let pt = |v: i64| v * 25_400;
+
+    // Negative w:spacing on the last run counts: 4*5 + 3*3 - 3 = 26 pt == w:val="520" -> preserved.
+    let negative = fit_text_glyph_xs(
+        r#"<w:p><w:r><w:rPr><w:spacing w:val="60"/><w:fitText w:val="520" w:id="22"/></w:rPr><w:t>abc</w:t></w:r><w:r><w:rPr><w:spacing w:val="-60"/><w:fitText w:val="520" w:id="22"/></w:rPr><w:t>d</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(negative[1].1 - negative[0].1, pt(8));
+    assert_eq!(negative[4].1 - negative[0].1, pt(26));
+
+    // Only the last character is spaced and the span misses its width (4*4 + 3 = 19 pt against
+    // 10 pt): w:w and w:spacing are dropped, and the 20 pt of the unscaled glyphs scale to 50%.
+    let stale = fit_text_glyph_xs(
+        r#"<w:p><w:r><w:rPr><w:w w:val="80"/><w:fitText w:val="200" w:id="23"/></w:rPr><w:t>abc</w:t></w:r><w:r><w:rPr><w:w w:val="80"/><w:spacing w:val="60"/><w:fitText w:val="200" w:id="23"/></w:rPr><w:t>d</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(stale[1].1 - stale[0].1, pt(5) / 2);
+    assert_eq!(stale[4].1 - stale[0].1, pt(10));
+}
+
+#[test]
 fn fit_text_preserves_prefitted_scale_spacing_and_stops_at_tab() {
     let pt = |v: i64| v * 25_400;
 
@@ -2877,7 +3067,7 @@ fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
 }
 
 /// The run of an inline rectangle filled black, 1 inch wide and `high` twips high.
-fn black_box_run(high: i64) -> String {
+pub(super) fn black_box_run(high: i64) -> String {
     let cy = high * 635;
     format!(
         r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="box"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
@@ -3003,6 +3193,83 @@ fn places_the_text_beside_a_taller_inline_shape_by_the_box_of_a_single_line() {
     assert!(
         rounded.iter().zip(&single).any(|(r, s)| r.2 != s.2),
         "{rounded:?} {single:?}"
+    );
+}
+
+#[test]
+fn ends_a_run_s_underline_at_the_next_run_s_first_glyph_where_its_lines_follow_the_steps() {
+    use crate::quirks::RunLineSpan::{Advances, Steps};
+    // A justified paragraph of ideographs of 17.5 pt at 35 pt, under run defaults that name a
+    // font made for East Asian text, whose first line spreads its room over the gaps between
+    // its ideographs; its first ideograph is underlined, in a run of its own.
+    let styles = run_defaults(&format!(
+        r#"<w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/><w:sz w:val="70"/>"#
+    ));
+    let body = format!(
+        r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>中</w:t></w:r><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        "文".repeat(40)
+    );
+    let ends = |variant| {
+        let target = on_base_with(|p| p.with_variant(variant));
+        let list = pass_with(
+            &body,
+            (&styles, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let underlines: Vec<i64> = rects(&list, 0).iter().map(|r| r.0 + r.2).collect();
+        (underlines, find(&list, '中').1, find(&list, '文').1)
+    };
+    // Where the lines follow the steps, the underline ends on the dot of the next ideograph's
+    // step, over the gap's share of the room, within a dot of where the writer draws it; else
+    // at the end of the underlined ideograph's own advance, dots before the next.
+    let (stepped, _, next) = ends(Steps);
+    assert_eq!(stepped.len(), 1);
+    assert!((stepped[0] * DOT - next).abs() < DOT, "{stepped:?} {next}");
+    let (advanced, first, next) = ends(Advances);
+    assert_eq!(advanced.len(), 1);
+    assert!(next - first > 35 * 25_400 / 2 + DOT, "{first} {next}");
+    assert!(
+        (advanced[0] * DOT - (first + 35 * 25_400 / 2)).abs() < DOT,
+        "{advanced:?} {first}"
+    );
+}
+
+#[test]
+fn starts_a_run_s_underline_after_the_lead_of_a_line_start_mark_where_its_lines_follow_the_steps() {
+    use crate::quirks::RunLineSpan::{Advances, Steps};
+    use crate::quirks::TopLinePunct::HalfBefore;
+    // An underlined paragraph that compresses the punctuation at the start of its lines
+    // (`w:topLinePunct`) and starts with an opening mark, under run defaults that name a font
+    // made for East Asian text: the line starts half the mark's advance before its place at the
+    // left margin of 1 inch, 300 dots.
+    let styles = run_defaults(&format!(r#"<w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/>"#));
+    let body = r#"<w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>（文</w:t></w:r></w:p>"#;
+    let starts = |variant| {
+        let target = on_base_with(|p| p.with_variant(HalfBefore).with_variant(variant));
+        let list = pass_with(
+            body,
+            (&styles, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let underlines: Vec<i64> = rects(&list, 0).iter().map(|r| r.0).collect();
+        (underlines, find(&list, '（').1)
+    };
+    // Where the lines follow the steps, the underline starts at the line's place without the
+    // lead; else at the mark's own place, before it.
+    let (stepped, mark) = starts(Steps);
+    assert!(mark < 300 * DOT, "{mark}");
+    assert_eq!(stepped, [300]);
+    let (advanced, mark) = starts(Advances);
+    assert_eq!(advanced.len(), 1);
+    assert!(
+        (advanced[0] * DOT - mark).abs() < DOT,
+        "{advanced:?} {mark}"
     );
 }
 

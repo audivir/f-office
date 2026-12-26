@@ -1740,7 +1740,7 @@ impl ShapeLook {
     ) -> Vec<Item> {
         let bands = compound_bands(half, parts);
         if let Some(style) = dash {
-            let items = self.stroke_closed_dashed_bands(shown, color, &bands, style);
+            let items = self.stroke_closed_dashed_bands(shown, color, half, &bands, style);
             if !items.is_empty() {
                 return items;
             }
@@ -1764,14 +1764,31 @@ impl ShapeLook {
     }
 
     /// Strokes each compound band of a closed preset shape with a dash pattern scaled to the
-    /// full outline width.
+    /// full outline width. For round caps, all bands share the centerline with full-width
+    /// semicircular dash caps via [`stroke::compound_round_dashes`].
     fn stroke_closed_dashed_bands(
         &self,
         shown: Edges<Length>,
         color: Rgb,
+        half: Length,
         bands: &[(Length, Length)],
         style: &DashStyle,
     ) -> Vec<Item> {
+        if style.cap == StrokeCap::Round && half > Length::ZERO {
+            // `bands` runs outward (+half) to inward (-half); `compound_round_dashes` expects
+            // increasing signed distances along the outward normal (-dy, dx).
+            let mut edges = Vec::with_capacity(bands.len() * 2);
+            for &(outer, inner) in bands.iter().rev() {
+                edges.push(inner);
+                edges.push(outer);
+            }
+            let points = self.dashed_outline_points(shown);
+            if let Some(commands) =
+                stroke::compound_round_dashes(&points, half, &edges, &style.pattern, MAX_DASHES)
+            {
+                return vec![path(commands, color, FillRule::NonZero)];
+            }
+        }
         let mut items = Vec::with_capacity(bands.len());
         for &(outer, inner) in bands {
             let mid = (outer + inner).div_toward_zero(2);

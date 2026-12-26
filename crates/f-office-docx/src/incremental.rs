@@ -430,13 +430,14 @@ fn scan_drawing(
     }
     let fonts = scan.shaper.fonts();
     let lacking = (drawing.text_path.as_ref()).filter(|path| {
-        (fonts.face(&path.face, false, false))
-            .or_else(|| fonts.family_substitute(&path.face, false, false))
+        let (bold, italic) = (path.style.bold(), path.style.italic());
+        (fonts.face(&path.face, bold, italic))
+            .or_else(|| fonts.family_substitute(&path.face, bold, italic))
             .is_none()
     });
     if let Some(path) = lacking {
         let face = path.face.as_str().to_owned();
-        let need = (Some(face.clone()), vec![face], FaceStyle::Regular);
+        let need = (Some(face.clone()), vec![face], path.style);
         if !out.text.contains(&need) {
             out.text.push(need);
         }

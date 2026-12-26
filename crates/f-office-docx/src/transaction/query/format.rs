@@ -497,7 +497,7 @@ impl SourceDocument {
     }
 
     /// The target of the main part's relationship `id`.
-    fn relationship_target(&self, id: &str) -> Option<String> {
+    pub(in crate::transaction) fn relationship_target(&self, id: &str) -> Option<String> {
         let part = self.parts.xml(&self.parts.relationships_name())?;
         let root = part.root_element().ok()?;
         part.children(root)

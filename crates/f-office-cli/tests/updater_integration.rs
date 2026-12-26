@@ -1051,3 +1051,132 @@ fn downgrade_via_tag_refuses_without_force_and_succeeds_with_force() {
     );
     assert_eq!(binary_version(&exe), "foffice 0.0.1");
 }
+
+#[test]
+fn macos_app_bundle_foffice_refuses_self_update_and_skips_background() {
+    let work = tempfile::tempdir().expect("work dir");
+    let cache_dir = work.path().join("cache");
+    let archive = package_archive(host_target_triple(), &fixtures().valid_v9);
+    let server = start_standard_server(NEXT_VERSION, 1, None, archive, None, Duration::ZERO);
+
+    let mac_bundle_dir = work
+        .path()
+        .join("F-Office Preview.app")
+        .join("Contents")
+        .join("MacOS");
+    let (bundle_exe, bundle_orig) = install_real_foffice(&mac_bundle_dir);
+
+    let refused = run_installed(&bundle_exe, &["update"], &server.base_url, &cache_dir, &[]);
+    assert!(
+        !refused.status.success(),
+        "bundled foffice must refuse self-update"
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("Check for Updates"),
+        "expected desktop updater hint, got: {stderr}"
+    );
+    assert_eq!(fs::read(&bundle_exe).expect("read"), bundle_orig);
+
+    // Background trigger on a normal command must make zero requests and leave the bundle untouched.
+    let before_reqs = server.request_count();
+    let cfg = run_installed(
+        &bundle_exe,
+        &["config", "--format", "json"],
+        &server.base_url,
+        &cache_dir,
+        &[],
+    );
+    assert!(cfg.status.success());
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(server.request_count(), before_reqs);
+    assert_eq!(fs::read(&bundle_exe).expect("read"), bundle_orig);
+}
+
+#[test]
+fn sibling_desktop_gui_foffice_refuses_self_update() {
+    let work = tempfile::tempdir().expect("work dir");
+    let cache_dir = work.path().join("cache");
+    let archive = package_archive(host_target_triple(), &fixtures().valid_v9);
+    let server = start_standard_server(NEXT_VERSION, 1, None, archive, None, Duration::ZERO);
+
+    let sibling_dir = work.path().join("desktop-dir");
+    let (sibling_exe, sibling_orig) = install_real_foffice(&sibling_dir);
+    let gui_name = if cfg!(windows) {
+        "f-office-desktop.exe"
+    } else {
+        "f-office-desktop"
+    };
+    fs::write(sibling_dir.join(gui_name), b"desktop-gui").expect("write sibling gui");
+
+    let refused_sibling =
+        run_installed(&sibling_exe, &["update"], &server.base_url, &cache_dir, &[]);
+    assert!(!refused_sibling.status.success());
+    assert!(String::from_utf8_lossy(&refused_sibling.stderr).contains("Check for Updates"));
+    assert_eq!(fs::read(&sibling_exe).expect("read"), sibling_orig);
+}
+
+#[test]
+fn cross_channel_manifest_is_rejected_without_falling_back_to_checksums() {
+    let work = tempfile::tempdir().expect("work dir");
+    let install_dir = work.path().join("bin");
+    let cache_dir = work.path().join("cache");
+    let (exe, original_bytes) = install_real_foffice(&install_dir);
+
+    let target = host_target_triple();
+    let filename = archive_filename(NEXT_VERSION, target);
+    let archive = package_archive(target, &fixtures().valid_v9);
+    let sha = sha256_hex(&archive);
+
+    let mut routes = HashMap::new();
+    let preview_manifest = serde_json::json!({
+        "schema": 1,
+        "channel": "preview",
+        "generation": 1,
+        "version": NEXT_VERSION,
+        "targets": {
+            target: {
+                "url": format!("http://127.0.0.1:1/{filename}"),
+                "sha256": sha,
+            }
+        }
+    });
+    routes.insert(
+        "/releases/latest.json".to_owned(),
+        MockReply::Static {
+            status: 200,
+            content_type: "application/json",
+            body: serde_json::to_vec(&preview_manifest).expect("manifest json"),
+            delay: Duration::ZERO,
+        },
+    );
+    // Even if SHA256SUMS.txt is served, a cross-channel manifest MUST NOT fall back to it.
+    routes.insert(
+        "/SHA256SUMS.txt".to_owned(),
+        MockReply::Static {
+            status: 200,
+            content_type: "text/plain",
+            body: format!("{sha}  {filename}\n").into_bytes(),
+            delay: Duration::ZERO,
+        },
+    );
+    routes.insert(
+        format!("/{filename}"),
+        MockReply::Static {
+            status: 200,
+            content_type: "application/octet-stream",
+            body: archive,
+            delay: Duration::ZERO,
+        },
+    );
+    let server = MockReleaseServer::start(routes);
+
+    let out = run_installed(&exe, &["update"], &server.base_url, &cache_dir, &[]);
+    assert!(!out.status.success(), "cross-channel manifest must fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("cross-channel"),
+        "expected cross-channel error, got: {stderr}"
+    );
+    assert_eq!(fs::read(&exe).expect("read"), original_bytes);
+}

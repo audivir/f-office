@@ -4,7 +4,7 @@ This folder builds reproducible `.deb` (Ubuntu/Debian) and `.rpm` (Fedora) packa
 
 ## Contents
 
-- `f-office.desktop` — freedesktop launcher registering `/usr/libexec/f-office-desktop %F`, `Icon=f-office`, `StartupWMClass=f-office`, and `.docx`/`.doc` (`application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;`).
+- `f-office.desktop` — freedesktop launcher registering `/usr/libexec/f-office-desktop %U`, `Icon=f-office`, `StartupWMClass=f-office`, `.docx`/`.doc` (`application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;`), and the `f-office://` links of sign-in and of files opened from f-office.org (`x-scheme-handler/f-office;`).
 - `icons/hicolor/` — scalable SVG and rendered PNG app icons (`16x16` through `512x512`).
 - `repo/f-office.sources` — DEB822 `apt` source pointing to `https://f-office.org/repo/apt` with `Signed-By: /usr/share/keyrings/f-office.gpg`.
 - `repo/f-office.repo` — `dnf` repository definition pointing to `https://f-office.org/repo/rpm/$basearch` with `gpgcheck=1` and `repo_gpgcheck=1`.

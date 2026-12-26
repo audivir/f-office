@@ -762,10 +762,12 @@ fn lists_each_value_with_the_value_that_it_overrides() {
 
 #[test]
 fn lists_the_entries_of_a_layer_as_written() {
-    let entries = super::facts::entries(&layer(
+    let value: serde_json::Value = serde_json::from_str(
         r#"{"quirks":{"DescentRounding":{"value":"TruncateToTwips"}},
             "writer":{"digits":{"value":5},"offset":{"value":"off"}}}"#,
-    ));
+    )
+    .unwrap();
+    let entries = super::raw::entries_from_json(&value);
     let entries: Vec<_> = entries
         .iter()
         .map(|e| (e.section, e.name.as_str(), e.value.as_str()))

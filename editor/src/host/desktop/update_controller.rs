@@ -16,12 +16,14 @@ use super::update_notes::{
     mark_presented_at, parse_single_release_notes, record_launch_at, upsert_cached_notes_at,
 };
 use super::updater::{
-    AvailableUpdate, InstallKind, StagedUpdate, UpdateCheckOutcome, commit_staged_update,
-    current_install_kind, current_platform_target, download_and_stage_update,
+    AvailableUpdate, InstallKind, ShadowedInstall, StagedUpdate, UpdateCheckOutcome,
+    commit_staged_update, current_install_kind, current_platform_target, download_and_stage_update,
     relaunch_installed_target,
 };
 use crate::channel::{APP_VERSION, Channel};
-use crate::chrome::{AboutUpdatesSnapshot, ReleaseSection, UpdateMode, UpdateStatus};
+use crate::chrome::{
+    AboutUpdatesSnapshot, ReleaseSection, ShadowedInstallNotice, UpdateMode, UpdateStatus,
+};
 use crate::host::log_error;
 
 /// Initial delay after app launch before running the first background update check.
@@ -45,6 +47,7 @@ pub struct DesktopUpdateGlobal {
     launch: Launch,
     pending_whats_new: bool,
     scheduler_started: bool,
+    shadowed_install: Option<ShadowedInstall>,
 }
 
 impl Global for DesktopUpdateGlobal {}
@@ -79,6 +82,14 @@ impl DesktopUpdateGlobal {
             },
             _ => UpdateStatus::Idle,
         };
+        let shadowed_install = platform.shadowed_install();
+        if let Some(ref shadowed) = shadowed_install {
+            log_error(&format!(
+                "duplicate F-Office install detected: running standalone binary {} while system package binary exists at {}; remove the stale copy to avoid version mismatches",
+                shadowed.running_executable.display(),
+                shadowed.system_executable.display(),
+            ));
+        }
         Self {
             config,
             platform,
@@ -93,6 +104,7 @@ impl DesktopUpdateGlobal {
             launch,
             pending_whats_new,
             scheduler_started: false,
+            shadowed_install,
         }
     }
 
@@ -157,6 +169,12 @@ impl DesktopUpdateGlobal {
             status: self.status.clone(),
             releases,
             upgrade_summary,
+            shadowed_install: self.shadowed_install.as_ref().map(|shadowed| {
+                ShadowedInstallNotice {
+                    running_executable: shadowed.running_executable.display().to_string().into(),
+                    system_executable: shadowed.system_executable.display().to_string().into(),
+                }
+            }),
         }
     }
 

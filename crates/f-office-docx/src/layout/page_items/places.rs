@@ -16,12 +16,14 @@ struct Stretch {
     fewer: usize,
 }
 
-/// A group of the finished page that holds each of the items of one cell, which no other cell
-/// holds: the cell's flat items and the group's place among the finished page's items.
+/// The items of the finished page that the walk made of the items of one cell, which hold each
+/// of them and no other item: the cell's flat items and the places of the finished page's items
+/// that hold them, the groups under the cell's clip and the items of the cell that stand alone
+/// between them, such as an inline picture under a clip of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CellGroup {
     items: Range<usize>,
-    at: usize,
+    finished: Range<usize>,
 }
 
 /// **Item places**: the places among the flat items of a page's entries, the fills of a fills
@@ -31,8 +33,9 @@ struct CellGroup {
 /// groups has no cell with a text/fill clip open; a cell of a table with cell spacing has no
 /// such clip, and its items join the page one by one. Flat items stand at their finished places
 /// when the walk took each of them alone, outside every cell group, between two places of one
-/// stretch. They also give the place of the
-/// group of each cell that holds each of the cell's items, alone among the page's items.
+/// stretch. They also give the places of the
+/// items that the walk made of each cell's items, its groups and the items of it that stand alone
+/// between them, when they hold each of the cell's items and no other item.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::layout) struct ItemPlaces {
     stretches: Vec<Stretch>,
@@ -57,10 +60,10 @@ impl ItemPlaces {
         }
     }
 
-    /// Notes that the flat items `items` of one cell, and no others, went into the group at the
-    /// place `at` among the finished page's items. The cells come in their order.
-    pub(in crate::layout) fn note_cell(&mut self, items: Range<usize>, at: usize) {
-        self.cells.push(CellGroup { items, at });
+    /// Notes that the flat items `items` of one cell, and no others, went into the items at the
+    /// places `finished` among the finished page's items. The cells come in their order.
+    pub(in crate::layout) fn note_cell(&mut self, items: Range<usize>, finished: Range<usize>) {
+        self.cells.push(CellGroup { items, finished });
     }
 
     /// The places counted from the place `start` on, which becomes the first: the places of
@@ -75,33 +78,34 @@ impl ItemPlaces {
             true
         });
         self.cells.retain_mut(|cell| {
-            let (Some(first), Some(end), Some(at)) = (
+            let (Some(first), Some(end), Some(finished_first), Some(finished_end)) = (
                 cell.items.start.checked_sub(start),
                 cell.items.end.checked_sub(start),
-                cell.at.checked_sub(start),
+                cell.finished.start.checked_sub(start),
+                cell.finished.end.checked_sub(start),
             ) else {
                 return false;
             };
             *cell = CellGroup {
                 items: first..end,
-                at,
+                finished: finished_first..finished_end,
             };
             true
         });
         self
     }
 
-    /// The place among the finished page's items of the group that holds the flat items
-    /// `items`, each of the items of one cell and no others; `None` when no such group holds
-    /// them.
-    pub(in crate::layout) fn cell_group(&self, items: &Range<usize>) -> Option<usize> {
+    /// The places among the finished page's items of the items that the walk made of the flat
+    /// items `items`, each of the items of one cell and no others; `None` when no such items
+    /// hold them.
+    pub(in crate::layout) fn cell_places(&self, items: &Range<usize>) -> Option<Range<usize>> {
         let at = self
             .cells
             .partition_point(|cell| cell.items.start < items.start);
         self.cells
             .get(at)
             .filter(|cell| cell.items == *items)
-            .map(|cell| cell.at)
+            .map(|cell| cell.finished.clone())
     }
 
     /// The range among the finished page's items of the flat items `range`, when each of its
@@ -139,10 +143,11 @@ impl BodyPlaces {
         Some(finished.start + self.prefix..finished.end + self.prefix)
     }
 
-    /// The place among the finished page's items, before its header's, of the group that holds
+    /// The places among the finished page's items, before its header's, of the items that hold
     /// the flat items `items` of its body entries, each of the items of one cell and no others.
-    pub(in crate::layout) fn cell_group(&self, items: &Range<usize>) -> Option<usize> {
-        Some(self.items.cell_group(items)? + self.prefix)
+    pub(in crate::layout) fn cell_places(&self, items: &Range<usize>) -> Option<Range<usize>> {
+        let finished = self.items.cell_places(items)?;
+        Some(finished.start + self.prefix..finished.end + self.prefix)
     }
 }
 
@@ -201,12 +206,12 @@ mod tests {
     #[test]
     fn the_group_of_a_cell_counted_after_the_page_fills_keeps_its_place() {
         let mut places = around_a_cell();
-        places.note_cell(2..5, 2);
-        assert_eq!(places.cell_group(&(2..5)), Some(2));
-        assert_eq!(places.cell_group(&(2..4)), None);
+        places.note_cell(2..5, 2..3);
+        assert_eq!(places.cell_places(&(2..5)), Some(2..3));
+        assert_eq!(places.cell_places(&(2..4)), None);
         let body = BodyPlaces::new(3, places.counted_from(1));
-        assert_eq!(body.cell_group(&(1..4)), Some(4));
-        assert_eq!(body.cell_group(&(2..5)), None);
+        assert_eq!(body.cell_places(&(1..4)), Some(4..5));
+        assert_eq!(body.cell_places(&(2..5)), None);
     }
 
     #[test]

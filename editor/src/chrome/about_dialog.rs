@@ -37,6 +37,42 @@ const DIALOG_WIDTH: f32 = 540.0;
 /// Maximum dialog height in logical pixels.
 const DIALOG_MAX_HEIGHT: f32 = 640.0;
 
+/// Minimum outer inset around the dialog inside the window viewport.
+const DIALOG_EDGE_INSET: f32 = 24.0;
+
+/// Minimum usable dialog width when clamped to narrow viewports.
+const DIALOG_MIN_WIDTH: f32 = 320.0;
+
+/// Minimum usable dialog max-height when clamped to short viewports.
+const DIALOG_MIN_HEIGHT: f32 = 260.0;
+
+/// User-facing product tagline shown in the About dialog footer.
+pub const ABOUT_TAGLINE: &str = "A drop-in replacement for Microsoft Word.";
+
+#[must_use]
+fn dialog_width_for(viewport_width: f32) -> f32 {
+    let available = (viewport_width - 2.0 * DIALOG_EDGE_INSET).max(0.0);
+    if available <= 0.0 {
+        DIALOG_WIDTH
+    } else {
+        available
+            .min(DIALOG_WIDTH)
+            .max(DIALOG_MIN_WIDTH.min(available))
+    }
+}
+
+#[must_use]
+fn dialog_max_height_for(viewport_height: f32) -> f32 {
+    let available = (viewport_height - 2.0 * DIALOG_EDGE_INSET).max(0.0);
+    if available <= 0.0 {
+        DIALOG_MAX_HEIGHT
+    } else {
+        available
+            .min(DIALOG_MAX_HEIGHT)
+            .max(DIALOG_MIN_HEIGHT.min(available))
+    }
+}
+
 /// User preference for background desktop updates, persisted in `config.json`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
@@ -182,6 +218,15 @@ pub struct ReleaseSection {
     pub also_fixed: Vec<SharedString>,
 }
 
+/// Linux duplicate/shadowed install notice surfaced in the About & Updates dialog when a
+/// user-local binary (such as `~/.local/bin/f-office-desktop`) shadows the channel's system
+/// package-manager binary (such as `/usr/libexec/f-office-desktop`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShadowedInstallNotice {
+    pub running_executable: SharedString,
+    pub system_executable: SharedString,
+}
+
 /// Complete read-only snapshot rendered by the About & Updates dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AboutUpdatesSnapshot {
@@ -195,6 +240,9 @@ pub struct AboutUpdatesSnapshot {
     pub releases: Vec<ReleaseSection>,
     /// Optional banner summary when opened after an upgrade (e.g. `"Updated from v0.12.0 to v0.13.0"`).
     pub upgrade_summary: Option<SharedString>,
+    /// Optional Linux shadowed/duplicate install notice when a standalone binary shadows the
+    /// installed system package binary.
+    pub shadowed_install: Option<ShadowedInstallNotice>,
 }
 
 /// Local UI state of the desktop About & Updates dialog owned by [`EditorShell`].
@@ -279,7 +327,7 @@ fn status_headline(status: &UpdateStatus) -> SharedString {
             Some(ver) => format!("Version {ver} available via {manager}.").into(),
             None => format!("Updates are managed by {manager}.").into(),
         },
-        UpdateStatus::Error { message } => message.clone(),
+        UpdateStatus::Error { .. } => "Update check failed.".into(),
     }
 }
 
@@ -351,24 +399,36 @@ impl EditorShell {
     }
 
     /// Renders the centered desktop About & Updates / What's New modal dialog.
-    pub(super) fn render_about_dialog(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_about_dialog(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let snapshot = (self.target.about_updates_snapshot)(cx);
         let view = self.about_dialog.view;
+        let viewport = window.viewport_size();
+        let dialog_width = dialog_width_for(f32::from(viewport.width));
+        let dialog_max_height = dialog_max_height_for(f32::from(viewport.height));
 
         let header = self.render_about_header(&snapshot, cx);
         let tabs = self.render_about_tabs(view, cx);
 
         let mut content = div()
+            .id("about-dialog-body")
             .flex_1()
             .min_h_0()
+            .overflow_y_scrollbar()
+            .pr(px(2.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
-            .overflow_hidden();
+            .gap(px(12.0));
 
         match view {
             AboutDialogView::About => {
+                if let Some(shadowed) = &snapshot.shadowed_install {
+                    content = content.child(self.render_shadowed_install_notice(shadowed, cx));
+                }
                 content = content
                     .child(self.render_updates_card(&snapshot, cx))
                     .child(self.render_release_notes_section(&snapshot, false, cx));
@@ -380,28 +440,35 @@ impl EditorShell {
 
         let footer = div()
             .flex()
+            .flex_none()
             .flex_row()
             .items_center()
             .justify_between()
+            .gap(px(12.0))
             .pt(px(10.0))
             .border_t_1()
             .border_color(palette.border.hsla())
             .child(
                 div()
+                    .debug_selector(|| "about-app-tagline".to_owned())
+                    .flex_1()
+                    .min_w_0()
                     .text_size(px(12.0))
                     .text_color(palette.muted_foreground.hsla())
-                    .child("Word-accurate document editor"),
+                    .child(ABOUT_TAGLINE),
             )
-            .child(tagged(
-                "about-dialog-close",
-                Button::new("about-dialog-close")
-                    .outline()
-                    .small()
-                    .label(t(cx, MessageKey::CommonClose))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.close_about_dialog(window, cx);
-                    })),
-            ));
+            .child(
+                div().flex_none().child(tagged(
+                    "about-dialog-close",
+                    Button::new("about-dialog-close")
+                        .outline()
+                        .small()
+                        .label(t(cx, MessageKey::CommonClose))
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.close_about_dialog(window, cx);
+                        })),
+                )),
+            );
 
         let card = surface(cx)
             .id("about-updates-dialog")
@@ -418,13 +485,13 @@ impl EditorShell {
             .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
                 shell.close_about_dialog(window, cx);
             }))
-            .w(px(DIALOG_WIDTH))
-            .max_h(px(DIALOG_MAX_HEIGHT))
+            .w(px(dialog_width))
+            .max_h(px(dialog_max_height))
             .p_5()
             .rounded(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(12.0))
             .text_color(palette.foreground.hsla())
             .text_size(px(size::TEXT))
             .child(header)
@@ -437,6 +504,7 @@ impl EditorShell {
             .debug_selector(|| "about-dialog-backdrop".to_owned())
             .absolute()
             .inset_0()
+            .p(px(DIALOG_EDGE_INSET))
             .occlude()
             .bg(gpui::black().opacity(0.32))
             .on_mouse_down(
@@ -452,25 +520,70 @@ impl EditorShell {
             .into_any_element()
     }
 
+    fn render_shadowed_install_notice(
+        &self,
+        notice: &ShadowedInstallNotice,
+        cx: &App,
+    ) -> gpui::Div {
+        let (bg, fg) = preview_badge_colors(cx);
+        let detail = format!(
+            "Running {} while the system package is installed at {}. Remove the extra copy to avoid stale versions.",
+            notice.running_executable, notice.system_executable
+        );
+        div()
+            .debug_selector(|| "about-shadowed-install-notice".to_owned())
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(4.0))
+            .px_3()
+            .py(px(10.0))
+            .rounded(px(10.0))
+            .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.35))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(fg)
+                    .child("Duplicate install detected"),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .text_color(ChromeTheme::palette(cx).foreground.hsla())
+                    .child(detail),
+            )
+    }
+
     fn render_about_header(
         &self,
         snapshot: &AboutUpdatesSnapshot,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let palette = ChromeTheme::palette(cx);
-        let mut title_row = div().flex().flex_row().items_center().gap(px(8.0)).child(
-            div()
-                .debug_selector(|| "about-app-name".to_owned())
-                .text_size(px(18.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(snapshot.app_name.clone()),
-        );
+        let mut title_row = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .debug_selector(|| "about-app-name".to_owned())
+                    .text_size(px(18.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(snapshot.app_name.clone()),
+            );
 
         if snapshot.is_preview {
             let (bg, fg) = preview_badge_colors(cx);
             title_row = title_row.child(
                 div()
                     .debug_selector(|| "about-channel-badge".to_owned())
+                    .flex_none()
                     .px(px(7.0))
                     .py(px(2.0))
                     .rounded_full()
@@ -484,6 +597,8 @@ impl EditorShell {
 
         let identity = div()
             .flex()
+            .flex_1()
+            .min_w_0()
             .flex_row()
             .items_center()
             .gap(px(12.0))
@@ -501,16 +616,24 @@ impl EditorShell {
                     .child(img(mark_image()).size(px(26.0))),
             )
             .child(
-                div().flex().flex_col().gap(px(2.0)).child(title_row).child(
-                    div()
-                        .debug_selector(|| "about-app-version".to_owned())
-                        .text_size(px(12.5))
-                        .text_color(palette.muted_foreground.hsla())
-                        .child(format!("Version {}", snapshot.current_version)),
-                ),
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(title_row)
+                    .child(
+                        div()
+                            .debug_selector(|| "about-app-version".to_owned())
+                            .min_w_0()
+                            .text_size(px(12.5))
+                            .text_color(palette.muted_foreground.hsla())
+                            .child(format!("Version {}", snapshot.current_version)),
+                    ),
             );
 
-        let close_btn = tagged(
+        let close_btn = div().flex_none().child(tagged(
             "about-close-x",
             Button::new("about-close-x")
                 .ghost()
@@ -522,13 +645,15 @@ impl EditorShell {
                     shell.close_about_dialog(window, cx);
                 }))
                 .child(Icon::Close.element(14.0, palette.muted_foreground.hsla())),
-        );
+        ));
 
         div()
             .flex()
+            .flex_none()
             .flex_row()
             .items_center()
             .justify_between()
+            .gap(px(8.0))
             .child(identity)
             .child(close_btn)
     }
@@ -575,6 +700,7 @@ impl EditorShell {
 
         div()
             .flex()
+            .flex_none()
             .flex_row()
             .items_center()
             .gap(px(4.0))
@@ -609,9 +735,16 @@ impl EditorShell {
             .flex_1()
             .min_w_0()
             .flex_row()
-            .items_center()
+            .items_start()
             .gap(px(8.0))
-            .child(div().size(px(8.0)).flex_none().rounded_full().bg(dot_color))
+            .child(
+                div()
+                    .mt(px(5.0))
+                    .size(px(8.0))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(dot_color),
+            )
             .child(
                 div()
                     .debug_selector(|| "about-update-status".to_owned())
@@ -712,6 +845,7 @@ impl EditorShell {
 
         let mut card = div()
             .flex()
+            .flex_none()
             .flex_col()
             .gap(px(10.0))
             .p_3()
@@ -723,12 +857,23 @@ impl EditorShell {
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
+                    .items_start()
                     .justify_between()
                     .gap(px(10.0))
                     .child(status_left)
-                    .child(action_el),
+                    .child(div().flex_none().child(action_el)),
             );
+
+        if let UpdateStatus::Error { message } = &snapshot.status {
+            card = card.child(
+                div()
+                    .debug_selector(|| "about-update-error".to_owned())
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .text_color(palette.destructive.hsla())
+                    .child(message.clone()),
+            );
+        }
 
         if let UpdateStatus::ManagedByPackageManager {
             upgrade_command, ..
@@ -738,6 +883,7 @@ impl EditorShell {
             card = card.child(
                 div()
                     .debug_selector(|| "about-managed-command".to_owned())
+                    .min_w_0()
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded(px(6.0))
@@ -889,7 +1035,7 @@ impl EditorShell {
             .id("about-release-notes-scroll")
             .debug_selector(|| "about-release-notes".to_owned())
             .flex_1()
-            .min_h(px(if full_view { 280.0 } else { 180.0 }))
+            .min_h(px(if full_view { 120.0 } else { 88.0 }))
             .max_h(px(if full_view { 410.0 } else { 240.0 }))
             .overflow_y_scrollbar()
             .pr(px(4.0))
@@ -1054,6 +1200,7 @@ mod tests {
                     .add_item(CustomItem {
                         id: SharedString::new_static(CHECK_FOR_UPDATES_ITEM_ID),
                         menu: TopMenu::Help,
+                        top_group: None,
                         label: SharedString::new_static("Check for updates…"),
                         key: None,
                     })
@@ -1062,6 +1209,7 @@ mod tests {
                     .add_item(CustomItem {
                         id: SharedString::new_static(WHATS_NEW_ITEM_ID),
                         menu: TopMenu::Help,
+                        top_group: None,
                         label: SharedString::new_static("What's New"),
                         key: None,
                     })
@@ -1086,6 +1234,7 @@ mod tests {
                         also_fixed: vec!["Blank document numbering.".into()],
                     }],
                     upgrade_summary: None,
+                    shadowed_install: None,
                 },
                 check_calls: 0,
                 download_calls: 0,
@@ -1377,5 +1526,139 @@ mod tests {
         vcx.run_until_parked();
         assert!(!shell.read_with(vcx, |s, _| s.about_dialog_open()));
         assert_eq!(target.read_with(vcx, |t, _| t.host_about_calls), 1);
+    }
+
+    #[gpui::test]
+    fn about_dialog_bounds_never_clip_version_tagline_or_actions_on_short_narrow_viewports(
+        cx: &mut TestAppContext,
+    ) {
+        use super::{ShadowedInstallNotice, dialog_max_height_for, dialog_width_for};
+        use gpui::{Bounds, Pixels, WindowBounds, WindowOptions, px, size};
+
+        assert_eq!(dialog_width_for(1280.0), 540.0);
+        assert_eq!(dialog_max_height_for(900.0), 640.0);
+        assert!(dialog_width_for(460.0) <= 460.0 - 48.0);
+        assert!(dialog_max_height_for(460.0) <= 460.0 - 48.0);
+
+        let assert_inside_dialog = |vcx: &mut gpui::VisualTestContext, selector: &'static str| {
+            let dialog = vcx
+                .debug_bounds("about-updates-dialog")
+                .expect("about-updates-dialog rendered");
+            let b: Bounds<Pixels> = vcx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("expected rendered element `{selector}`"));
+            assert!(
+                f32::from(b.size.width) > 0.0 && f32::from(b.size.height) > 0.0,
+                "`{selector}` collapsed to zero size: {b:?}"
+            );
+            assert!(
+                b.left() >= dialog.left() - px(1.0)
+                    && b.right() <= dialog.right() + px(1.0)
+                    && b.top() >= dialog.top() - px(1.0)
+                    && b.bottom() <= dialog.bottom() + px(1.0),
+                "`{selector}` ({b:?}) clipped outside dialog ({dialog:?})"
+            );
+        };
+
+        cx.update(gpui_component::init);
+        let target_slot: Rc<RefCell<Option<Entity<AboutTestTarget>>>> = Rc::default();
+        let slot_init = target_slot.clone();
+        cx.update(|cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(460.0), px(480.0)),
+                    cx,
+                ))),
+                ..WindowOptions::default()
+            };
+            cx.open_window(options, move |window, cx| {
+                let target = cx.new(|cx| {
+                    let mut t = AboutTestTarget::new(true, cx);
+                    t.snapshot.shadowed_install = Some(ShadowedInstallNotice {
+                        running_executable: "/home/alice/.local/bin/f-office-desktop".into(),
+                        system_executable: "/usr/libexec/f-office-desktop".into(),
+                    });
+                    t.snapshot.status = UpdateStatus::ManagedByPackageManager {
+                        manager: "apt".into(),
+                        upgrade_command:
+                            "sudo apt update && sudo apt install --only-upgrade f-office".into(),
+                        latest_version: Some("0.13.3".into()),
+                    };
+                    t
+                });
+                *slot_init.borrow_mut() = Some(target.clone());
+                cx.new(|cx| EditorShell::new(target, window, cx))
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        let window = cx
+            .windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<EditorShell>())
+            .expect("open compact window");
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        let target = target_slot.borrow().clone().expect("target");
+
+        // Open About & Updates in compact 460x480 viewport with shadowed notice + apt command.
+        vcx.update_window(window.into(), |root_view, window, cx| {
+            let shell = root_view.downcast::<EditorShell>().expect("EditorShell");
+            shell.update(cx, |shell, cx| {
+                shell.run(Command::Host(HostAction::About), window, cx);
+            });
+        })
+        .expect("open about");
+        vcx.run_until_parked();
+        vcx.refresh().expect("render compact managed state");
+
+        let dialog_bounds = vcx
+            .debug_bounds("about-updates-dialog")
+            .expect("dialog bounds");
+        assert!(
+            f32::from(dialog_bounds.size.width) <= 460.0,
+            "dialog width must clamp within viewport: {dialog_bounds:?}"
+        );
+        assert!(
+            f32::from(dialog_bounds.size.height) <= 480.0,
+            "dialog height must clamp within viewport: {dialog_bounds:?}"
+        );
+
+        for selector in [
+            "about-app-name",
+            "about-app-version",
+            "about-shadowed-install-notice",
+            "about-update-status",
+            "about-action-copy-cmd",
+            "about-managed-command",
+            "about-app-tagline",
+            "about-dialog-close",
+        ] {
+            assert_inside_dialog(&mut vcx, selector);
+        }
+
+        // Long error headline must wrap cleanly without pushing Check for updates or footer off-card.
+        target.update(&mut vcx, |t, cx| {
+            t.snapshot.status = UpdateStatus::Error {
+                message: "Could not verify signed update manifest from https://f-office.org/downloads/releases.json: connection timed out after 30 seconds while resolving host".into(),
+            };
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        vcx.refresh().expect("render long error state");
+
+        for selector in [
+            "about-app-name",
+            "about-app-version",
+            "about-shadowed-install-notice",
+            "about-update-status",
+            "about-update-error",
+            "about-action-check",
+            "about-app-tagline",
+            "about-dialog-close",
+        ] {
+            assert_inside_dialog(&mut vcx, selector);
+        }
     }
 }
