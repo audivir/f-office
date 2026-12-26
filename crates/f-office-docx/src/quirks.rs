@@ -11004,7 +11004,8 @@ pub enum StartMarkShare {
     AllAfter,
     /// Before compatibility mode 15, half of it before the mark and the rest after it, as inside
     /// the line: the mark stands half its share left of the line's start, and the glyphs after
-    /// it keep their places. From mode 15 all of it after the mark.
+    /// it keep their places. From mode 15 the mark stays at the line's start and gives after it
+    /// the share of its right blank quarter alone, half that of a mark inside the line.
     ///
     /// - class: undocumented
     /// - status: measured

@@ -20,7 +20,7 @@ use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark,
-    LoneMarkStart, OpeningWithoutHalf, Piece, UnhungMarkLead, VinculumOf,
+    LoneMarkStart, OpeningWithoutHalf, Piece, SplitStart, UnhungMarkLead, VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -597,6 +597,18 @@ pub(in crate::layout) fn shrinks_marks_of_every_line(quirks: &Quirks, rules: Mod
     punctuation_shrink(quirks, rules) == PunctuationShrink::EveryLine
 }
 
+/// What a mark that starts the text of a line, and that its script splits between its two sides,
+/// counts when a line under compressed punctuation from mode 15 decides whether its marks shrink
+/// so that it takes one more word, in a document of the compatibility mode whose `rules` are
+/// given: as much as [`start_mark_share`] lets it give.
+pub(in crate::layout) fn split_start(quirks: &Quirks, rules: ModeRules) -> SplitStart {
+    if start_mark_share(quirks, rules) == StartShare::RightQuarter {
+        SplitStart::RightQuarter
+    } else {
+        SplitStart::Whole
+    }
+}
+
 /// Where an opening mark gives no blank half to a line with compressed punctuation, when the line
 /// decides whether its marks shrink so that it takes one more word: where it starts the line,
 /// and under `OpeningHalfAfterTab::LikeLineStart` also where it stands first after the line's
@@ -746,14 +758,14 @@ pub(in crate::layout) fn run_marks_follow_steps(quirks: &Quirks, right_to_left: 
 /// gives up half of a mark's share on each side of it inside the line, gives up its share, in a
 /// document of the compatibility mode whose `rules` are given: all of it after the mark, or under
 /// `StartMarkShare::HalfBefore` before mode 15 half of it before the mark, past the line's start,
-/// as inside the line.
+/// as inside the line, and from mode 15 the share of its right blank quarter alone after it.
 pub(in crate::layout) fn start_mark_share(quirks: &Quirks, rules: ModeRules) -> StartShare {
     match quirks.start_mark_share {
         StartMarkShare::AllAfter => StartShare::AllAfter,
         // quirk: StartMarkShare::HalfBefore (src/quirks.rs)
         StartMarkShare::HalfBefore => {
             if punctuation_shrink(quirks, rules) == PunctuationShrink::JustifiedWithEndBlank {
-                StartShare::AllAfter
+                StartShare::RightQuarter
             } else {
                 StartShare::HalfBefore
             }

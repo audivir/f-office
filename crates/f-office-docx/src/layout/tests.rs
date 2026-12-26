@@ -3023,6 +3023,34 @@ fn a_centered_mark_gives_up_half_its_share_on_each_side_and_the_line_total_stays
 }
 
 #[test]
+fn a_split_mark_that_starts_a_line_shares_by_its_right_quarter_from_mode_15() {
+    let u = Length::from_units;
+    let line = line_of("・永永、永");
+    let marks = MarkShares {
+        sides: MarkSides::Japanese,
+        start: StartShare::RightQuarter,
+    };
+    let half = inner_shrink_capacity(&line_of("永永、永"), marks);
+    assert_eq!(
+        inner_shrink_capacity(&line, marks),
+        half + half.div_toward_zero(2)
+    );
+    assert_eq!(
+        inner_shrink_capacity(&line, MarkShares::whole(MarkSides::Japanese)),
+        half * 2
+    );
+    // At an overrun of all that they can give, the dot gives its quarter, after itself, and the
+    // comma its half.
+    let (shrink, _, _) = compressed_marks_and_auto_space(&line, u(-7), marks, true).unwrap();
+    let after = |index| inner_mark_shrink_trailing(&line, index, shrink, marks);
+    assert_eq!(
+        inner_mark_shrink_leading(&line, 0, shrink, marks),
+        Length::ZERO
+    );
+    assert_eq!((after(0), after(3)), (u(-2), u(-5)));
+}
+
+#[test]
 fn a_split_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_under_half_before() {
     let u = Length::from_units;
     let shrink = MarkShrink::Uniform(u(-10));
@@ -3788,15 +3816,25 @@ fn compressed_marks_cap_at_half_em_and_spill_overrun_into_auto_space() {
         g.trailing_auto_space = u(25);
     }
     // Overrun within the comma's 50-unit blank half shrinks only the comma.
-    let (shrink, auto, excess) =
-        compressed_marks_and_auto_space(&line, u(-30), MarkSides::BlankHalf, false).unwrap();
+    let (shrink, auto, excess) = compressed_marks_and_auto_space(
+        &line,
+        u(-30),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (shrink.for_half(u(50)), auto.before(&line, 3), excess),
         (u(-30), Length::ZERO, Length::ZERO)
     );
     // Overrun beyond 50 caps the comma at -50 and spills the remaining -20 into autoSpace.
-    let (shrink, auto, excess) =
-        compressed_marks_and_auto_space(&line, u(-70), MarkSides::BlankHalf, false).unwrap();
+    let (shrink, auto, excess) = compressed_marks_and_auto_space(
+        &line,
+        u(-70),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (
             shrink.for_half(u(50)),
@@ -3807,7 +3845,10 @@ fn compressed_marks_cap_at_half_em_and_spill_overrun_into_auto_space() {
         (u(-50), u(-10), u(-10), Length::ZERO)
     );
     // Inner shrink capacity is inner blank halves (50) plus half of autoSpace (25) = 75.
-    assert_eq!(inner_shrink_capacity(&line, MarkSides::BlankHalf), u(75));
+    assert_eq!(
+        inner_shrink_capacity(&line, MarkShares::whole(MarkSides::BlankHalf)),
+        u(75)
+    );
 }
 
 #[test]
@@ -3820,8 +3861,13 @@ fn compressed_auto_space_shrinks_without_marks_even_with_stretched_spaces() {
     if let Piece::Glyph(g) = &mut line.placed[1].piece {
         g.trailing_auto_space = u(30);
     }
-    let (shrink, auto, excess) =
-        compressed_marks_and_auto_space(&line, u(-20), MarkSides::BlankHalf, false).unwrap();
+    let (shrink, auto, excess) = compressed_marks_and_auto_space(
+        &line,
+        u(-20),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (shrink, auto.before(&line, 1), auto.before(&line, 2), excess),
         (MarkShrink::None, u(-10), u(-10), Length::ZERO)
@@ -3850,9 +3896,13 @@ fn mark_shrinks(line: &Line, shrink: MarkShrink, sides: MarkSides) -> Vec<i64> {
 fn mixed_size_punctuation_uses_floor_before_mode15_and_proportional_from_mode15() {
     let u = Length::from_units;
     let check = |line: &Line, free: i64, proportional: bool, want: &[i64], want_excess: i64| {
-        let (shrink, _, excess) =
-            compressed_marks_and_auto_space(line, u(free), MarkSides::BlankHalf, proportional)
-                .unwrap();
+        let (shrink, _, excess) = compressed_marks_and_auto_space(
+            line,
+            u(free),
+            MarkShares::whole(MarkSides::BlankHalf),
+            proportional,
+        )
+        .unwrap();
         assert_eq!(
             (mark_shrinks(line, shrink, MarkSides::BlankHalf), excess),
             (want.to_vec(), u(want_excess))
@@ -3886,8 +3936,13 @@ fn mixed_size_punctuation_saturates_into_auto_space_and_shares_centered_end_mode
     if let Piece::Glyph(g) = &mut with_auto.placed[4].piece {
         g.trailing_auto_space = u(30);
     }
-    let (sat, auto, excess) =
-        compressed_marks_and_auto_space(&with_auto, u(-140), MarkSides::BlankHalf, false).unwrap();
+    let (sat, auto, excess) = compressed_marks_and_auto_space(
+        &with_auto,
+        u(-140),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (
             mark_shrinks(&with_auto, sat, MarkSides::BlankHalf),
@@ -3903,7 +3958,7 @@ fn mixed_size_punctuation_saturates_into_auto_space_and_shares_centered_end_mode
     let (shrink, _, share) = centered_end_mode15(
         &centered,
         u(70),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -3946,7 +4001,7 @@ fn centered_end_mark_mode15_shares_quarters_with_inner_marks() {
     let (shrink_in, _, share_in) = centered_end_mode15(
         &one,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -3959,7 +4014,7 @@ fn centered_end_mark_mode15_shares_quarters_with_inner_marks() {
     let (shrink_out, _, share_out) = centered_end_mode15(
         &one,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::Shares,
         false,
         u(1),
@@ -3979,7 +4034,7 @@ fn centered_end_mark_mode15_shares_quarters_with_inner_marks() {
     let (shrink_none, _, share_none) = centered_end_mode15(
         &none,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -4005,7 +4060,7 @@ fn centered_end_mark_mode15_hung_narrows_trailing_gaps() {
     let (_, _, share_hung) = centered_end_mode15(
         &one,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::Shares,
         true,
         u(1),
@@ -4041,7 +4096,7 @@ fn centered_end_marks_cap_and_spill_into_auto_space() {
     let (shrink_small, _, share_small) = centered_end_mode15(
         &one,
         u(20),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -4057,7 +4112,7 @@ fn centered_end_marks_cap_and_spill_into_auto_space() {
     let (shrink_spill, auto_spill, share_spill) = centered_end_mode15(
         &with_auto,
         u(100),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -4074,7 +4129,7 @@ fn centered_end_marks_cap_and_spill_into_auto_space() {
     let (shrink_hang_q, auto_hang_q, share_hang_q) = centered_end_mode15(
         &with_auto,
         u(114),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),

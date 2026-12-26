@@ -917,7 +917,7 @@ impl Layout<'_> {
             );
         }
         let effective = if past > Length::ZERO
-            && !(end_hangs && -free <= space_cap + inner_shrink_capacity(line, sides))
+            && !(end_hangs && -free <= space_cap + inner_shrink_capacity(line, self.mark_shares()))
         {
             free + past
         } else {
@@ -926,7 +926,7 @@ impl Layout<'_> {
         let space_taken = (-effective).min(space_cap);
         let remaining = effective + space_taken;
         let (mark_shrink, auto_space, excess) =
-            compressed_marks_and_auto_space(line, remaining, sides, !every_line)
+            compressed_marks_and_auto_space(line, remaining, self.mark_shares(), !every_line)
                 .unwrap_or_default();
         if past == Length::ZERO
             && mark_shrink.is_zero()
@@ -1015,7 +1015,7 @@ impl Layout<'_> {
             centered_end_mode15(
                 line,
                 remaining_over,
-                sides,
+                self.mark_shares(),
                 end,
                 hung_mode15,
                 self.device.dots(1),

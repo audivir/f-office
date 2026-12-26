@@ -686,6 +686,19 @@ impl Line {
                 .unwrap_or(rest.len())
     }
 
+    /// The index of the first piece of the line's own text: the first one from
+    /// [`Self::first_stretched`] on that is neither a glyph of the paragraph's label nor a space.
+    #[must_use]
+    pub fn text_start(&self) -> usize {
+        let first = self.first_stretched();
+        let rest = self.placed.get(first..).unwrap_or(&[]);
+        first
+            + rest
+                .iter()
+                .position(|p| !is_space(&p.piece) && !matches!(p.piece, Piece::Glyph(g) if g.label))
+                .unwrap_or(rest.len())
+    }
+
     /// Whether `piece` at `logical_index` is a space adjusted by justification (stretched when
     /// `!shrinking`, or shrunk when `shrinking`), given the logical
     /// `(first_stretched, last_visible)` bounds of the line.
@@ -1374,6 +1387,15 @@ impl BlankMarks {
         self != Self::None && opening_mark(ch)
     }
 
+    /// Whether `ch` stands in the middle of its em, with a blank quarter on each side.
+    const fn centered(self, ch: char) -> bool {
+        match self {
+            Self::Japanese => japanese_centered_mark(ch),
+            Self::Traditional => centered_mark(ch),
+            Self::All | Self::None => false,
+        }
+    }
+
     /// Whether `ch` carries a blank half: [`Self::closing`], or [`Self::opening`].
     fn has_half(self, ch: char) -> bool {
         self.closing(ch) || self.opening(ch)
@@ -1427,6 +1449,9 @@ pub struct Compression {
     pub cap: ShrinkCap,
     /// Where an opening mark gives no blank half to the line.
     pub opening_without_half: OpeningWithoutHalf,
+    /// What a mark that starts the line's text and stands in the middle of its em gives to the
+    /// line.
+    pub split_start: SplitStart,
     /// Which symbols of the East Asian side join the glyphs after them into one word when a line
     /// under [`ShrinkCap::Line`] decides whether it takes the symbol.
     pub compound_symbols: CompoundSymbols,
@@ -1481,6 +1506,18 @@ pub enum OpeningWithoutHalf {
     /// Where it starts the line, and where it stands first after the line's last tab, where the
     /// part of the line that a justified line stretches starts.
     LineOrTabStart,
+}
+
+/// What a mark that stands in the middle of its em in its script, such as a Japanese middle dot,
+/// and that starts the text of a line ([`Line::text_start`]) counts when the line decides whether
+/// its marks shrink so that it takes one more word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitStart {
+    /// Both its blank quarters, as a mark inside the line.
+    #[default]
+    Whole,
+    /// Its right blank quarter alone.
+    RightQuarter,
 }
 
 /// How far the blank halves of a line's punctuation marks may shrink in all, so that the line
@@ -1669,8 +1706,11 @@ pub struct Halves {
     pub count: usize,
     /// The advance of the widest of their marks.
     pub em: Length,
-    /// The summed full em of their marks (`total_em / 2` is the total blank-half capacity).
+    /// The summed full em of their marks (`total_em / 2` is the total blank-half capacity), of
+    /// which a mark that gives one blank quarter counts half.
     pub total_em: Length,
+    /// How many of them are one blank quarter only ([`SplitStart::RightQuarter`]).
+    pub single_quarters: usize,
 }
 
 impl Halves {
@@ -1705,6 +1745,7 @@ impl Halves {
                         count: halves.count + 1,
                         em: halves.em.max(em),
                         total_em: halves.total_em + em,
+                        single_quarters: halves.single_quarters,
                     }
                 }
                 _ => halves,
@@ -1722,7 +1763,22 @@ impl Halves {
             count: self.count + other.count,
             em: self.em.max(other.em),
             total_em: self.total_em + other.total_em,
+            single_quarters: self.single_quarters + other.single_quarters,
         }
+    }
+
+    /// These blank halves without the left blank quarter of one of them, whose em is `em`.
+    fn without_quarter(self, em: Length) -> Self {
+        Self {
+            total_em: self.total_em - (em - em.div_toward_zero(2)),
+            single_quarters: self.single_quarters + 1,
+            ..self
+        }
+    }
+
+    /// How many blank quarters there are: two in each blank half.
+    fn quarters(self) -> i64 {
+        2 * count_factor(self.count) - count_factor(self.single_quarters)
     }
 }
 
@@ -1848,8 +1904,8 @@ impl Compression {
                     && auto_short <= Length::ZERO
                     && auto_cap <= Length::ZERO =>
             {
-                (stretch.room * (self.ratio * count_factor(halves.count)))
-                    .div_toward_zero(stretch.gaps)
+                (stretch.room * (self.ratio * halves.quarters()))
+                    .div_toward_zero(2 * stretch.gaps)
                     .min(punct_cap)
             }
             ShrinkCap::EachHalf
@@ -1883,8 +1939,8 @@ impl Compression {
             return shrink_cap.min(phase2).min(room * 2);
         }
         let punct_part = if halves.count > 0 {
-            (room * (self.ratio * count_factor(halves.count)))
-                .div_toward_zero(gaps)
+            (room * (self.ratio * halves.quarters()))
+                .div_toward_zero(2 * gaps)
                 .min(punct_cap)
         } else {
             Length::ZERO
@@ -4155,11 +4211,14 @@ impl Breaker<'_> {
         let restore_closed = compression.trailing_trim == TrailingTrim::None;
         let unshorten_end =
             (ends_at_word_end && place != WordPlace::BeforeHang).then_some(restore_closed);
-        let halves = self.blank.and(Halves::of_with_end(
+        let word_halves = Halves::of_with_end(
             self.after_line_start(rest),
             compression.marks,
             unshorten_end,
-        ));
+        );
+        let halves = self
+            .blank
+            .and(self.start_halves(word_halves, rest, self.line.placed.len()));
         let (auto_short, auto_short_count) = self.auto_space_before_end();
         let (word_auto, word_auto_count) = word_auto_space(word, compression.cap);
         let auto_long = self.auto_space + word_auto;
@@ -4884,9 +4943,32 @@ impl Breaker<'_> {
         self.counted += counted(piece);
         if self.blank_counts(piece) {
             let marks = self.frame.punctuation.map_or(BlankMarks::All, |c| c.marks);
-            self.blank = self
-                .blank
-                .and(Halves::of(std::slice::from_ref(piece), marks));
+            let pieces = std::slice::from_ref(piece);
+            let halves = self.start_halves(
+                Halves::of(pieces, marks),
+                pieces,
+                self.line.placed.len() - 1,
+            );
+            self.blank = self.blank.and(halves);
+        }
+    }
+
+    /// The blank halves `halves` of `pieces`, whose first piece takes the place `at` on the line:
+    /// without the left blank quarter of a centered mark that starts the line's text there
+    /// ([`SplitStart::RightQuarter`]).
+    fn start_halves(&self, halves: Halves, pieces: &[Piece], at: usize) -> Halves {
+        match (self.frame.punctuation, pieces.first()) {
+            (Some(compression), Some(Piece::Glyph(mark)))
+                if compression.split_start == SplitStart::RightQuarter
+                    && halves.count > 0
+                    && !mark.label
+                    && mark.punctuation_half.is_open()
+                    && compression.marks.centered(mark.ch)
+                    && self.line.text_start() == at =>
+            {
+                halves.without_quarter(mark.punctuation_half.full_em(mark.advance))
+            }
+            _ => halves,
         }
     }
 
@@ -6769,6 +6851,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
@@ -6779,6 +6862,16 @@ mod tests {
 
     /// A frame of `width` for Traditional Chinese under the line cap, whose centered marks keep
     /// their blank halves at a line's end.
+    /// `count` blank halves of marks that each give both their blank quarters.
+    fn whole_halves(count: usize, em: Length, total_em: Length) -> super::Halves {
+        super::Halves {
+            count,
+            em,
+            total_em,
+            single_quarters: 0,
+        }
+    }
+
     fn traditional_line_cap_frame(width: i64) -> Frame {
         Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(
@@ -6789,6 +6882,7 @@ mod tests {
                 marks: super::BlankMarks::Traditional,
                 trailing_trim: super::TrailingTrim::NonTraditionalCentered,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
@@ -8436,15 +8530,18 @@ mod tests {
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
+            split_start: super::SplitStart::Whole,
             compound_symbols: super::CompoundSymbols::All,
             lone_mark: super::LoneMarkStart::AfterShrink,
             cap: super::ShrinkCap::EachHalf,
         };
         let u = Length::from_units;
-        let halves = |count| super::Halves {
-            count,
-            em: u(1_000),
-            total_em: u(1_000 * i64::try_from(count).unwrap_or(0)),
+        let halves = |count| {
+            whole_halves(
+                count,
+                u(1_000),
+                u(1_000 * i64::try_from(count).unwrap_or(0)),
+            )
         };
         // A line of 21 characters with 10 blank halves that ends with an ideograph: at 0.940 em
         // the shorter line leaves 0.060 em over 19 gaps, and the line may run 1.010 em past;
@@ -8462,16 +8559,19 @@ mod tests {
     #[test]
     fn under_the_line_cap_the_halves_give_up_their_whole_width_with_no_ratio_rule() {
         let u = Length::from_units;
-        let halves = |count| super::Halves {
-            count,
-            em: u(1_000),
-            total_em: u(1_000 * i64::try_from(count).unwrap_or(0)),
+        let halves = |count| {
+            whole_halves(
+                count,
+                u(1_000),
+                u(1_000 * i64::try_from(count).unwrap_or(0)),
+            )
         };
         let capped = |cap| super::Compression {
             ratio: 32,
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
+            split_start: super::SplitStart::Whole,
             compound_symbols: super::CompoundSymbols::All,
             lone_mark: super::LoneMarkStart::AfterShrink,
             cap,
@@ -8504,6 +8604,7 @@ mod tests {
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
+            split_start: super::SplitStart::Whole,
             compound_symbols: super::CompoundSymbols::All,
             lone_mark: super::LoneMarkStart::AfterShrink,
             cap: super::ShrinkCap::EachHalf,
@@ -8554,11 +8655,11 @@ mod tests {
         for (compression, half_count, (auto_long, auto_short, auto_short_n), (room, gaps), want) in
             cases
         {
-            let halves = super::Halves {
-                count: half_count,
-                em: if half_count > 0 { u(1_200) } else { u(0) },
-                total_em: u(1_200 * i64::try_from(half_count).unwrap_or(0)),
-            };
+            let halves = whole_halves(
+                half_count,
+                if half_count > 0 { u(1_200) } else { u(0) },
+                u(1_200 * i64::try_from(half_count).unwrap_or(0)),
+            );
             assert_eq!(
                 compression.over_with_auto(
                     halves,
@@ -8584,11 +8685,7 @@ mod tests {
         // counts plain spaces rather than full-width gaps, keeping the `room * 2` Phase-2 guard.
         assert_eq!(
             each_half(32).over_with_auto(
-                super::Halves {
-                    count: 2,
-                    em: u(1_200),
-                    total_em: u(2_400),
-                },
+                whole_halves(2, u(1_200), u(2_400)),
                 (u(600), 2, u(600), 2, u(1_200)),
                 super::LineStretch {
                     room: u(250),
@@ -8603,14 +8700,7 @@ mod tests {
         // Mixed-size marks cap at the sum of their own blank halves (`(1600 + 800) / 2 = 1200`),
         // not `count * max(em) / 2 = 1600`.
         assert_eq!(
-            each_half(32).over(
-                super::Halves {
-                    count: 2,
-                    em: u(1_600),
-                    total_em: u(2_400),
-                },
-                (u(500), 14),
-            ),
+            each_half(32).over(whole_halves(2, u(1_600), u(2_400)), (u(500), 14),),
             u(1_200),
         );
     }
@@ -8983,6 +9073,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap,
@@ -9014,6 +9105,61 @@ mod tests {
         );
     }
 
+    /// The lines of `text` on lines of `width` in Japanese under compressed punctuation of mode
+    /// 15, where a centered mark that starts the text gives what `split_start` says.
+    fn dotted_lines(
+        text: &str,
+        kinsoku: crate::kinsoku::Kinsoku,
+        width: i64,
+        split_start: super::SplitStart,
+    ) -> usize {
+        let frame = Frame {
+            kinsoku: Some(kinsoku),
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::Japanese,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+                cap: super::ShrinkCap::EachHalf,
+            }),
+            ..frame(width)
+        };
+        break_lines(&glyphs(text), &frame).len()
+    }
+
+    #[test]
+    fn a_middle_dot_that_starts_the_text_gives_the_line_one_blank_quarter() {
+        let quarter = super::SplitStart::RightQuarter;
+        // Ten cells of 10 units: a middle dot gives 2 units at the start and 5 inside the line.
+        // Spaces before the dot change nothing; an ideographic space before it, or a mark that
+        // stands on one side of its em, does.
+        for (text, width, split_start, count) in [
+            ("・永永永永永永永永永", 98, quarter, 1),
+            ("・永永永永永永永永永", 97, quarter, 2),
+            ("・永永永永永永永永永", 95, super::SplitStart::Whole, 1),
+            ("  ・永永永永永永永", 97, quarter, 2),
+            ("\u{3000}・永永永永永永永永", 95, quarter, 1),
+            ("、永永永永永永永永永", 95, quarter, 1),
+        ] {
+            let lines = dotted_lines(text, crate::kinsoku::Kinsoku::FREE, width, split_start);
+            assert_eq!(lines, count, "{text} on {width}");
+        }
+    }
+
+    #[test]
+    fn a_row_of_middle_dots_that_starts_its_line_gives_one_quarter_and_the_other_halves() {
+        // Kinsoku keeps the row whole. Eight dots give 2 and seven times 5: their 80 units stand
+        // on 43 but not on 42, where eight halves would let them.
+        let kinsoku = crate::kinsoku::Kinsoku::of(crate::props::EastAsianScript::Japanese);
+        let lines = |width, start| dotted_lines("・・・・・・・・", kinsoku, width, start);
+        assert_eq!(lines(43, super::SplitStart::RightQuarter), 1);
+        assert!(lines(42, super::SplitStart::RightQuarter) > 1);
+        assert_eq!(lines(42, super::SplitStart::Whole), 1);
+    }
+
     #[test]
     fn opening_mark_at_line_start_gives_up_nothing_under_each_half() {
         let f = |width| Frame {
@@ -9023,6 +9169,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -9062,6 +9209,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -9141,6 +9289,7 @@ mod tests {
                 marks: super::BlankMarks::of(Some(script)),
                 trailing_trim,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap,
@@ -9291,6 +9440,7 @@ mod tests {
                 marks: super::BlankMarks::Japanese,
                 trailing_trim: super::TrailingTrim::NonJapaneseCentered,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 cap: super::ShrinkCap::Line,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
@@ -9463,6 +9613,7 @@ mod tests {
                 marks: super::BlankMarks::Traditional,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -9790,6 +9941,7 @@ mod tests {
                 marks,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
@@ -9818,6 +9970,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -9852,6 +10005,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 cap: super::ShrinkCap::EachHalf,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
@@ -9878,6 +10032,7 @@ mod tests {
                 marks: super::BlankMarks::Japanese,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 cap: super::ShrinkCap::EachHalf,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
@@ -9911,6 +10066,7 @@ mod tests {
                 },
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -9937,6 +10093,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -10010,6 +10167,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -10053,6 +10211,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
@@ -11192,6 +11351,7 @@ mod tests {
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::Closing,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
                 compound_symbols: super::CompoundSymbols::All,
                 lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
@@ -11533,6 +11693,7 @@ mod tests {
                     marks,
                     trailing_trim: super::TrailingTrim::None,
                     opening_without_half: super::OpeningWithoutHalf::LineStart,
+                    split_start: super::SplitStart::Whole,
                     compound_symbols: super::CompoundSymbols::All,
                     lone_mark: super::LoneMarkStart::AfterShrink,
                     cap: super::ShrinkCap::EachHalf,

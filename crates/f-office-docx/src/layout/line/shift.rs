@@ -605,7 +605,7 @@ pub(in crate::layout) fn end_mark_share(
     let inner_halves: i64 = (0..line.placed.len())
         .map(|index| inner_blank_halves_before(line, index, sides))
         .sum();
-    let inner_cap = inner_blank_half_capacity(line, sides);
+    let inner_cap = inner_blank_half_capacity(line, MarkShares::whole(sides));
     let end_half = quarter * 2;
     let auto_total = total_auto_space(line);
     if auto_total > Length::ZERO && over > inner_cap + end_half {
@@ -676,7 +676,8 @@ fn staying_in(
     let halves: i64 = (0..line.placed.len())
         .map(|index| inner_blank_halves_before(line, index, sides))
         .sum();
-    let full = inner_blank_half_capacity(line, sides);
+    let marks = MarkShares::whole(sides);
+    let full = inner_blank_half_capacity(line, marks);
     let auto_total = total_auto_space(line);
     let auto_cap = if halves > 0 || stretched_spaces(line).is_none() {
         auto_total.div_toward_zero(2)
@@ -684,7 +685,7 @@ fn staying_in(
         Length::ZERO
     };
     if over <= full + auto_cap {
-        return compressed_marks_and_auto_space(line, -over, sides, false).map(
+        return compressed_marks_and_auto_space(line, -over, marks, false).map(
             |(shrink, auto, excess)| {
                 let share = widen_end_mark_room(line, excess, dot).unwrap_or_default();
                 (shrink, auto, share)
@@ -761,11 +762,12 @@ pub(in crate::layout) fn widen_end_mark_room(
 pub(in crate::layout) fn centered_end_mode15(
     line: &Line,
     over: Length,
-    sides: MarkSides,
+    marks: MarkShares,
     end: CenteredEnd,
     hung: bool,
     dot: Length,
 ) -> Option<(MarkShrink, AutoSpaceSpread, EndMarkShare)> {
+    let sides = marks.sides;
     let at = line.last_visible()?;
     let centered = open_glyph(line, at).is_some_and(|ch| sides.splits(ch));
     let quarter = end_mark_blank(line, sides);
@@ -775,7 +777,7 @@ pub(in crate::layout) fn centered_end_mode15(
     let inner_halves: i64 = (0..line.placed.len())
         .map(|index| inner_blank_halves_before(line, index, sides))
         .sum();
-    let inner_cap = inner_blank_half_capacity(line, sides);
+    let inner_cap = inner_blank_half_capacity(line, marks);
     let marks_cap = inner_cap + quarter;
     let auto_total = total_auto_space(line);
     let auto_cap = if inner_halves > 0 || stretched_spaces(line).is_none() {
@@ -924,14 +926,22 @@ pub(in crate::layout) enum StartShare {
     /// inside the line does: the mark stands half its share left of the line's start, and the
     /// pieces after it keep their places.
     HalfBefore,
+    /// All of it after the mark, which stays at the line's start, and its share is that of its
+    /// right blank quarter alone: the mark gives half as much as a mark of its size inside the
+    /// line, and the other marks give the rest.
+    RightQuarter,
 }
 
 impl StartShare {
     /// Whether a mark at `index` of `line` that its sides split gives up half of its share before
-    /// it: inside the line, and, with `HalfBefore`, also as the line's first piece.
+    /// it: inside the line, and, with `HalfBefore`, also where it starts the line's text
+    /// ([`Line::text_start`]); with `RightQuarter`, never there.
     fn splits_at(self, line: &Line, index: usize) -> bool {
-        inner_piece(line, index)
-            || (self == Self::HalfBefore && index == 0 && line.first_stretched() == 0)
+        match self {
+            Self::AllAfter => inner_piece(line, index),
+            Self::HalfBefore => inner_piece(line, index) || index == line.text_start(),
+            Self::RightQuarter => inner_piece(line, index) && index != line.text_start(),
+        }
     }
 }
 
@@ -942,6 +952,34 @@ impl StartShare {
 pub(in crate::layout) struct MarkShares {
     pub(in crate::layout) sides: MarkSides,
     pub(in crate::layout) start: StartShare,
+}
+
+impl MarkShares {
+    /// The shares of marks with the sides `sides` on a line whose first mark gives its whole
+    /// share after it ([`StartShare::AllAfter`]).
+    pub(in crate::layout) const fn whole(sides: MarkSides) -> Self {
+        Self {
+            sides,
+            start: StartShare::AllAfter,
+        }
+    }
+
+    /// The mark at `index` of `line` that gives up its share after itself, with the blank width
+    /// that its share counts: half its em, or a quarter where the mark starts the line's text and
+    /// its sides split it under [`StartShare::RightQuarter`].
+    fn trailing_blank(self, line: &Line, index: usize) -> Option<Length> {
+        let (ch, half) = open_glyph_half(line, index)?;
+        let quarter = self.start == StartShare::RightQuarter
+            && self.sides.splits(ch)
+            && index == line.text_start();
+        self.sides.has_trailing_half(ch).then(|| {
+            if quarter {
+                half.div_toward_zero(2)
+            } else {
+                half
+            }
+        })
+    }
 }
 
 /// Split-mark compression share of the piece at `index` of `line` when the sides of `marks` split
@@ -999,12 +1037,10 @@ pub(in crate::layout) fn inner_mark_shrink_trailing(
     }
     if let Some(s) = split_mark_shrink(line, index, shrink, marks) {
         s - s.div_toward_zero(2)
-    } else if let Some((ch, half)) = open_glyph_half(line, index)
-        && marks.sides.has_trailing_half(ch)
-    {
-        shrink.for_half(half)
     } else {
-        Length::ZERO
+        marks
+            .trailing_blank(line, index)
+            .map_or(Length::ZERO, |blank| shrink.for_half(blank))
     }
 }
 
@@ -1012,17 +1048,15 @@ pub(in crate::layout) fn inner_mark_shrink_trailing(
 /// up under `shrink` ([`inner_blank_halves_before`]). With `Japanese` or `Centered` sides, a mark
 /// that stands in the middle of its em for that script between two inner pieces gives up half of
 /// its share before itself and the rest after itself, so that the line's total stays the same.
-/// The sum over a line is the same whatever [`StartShare`] a mark that starts the line takes.
+/// The sum over a line is the same whether a mark that starts the line takes
+/// [`StartShare::AllAfter`] or [`StartShare::HalfBefore`].
 pub(in crate::layout) fn inner_mark_shrink_before(
     line: &Line,
     index: usize,
     shrink: MarkShrink,
     sides: MarkSides,
 ) -> Length {
-    let marks = MarkShares {
-        sides,
-        start: StartShare::AllAfter,
-    };
+    let marks = MarkShares::whole(sides);
     let own = inner_mark_shrink_leading(line, index, shrink, marks);
     let after_mark = index.checked_sub(1).map_or(Length::ZERO, |previous| {
         inner_mark_shrink_trailing(line, previous, shrink, marks)
@@ -1658,21 +1692,21 @@ pub(in crate::layout) fn east_asian_gap_spread(
     )
 }
 
-/// The total blank-half shrink capacity (half an em per open inner mark half) of `line`.
-fn inner_blank_half_capacity(line: &Line, sides: MarkSides) -> Length {
+/// The total blank-half shrink capacity of `line`: half an em per open inner mark half, and what
+/// [`MarkShares::trailing_blank`] says for a mark that starts the line's text.
+fn inner_blank_half_capacity(line: &Line, marks: MarkShares) -> Length {
     let mut cap = Length::ZERO;
     for index in 0..line.placed.len() {
         if !inner_piece(line, index) {
             continue;
         }
         if index > 0
-            && let Some((ch, half)) = open_glyph_half(line, index - 1)
-            && sides.has_trailing_half(ch)
+            && let Some(blank) = marks.trailing_blank(line, index - 1)
         {
-            cap += half;
+            cap += blank;
         }
         if let Some((ch, half)) = open_glyph_half(line, index)
-            && sides.has_leading_half(ch)
+            && marks.sides.has_leading_half(ch)
         {
             cap += half;
         }
@@ -1684,8 +1718,8 @@ fn inner_blank_half_capacity(line: &Line, sides: MarkSides) -> Length {
 /// margin before letting its blank right half hang past the margin: all inner open punctuation
 /// blank halves plus half of the line's East Asian automatic spaces (`w:autoSpaceDE` /
 /// `w:autoSpaceDN`).
-pub(in crate::layout) fn inner_shrink_capacity(line: &Line, sides: MarkSides) -> Length {
-    let halves_cap = inner_blank_half_capacity(line, sides);
+pub(in crate::layout) fn inner_shrink_capacity(line: &Line, marks: MarkShares) -> Length {
+    let halves_cap = inner_blank_half_capacity(line, marks);
     let auto_cap = if halves_cap > Length::ZERO || stretched_spaces(line).is_none() {
         total_auto_space(line).div_toward_zero(2)
     } else {
@@ -1707,9 +1741,10 @@ pub(in crate::layout) fn inner_shrink_capacity(line: &Line, sides: MarkSides) ->
 pub(in crate::layout) fn compressed_marks_and_auto_space(
     line: &Line,
     free: Length,
-    sides: MarkSides,
+    marks: MarkShares,
     proportional: bool,
 ) -> Option<(MarkShrink, AutoSpaceSpread, Length)> {
+    let sides = marks.sides;
     if free >= Length::ZERO {
         return None;
     }
@@ -1718,7 +1753,7 @@ pub(in crate::layout) fn compressed_marks_and_auto_space(
         .sum();
     let auto_total = total_auto_space(line);
     if halves > 0 {
-        let cap = inner_blank_half_capacity(line, sides);
+        let cap = inner_blank_half_capacity(line, marks);
         if auto_total > Length::ZERO && cap > Length::ZERO && -free > cap {
             let remaining = free + cap;
             let auto_taken = remaining.max(-auto_total);

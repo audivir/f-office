@@ -866,6 +866,33 @@ fn run_marks_follow_the_steps_only_under_steps_on_a_line_without_right_to_left_t
 }
 
 #[test]
+fn a_mark_that_starts_a_line_counts_one_quarter_only_under_half_before_from_mode_15() {
+    use super::split_start;
+    use crate::lines::SplitStart;
+    let base = Profile::base();
+    for (share, mode, start) in [
+        (
+            StartMarkShare::HalfBefore,
+            CompatibilityMode::Mode15,
+            SplitStart::RightQuarter,
+        ),
+        (
+            StartMarkShare::HalfBefore,
+            CompatibilityMode::Mode14,
+            SplitStart::Whole,
+        ),
+        (
+            StartMarkShare::AllAfter,
+            CompatibilityMode::Mode15,
+            SplitStart::Whole,
+        ),
+    ] {
+        let quirks = base.with_variant(share).quirks();
+        assert_eq!(split_start(&quirks, ModeRules::of(mode)), start);
+    }
+}
+
+#[test]
 fn a_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_before_mode_15() {
     use crate::layout::line::shift::StartShare;
     let base = Profile::base();
@@ -878,7 +905,7 @@ fn a_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_before_mode_
     }
     assert_eq!(
         start_mark_share(&half, rules(CompatibilityMode::Mode15)),
-        StartShare::AllAfter
+        StartShare::RightQuarter
     );
     assert_eq!(
         start_mark_share(&all, rules(CompatibilityMode::Mode15)),
