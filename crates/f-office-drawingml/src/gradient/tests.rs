@@ -310,3 +310,98 @@ fn reads_word2010_linear_text_gradients_and_rejects_path_shades() {
     );
     assert_eq!(parse(radial).0, None);
 }
+
+fn shape_grad(markup: &str) -> Option<super::ShapeFillGradient> {
+    let xml = format!(r#"<a:gradFill xmlns:a="{A}" {markup}</a:gradFill>"#);
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    super::ShapeFillGradient::read_shape(&doc, doc.root().unwrap(), &mut warnings)
+}
+
+#[test]
+fn tiled_linear_gradient_mirrors_and_matches_word_axes() {
+    let two = r#"<a:gsLst><a:gs pos="0"><a:srgbClr val="C00000"/></a:gs><a:gs pos="100000"><a:srgbClr val="002060"/></a:gs></a:gsLst>"#;
+    let pt = |milli: i64| Length::from_units(milli * 25_400);
+    let corners = (
+        Point {
+            x: pt(72),
+            y: pt(100),
+        },
+        Point {
+            x: pt(360),
+            y: pt(160),
+        },
+    );
+    let resolve = |markup: &str| {
+        let Some(super::ShapeFillGradient::Linear(grad)) = shape_grad(markup) else {
+            panic!("expected tiled linear gradient for {markup}");
+        };
+        grad.resolve_in_corners(corners, &SchemeColors::default())
+            .unwrap()
+    };
+
+    // Symmetric 15% horizontal insets: 3 tiles covering [-86.4, 518.4] pt with 768 direct curve samples.
+    let ((s, e), stops) = resolve(&format!(
+        r#"flip="x">{two}<a:lin ang="0" scaled="1"/><a:tileRect l="15000" t="0" r="15000" b="0"/>"#
+    ));
+    assert_eq!(stops.len(), 3 * 256);
+    assert!(((s.x.units() as f64 / 25_400.0) - (-86.4)).abs() < 0.01);
+    assert!(((e.x.units() as f64 / 25_400.0) - 518.4).abs() < 0.01);
+    let colors: Vec<_> = stops.iter().map(|st| st.color).collect();
+    let tile0 = &colors[256..512];
+    assert!(colors[..256].iter().rev().eq(tile0.iter()));
+    assert!(colors[512..].iter().rev().eq(tile0.iter()));
+
+    // Asymmetric tile [0.10, 0.60]: 3 tiles covering [-43.2, 388.8] pt.
+    let ((s, e), _) = resolve(&format!(
+        r#"flip="x">{two}<a:lin ang="0" scaled="1"/><a:tileRect l="10000" r="40000"/>"#
+    ));
+    assert!(((s.x.units() as f64 / 25_400.0) - (-43.2)).abs() < 0.01);
+    assert!(((e.x.units() as f64 / 25_400.0) - 388.8).abs() < 0.01);
+
+    // Negative inset [-0.20, 1.20]: single tile [14.4, 417.6] pt.
+    let ((s, e), stops) = resolve(&format!(
+        r#"flip="x">{two}<a:lin ang="0" scaled="1"/><a:tileRect l="-20000" r="-20000"/>"#
+    ));
+    assert_eq!(stops.len(), 256);
+    assert!(((s.x.units() as f64 / 25_400.0) - 14.4).abs() < 0.01);
+    assert!(((e.x.units() as f64 / 25_400.0) - 417.6).abs() < 0.01);
+
+    // 3-stop tiled linear gradient: 9 stops matching Word's Bounds fractions.
+    let ((_, _), stops3) = resolve(&format!(
+        r#"flip="x">{THREE}<a:lin ang="0" scaled="1"/><a:tileRect l="20000" r="20000"/>"#
+    ));
+    assert_eq!(stops3.len(), 9);
+    assert_eq!(stops3[1].place, 233_333);
+    assert_eq!(stops3[4].place, 433_333);
+    assert_eq!(stops3[7].place, 900_000);
+
+    // Diagonal 45deg scaled=1: 3-tile span equals 3x the tile box's diagonal axis.
+    let ((s, e), stops) = resolve(&format!(
+        r#"flip="x">{two}<a:lin ang="2700000" scaled="1"/><a:tileRect l="25000" r="25000"/>"#
+    ));
+    assert_eq!(stops.len(), 3 * 256);
+    assert!((((e.x - s.x).units() as f64 / 25_400.0) - 127.81).abs() < 0.05);
+    assert!((((e.y - s.y).units() as f64 / 25_400.0) - 306.75).abs() < 0.05);
+}
+
+#[test]
+fn tiled_linear_gradient_rejects_degenerate_and_excessive_tiles() {
+    let two = r#"<a:gsLst><a:gs pos="0"><a:srgbClr val="C00000"/></a:gs><a:gs pos="100000"><a:srgbClr val="002060"/></a:gs></a:gsLst>"#;
+    assert!(
+        shape_grad(&format!(
+            r#"flip="x">{two}<a:lin ang="0"/><a:tileRect l="50000" r="50000"/>"#
+        ))
+        .is_none()
+    );
+    let Some(super::ShapeFillGradient::Linear(grad)) = shape_grad(&format!(
+        r#"flip="x">{two}<a:lin ang="0"/><a:tileRect l="49999" r="49999"/>"#
+    )) else {
+        panic!("expected parseable tiny tile");
+    };
+    let corners = (at(0, 0), at(100, 100));
+    assert!(
+        grad.resolve_in_corners(corners, &SchemeColors::default())
+            .is_none()
+    );
+}

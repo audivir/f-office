@@ -1350,6 +1350,79 @@ impl ShapeLook {
         }
     }
 
+    /// Resolves `grad` against `theme` within `(grad_frame, shown, exact_quarters)`.
+    fn resolve_linear_gradient_in(
+        &self,
+        grad: &crate::gradient::LinearGradient,
+        colors: &SchemeColors,
+        frame: Edges<Length>,
+        shown: Edges<Length>,
+        exact_quarters: Option<i64>,
+    ) -> Result<Option<ResolvedGradient>, OutOfRange> {
+        let (_, _, rot_with_shape) = grad.linear_params();
+        let box_corners =
+            |box_: Edges<Length>| (point(box_.left, box_.top), point(box_.right, box_.bottom));
+        if !rot_with_shape {
+            let bounds = match exact_quarters {
+                Some(_) => box_corners(shown),
+                None => rotated_frame_bounds(frame, self.rotation)?,
+            };
+            return Ok(grad
+                .resolve_in_corners(bounds, colors)
+                .map(|(axis, stops)| ResolvedGradient { axis, stops }));
+        }
+        let Some((axis, stops)) = grad.resolve_in_corners(box_corners(frame), colors) else {
+            return Ok(None);
+        };
+        Ok(Some(ResolvedGradient {
+            axis: self.transform_axis_in_page(axis, frame, exact_quarters)?,
+            stops,
+        }))
+    }
+
+    /// Applies `self.flip` and `self.rotation` to a gradient axis in unrotated `frame` space.
+    fn transform_axis_in_page(
+        &self,
+        (start, end): (Point, Point),
+        frame: Edges<Length>,
+        exact_quarters: Option<i64>,
+    ) -> Result<(Point, Point), OutOfRange> {
+        let flip_pt = |pt: Point| Point {
+            x: if self.flip[0] {
+                frame.left + (frame.right - pt.x)
+            } else {
+                pt.x
+            },
+            y: if self.flip[1] {
+                frame.top + (frame.bottom - pt.y)
+            } else {
+                pt.y
+            },
+        };
+        let (start, end) = (flip_pt(start), flip_pt(end));
+        match exact_quarters {
+            Some(0) => Ok((start, end)),
+            Some(quarters) => {
+                let center = (
+                    frame.left + frame.width().div_toward_zero(2),
+                    frame.top + frame.height().div_toward_zero(2),
+                );
+                let turn = |pt: Point| {
+                    let (tx, ty) = custom::turned((pt.x, pt.y), center, quarters);
+                    point(tx, ty)
+                };
+                Ok((turn(start), turn(end)))
+            }
+            None => {
+                let center2 = frame_center_doubled(frame)?;
+                Ok((
+                    rotate_point_about(start, center2, self.rotation)?,
+                    rotate_point_about(end, center2, self.rotation)?,
+                ))
+            }
+        }
+    }
+
     /// Computes the `(start, end)` gradient axis in final page coordinates for a linear shade
     /// `(angle, scaled, rot_with_shape)` on a shape with unrotated box `frame`, quarter-turned
     /// box `shown`, flips `self.flip`, and rotation `self.rotation`.
@@ -1369,43 +1442,14 @@ impl ShapeLook {
             };
             return Ok(linear_axis(angle, scaled, bounds));
         }
-        let Some((start, end)) = linear_axis(angle, scaled, box_corners(frame)) else {
+        let Some(axis) = linear_axis(angle, scaled, box_corners(frame)) else {
             return Ok(None);
         };
-        let flip_pt = |pt: Point| Point {
-            x: if self.flip[0] {
-                frame.left + (frame.right - pt.x)
-            } else {
-                pt.x
-            },
-            y: if self.flip[1] {
-                frame.top + (frame.bottom - pt.y)
-            } else {
-                pt.y
-            },
-        };
-        let (start, end) = (flip_pt(start), flip_pt(end));
-        match exact_quarters {
-            Some(0) => Ok(Some((start, end))),
-            Some(quarters) => {
-                let center = (
-                    frame.left + frame.width().div_toward_zero(2),
-                    frame.top + frame.height().div_toward_zero(2),
-                );
-                let turn = |pt: Point| {
-                    let (tx, ty) = custom::turned((pt.x, pt.y), center, quarters);
-                    point(tx, ty)
-                };
-                Ok(Some((turn(start), turn(end))))
-            }
-            None => {
-                let center2 = frame_center_doubled(frame)?;
-                Ok(Some((
-                    rotate_point_about(start, center2, self.rotation)?,
-                    rotate_point_about(end, center2, self.rotation)?,
-                )))
-            }
-        }
+        Ok(Some(self.transform_axis_in_page(
+            axis,
+            frame,
+            exact_quarters,
+        )?))
     }
 
     /// Resolves this shape's dash pattern and end cap for drawn line width `width`, consulting
@@ -1470,13 +1514,8 @@ impl ShapeLook {
             return Ok(None);
         };
         let colors = theme.map_or_else(SchemeColors::default, |t| t.colors);
-        let Some(stops) = grad.resolve_stops(&colors) else {
-            return Ok(None);
-        };
         let (grad_frame, shown, exact_quarters) = self.gradient_box(frame);
-        Ok(self
-            .linear_axis_in_page(grad.linear_params(), grad_frame, shown, exact_quarters)?
-            .map(|axis| ResolvedGradient { axis, stops }))
+        self.resolve_linear_gradient_in(&grad, &colors, grad_frame, shown, exact_quarters)
     }
 
     /// Returns the unrotated stroke-expanded bounding box of `frame` for a stroke of `width`:
@@ -1573,13 +1612,8 @@ impl ShapeLook {
             return Ok(None);
         };
         let colors = theme.map_or_else(SchemeColors::default, |t| t.colors);
-        let Some(stops) = grad.resolve_stops(&colors) else {
-            return Ok(None);
-        };
         let (grad_frame, shown, exact_quarters) = self.stroke_gradient_frames(bounds);
-        Ok(self
-            .linear_axis_in_page(grad.linear_params(), grad_frame, shown, exact_quarters)?
-            .map(|axis| ResolvedGradient { axis, stops }))
+        self.resolve_linear_gradient_in(&grad, &colors, grad_frame, shown, exact_quarters)
     }
 
     /// Resolves the opaque linear gradient stops and final-page axis for this shape's stroke
