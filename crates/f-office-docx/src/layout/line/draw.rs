@@ -214,18 +214,10 @@ impl Layout<'_> {
                     && edge_steps.before != DrawnBefore::EquationTypedSpace;
                 let leaving_typed_space = kind != DrawnBefore::EquationTypedSpace
                     && edge_steps.before == DrawnBefore::EquationTypedSpace;
-                let boundary = if cur_delimiter == crate::props::MathDelimiter::FuncOpen {
-                    crate::grid::EquationBoundary::SnapExact
-                } else if entering_typed_space {
-                    crate::grid::EquationBoundary::ClampOrSnapItalic
-                } else if cur_delimiter.is_open()
-                    || prev_delimiter == crate::props::MathDelimiter::Close
-                    || leaving_typed_space
-                {
-                    crate::grid::EquationBoundary::ClampForward
-                } else {
-                    crate::grid::EquationBoundary::None
-                };
+                let boundary = Self::equation_boundary(
+                    (prev_delimiter, cur_delimiter),
+                    (entering_typed_space, leaving_typed_space),
+                );
                 let script_lead = edge_steps.take_script_lead();
                 self.device.in_equation_run(
                     &mut edge_steps.edge,
@@ -242,6 +234,28 @@ impl Layout<'_> {
             (true, _, _) => EquationRun::First,
             (false, _, _) => EquationRun::Outside,
         };
+    }
+
+    /// Selects the boundary rule for stepping between `prev_delimiter` and `cur_delimiter`
+    /// across typed-space transitions inside an equation run.
+    fn equation_boundary(
+        (prev_delimiter, cur_delimiter): (crate::props::MathDelimiter, crate::props::MathDelimiter),
+        (entering_typed_space, leaving_typed_space): (bool, bool),
+    ) -> crate::grid::EquationBoundary {
+        use crate::grid::EquationBoundary;
+        use crate::props::MathDelimiter;
+        if cur_delimiter == MathDelimiter::FuncOpen {
+            EquationBoundary::SnapExact
+        } else if entering_typed_space {
+            EquationBoundary::ClampOrSnapItalic
+        } else if cur_delimiter.is_open()
+            || prev_delimiter == MathDelimiter::Close
+            || leaving_typed_space
+        {
+            EquationBoundary::ClampForward
+        } else {
+            EquationBoundary::None
+        }
     }
 
     /// Snaps the next glyph to the nearest exact device dot when entering a `w:fitText` span

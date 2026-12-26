@@ -2431,8 +2431,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: false,
             prev_italic: Length::ZERO,
-            clamp_forward: false,
-            snap_prev_italic: false,
+            boundary: EquationBoundary::None,
             script_lead: Some((y_kern, Length::ZERO)),
         });
         let at_sub = edge.place(&device, numbers, x0 + y_adv + y_kern, u(128_000));
@@ -2451,8 +2450,7 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: false,
             prev_italic: x_ic,
-            clamp_forward: false,
-            snap_prev_italic: false,
+            boundary: EquationBoundary::None,
             script_lead: Some((x_ic + x_kern, x_ic)),
         });
         let placed_sup = edge.place(&device, numbers, x_base + x_adv + x_ic + x_kern, u(98_000));
