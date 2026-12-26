@@ -67,9 +67,7 @@ fn end(
     pieces: &mut Vec<Piece>,
     accent: &OpenAccent,
 ) -> Option<(usize, BarSide)> {
-    let (Some(lengths), Some(at)) = (accent.lengths, accent.character) else {
-        return None;
-    };
+    let (lengths, at) = (accent.lengths?, accent.character?);
     let Some(&Piece::Glyph(glyph)) = pieces.get(at + 1) else {
         return None;
     };
@@ -107,9 +105,7 @@ fn end(
         attachment,
         top,
     };
-    let Some(drawn) = shaper.accent(&glyph, base, &lengths) else {
-        return None;
-    };
+    let drawn = shaper.accent(&glyph, base, &lengths)?;
     pieces.truncate(at);
     let mut placed = Vec::with_capacity(2 * drawn.len() + 1);
     let mut pen = Length::ZERO;
