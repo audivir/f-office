@@ -403,22 +403,17 @@ impl Layout<'_> {
             let adjusted = origin.space_extra != Length::ZERO
                 && order.is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO);
             steps.piece(placed, adjusted);
-            let Some(glyph) = self.emit_piece_prefix(
-                (index, placed, x),
-                origin,
-                (&mut edge_steps, &mut steps, &mut objects),
-                (&mut run, &mut drawn, &mut line_marks),
-            ) else {
-                let ctx = (line, origin, index, placed, x, stretch);
-                let state = (
+            let Some(glyph) = self.next_drawn_glyph(
+                (line, origin, index, placed, x, stretch),
+                (
                     &mut edge_steps,
                     &mut steps,
+                    &mut objects,
                     &mut device_stretches,
-                    &from_right,
-                    trailing,
-                    &parts,
-                );
-                self.step_hidden_phantom(ctx, &marks, state);
+                ),
+                (&from_right, trailing, &parts, &marks),
+                (&mut run, &mut drawn, &mut line_marks),
+            ) else {
                 continue;
             };
             edge_steps.at_label(glyph.label, run.as_mut());
@@ -1709,6 +1704,52 @@ impl Layout<'_> {
             steps.object_started(objects.reason(), glyph_run, glyph);
         }
         started
+    }
+
+    /// Emits any non-glyph prefix for `placed`, stepping unshown `m:phant` glyphs without ink,
+    /// and returns `Some(glyph)` when the piece should be drawn.
+    fn next_drawn_glyph(
+        &mut self,
+        (line, origin, index, placed, x, stretch): (&Line, &Origin, usize, &Placed, Length, Length),
+        (edge_steps, steps, objects, device_stretches): (
+            &mut EdgeGlyphs,
+            &mut Steps,
+            &mut grid::TextObjects,
+            &mut DeviceStretchCursor,
+        ),
+        (from_right, trailing, parts, marks): (
+            &RightToLeftPlaces,
+            Option<(usize, TrailingSpace)>,
+            &LigatureParts,
+            &ObjectMarks,
+        ),
+        (run, drawn, line_marks): (
+            &mut Option<RunBuilder>,
+            &mut Option<Drawn>,
+            &mut rules::LineMarks,
+        ),
+    ) -> Option<crate::text::Glyph> {
+        if let Some(glyph) = self.emit_piece_prefix(
+            (index, placed, x),
+            origin,
+            (edge_steps, steps, objects),
+            (run, drawn, line_marks),
+        ) {
+            return Some(glyph);
+        }
+        self.step_hidden_phantom(
+            (line, origin, index, placed, x, stretch),
+            marks,
+            (
+                edge_steps,
+                steps,
+                device_stretches,
+                from_right,
+                trailing,
+                parts,
+            ),
+        );
+        None
     }
 
     /// Steps an unshown `m:phant` glyph through device edge tracking without emitting ink.
