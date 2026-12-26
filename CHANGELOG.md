@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Accents over letters of another size**: an accent over a letter of another size than its equation stands over the middle of the letter and not over its font's attachment point, as in Word.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added
