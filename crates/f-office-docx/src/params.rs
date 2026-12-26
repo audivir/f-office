@@ -758,6 +758,13 @@ pub const CHART_PIE_3D_THICKNESS: (i64, i64) = (24, 100);
 /// - status: measured
 pub const CHART_PIE_3D_MARGIN: (i64, i64) = (139, 10_000);
 
+/// How far the disc under a 3-D pie with a shadow reaches beyond the pie, as a share of the slices'
+/// radius: a numerator and a denominator. The view fits the pie together with it.
+///
+/// - unit: share
+/// - status: measured
+pub const CHART_PIE_3D_SHADOW_RIM: (i64, i64) = (6, 100);
+
 /// The units of the slices' radius on which the points that hold a 3-D pie's data labels lie: the
 /// target puts them on whole units across and toward the viewer.
 ///

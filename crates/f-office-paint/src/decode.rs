@@ -239,6 +239,7 @@ mod tests {
                     gradient: None,
                     tile: None,
                 }],
+                rim: Share::ratio(0, 1).unwrap(),
             }),
         }
         .encode();

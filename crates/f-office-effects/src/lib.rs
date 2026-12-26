@@ -576,6 +576,10 @@ pub struct Pie {
     pub margin: Share,
     /// The slices.
     pub slices: Vec<Slice>,
+    /// How far a disc on the plane of the pie's bottom face reaches beyond the pie, as a share of
+    /// the slices' radius. The view fits the pie together with the disc, which is not drawn; none
+    /// for the pie alone. The view without perspective leaves the disc out.
+    pub rim: Share,
 }
 
 /// The columns of a 3-D column chart whose axes stand at right angles, seen in an oblique

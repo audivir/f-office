@@ -457,6 +457,9 @@ fn write_pie(pie: &Pie, out: &mut Vec<u8>) {
             None => out.push(0),
         }
     }
+    if pie.rim.0 != 0 {
+        out.extend(pie.rim.0.to_le_bytes());
+    }
 }
 
 /// Appends a length-prefixed list of [`GradientStop`]s to `out`.
@@ -755,12 +758,18 @@ fn read_pie(input: &mut Input) -> Option<Pie> {
     for _ in 0..count {
         slices.push(read_slice(input)?);
     }
+    let rim = if input.0.is_empty() {
+        Share(0)
+    } else {
+        Share(input.u32()?)
+    };
     Some(Pie {
         tilt: Angle(tilt?),
         angle_of_view: Angle(angle_of_view?),
         thickness: Share(thickness?),
         margin: Share(margin?),
         slices,
+        rim,
     })
 }
 

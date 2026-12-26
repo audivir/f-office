@@ -39,7 +39,7 @@ use super::{DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_de
 use crate::chart::{
     Columns, DataLabelPosition, DataLabelText, DataLabelTurn, Decimal, LabelFormat, LeaderLines,
     LegendPlace, PercentMode, PieExplosion, PieLabelPlace, PieView, PlotPlace, PointLabelLayout,
-    Series, SeriesFill, SeriesLabels, SliceFill, SliceOutline, Title,
+    Series, SeriesFill, SeriesLabels, SeriesShadows, SliceFill, SliceOutline, Title,
 };
 use crate::configuration::NumberSeparators;
 use crate::layout::decisions::{self, SliceStroke, SolidPaint};
@@ -48,9 +48,10 @@ use crate::layout::{Layout, pattern_fills};
 use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_LEADER_BEND, CHART_LEADER_LEAST_GAPS, CHART_LEADER_SIDE_GAP,
     CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_LABEL_UNITS, CHART_PIE_3D_MARGIN,
-    CHART_PIE_3D_PIXELS_PER_INCH, CHART_PIE_3D_THICKNESS, CHART_PIE_INNER_END_GAP,
-    CHART_PIE_OUTER_END_ACROSS, CHART_PIE_OUTER_END_DOWN, CHART_PIE_OUTER_END_SLIDE,
-    CHART_PIE_OUTER_END_WIDTH, CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT, CHART_TITLE_TOP,
+    CHART_PIE_3D_PIXELS_PER_INCH, CHART_PIE_3D_SHADOW_RIM, CHART_PIE_3D_THICKNESS,
+    CHART_PIE_INNER_END_GAP, CHART_PIE_OUTER_END_ACROSS, CHART_PIE_OUTER_END_DOWN,
+    CHART_PIE_OUTER_END_SLIDE, CHART_PIE_OUTER_END_WIDTH, CHART_PIE_OUTSIDE_LABEL_SHARE,
+    CHART_PLOT_RIGHT, CHART_TITLE_TOP,
 };
 
 /// The fills and the outlines of a pie's slices, in the order of its points.
@@ -130,7 +131,8 @@ impl Layout<'_> {
                 (&paints, &strokes),
                 &explosion.slices,
                 scheme,
-            )?;
+            )?
+            .with_rim(self.pie_3d_rim(chart, &angles));
             items.push(picture.item());
             self.pie_labels(
                 chart,
@@ -199,6 +201,21 @@ impl Layout<'_> {
                 units: UnitParts::ALL,
             },
         ))
+    }
+
+    /// How far the disc under a 3-D pie whose slices' starts and swings are `angles` reaches beyond
+    /// it: `None` unless the file writes a shadow for a slice, on a target that draws the shadows of
+    /// a chart's shapes. The shadow itself is not drawn. What the chart's style gives is not
+    /// measured.
+    fn pie_3d_rim(&self, chart: &Columns, angles: &[(i64, i64)]) -> Option<Share> {
+        let shadowed = decisions::chart_shadows(&self.context.quirks)
+            && (angles.iter().enumerate())
+                .filter(|(_, (_, swing))| *swing != 0)
+                .any(|(point, _)| {
+                    SeriesShadows::resolve_point(&chart.series_shadows, 0, point, None).is_some()
+                });
+        let (rim, whole) = CHART_PIE_3D_SHADOW_RIM;
+        shadowed.then(|| Share::ratio(rim, whole)).flatten()
     }
 
     /// The outer shadows that the slices `slices` of a series of shadows `shadows` cast, in
@@ -1969,6 +1986,7 @@ impl PiePicture {
             thickness,
             margin: Share::ratio(CHART_PIE_3D_MARGIN.0, CHART_PIE_3D_MARGIN.1)?,
             slices,
+            rim: Share::ratio(0, 1)?,
         });
         Some(Self {
             plot,
@@ -1980,6 +1998,14 @@ impl PiePicture {
             tilt_deg: view.tilt,
             orthographic: view.field_of_view == 0,
         })
+    }
+
+    /// The picture with a disc under the pie that reaches `rim` beyond it, or without one.
+    fn with_rim(mut self, rim: Option<Share>) -> Self {
+        if let (Scene::Pie(pie), Some(rim)) = (&mut self.picture.scene, rim) {
+            pie.rim = rim;
+        }
+        self
     }
 
     /// The picture's item, an image over the plot area.

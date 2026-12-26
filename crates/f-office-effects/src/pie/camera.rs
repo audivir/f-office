@@ -62,6 +62,7 @@ impl Camera {
         let room_share = 1.0 - 2.0 * margin_share;
         let room = (width * room_share, height * room_share);
         let tilt = trig::sin_cos(pie.tilt.0);
+        let disc = 1.0 + f64::from(pie.rim.0) / f64::from(WHOLE) * slice_radius;
         let middle = (width / 2.0, height / 2.0);
         if pie.angle_of_view.0 == 0 {
             return Self::fitted_orthographic(tilt, middle, room, (slice_radius, z_bottom, z_top));
@@ -71,7 +72,7 @@ impl Camera {
             middle,
             (width, height),
             pie.angle_of_view.0,
-            margin_share,
+            (margin_share, disc),
             (slice_radius, z_bottom, z_top),
         )
     }
@@ -79,13 +80,14 @@ impl Camera {
     /// Closed-form perspective frustum fit for the tilted cylinder of radius 1 and vertical span
     /// `z_bottom..z_top`: solves the top and bottom frustum tangencies simultaneously for camera
     /// distance `d_vert` and vertical shift `up_shift`, takes the horizontal rim tangency distance
-    /// `d_horiz`, and steps back by `1 + 2 * margin_share`.
+    /// `d_horiz`, and steps back by `1 + 2 * margin_share`. The bottom face has the radius `disc`,
+    /// that of the pie or of the disc under it.
     fn fitted_perspective(
         tilt: (f64, f64),
         middle: (f64, f64),
         (width, height): (f64, f64),
         angle_of_view: i64,
-        margin_share: f64,
+        (margin_share, disc): (f64, f64),
         (slice_radius, z_bottom, z_top): (f64, f64, f64),
     ) -> Option<Self> {
         let (half_sin, half_cos) = trig::sin_cos(angle_of_view / 2);
@@ -98,11 +100,13 @@ impl Camera {
         let (sin, cos) = tilt;
         let z_center = f64::midpoint(z_bottom, z_top);
         let half_t = (z_top - z_bottom) / 2.0;
-        let top_rhs = -(ty * cos - sin).abs() - (ty * sin + cos).abs() * half_t;
-        let bot_rhs = (ty * cos + sin).abs() + (ty * sin - cos).abs() * half_t;
+        let (back, thick) = ((ty * cos - sin).abs(), (ty * sin + cos).abs() * half_t);
+        let top_rhs = -(back + thick).max(disc * back - thick);
+        let bot_rhs = disc * (ty * cos + sin).abs() + (ty * sin - cos).abs() * half_t;
         let up_shift = f64::midpoint(top_rhs, bot_rhs);
         let d_vert = (bot_rhs - top_rhs) / (2.0 * ty);
-        let d_horiz = (cos * cos + 1.0 / (tx * tx)).sqrt() + sin.abs() * half_t;
+        let rim = (cos * cos + 1.0 / (tx * tx)).sqrt();
+        let d_horiz = (rim + sin.abs() * half_t).max(disc * rim - sin.abs() * half_t);
         let distance = d_vert.max(d_horiz) * (1.0 + 2.0 * margin_share);
         Some(Self {
             tilt,

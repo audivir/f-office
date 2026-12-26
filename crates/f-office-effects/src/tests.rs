@@ -37,6 +37,7 @@ fn picture() -> Picture {
             thickness: Share::ratio(24, 100).unwrap(),
             margin: Share::ratio(139, 10_000).unwrap(),
             slices,
+            rim: Share(0),
         }),
     }
 }
@@ -1764,4 +1765,33 @@ fn iso3d_round_trips_and_draws_solid_top_and_walls() {
     let rgba = draw(&encoded, u64::MAX).expect("iso3d should draw");
     let alpha = |x: usize, y: usize| rgba.pixels[(y * 80 + x) * 4 + 3];
     assert_eq!((alpha(0, 0), alpha(30, 20)), (0, 255));
+}
+
+#[test]
+fn fits_a_pie_together_with_the_disc_under_it_as_word_does() {
+    let mut picture = picture();
+    // Word draws the pie of a chart of 432 by 360 pt at a tilt of 30 with 1,109 by 653 pixels
+    // without a shadow, and with 1,064 by 626 with one.
+    picture.height = 940;
+    for (rim, word) in [(0, (1_109, 653)), (6, (1_064, 626))] {
+        if let Scene::Pie(pie) = &mut picture.scene {
+            pie.rim = Share::ratio(rim, 100).unwrap();
+        }
+        let data = picture.encode();
+        assert_eq!(bytes::read(&data).as_ref(), Some(&picture));
+        let drawn = draw(&data, u64::MAX).unwrap();
+        let opaque: Vec<(usize, usize)> = (alphas(&drawn.pixels).iter().enumerate())
+            .filter(|(_, alpha)| **alpha > 128)
+            .map(|(at, _)| (at % 1_140, at / 1_140))
+            .collect();
+        let span = |of: fn(&(usize, usize)) -> usize| {
+            let places = opaque.iter().map(of);
+            places.clone().max().unwrap() + 1 - places.min().unwrap()
+        };
+        let (width, height) = (span(|at| at.0), span(|at| at.1));
+        assert!(
+            width.abs_diff(word.0) <= 1 && height.abs_diff(word.1) <= 1,
+            "{width} {height}"
+        );
+    }
 }

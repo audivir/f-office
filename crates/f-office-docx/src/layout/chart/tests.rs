@@ -12489,6 +12489,62 @@ fn casts_the_shadow_of_each_slice_before_the_first_slice() {
     assert_eq!(plain.len(), cast.len() - 2);
 }
 
+#[test]
+fn draws_a_3d_pie_with_a_shadow_smaller_and_leaves_the_shadow_out() {
+    use crate::chart::{PieLabelPlace, PieView, PointEffect, SeriesLabels, SeriesShadows};
+    use crate::quirks::ChartShadows;
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let mut chart = pie_columns(
+        &[40, 60, 80],
+        pie_value_label(crate::chart::DataLabelPosition::BestFit),
+        PieLabelPlace::BestFit,
+        None,
+    );
+    chart.series[0].labels = SeriesLabels::Hidden;
+    chart.series_shadows = vec![SeriesShadows {
+        series: PointEffect::Theme,
+        points: vec![(2, PointEffect::Own(Some(outer_shadow(WORD_2007_SHADOW))))],
+    }];
+    if let ChartGroup::Pie { view, .. } = &mut chart.group {
+        *view = Some(PieView {
+            tilt: 30,
+            field_of_view: 15,
+            height_percent: 100,
+        });
+    }
+    // The opaque pixels of the only picture, and those of a low alpha, such as a shadow's of 35%.
+    let pixels = |shadows: ChartShadows| {
+        let mut painted = None;
+        with_layout_on(
+            |p| {
+                p.with_variant(ChartPlotArea::FontLines)
+                    .with_variant(crate::quirks::ChartPies::Inscribed)
+                    .with_variant(shadows)
+            },
+            |layout| painted = layout.columns(&chart, frame),
+        );
+        let items = painted.unwrap().0;
+        let [Item::Image(picture)] = items.as_slice() else {
+            panic!("not one picture: {items:?}");
+        };
+        let data = picture.image.load_bytes().unwrap();
+        let drawn = f_office_effects::draw(&data, u64::MAX).unwrap();
+        let alphas = drawn.pixels.as_chunks::<4>().0.iter().map(|pixel| pixel[3]);
+        (
+            alphas.clone().filter(|alpha| *alpha == 255).count(),
+            alphas.filter(|alpha| (1..=89).contains(alpha)).count(),
+        )
+    };
+    let (cast, plain) = (pixels(ChartShadows::Picture), pixels(ChartShadows::Unknown));
+    assert!(cast.0 < plain.0 * 97 / 100, "{cast:?} {plain:?}");
+    assert!(cast.1 <= plain.1 * 11 / 10, "{cast:?} {plain:?}");
+}
+
 /// Lays out `group` with its first point's value label moved by `(dx, dy)` and red leader lines
 /// enabled, returning the count of drawn red leader paths and their endpoint x-coordinates.
 fn red_leader_paths(
