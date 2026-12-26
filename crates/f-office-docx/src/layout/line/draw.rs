@@ -376,84 +376,40 @@ impl Layout<'_> {
         self.east_asian_axis = self.east_asian_axis(line);
         // A run's fill and lines span the glyphs before the spaces at the line's visual end.
         let spanned = line.written();
-        let (mut run, mut drawn): (Option<RunBuilder>, Option<Drawn>) = (None, None);
-        let mut objects = grid::TextObjects::default();
+        let (run, drawn): (Option<RunBuilder>, Option<Drawn>) = (None, None);
+        let objects = grid::TextObjects::default();
         let mut edge_steps = self.edge_glyphs_for_line(line, order, origin, tabs);
-        let (mut steps, mut parts) = (Steps::default(), LigatureParts::default());
+        let (steps, parts) = (Steps::default(), LigatureParts::default());
         let departures = self.width_departures(line, order, origin.space_extra);
         let exact = self.line_exact_places(line, order, origin, &departures);
-        let mut line_marks = self.open_line_marks(line, &exact, origin);
+        let line_marks = self.open_line_marks(line, &exact, origin);
         edge_steps.left_ends = self.left_end_spaces(line, (order, &exact), origin, &edge_steps);
         let trailing = self.trailing_space(line, (&exact, rtl), origin);
         let stretches = self.right_to_left_stretches(line, &exact, order, origin.mark);
-        let mut device_stretches =
+        let device_stretches =
             self.ltr_device_stretches(line, order, origin, &exact, (&edge_steps, &stretches));
         let marks = self.object_marks(line, (rtl, &stretches), origin, &edge_steps);
-        let mut stretches = stretches.into_iter().peekable();
-        let mut from_right = RightToLeftPlaces::of(line.placed.len());
+        let stretches = stretches.into_iter().peekable();
+        let from_right = RightToLeftPlaces::of(line.placed.len());
         self.glyph_places.clear();
         // Whether the glyph before lies in right-to-left text, and whether it starts a run or
         // a piece of the text.
-        let mut before: Option<(bool, bool)> = None;
+        let before: Option<(bool, bool)> = None;
         // A run that waits for the place of the next run's first glyph ([`Self::end_run`]).
         let to_next = decisions::run_marks_follow_steps(&self.context.quirks, rtl.contains(&true));
-        let mut ended_before: Option<RunBuilder> = None;
-        for (index, (placed, &(x, stretch))) in line.placed.iter().zip(&exact).enumerate() {
-            self.emit_placed_piece(
-                (
-                    line,
-                    order,
-                    origin,
-                    exact.as_slice(),
-                    index,
-                    placed,
-                    x,
-                    stretch,
-                ),
-                (written, spanned, to_next, trailing, &marks),
-                (
-                    &mut edge_steps,
-                    &mut steps,
-                    &mut objects,
-                    &mut device_stretches,
-                    &mut stretches,
-                    &mut from_right,
-                    &mut parts,
-                    &mut run,
-                    &mut drawn,
-                    &mut line_marks,
-                    &mut before,
-                    &mut ended_before,
-                ),
-            );
-        }
-        let close = (steps, edge_steps, line_marks);
-        let closed = self.close_line(line, &exact, run, close, origin, written);
-        self.east_asian_axis = None;
-        closed
-    }
-
-    /// Emits one placed piece of a line, stepping unshown `m:phant` glyphs without drawing ink.
-    fn emit_placed_piece(
-        &mut self,
-        (line, order, origin, exact, index, placed, x, stretch): (
-            &Line,
-            VisualOrder<'_>,
-            &Origin,
-            &[(Length, Length)],
-            usize,
-            &Placed,
-            Length,
-            Length,
-        ),
-        (written, spanned, to_next, trailing, marks): (
-            usize,
-            usize,
-            bool,
-            Option<(usize, TrailingSpace)>,
-            &ObjectMarks,
-        ),
-        (
+        let ended_before: Option<RunBuilder> = None;
+        let ctx = LineEmitCtx {
+            line,
+            order,
+            origin,
+            exact: exact.as_slice(),
+            written,
+            spanned,
+            to_next,
+            trailing,
+            marks: &marks,
+        };
+        let mut st = LineEmitState {
             edge_steps,
             steps,
             objects,
@@ -466,95 +422,122 @@ impl Layout<'_> {
             line_marks,
             before,
             ended_before,
-        ): (
-            &mut EdgeGlyphs,
-            &mut Steps,
-            &mut grid::TextObjects,
-            &mut DeviceStretchCursor,
-            &mut std::iter::Peekable<std::vec::IntoIter<Stretch>>,
-            &mut RightToLeftPlaces,
-            &mut LigatureParts,
-            &mut Option<RunBuilder>,
-            &mut Option<Drawn>,
-            &mut rules::LineMarks,
-            &mut Option<(bool, bool)>,
-            &mut Option<RunBuilder>,
-        ),
+        };
+        for (index, (placed, &(x, stretch))) in line.placed.iter().zip(&exact).enumerate() {
+            self.emit_placed_piece(&ctx, &mut st, (index, placed, x, stretch));
+        }
+        let close = (st.steps, st.edge_steps, st.line_marks);
+        let closed = self.close_line(line, &exact, st.run, close, origin, written);
+        self.east_asian_axis = None;
+        closed
+    }
+
+    /// Emits one placed piece of a line, stepping unshown `m:phant` glyphs without drawing ink.
+    fn emit_placed_piece(
+        &mut self,
+        ctx: &LineEmitCtx<'_>,
+        st: &mut LineEmitState,
+        (index, placed, x, stretch): (usize, &Placed, Length, Length),
     ) {
-        let rtl = order.rtl;
-        device_stretches.note_piece(&placed.piece);
-        let adjusted = origin.space_extra != Length::ZERO
-            && order.is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO);
-        steps.piece(placed, adjusted);
+        let rtl = ctx.order.rtl;
+        st.device_stretches.note_piece(&placed.piece);
+        let adjusted = ctx.origin.space_extra != Length::ZERO
+            && ctx
+                .order
+                .is_adjusted(&placed.piece, index, ctx.origin.space_extra < Length::ZERO);
+        st.steps.piece(placed, adjusted);
+        let st_next = (
+            &mut st.edge_steps,
+            &mut st.steps,
+            &mut st.objects,
+            &mut st.device_stretches,
+        );
+        let ro_next = (&st.from_right, ctx.trailing, &st.parts, ctx.marks);
+        let out_next = (&mut st.run, &mut st.drawn, &mut st.line_marks);
         let Some(glyph) = self.next_drawn_glyph(
-            (line, origin, index, placed, x, stretch),
-            (edge_steps, steps, objects, device_stretches),
-            (from_right, trailing, parts, marks),
-            (run, drawn, line_marks),
+            (ctx.line, ctx.origin, index, placed, x, stretch),
+            st_next,
+            ro_next,
+            out_next,
         ) else {
             return;
         };
-        edge_steps.at_label(glyph.label, run.as_mut());
+        st.edge_steps.at_label(glyph.label, st.run.as_mut());
         let in_rtl = rtl.get(index) == Some(&true);
-        if parts.take(&glyph, in_rtl, run.as_mut()) {
+        if st.parts.take(&glyph, in_rtl, st.run.as_mut()) {
             return;
         }
-        let marks_of = (&mut *edge_steps, &mut *line_marks, &mut *ended_before);
-        let ends = (&glyph, in_rtl, to_next && index < spanned);
-        if self.end_run(run, ends, origin, marks_of) {
-            *drawn = None;
+        let marks_of = (&mut st.edge_steps, &mut st.line_marks, &mut st.ended_before);
+        let ends = (&glyph, in_rtl, ctx.to_next && index < ctx.spanned);
+        if self.end_run(&mut st.run, ends, ctx.origin, marks_of) {
+            st.drawn = None;
         }
         let (size, em, stand_in) = self.face_numbers(&glyph);
         // quirk: GridAdvances (src/quirks.rs), whose variant the device carries.
         // In a face that stands in for the named font, a size off the grid keeps its exact places.
         let off_grid = self.device.snap(size) != size;
-        let text_start = self.starts_text(&glyph, origin.text_from);
-        let right_to_left = edge_steps.numbers.is_some() && in_rtl;
-        let starts = run.is_none() || visual_start(text_start, right_to_left, *before);
-        *before = Some((right_to_left, text_start));
-        marks.tell(index, objects, &mut edge_steps.objects);
-        self.step_equation_end(edge_steps, &glyph, x);
-        // The writer starts each text object at its first glyph's exact place.
-        if self.starts_object(objects, steps, &glyph, (starts, run.is_none())) {
-            *drawn = None;
+        let text_start = self.starts_text(&glyph, ctx.origin.text_from);
+        let right_to_left = st.edge_steps.numbers.is_some() && in_rtl;
+        let starts = st.run.is_none() || visual_start(text_start, right_to_left, st.before);
+        st.before = Some((right_to_left, text_start));
+        ctx.marks
+            .tell(index, &mut st.objects, &mut st.edge_steps.objects);
+        self.step_equation_end(&mut st.edge_steps, &glyph, x);
+        let first_in_run = (starts, st.run.is_none());
+        if self.starts_object(&mut st.objects, &mut st.steps, &glyph, first_in_run) {
+            st.drawn = None;
         }
-        if let Some(stretch) =
-            stretches.next_if(|s| s.glyphs.first().is_some_and(|g| g.piece == index))
+        if let Some(s) = st
+            .stretches
+            .next_if(|s| s.glyphs.first().is_some_and(|g| g.piece == index))
         {
-            edge_steps.place_stretch(&self.device, &stretch, from_right);
+            st.edge_steps
+                .place_stretch(&self.device, &s, &mut st.from_right);
         }
-        let previous = drawn.filter(|_| !stand_in || !off_grid);
-        let stepped = edge_steps.numbers.is_some() && from_right.place(index).is_none();
+        let previous = st.drawn.filter(|_| !stand_in || !off_grid);
+        let stepped = st.edge_steps.numbers.is_some() && st.from_right.place(index).is_none();
         let pdf_steps = drawn_x(&self.device, previous, (x, placed.advance), (size, em));
+        let place_ctx = (ctx.line, ctx.origin, index, placed, &glyph);
+        let place_flags = (x, size, stretch, starts, ctx.marks, right_to_left);
+        let place_st = (
+            &mut st.edge_steps,
+            &mut st.steps,
+            &mut st.device_stretches,
+            &st.from_right,
+            ctx.trailing,
+            &st.parts,
+        );
         let at = self.place_line_glyph(
-            (line, origin, index, placed, &glyph),
-            (x, size, stretch, starts, marks, right_to_left),
-            (
-                edge_steps,
-                steps,
-                device_stretches,
-                from_right,
-                trailing,
-                parts,
-            ),
-            run.as_mut(),
+            place_ctx,
+            place_flags,
+            place_st,
+            st.run.as_mut(),
             pdf_steps.at,
         );
-        let flags = (index >= written, index >= spanned);
+        let flags = (index >= ctx.written, index >= ctx.spanned);
+        let info = (
+            x,
+            at,
+            size,
+            in_rtl,
+            right_to_left,
+            stepped,
+            pdf_steps,
+            flags,
+        );
+        let fin_st = (
+            &mut st.edge_steps,
+            &mut st.steps,
+            &mut st.parts,
+            &mut st.run,
+            &mut st.drawn,
+            &mut st.line_marks,
+        );
         self.finish_drawn_glyph(
-            (line, exact, origin, index, placed, &glyph),
-            (
-                x,
-                at,
-                size,
-                in_rtl,
-                right_to_left,
-                stepped,
-                pdf_steps,
-                flags,
-            ),
-            (from_right.take_check(index), ended_before.take()),
-            (edge_steps, steps, parts, run, drawn, line_marks),
+            (ctx.line, ctx.exact, ctx.origin, index, placed, &glyph),
+            info,
+            (st.from_right.take_check(index), st.ended_before.take()),
+            fin_st,
         );
     }
 
@@ -5224,6 +5207,35 @@ impl WordSteps {
             }
         }
     }
+}
+
+/// Immutable context shared across every piece emitted in one line pass.
+struct LineEmitCtx<'a> {
+    line: &'a Line,
+    order: VisualOrder<'a>,
+    origin: &'a Origin,
+    exact: &'a [(Length, Length)],
+    written: usize,
+    spanned: usize,
+    to_next: bool,
+    trailing: Option<(usize, TrailingSpace)>,
+    marks: &'a ObjectMarks,
+}
+
+/// Mutable cursors carried across every piece emitted in one line pass.
+struct LineEmitState {
+    edge_steps: EdgeGlyphs,
+    steps: Steps,
+    objects: grid::TextObjects,
+    device_stretches: DeviceStretchCursor,
+    stretches: std::iter::Peekable<std::vec::IntoIter<Stretch>>,
+    from_right: RightToLeftPlaces,
+    parts: LigatureParts,
+    run: Option<RunBuilder>,
+    drawn: Option<Drawn>,
+    line_marks: rules::LineMarks,
+    before: Option<(bool, bool)>,
+    ended_before: Option<RunBuilder>,
 }
 
 #[derive(Default)]
