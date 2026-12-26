@@ -6358,7 +6358,7 @@ fn drops_the_italic_correction_before_an_ordinary_run_and_keeps_it_at_structure_
     );
     assert!(step(&after_acc, MATH_Y) - plain > DOT);
     let before_lim = format!(
-        r#"{}<m:limLow><m:e>{}</m:e><m:lim>{}</m:lim></m:limLow>"#,
+        r"{}<m:limLow><m:e>{}</m:e><m:lim>{}</m:lim></m:limLow>",
         math_run("x"),
         math_run("y"),
         math_run("1")
