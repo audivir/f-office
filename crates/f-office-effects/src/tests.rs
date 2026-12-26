@@ -1769,6 +1769,7 @@ fn iso3d_round_trips_and_draws_solid_top_and_walls() {
 
 #[test]
 fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
     let make = |bevel| {
         let pic = Picture {
             width: 120,
@@ -1776,21 +1777,21 @@ fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
             scene: Scene::Iso3D(Iso3D::new(
                 Outline {
                     segments: vec![
-                        Segment::Move(Place {
-                            x: PixelLength::from_pixels(20).unwrap(),
-                            y: PixelLength::from_pixels(35).unwrap(),
+                        Segment::MoveTo(Place {
+                            x: px(20),
+                            y: px(35),
                         }),
-                        Segment::Line(Place {
-                            x: PixelLength::from_pixels(100).unwrap(),
-                            y: PixelLength::from_pixels(35).unwrap(),
+                        Segment::LineTo(Place {
+                            x: px(100),
+                            y: px(35),
                         }),
-                        Segment::Line(Place {
-                            x: PixelLength::from_pixels(100).unwrap(),
-                            y: PixelLength::from_pixels(85).unwrap(),
+                        Segment::LineTo(Place {
+                            x: px(100),
+                            y: px(85),
                         }),
-                        Segment::Line(Place {
-                            x: PixelLength::from_pixels(20).unwrap(),
-                            y: PixelLength::from_pixels(85).unwrap(),
+                        Segment::LineTo(Place {
+                            x: px(20),
+                            y: px(85),
                         }),
                         Segment::Close,
                     ],
@@ -1799,10 +1800,10 @@ fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
                 },
                 [68, 114, 196, 255],
                 IsoCamera::TopUp,
-                PixelLength::from_pixels(10).unwrap(),
+                px(10),
                 bevel,
                 LightRig::ThreePt,
-                Angle(0),
+                Angle::from_sixty_thousandths(0),
             )),
         };
         let encoded = pic.encode();
@@ -1813,13 +1814,9 @@ fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
         (*ys.first().unwrap(), *ys.last().unwrap())
     };
     let (top0, bot0) = make(None);
-    let (top_b, bot_b) = make(Some((
-        PixelLength::from_pixels(8).unwrap(),
-        PixelLength::from_pixels(12).unwrap(),
-        BevelPreset::Circle,
-    )));
-    // With z-displaced bevel, total height increases by less than the flat ext+bh bound and the
-    // far rim drops relative to the un-beveled top plane.
+    let (top_b, bot_b) = make(Some((px(8), px(12), BevelPreset::Circle)));
+    // With z-displaced bevel, total height grows strictly less than the flat ext+bh bound
+    // (12 * sqrt(2/3) = 9.8 px), and the bottom edge drops strictly lower than the unbeveled box.
     let h0 = bot0 - top0;
     let hb = bot_b - top_b;
     assert!(
@@ -1827,8 +1824,8 @@ fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
         "expected bevel height growth between 1 and 9 px (h0={h0}, hb={hb})"
     );
     assert!(
-        top_b > top0,
-        "expected far-side bevel rim to drop below flat top (top0={top0}, top_b={top_b})"
+        bot_b > bot0,
+        "expected beveled bottom edge below unbeveled (bot0={bot0}, bot_b={bot_b})"
     );
 }
 

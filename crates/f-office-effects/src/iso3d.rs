@@ -330,11 +330,11 @@ fn paint_top(
     (basis, top_z, (tx, ty)): (&Basis, f64, (f64, f64)),
     surface: TopSurface<'_>,
 ) {
-    let ray_dx = match surface.camera {
+    let ray_x = match surface.camera {
         IsoCamera::TopUp => -1.0,
         IsoCamera::TopDown => 1.0,
     };
-    let ray_dy = -1.0;
+    let ray_y = -1.0;
     for row in 0..rows {
         let py = pixel_center(row);
         let cy_up = ty - py;
@@ -348,7 +348,7 @@ fn paint_top(
                 Some((w_px, h_px, preset)) if w_px > 0.0 && h_px > 0.0 => {
                     let Some(s) = trace_bevel(
                         (lx0, ly0),
-                        (ray_dx, ray_dy),
+                        (ray_x, ray_y),
                         (local_edges, bounded),
                         (w_px, h_px, preset),
                         basis,
@@ -389,10 +389,10 @@ fn profile_height(preset: BevelPreset, u: f64) -> f64 {
 
 /// Intersects the orthographic camera ray passing through `(lx0, ly0, 0)` with the 3-D top
 /// surface: flat at `z = 0` for `d >= w_px`, and curving down to `z = -h_px` at the outer rim
-/// (`d = 0`). Moving along local `z` shifts `(lx, ly)` by `(ray_dx, ray_dy) * z`.
+/// (`d = 0`). Moving along local `z` shifts `(lx, ly)` by `(ray_x, ray_y) * z`.
 fn trace_bevel(
     (lx0, ly0): (f64, f64),
-    (ray_dx, ray_dy): (f64, f64),
+    (ray_x, ray_y): (f64, f64),
     (local_edges, bounded): (&[Edge], &[BoundedEdge]),
     (w_px, h_px, preset): (f64, f64, BevelPreset),
     basis: &Basis,
@@ -402,7 +402,7 @@ fn trace_bevel(
     const STEPS: usize = 24;
     // Signed clearance above surface along the camera ray: negative means ray is below surface.
     let eval = |z: f64| -> Option<(f64, f64, f64)> {
-        let (lx, ly) = (lx0 + ray_dx * z, ly0 + ray_dy * z);
+        let (lx, ly) = (lx0 + ray_x * z, ly0 + ray_y * z);
         if !inside_polygon(lx, ly, local_edges) {
             return None;
         }
@@ -413,8 +413,7 @@ fn trace_bevel(
         Some((z - surface_z, lx, ly))
     };
     if let Some((g0, _, _)) = eval(0.0)
-        && g0 >= 0.0
-        && g0 <= 1e-6
+        && (0.0..=1e-6).contains(&g0)
     {
         return Some(flat_shade);
     }
