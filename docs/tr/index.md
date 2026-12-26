@@ -6,7 +6,9 @@ section: "Başlangıç"
 order: 1
 ---
 
-F-Office, Microsoft Word (`.docx`) belgelerini Microsoft Word'ün kendi sayfalama ve satır sonu düzeniyle açar, düzenler ve PDF'lere, sayfa görüntülerine ve tarayıcı tuvallerine işler. MIT lisansı altında ücretsiz ve açık kaynaklıdır; Microsoft lisansı veya Windows kurulumu gerektirmez.
+F-Office, Microsoft Word (`.docx`) belgeleri için ücretsiz ve açık kaynaklı bir sayfa düzeni motorudur. Word dosyalarını düzenler ve sayfalarını Windows için Word ile aynı satır ve sayfa sonlarıyla çizer. Bunun için bilgisayarda Word ya da Windows olması gerekmez. Komut satırı aracı, kodlama ajanları için MCP sunucusu, Rust kütüphanesi ve tarayıcı paketleri olarak sunulur ve hepsi MIT lisanslıdır.
+
+Bu sayfada komut satırı aracı `foffice`'i kurup ilk belgede kullanacaksınız. Bu yaklaşık bir dakika sürer. Komutlar önce boş bir dosya oluşturur ve onun paragraflarını ve tablolarını listeler. Sonra dosyayı PDF'ye ve PNG'ye dönüştürür ve yapısını denetler. Aşağıdaki tablo, F-Office'i kullanmanın diğer her yolu için ilgili kılavuza götürür.
 
 ## CLI Kurulumu
 

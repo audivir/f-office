@@ -1,6 +1,8 @@
 //! The edit session of one document and its layout: an [`EditorSession`] whose source the
 //! incremental [`EditableLayoutEngine`] owns ([`LayoutHost`]), so that the engine lays out each
-//! transaction, undo and redo of the session as it commits.
+//! transaction, undo and redo of the session as it commits. In a live room the layout host sits
+//! in the room client of the room's shared document ([`SessionHost`]), and the other copies'
+//! updates reach the source as transactions that the engine lays out the same way.
 //!
 //! F-Office owns 100% of document editing (`f-office-docs::editor` on the document's source),
 //! layout (`f-office-docx`), and page pixels (`f-office-raster`). The session draws no page: the
@@ -15,10 +17,11 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use f_office::transaction::{
-    Affinity, BlockChange, ChangeSet, EditPosition, EditRange, Fragment, NodeKey, VersionId,
+    Affinity, BlockChange, ChangeSet, Commit, EditPosition, EditRange, Fragment, NodeKey, VersionId,
 };
-use f_office::{Address, Document, OutlineEntry, Page, TextBlock, TextBlockKind};
+use f_office::{Address, Document, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind};
 use f_office_docs::editor::{LayoutHost, Selection};
+use f_office_docs_collab::{CollabDoc, CollabError};
 use f_office_docx::blank::{BlankDocument, PageSize};
 use f_office_docx::{
     ArtPictures, DirtyPage, EditableLayoutEngine, IncrementalEditUpdate, Options, ReflowReason,
@@ -33,9 +36,10 @@ use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use web_time::Instant;
 
+use crate::collab::SessionHost;
 use crate::contract::{
-    CommandOutcome, EditRefusal, EditorCommand, EditorSession, SelectionFormat, SourceDocument,
-    StoryOffset, TextPlace, TextRange,
+    CommandOutcome, EditRefusal, EditingAccess, EditorCommand, EditorSession, SelectionFormat,
+    SourceDocument, StoryOffset, TextPlace, TextRange,
 };
 use crate::export::PdfExportJob;
 use crate::flat_text::FlatText;
@@ -233,7 +237,7 @@ impl LaidOut {
 /// Interactive document session: an [`EditorSession`] on the source of the incremental
 /// [`EditableLayoutEngine`] that lays out its document.
 pub struct DocSession {
-    session: EditorSession<LayoutHost>,
+    session: EditorSession<SessionHost>,
     last_update: Option<IncrementalEditUpdate>,
     /// The pages that the layouts since the viewport last took them changed, with what they
     /// changed on each; none when no layout ran since.
@@ -262,6 +266,9 @@ pub struct DocSession {
     pub font_face_count: usize,
     /// How long the last writing of the document's file took, in milliseconds.
     last_serialize_ms: Cell<Option<f64>>,
+    /// Why the document stopped following the live room's shared document, after which it must
+    /// join the room again.
+    room_failure: Option<String>,
 }
 
 impl DocSession {
@@ -300,14 +307,63 @@ impl DocSession {
         bytes: &[u8],
         first_shown_page: Option<usize>,
     ) -> Result<Self> {
+        Self::open(fonts, font_face_count, bytes, first_shown_page, None)
+    }
+
+    /// Opens the document of a live room from `state`, an update or a snapshot of the room's
+    /// shared document that holds all of it: lays out the document's first version as
+    /// [`Self::open_docx_bytes`] does, joins the shared document ([`SessionHost::join`]), and
+    /// lays out the edits that lead to its current version. From then on each edit of the
+    /// session goes into the shared document, which [`Self::take_room_update`] hands over, and
+    /// [`Self::apply_room_update`] takes the updates of the other copies.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `state` is no shared document, its first version cannot be laid
+    /// out, or the engine refuses an edit that leads to its current version.
+    pub fn open_room(
+        fonts: FontDb,
+        font_face_count: usize,
+        state: &[u8],
+        first_shown_page: Option<usize>,
+    ) -> Result<Self> {
+        let room = CollabDoc::load(state)
+            .map_err(|err| anyhow!("the room's document cannot be read: {err}"))?;
+        let base = room
+            .base_docx()
+            .map_err(|err| anyhow!("the room's document holds no file: {err}"))?;
+        Self::open(fonts, font_face_count, &base, first_shown_page, Some(room))
+    }
+
+    /// Lays out the `.docx` file `bytes` and opens an [`EditorSession`] on its source, alone or,
+    /// with `room`, in the live room of the shared document `room`, whose first version `bytes`
+    /// is.
+    fn open(
+        fonts: FontDb,
+        font_face_count: usize,
+        bytes: &[u8],
+        first_shown_page: Option<usize>,
+        room: Option<CollabDoc>,
+    ) -> Result<Self> {
         let t0 = Instant::now();
-        let mut options = Options::default();
+        let mut options = editing_options();
         mark_loaded_fonts_installed(&fonts, &mut options.configuration);
         let art = ArtPictures::default();
         let engine =
             EditableLayoutEngine::open_bytes(bytes, options, (&fonts, &art), first_shown_page)
                 .map_err(|err| anyhow!("f-office-docx initial layout failed: {err}"))?;
-        let host = LayoutHost::new(engine, fonts, art);
+        let layout = LayoutHost::new(engine, fonts, art);
+        let host = match room {
+            None => SessionHost::Solo(Box::new(layout)),
+            Some(room) => {
+                let (mut host, _) = SessionHost::join(layout, room)
+                    .map_err(|err| anyhow!("the room's document cannot be opened: {err}"))?;
+                // The opening counts every page as changed, and the text as new.
+                host.take_updates();
+                host.take_changes();
+                host
+            }
+        };
         let session = EditorSession::new(host, bytes.to_vec())
             .map_err(|err| anyhow!("the document cannot be edited: {err}"))?;
         let engine = session.host().engine();
@@ -348,6 +404,7 @@ impl DocSession {
             last_layout_ms: t0.elapsed().as_secs_f64() * 1000.0,
             font_face_count,
             last_serialize_ms: Cell::new(None),
+            room_failure: None,
         };
         doc.record_changes(&opening);
         doc.last_update = Some(opening);
@@ -495,8 +552,20 @@ impl DocSession {
     }
 
     /// The editor session.
-    pub const fn session(&self) -> &EditorSession<LayoutHost> {
+    pub const fn session(&self) -> &EditorSession<SessionHost> {
         &self.session
+    }
+
+    /// Sets what the person may do in the document, which limits the editing modes, and moves
+    /// the mode into that limit ([`EditorSession::set_editing_access`]).
+    pub fn set_editing_access(&mut self, access: EditingAccess) {
+        self.session.set_editing_access(access);
+    }
+
+    /// Sets the name that the person's comments and tracked changes carry, none for no name
+    /// ([`EditorSession::set_revision_author`]).
+    pub fn set_revision_author(&mut self, author: Option<String>) {
+        self.session.set_revision_author(author);
     }
 
     /// The place of the pages' text that shows `position` of the document's source, in the
@@ -613,9 +682,157 @@ impl DocSession {
         Ok(outcome)
     }
 
+    /// Whether the document is in a live room.
+    #[must_use]
+    pub fn in_room(&self) -> bool {
+        self.session.host().room().is_some()
+    }
+
+    /// What the document's copy of the live room's shared document holds, as a state vector:
+    /// that of an empty document when the document is in no room.
+    #[must_use]
+    pub fn room_state_vector(&self) -> Vec<u8> {
+        self.session
+            .host()
+            .room()
+            .map_or_else(CollabDoc::empty_state_vector, |room| {
+                room.doc().export_state_vector()
+            })
+    }
+
+    /// Whether the session made operations in the live room that it has not handed over
+    /// ([`Self::take_room_update`]).
+    #[must_use]
+    pub fn room_update_waits(&self) -> bool {
+        self.session
+            .host()
+            .room()
+            .is_some_and(|room| room.doc().has_new_operations())
+    }
+
+    /// The session's operations in the live room since the last take, as one update for the
+    /// room: the person's edits, undos and redos; none when it made none, or when the document
+    /// is in no room.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the document no longer follows the shared document and must join
+    /// the room again, or the shared document cannot write the update.
+    pub fn take_room_update(&mut self) -> Result<Option<Vec<u8>>> {
+        self.check_room()?;
+        let Some(room) = self.session.host_mut().room_mut() else {
+            return Ok(None);
+        };
+        room.take_update()
+            .map_err(|err| anyhow!("the room's update cannot be written: {err}"))
+    }
+
+    /// Takes the update `update` of another copy of the live room into the document: the
+    /// engine lays out the paragraphs that it changes, the session's places and its selection
+    /// stay at their text, and the session's undo history keeps only the person's own steps.
+    /// An update that comes while the input method composes waits for the composition's end.
+    /// Gives whether the document changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the document is in no live room, `update` is no update of its
+    /// shared document, or the document no longer follows the shared document and must join
+    /// the room again.
+    pub fn apply_room_update(&mut self, update: &[u8]) -> Result<bool> {
+        self.check_room()?;
+        let t0 = Instant::now();
+        let before = self.source().version();
+        let room = self
+            .session
+            .host_mut()
+            .room_mut()
+            .context("the document is in no live room")?;
+        let taken = room.apply_update(update);
+        let Some(commit) = self.room_step(taken)? else {
+            return Ok(false);
+        };
+        self.session.follow_host_commit(&commit);
+        self.take_session_layout(before, t0);
+        Ok(true)
+    }
+
+    /// The **shared position** of `position` in the live room's shared document
+    /// ([`f_office_docs_collab::CollabHost::encode_position`]): the bytes that name the
+    /// character beside the place in every copy, the one before it for a place on the side
+    /// before it and else the one after it, so that text that others type at the place goes on
+    /// the place's other side, as it does in the document's own session. None when the document
+    /// is in no room, no longer follows the room's shared document, or the place is in a
+    /// paragraph that the shared document does not hold.
+    #[must_use]
+    pub fn encode_position(&self, position: EditPosition) -> Option<Vec<u8>> {
+        if self.room_failure.is_some() {
+            return None;
+        }
+        self.session.host().room()?.encode_position(position).ok()
+    }
+
+    /// The position of the document's source that the shared position `shared` names now
+    /// ([`f_office_docs_collab::CollabHost::resolve_position`]), the place of its character
+    /// when that is deleted. None when the document is in no room or no longer follows the
+    /// room's shared document, when `shared` is no shared position, and when the document's copy
+    /// does not hold its character, as before the update that wrote it came.
+    #[must_use]
+    pub fn resolve_position(&self, shared: &[u8]) -> Option<EditPosition> {
+        if self.room_failure.is_some() {
+            return None;
+        }
+        self.session
+            .host()
+            .room()?
+            .resolve_position(shared)
+            .ok()
+            .flatten()
+    }
+
+    /// Fails when the document no longer follows the live room's shared document.
+    fn check_room(&self) -> Result<()> {
+        match &self.room_failure {
+            Some(reason) => Err(anyhow!(
+                "the document must join the room again, since {reason}"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The commit of a step of the room client, `taken`. A failure after the shared document
+    /// took an update leaves the source behind it, so that the document must join the room
+    /// again; bytes that are no update change nothing.
+    fn room_step(&mut self, taken: Result<Option<Commit>, CollabError>) -> Result<Option<Commit>> {
+        taken.map_err(|err| {
+            if err != CollabError::Malformed {
+                self.room_failure = Some(err.to_string());
+            }
+            anyhow!("the room's update cannot be taken: {err}")
+        })
+    }
+
+    /// Makes the source hold the updates of the live room that waited for the end of a
+    /// composition, once the input method composes no more ([`f_office_docs_collab::CollabHost::release_held`]).
+    fn release_room_updates(&mut self) {
+        let Some(room) = self.session.host_mut().room_mut() else {
+            return;
+        };
+        if !room.holds_updates() {
+            return;
+        }
+        let released = room.release_held();
+        match self.room_step(released) {
+            Ok(Some(commit)) => self.session.follow_host_commit(&commit),
+            Ok(None) => {}
+            Err(err) => self.layout_error = Some(format!("{err:#}")),
+        }
+    }
+
     /// Takes the layout of the transactions that the session committed since the version
-    /// `before`, which the engine laid out as they committed, from the time `t0` on.
+    /// `before`, which the engine laid out as they committed, from the time `t0` on, with the
+    /// updates of the live room that waited for the end of a composition.
     fn take_session_layout(&mut self, before: VersionId, t0: Instant) {
+        self.release_room_updates();
         let updates = self.session.host_mut().take_updates();
         let changes = self.session.host_mut().take_changes();
         if let Some(flat) = self.flat.followed(before, self.session.source(), &changes) {
@@ -1364,6 +1581,17 @@ pub(crate) fn lay_out_file(docx: &[u8], fonts: &FontDb) -> Result<Document> {
     Ok(Document::open(docx, fonts, &options)
         .map_err(|err| anyhow!("F-Office cannot lay out the document: {err}"))?
         .value)
+}
+
+/// The options with which the editor lays out a document that it edits: the target's defaults,
+/// with every tracked change and comment drawn as Word's All Markup view draws them, so that the
+/// person sees each suggestion, a deleted text too, as they make it. A whole-file layout for a
+/// PDF or a print keeps the target's own markup.
+#[must_use]
+pub fn editing_options() -> Options {
+    let mut options = Options::default();
+    options.markup_mode = MarkupMode::AllMarkup;
+    options
 }
 
 fn mark_loaded_fonts_installed(fonts: &FontDb, configuration: &mut f_office_docx::Configuration) {

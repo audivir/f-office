@@ -416,6 +416,23 @@ impl Fonts for FakeMath {
             .map(|&(variant, _)| (variant, true))
             .or(Some((8001, false)))
     }
+
+    fn glyph_construction(
+        &self,
+        _font: FontId,
+        glyph: u32,
+        direction: f_office_fonts::StretchDirection,
+    ) -> Option<f_office_fonts::GlyphConstruction> {
+        if direction != f_office_fonts::StretchDirection::Vertical
+            || !matches!(glyph, 0x28 | 0x29 | 0x221A | 0x2044)
+        {
+            return None;
+        }
+        let base_height = if glyph == 0x2044 { 900 } else { 1000 };
+        let mut construction = f_office_fonts::GlyphConstruction::default();
+        construction.variants = vec![(glyph, base_height), (8000, 1600), (8001, 2400)];
+        Some(construction)
+    }
 }
 
 /// [`FakeMath`] fonts in which only the math font, Cambria Math, has a `MATH` table. Every other
@@ -908,6 +925,7 @@ fn in_passes(
         default: header.map(|blocks| PartStory {
             part: std::rc::Rc::from("word/header1.xml"),
             blocks: std::rc::Rc::from(blocks),
+            list_start: None,
         }),
         ..Stories::default()
     };
@@ -1266,6 +1284,7 @@ pub(super) fn plain_line_box(
         height,
         text_height: height,
         held_room: Length::ZERO,
+        band_drop: Length::ZERO,
         baseline,
         dots_baseline: None,
         text_bottom: baseline + descent,
@@ -1279,6 +1298,7 @@ pub(super) fn plain_line_box(
         twips: None,
         centered: None,
         grid_place: None,
+        steps_band: None,
         fit_room: Length::ZERO,
     }
 }

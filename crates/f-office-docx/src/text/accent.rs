@@ -38,6 +38,12 @@ pub struct StretchStackLengths {
     pub gap_above_min: Length,
     /// Minimum gap below a grouping character (`StretchStackGapBelowMin`).
     pub gap_below_min: Length,
+    /// Minimum gap above a grouping character at the size used for drawn shifts
+    /// (`MathShiftSize`).
+    pub drawn_gap_above_min: Length,
+    /// Minimum gap below a grouping character at the size used for drawn shifts
+    /// (`MathShiftSize`).
+    pub drawn_gap_below_min: Length,
     /// Least overlap of two parts of a glyph assembly (`MinConnectorOverlap`), in font units.
     pub min_connector_overlap: i32,
     /// Room of the line beyond the structure's ink (`MathLeading`).
@@ -82,11 +88,14 @@ impl Shaper<'_> {
         let f = self.faces().get(face).copied()?;
         let stack = self.fonts.math_stretch_stack(f.font)?;
         let em = i64::from(f.metrics.units_per_em.max(1));
+        let sized = self.settings.math_shift_size(f.size);
         Some(StretchStackLengths {
             top_shift_up: f.scale(i64::from(stack.top_shift_up)),
             bottom_shift_down: f.scale(i64::from(stack.bottom_shift_down)),
             gap_above_min: f.scale(i64::from(stack.gap_above_min)),
             gap_below_min: f.scale(i64::from(stack.gap_below_min)),
+            drawn_gap_above_min: (sized * i64::from(stack.gap_above_min)).div_round(em),
+            drawn_gap_below_min: (sized * i64::from(stack.gap_below_min)).div_round(em),
             min_connector_overlap: stack.min_connector_overlap,
             leading: self.math_leading(props, f.font, em)?,
         })

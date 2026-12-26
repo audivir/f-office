@@ -235,17 +235,18 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
 }
 
 /// Where [`extent`] takes each piece: at its drawn baseline in whole dots of the device, each
-/// glyph by its ink and each bar at its place in the layout; the same with each glyph's ink on
-/// the nearest dot of its exact place ([`Shaper::ink_dots`]); or as the device draws the bar of
-/// a bar structure over or under them, each glyph by its ink as that bar takes it
-/// ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift, the drawn
-/// baseline with its shift rest.
+/// glyph by its ink and each bar at its place in the layout; for a radical's box in whole dots,
+/// each ordinary glyph at its exact place and each inner radical by its unrounded `exact_box`; or
+/// as the device draws the bar of a bar structure over or under them, each glyph by its ink as
+/// that bar takes it ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift,
+/// the drawn baseline with its shift rest.
 #[derive(Clone, Copy)]
 pub(super) enum Place<'a> {
     Drawn(&'a Device),
     DrawnDots(&'a Device),
     BarBase(&'a Device),
     Exact,
+    ExactBox,
 }
 
 /// The lowest and the highest point of the ink of the glyphs and the drawn bars over or under
@@ -302,9 +303,9 @@ pub(super) fn boxed(
 /// them measures its element, each piece taken at `place`: their ink ([`ink`]), with the white
 /// space that the box of each radical among them holds above its bar, and the bar of each bar
 /// structure by what `bars` says, at its place in the layout; none when nothing among them has
-/// ink. [`Place::DrawnDots`] takes each glyph's ink on the nearest dot of its exact place
-/// ([`Shaper::ink_dots`]), as the device places a radical's root sign in whole dots from its
-/// element's box.
+/// ink. [`Place::DrawnDots`] takes each ordinary glyph and bar at its exact place and each inner
+/// radical by its unrounded `exact_box` (skipping its `DrawnOwn` sign glyph), as the device places
+/// a radical's root sign in whole dots from its element's box.
 pub(super) fn with_radical_boxes(
     shaper: &Shaper,
     place: Place<'_>,
@@ -400,6 +401,51 @@ fn widest((low, high): (Length, Length), (l, h): (Length, Length)) -> (Length, L
     (low.min(l), high.max(h))
 }
 
+/// The ink of `glyph` at `place`; none when skipped or without ink.
+fn glyph_extent(
+    shaper: &Shaper,
+    place: Place,
+    glyph: &crate::text::Glyph,
+) -> Option<(FaceIndex, (Length, Length))> {
+    let bounds = match place {
+        Place::BarBase(_) => shaper.bar_ink(glyph)?,
+        Place::DrawnDots(_) => {
+            if is_drawn_own(shaper, glyph.face) {
+                return None;
+            }
+            shaper.ink_dots(glyph)?
+        }
+        Place::ExactBox => {
+            if is_drawn_own(shaper, glyph.face) {
+                return None;
+            }
+            shaper.ink(glyph)?
+        }
+        Place::Drawn(_) | Place::Exact => shaper.ink(glyph)?,
+    };
+    Some((glyph.face, bounds))
+}
+
+fn is_drawn_own(shaper: &Shaper, face: FaceIndex) -> bool {
+    shaper
+        .faces()
+        .get(face)
+        .is_some_and(|f| f.math.place == crate::text::MathPlace::DrawnOwn)
+}
+
+/// The base rise of `face` at `place`, using `shift_rest` when an inner radical passes its
+/// unrounded `exact_box`.
+fn extent_base(face: &crate::text::Face, place: Place, use_exact_base: bool) -> Length {
+    if use_exact_base {
+        return face.rise + face.math.shift_rest;
+    }
+    match place {
+        Place::Drawn(device) | Place::DrawnDots(device) => device.shift_dots(face.rise),
+        Place::BarBase(device) => device.face_rise(face),
+        Place::Exact | Place::ExactBox => face.rise + face.math.shift_rest,
+    }
+}
+
 /// The ink of `piece`, with the white space of the box of its bar that `clear` names, at its
 /// `place`; none for a piece that draws no ink.
 fn piece_extent(
@@ -408,12 +454,9 @@ fn piece_extent(
     piece: &Piece,
     clear: Clear,
 ) -> Option<(Length, Length)> {
+    let mut use_exact_base = false;
     let (face, (low, high)) = match piece {
-        Piece::Glyph(glyph) => match place {
-            Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
-            Place::DrawnDots(_) => (glyph.face, shaper.ink_dots(glyph)?),
-            Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
-        },
+        Piece::Glyph(glyph) => glyph_extent(shaper, place, glyph)?,
         Piece::Vinculum {
             face,
             top,
@@ -421,26 +464,30 @@ fn piece_extent(
             drawn,
             beyond: (_, below),
             clear: above,
+            exact_box,
             of,
             ..
         } if *thickness > Length::ZERO => {
             let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
-            let (top, thickness) = match place {
-                Place::BarBase(_) => *drawn,
-                Place::Drawn(_) | Place::DrawnDots(_) | Place::Exact => (*top, *thickness),
+            let (low, high) = match place {
+                Place::BarBase(_) => (drawn.0 - drawn.1 - below, drawn.0 + above),
+                Place::DrawnDots(_) | Place::ExactBox => {
+                    if let Some((bot, top)) = *exact_box {
+                        use_exact_base = true;
+                        (bot - below, top + above)
+                    } else {
+                        (*top - *thickness - below, *top + above)
+                    }
+                }
+                Place::Drawn(_) | Place::Exact => (*top - *thickness - below, *top + above),
             };
-            (*face, (top - thickness - below, top + above))
+            (*face, (low, high))
         }
         _ => return None,
     };
     let face = shaper.faces().get(face)?;
     let (low, high) = face.math.room_limit.of((low, high))?;
-    let base = match place {
-        Place::Drawn(device) | Place::DrawnDots(device) | Place::BarBase(device) => {
-            device.shift_dots(face.rise)
-        }
-        Place::Exact => face.rise + face.math.shift_rest,
-    };
+    let base = extent_base(face, place, use_exact_base);
     Some((base + low, base + high))
 }
 
@@ -480,6 +527,32 @@ pub(super) fn lift_row(
     });
 }
 
+/// As [`lift_part_with_leading`], moving glyphs by `by` (rounded to a dot) while keeping
+/// `exact - by` in their shift rest under `InkRoomShift::Exact`.
+pub(super) fn lift_part_with_leading_exact(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut [Piece],
+    (by, exact): (Length, Length),
+    leading: Length,
+) {
+    let by = device.snap(by);
+    let rest = device.ink_room_rest(exact - by);
+    if by == Length::ZERO && rest == Length::ZERO {
+        return;
+    }
+    let mut faces = HashMap::new();
+    for face in pieces.iter_mut().filter_map(face_mut) {
+        *face = *faces.entry(*face).or_insert_with(|| {
+            let lifted = shaper.lifted_with_leading(*face, by, leading);
+            if rest == Length::ZERO {
+                lifted
+            } else {
+                shaper.moved_by_gap(lifted, (Length::ZERO, rest), Length::ZERO)
+            }
+        });
+    }
+}
+
 /// Raises `pieces` by `by` whole dots, or lowers them when it is negative, where their exact
 /// places move by `exact`: each glyph, bar of a fraction or a radical and strut among them takes
 /// its face moved by the dots, its shift rest grown by `exact` less them and its drawn lift
@@ -490,7 +563,7 @@ pub(super) fn move_part_exactly(
     (by, exact, change): (Length, Length, Length),
 ) {
     let rest = exact - by;
-    if by == Length::ZERO && rest == Length::ZERO {
+    if by == Length::ZERO && rest == Length::ZERO && change == Length::ZERO {
         return;
     }
     let mut faces = HashMap::new();

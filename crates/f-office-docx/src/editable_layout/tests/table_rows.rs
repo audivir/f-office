@@ -210,7 +210,7 @@ fn table_kinds() -> Vec<(&'static str, Rows)> {
 
 /// The pages of a reflow of `engine` from the checkpoint of page `page` that converges nowhere,
 /// to the end of the body.
-fn pages_resumed_from(
+pub(super) fn pages_resumed_from(
     engine: &mut EditableLayoutEngine,
     page: usize,
     (fonts, art): (&FontDb, &ArtPictures),
@@ -304,6 +304,113 @@ fn a_reflow_from_each_row_checkpoint_lays_out_the_pages_of_the_full_layout() {
                     page + at
                 );
             }
+        }
+    }
+}
+
+/// The body of a document of `before` paragraphs of a line each, a table without borders of
+/// three rows that do not split, whose first column is one region merged over the three rows
+/// that holds `merged` empty paragraphs while each cell of its second column holds one empty
+/// paragraph, and paragraphs of a line after it. Where the region splits over the foot of a
+/// page, its rest and the last row stand at the top of the next page and take their lines there,
+/// but draw nothing.
+fn merged_empty_rows_body(before: usize, merged: usize) -> String {
+    let mut body = String::new();
+    for i in 0..before {
+        let _ = write!(
+            body,
+            "<w:p><w:r><w:t>Paragraph {i:03} before the table.</w:t></w:r></w:p>"
+        );
+    }
+    body.push_str(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"9360\" w:type=\"dxa\"/></w:tblPr>\
+         <w:tblGrid><w:gridCol w:w=\"4680\"/><w:gridCol w:w=\"4680\"/></w:tblGrid>",
+    );
+    for row in 0..3 {
+        let (merge, paragraphs) = if row == 0 {
+            ("<w:vMerge w:val=\"restart\"/>", merged)
+        } else {
+            ("<w:vMerge/>", 1)
+        };
+        let _ = write!(
+            body,
+            "<w:tr><w:trPr><w:cantSplit/></w:trPr>\
+             <w:tc><w:tcPr><w:tcW w:w=\"4680\" w:type=\"dxa\"/>{merge}</w:tcPr>{}</w:tc>\
+             <w:tc><w:tcPr><w:tcW w:w=\"4680\" w:type=\"dxa\"/></w:tcPr><w:p/></w:tc></w:tr>",
+            "<w:p/>".repeat(paragraphs)
+        );
+    }
+    body.push_str("</w:tbl>");
+    for i in 0..30 {
+        let _ = write!(
+            body,
+            "<w:p><w:r><w:t>Paragraph {i:03} after the table.</w:t></w:r></w:p>"
+        );
+    }
+    body
+}
+
+/// A page that starts with the rest of a table that draws nothing, the empty paragraphs of a
+/// region merged over rows that split over the page's start, starts below the lines of that
+/// rest: a reflow from the checkpoint of each page from which a reflow resumes lays out the
+/// pages of the full layout, wherever the table stands across the foot of a page.
+#[test]
+fn a_reflow_from_each_checkpoint_keeps_the_empty_rest_of_a_split_table() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let mut split = 0;
+    for before in 30..60 {
+        let bytes = docx_of_body(&merged_empty_rows_body(before, 12));
+        let mut engine =
+            EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None)
+                .unwrap();
+        assert_matches_layout_of(&engine, &bytes, &fonts, &art);
+        let starts_in_cell = |page: usize| {
+            let text_map = engine.text_map();
+            text_map
+                .page(page)
+                .iter()
+                .find(|line| line.story == TextStory::Body)
+                .is_some_and(|line| line.cell.is_some())
+        };
+        split += (1..engine.pages().len())
+            .filter(|&page| starts_in_cell(page))
+            .count();
+        let label = format!("{before} paragraphs before the table");
+        assert_each_resume_lays_out_the_full_layout(&mut engine, &label, (&fonts, &art));
+    }
+    assert!(
+        split > 0,
+        "no layout starts a page with the rest of the table"
+    );
+}
+
+/// Checks that a reflow of `engine` from the checkpoint of each page from which a reflow resumes
+/// lays out each page after it as the full layout does; `label` names the document.
+pub(super) fn assert_each_resume_lays_out_the_full_layout(
+    engine: &mut EditableLayoutEngine,
+    label: &str,
+    (fonts, art): (&FontDb, &ArtPictures),
+) {
+    let resumable: Vec<usize> = engine
+        .checkpoints
+        .to_vec()
+        .iter()
+        .enumerate()
+        .filter(|(_, ckpt)| ckpt.resumable())
+        .map(|(page, _)| page)
+        .collect();
+    for page in resumable {
+        let resumed = pages_resumed_from(engine, page, (fonts, art));
+        let cached = engine.pages().get(page..).unwrap_or_default();
+        assert_eq!(resumed.len(), cached.len(), "{label}: from page {page}");
+        for (at, (ours, theirs)) in resumed.iter().zip(cached).enumerate() {
+            assert_eq!(
+                ours.items(),
+                theirs.items(),
+                "{label}: page {} from the checkpoint of page {page}",
+                page + at
+            );
         }
     }
 }
@@ -671,4 +778,60 @@ fn an_edit_that_shortens_a_kept_row_lets_its_chain_go_back_a_page() {
         back += usize::from(session.page_of_row(first) < page);
     }
     assert!(back > 0, "no chain went back a page");
+}
+
+/// An edit of a table cell or a body paragraph inside a vertically centered or bottom-aligned
+/// section (`w:vAlign w:val="center"|"bottom"`) stays on the fast path by preserving the page's
+/// uniform vertical shift, and its pages and dirty strip match a layout from scratch.
+#[test]
+fn edits_in_vertically_aligned_section_stay_on_fast_path() {
+    for align in ["center", "bottom"] {
+        let rows = Rows {
+            count: 4,
+            ..Rows::default()
+        };
+        let body = table_body(rows, 0, &[]);
+        let make_docx = |body: &str| {
+            let xml = crate::testing::word_2013_document(body).replace(
+                "</w:sectPr>",
+                &format!(r#"<w:vAlign w:val="{align}"/></w:sectPr>"#),
+            );
+            docx_of_main(xml, "")
+        };
+        let fonts = test_fonts();
+        let art = ArtPictures::default();
+        let bytes = make_docx(&body);
+        let mut engine =
+            EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None)
+                .unwrap();
+
+        // Paragraph edit keeps the fast path.
+        let para_xml = "<w:p><w:r><w:t>Quarterly summary</w:t></w:r></w:p>";
+        let para_update = engine
+            .update_paragraph(0, para_xml, (&fonts, &art))
+            .unwrap();
+        assert!(para_update.fast_path, "{align} paragraph: {para_update:?}");
+        assert_eq!(para_update.fast_path_bailout, None);
+        let body_after_para = body.replace(
+            "<w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p>",
+            para_xml,
+        );
+        let fresh_para = cold_layout_of(&make_docx(&body_after_para), &fonts, &art);
+        assert_first_pages_match(&engine, &fresh_para, fresh_para.list.pages().len());
+
+        // Table cell edit also keeps the fast path.
+        let edits = vec![(1, 1, same_lines(1, 1))];
+        let xml = table_xml(rows, &edits);
+        let cell_update = engine
+            .update_table(rows.block(), &xml, (&fonts, &art))
+            .unwrap();
+        assert!(cell_update.fast_path, "{align} cell: {cell_update:?}");
+        assert_eq!(cell_update.fast_path_bailout, None);
+        let body_after_cell = table_body(rows, 0, &edits).replace(
+            "<w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p>",
+            para_xml,
+        );
+        let fresh_cell = cold_layout_of(&make_docx(&body_after_cell), &fonts, &art);
+        assert_first_pages_match(&engine, &fresh_cell, fresh_cell.list.pages().len());
+    }
 }

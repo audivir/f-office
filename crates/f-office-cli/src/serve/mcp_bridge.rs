@@ -209,7 +209,10 @@ impl ServerHandler for LiveMcpHandler {
                 .enable_resources()
                 .build(),
         )
-        .with_server_info(Implementation::new("foffice", env!("CARGO_PKG_VERSION")))
+        .with_server_info(Implementation::new(
+            "foffice",
+            crate::channel::BUILD_VERSION,
+        ))
         .with_instructions(instructions)
     }
 

@@ -120,7 +120,7 @@ pub(crate) fn socket_path_for_channel(
             return PathBuf::from(home)
                 .join("Library")
                 .join("Application Support")
-                .join(channel.socket_dir_macos())
+                .join(channel.app_name())
                 .join("agent.sock");
         }
     } else if let Some(runtime) = env("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
@@ -531,12 +531,14 @@ fn run_client_loop(
 mod tests {
     use std::error::Error;
     use std::fs;
-    use std::io::{BufRead as _, BufReader};
+    use std::io::{self, BufRead as _, BufReader};
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
+    #[cfg(feature = "mcp")]
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     use serde_json::Value;
 
@@ -545,7 +547,34 @@ mod tests {
         verify_connect_target,
     };
 
+    const TEST_IO_TIMEOUT: Duration = Duration::from_secs(5);
+    const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
     static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn accept_with_timeout(listener: &UnixListener, timeout: Duration) -> io::Result<UnixStream> {
+        listener.set_nonblocking(true)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false)?;
+                    stream.set_read_timeout(Some(timeout))?;
+                    return Ok(stream);
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!("timed out waiting for bridge connection after {timeout:?}"),
+                        ));
+                    }
+                    std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
 
     fn private_temp_dir(label: &str) -> Result<PathBuf, Box<dyn Error>> {
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -559,10 +588,12 @@ mod tests {
     }
 
     #[cfg(feature = "mcp")]
-    fn read_json_lines(
+    fn read_json_lines_with_timeout(
         listener: &UnixListener,
+        timeout: Duration,
+        on_line: Option<&mpsc::Sender<Value>>,
     ) -> Result<Vec<Value>, Box<dyn Error + Send + Sync>> {
-        let (stream, _) = listener.accept()?;
+        let stream = accept_with_timeout(listener, timeout)?;
         let mut lines = Vec::new();
         let mut reader = BufReader::new(stream);
         loop {
@@ -570,9 +601,31 @@ mod tests {
             if reader.read_line(&mut line)? == 0 {
                 break;
             }
-            lines.push(serde_json::from_str::<Value>(line.trim())?);
+            let value = serde_json::from_str::<Value>(line.trim())?;
+            if let Some(tx) = on_line {
+                let _ = tx.send(value.clone());
+            }
+            lines.push(value);
         }
         Ok(lines)
+    }
+
+    #[cfg(feature = "mcp")]
+    fn wait_for_field(
+        rx: &mpsc::Receiver<Value>,
+        label: &str,
+        key: &str,
+        expected: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        let value = rx
+            .recv_timeout(TEST_IO_TIMEOUT)
+            .map_err(|err| format!("timed out waiting for {label}: {err}"))?;
+        assert_eq!(
+            value.get(key).and_then(Value::as_str),
+            Some(expected),
+            "unexpected {label}: {value}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -639,7 +692,7 @@ mod tests {
         fs::set_permissions(&sock, fs::Permissions::from_mode(0o600))?;
 
         let accept = std::thread::spawn(move || -> std::io::Result<String> {
-            let (stream, _) = listener.accept()?;
+            let stream = accept_with_timeout(&listener, TEST_IO_TIMEOUT)?;
             let mut line = String::new();
             let mut reader = BufReader::new(stream);
             reader.read_line(&mut line)?;
@@ -688,12 +741,17 @@ mod tests {
         // Now GUI binds socket -> client auto-attaches and sends Hello, then Activity, then EOF.
         let listener = UnixListener::bind(&sock)?;
         fs::set_permissions(&sock, fs::Permissions::from_mode(0o600))?;
-        let reader_thread = std::thread::spawn(move || read_json_lines(&listener));
+        let (line_tx, line_rx) = mpsc::channel();
+        let reader_thread = std::thread::spawn(move || {
+            read_json_lines_with_timeout(&listener, TEST_IO_TIMEOUT, Some(&line_tx))
+        });
 
-        std::thread::sleep(Duration::from_millis(80));
+        // Wait for the client to actually attach and send Hello before sending activity.
+        wait_for_field(&line_rx, "hello", "type", "hello")?;
         client.on_activity("edit", Some(Path::new("/tmp/a.docx")), true);
+        wait_for_field(&line_rx, "running activity", "state", "running")?;
         client.on_activity("edit", Some(Path::new("/tmp/a.docx")), false);
-        std::thread::sleep(Duration::from_millis(60));
+        wait_for_field(&line_rx, "done activity", "state", "done")?;
         drop(client);
 
         let lines = reader_thread
@@ -735,20 +793,24 @@ mod tests {
         let sock = dir.join("agent.sock");
         let listener = UnixListener::bind(&sock)?;
         fs::set_permissions(&sock, fs::Permissions::from_mode(0o600))?;
-        let reader_thread = std::thread::spawn(move || read_json_lines(&listener));
+        let (line_tx, line_rx) = mpsc::channel();
+        let reader_thread = std::thread::spawn(move || {
+            read_json_lines_with_timeout(&listener, TEST_IO_TIMEOUT, Some(&line_tx))
+        });
 
         let client = DesktopBridgeClient::spawn(sock, Duration::from_millis(20));
         // Activity with no prior initialize seeds fallback "MCP Agent" Hello first.
         client.on_activity("new", Some(Path::new("/tmp/a.docx")), true);
-        std::thread::sleep(Duration::from_millis(60));
+        wait_for_field(&line_rx, "fallback hello", "type", "hello")?;
+        wait_for_field(&line_rx, "running activity", "state", "running")?;
         // Calling ensure_default_identity after identity exists does not emit another Hello.
         client.ensure_default_identity();
         // Real clientInfo upgrades the fallback identity once; repeating it is idempotent.
         client.on_initialize("claude-code", "2.1.76");
-        std::thread::sleep(Duration::from_millis(60));
+        wait_for_field(&line_rx, "upgraded hello", "name", "claude-code")?;
         client.on_initialize("claude-code", "2.1.76");
         client.on_activity("new", Some(Path::new("/tmp/a.docx")), false);
-        std::thread::sleep(Duration::from_millis(60));
+        wait_for_field(&line_rx, "done activity", "state", "done")?;
         drop(client);
 
         let lines = reader_thread
@@ -790,6 +852,28 @@ mod tests {
             Some((&Value::from("activity"), &Value::from("done")))
         );
 
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn test_reader_times_out_when_client_never_connects() -> Result<(), Box<dyn Error>> {
+        let dir = private_temp_dir("never-connects")?;
+        let sock = dir.join("agent.sock");
+        let listener = UnixListener::bind(&sock)?;
+        let started = Instant::now();
+        let err = read_json_lines_with_timeout(&listener, Duration::from_millis(200), None)
+            .expect_err("expected accept timeout when no client connects");
+        let elapsed = started.elapsed();
+        assert!(
+            err.to_string().contains("timed out"),
+            "unexpected timeout error: {err}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "accept timeout took too long: {elapsed:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }

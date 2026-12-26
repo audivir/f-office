@@ -86,6 +86,39 @@ pub(crate) fn prefix<T: MarkupTree>(tree: &T, node: T::Node) -> Result<String, T
         .ok_or(TrackFault::NoPrefix)
 }
 
+/// One `w:comment` element of the prefix `w`: the comment `id`
+/// of `author`, with its date and its initials when it has them, whose one paragraph has the
+/// paragraph ID `para_id` (`w14:paraId`, declared on the paragraph with `w14` ignorable when
+/// `declare_w14`) and holds the comment's annotation mark and then the runs `content`. The
+/// edits of `foffice` and of the editor write their comments with it.
+pub(crate) fn comment_markup(
+    w: &str,
+    (id, author, date, initials): (u64, &str, Option<&str>, Option<&str>),
+    para_id: &str,
+    declare_w14: bool,
+    content: &str,
+) -> String {
+    let mut attributes = format!(r#"{w}:id="{id}" {w}:author="{}""#, escaped(author));
+    if let Some(date) = date {
+        let _ = write!(attributes, r#" {w}:date="{}""#, escaped(date));
+    }
+    if let Some(initials) = initials {
+        let _ = write!(attributes, r#" {w}:initials="{}""#, escaped(initials));
+    }
+    let w14_decl = if declare_w14 {
+        format!(
+            r#" xmlns:w14="{}" xmlns:mc="{}" mc:Ignorable="w14""#,
+            crate::ns::W14,
+            crate::ns::MC
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<{w}:comment {attributes}><{w}:p{w14_decl} w14:paraId="{para_id}"><{w}:r><{w}:annotationRef/></{w}:r>{content}</{w}:p></{w}:comment>"#
+    )
+}
+
 /// The first child element `w:local` of `node`.
 fn child<T: MarkupTree>(tree: &T, node: T::Node, local: &str) -> Option<T::Node> {
     tree.element_children(node)
@@ -153,7 +186,7 @@ pub(crate) fn mark_inserted_paragraph<T: MarkupTree, E: From<TrackFault>>(
     let mark_xml = format!("<{w}:ins {}/>", track_attrs(&w, mark_id, stamp));
     let (open_tag, close_tag) = tags(tree, para, &w, "p");
     let ppr_xml = match child(tree, para, "pPr") {
-        Some(ppr) => inject_para_rpr_mark(tree, ppr, &w, "ins", &mark_xml),
+        Some(ppr) => paragraph_properties_marked(tree, ppr, &w, "ins", &mark_xml),
         None => format!("<{w}:pPr><{w}:rPr>{mark_xml}</{w}:rPr></{w}:pPr>"),
     };
     let children: Vec<T::Node> = tree
@@ -352,7 +385,7 @@ pub(crate) fn mark_deleted_paragraph<T: MarkupTree, E: From<TrackFault>>(
     let mark_xml = format!("<{w}:del {}/>", track_attrs(&w, mark_id, stamp));
     let (open_tag, close_tag) = tags(tree, para, &w, "p");
     let ppr_xml = match child(tree, para, "pPr") {
-        Some(ppr) => inject_para_rpr_mark(tree, ppr, &w, "del", &mark_xml),
+        Some(ppr) => paragraph_properties_marked(tree, ppr, &w, "del", &mark_xml),
         None => format!("<{w}:pPr><{w}:rPr>{mark_xml}</{w}:rPr></{w}:pPr>"),
     };
     let mut out = format!("{open_tag}{ppr_xml}");
@@ -544,7 +577,7 @@ fn convert_run_to_deleted<T: MarkupTree>(tree: &T, run: T::Node, w: &str) -> Str
 
 /// The paragraph properties `ppr` with the mark `mark_xml` of the paragraph mark (`kind`
 /// `"ins"` or `"del"`) in their `w:rPr`, in the order of ECMA-376 `CT_PPr` and `CT_ParaRPr`.
-fn inject_para_rpr_mark<T: MarkupTree>(
+pub(crate) fn paragraph_properties_marked<T: MarkupTree>(
     tree: &T,
     ppr: T::Node,
     w: &str,

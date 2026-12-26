@@ -20,7 +20,7 @@ unwrap_used = "deny"
 
 [package]
 name = "f-office-editor"
-version = "0.13.2"
+version = "0.15.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -54,6 +54,10 @@ work-counters = ["f-office-docx/work-counters", "f-office-opc/work-counters"]
 
 [dependencies]
 anyhow = "1.0"
+# Standard base64 of the shared positions that the presences carry at both hosts' borders, and
+# base64url of the desktop's PKCE/OAuth state; already present in `editor/Cargo.lock` (MIT OR
+# Apache-2.0).
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 # Zero-bake rule for WebAssembly: default-features = false keeps extended hyphenation, SEA LSTM
 # models, and embedded Compatifont packs out of the WASM bundle. Native desktop adds the open
 # Compatifont fallback faces strictly under `[target.'cfg(not(target_family = "wasm"))'.dependencies]`.
@@ -61,6 +65,8 @@ f-office = { path = "../crates/f-office", default-features = false }
 # The viewer core: page places, zoom, the drawings to make and drop, the pointer's selection and
 # the search, shared with the Tier 1 viewer. No default features: no embedded hyphenation patterns.
 f-office-docs = { path = "../crates/f-office-docs", default-features = false }
+# The shared document of a live room, which the editor's document joins.
+f-office-docs-collab = { path = "../crates/f-office-docs-collab" }
 f-office-docx = { path = "../crates/f-office-docx", default-features = false }
 f-office-fonts = { path = "../crates/f-office-fonts", default-features = false }
 f-office-opc = { path = "../crates/f-office-opc" }
@@ -120,6 +126,22 @@ hex = "0.4"
 # Native file-open dialogs with extension filtering (`.docx`, image formats); GPUI's built-in
 # `PathPromptOptions` exposes no extension filter. Strictly excluded from wasm32 (MIT).
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# The system's random bytes for the PKCE verifier and the state of the desktop sign-in; GPUI's
+# `rand` already builds this version, so it adds no crate (MIT or Apache-2.0).
+getrandom = "0.3"
+# Constant-time comparison for desktop PKCE/OAuth state; already present in `editor/Cargo.lock`
+# (BSD-3-Clause).
+subtle = { version = "2.6", default-features = false }
+# Native-only synchronous HTTP client backed by rustls (ring) + OS certificate store
+# (`rustls-native-certs`) so the desktop app needs no `curl` subprocess, no OpenSSL C library,
+# and no async runtime. Both `rustls-webpki-roots` and `rustls-platform-verifier` are
+# intentionally avoided so `CDLA-Permissive-2.0` stays out of `editor/Cargo.lock`.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+# SHA-1 of the WebSocket opening handshake (RFC 6455) of the live room's client; rustls already
+# builds this version with its `ring` provider, so it adds no crate (Apache-2.0 AND ISC).
+ring = { version = "0.17", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
@@ -169,6 +191,7 @@ web-sys = { version = "0.3", features = [
     "HtmlElement",
     "HtmlInputElement",
     "KeyboardEvent",
+    "MediaQueryList",
     "MessageEvent",
     "MouseEvent",
     "Navigator",

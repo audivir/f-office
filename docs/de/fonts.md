@@ -6,7 +6,9 @@ section: "Leitfäden"
 order: 4
 ---
 
-Zwei Renderer können Zeilen und Seiten nur dann an exakt denselben Stellen umbrechen, wenn sie exakt dieselben Glyphenbreiten messen. Da die Kernschriften von Microsoft Word (Calibri, Cambria, Aptos, Arial, Times New Roman und weitere) nur mit Windows und Office ausgeliefert werden, arbeitet F-Office mit [Compatifont](https://compatifont.com) zusammen – einer kostenlosen Familie metrikkompatibler offener Schriftarten unter der SIL Open Font License.
+F-Office bricht Zeilen und Seiten nur dann an denselben Stellen um wie Word, wenn es jedes Zeichen mit derselben Breite misst wie Word. Die Schriftarten von Word, etwa Calibri, Cambria, Aptos, Arial und Times New Roman, gibt es nur mit Windows und Office. Wenn ein Dokument eine davon verlangt und der Rechner sie nicht hat, nimmt F-Office stattdessen eine Schrift von [Compatifont](https://compatifont.com). Compatifont ist eine kostenlose Sammlung offener Schriftarten unter der SIL Open Font License, und jede dieser Schriften gibt jedem Zeichen dieselbe Breite wie die Word-Schrift, die sie ersetzt.
+
+Diese Seite erklärt, in welcher Reihenfolge das Kommandozeilenprogramm nach Schriftarten sucht, und listet die Compatifont-Schriften mit den Word-Schriften auf, die sie ersetzen. Außerdem beschreibt sie die Warnung, die F-Office ausgibt, wenn es eine andere Schrift verwendet als die, die das Dokument verlangt, und wie Sie der Rust-Bibliothek und den Browser-Paketen Schriftarten übergeben.
 
 ## Ladereihenfolge für Schriftarten in der CLI
 

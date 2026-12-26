@@ -11,9 +11,12 @@ use f_office_units::{Edges, Length};
 
 use super::bars::{BarSegments, stacked_segments};
 use super::columns_3d::{
-    ColumnPicture, Twin3d, channels, front_height, moved, new_column_scene, pixels, tone,
+    ColumnPicture, Twin3d, channels, front_height, line_pixels, moved, new_column_scene, pixels,
+    tone,
 };
-use super::{DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint, room_units, share, styled_props};
+use super::{
+    DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint, share, spare_room_units, styled_props,
+};
 use crate::chart::{
     BarStacking, Columns, Decimal, PlotPlace, Scene3DGroup, Scene3DKind, SeriesFill, StylePalette,
     style_color_for,
@@ -21,8 +24,7 @@ use crate::chart::{
 use crate::layout::{Layout, decisions};
 use crate::params::{
     CHART_AXIS_STEPS, CHART_BUBBLE_NEG_OUTLINE_WIDTH, CHART_COLUMN_3D_LINE_TONE,
-    CHART_COLUMN_3D_LINE_WIDTH, CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_OUTER_GAP,
-    CHART_VALUE_LABEL_LEFT,
+    CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_OUTER_GAP, CHART_VALUE_LABEL_LEFT,
 };
 
 /// A 3-D grid vertex with its exact numeric value (for contour-band clipping) and its 3-D
@@ -310,11 +312,11 @@ impl Layout<'_> {
         } else {
             decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
                 let line = self.chart_line(chart, chart.value_label_size)?;
-                let m = moved(plot);
+                let m = moved(self.counted_3d_plot(chart, (&axis, plot), frame)?);
                 let front_h = scene_front_height(chart, scene, m)?;
                 let (picture, _, _) = self.scene_3d_picture(chart, scene, (&axis, m))?;
                 let front = picture.front(m, front_h, scene.view)?;
-                let most = room_units(front.bottom - front.top, line);
+                let most = spare_room_units(front.bottom - front.top, line);
                 if axis.steps <= most {
                     return Some((axis, plot));
                 }
@@ -541,7 +543,7 @@ const fn is_top_down(scene: &Scene3DGroup) -> bool {
 }
 
 /// Unscaled front height for `scene`: zero for top-down 2-D surfaces, else `front_height`
-/// (scaled by `max(categories - 1, series) / categories` on 3-axis depth-series scenes).
+/// (scaled by half the sum of the categories and the series over the categories on 3-axis depth-series scenes).
 fn scene_front_height(
     chart: &Columns,
     scene: &Scene3DGroup,
@@ -796,10 +798,7 @@ fn surface_stroke_width(chart: &Columns, theme: &ShapeTheme) -> Option<PixelLeng
         .as_ref()
         .and_then(|look| look.line(theme))
         .map_or(CHART_BUBBLE_NEG_OUTLINE_WIDTH, |(_, _, w)| w);
-    pixels(
-        base.checked_mul(CHART_COLUMN_3D_LINE_WIDTH.0)?
-            .div_round(CHART_COLUMN_3D_LINE_WIDTH.1),
-    )
+    line_pixels(base)
 }
 
 /// Emits filled elevation-band triangles or contour-colored wireframe strokes for

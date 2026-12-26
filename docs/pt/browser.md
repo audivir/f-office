@@ -6,7 +6,9 @@ section: "SDKs"
 order: 6
 ---
 
-O F-Office compila para WebAssembly para que aplicações web possam abrir, pesquisar, renderizar e exportar arquivos `.docx` inteiramente no cliente, sem enviar arquivos para servidor algum. Experimente ao vivo no [conversor de Word para PDF](https://f-office.org/pt/word-to-pdf).
+Os pacotes do F-Office para o navegador executam o motor dele como WebAssembly no navegador do usuário. Uma aplicação web pode usá-los para abrir arquivos do Word (`.docx`), desenhar suas páginas, pesquisar neles e exportá-los para PDF, e o arquivo nunca é enviado para um servidor. O [conversor de Word para PDF](https://f-office.org/pt/word-to-pdf) deste site funciona assim.
+
+Esta página lista os pacotes e mostra o visualizador completo em React e o componente React headless. Depois mostra o motor de baixo nível, `@f-office/core`, e termina com as configurações do Vite e da Content Security Policy e com os navegadores de que o F-Office precisa.
 
 ## Pacotes
 

@@ -218,7 +218,7 @@ impl Work<'_> {
     /// or of the paragraph's mark in an empty paragraph, but their record of earlier
     /// properties. The run of the place is split there, and the containers of runs stay whole.
     /// Gives the new run.
-    fn insert_own_run(
+    pub(super) fn insert_own_run(
         &mut self,
         at: EditPosition,
         content: &dyn Fn(&str) -> String,

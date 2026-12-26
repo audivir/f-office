@@ -190,7 +190,8 @@ fn leading_field_indent(runs: &[Run]) -> Option<Box<crate::props::CapturedIndent
                 | Content::CommentAnchor(_)
                 | Content::FieldLock
                 | Content::DropDown(_)
-                | Content::DropDownMark(_) => {}
+                | Content::DropDownMark(_)
+                | Content::Bidi(_) => {}
                 Content::FieldBegin
                 | Content::FieldCode(_)
                 | Content::FieldSeparate
@@ -886,9 +887,8 @@ fn collect_slot_child(
             slots.extend_runs(bookmark_run_before(reader, child, after));
         }
         "fldSimple" => collect_simple_field(reader, child, slots),
-        // Text in a bidirectional embedding or override is left out with a warning.
         "dir" | "bdo" if doc.is(child, W, local) => {
-            reader.feature_not_supported(Feature::BidirectionalEmbedding);
+            collect_bidi_control(reader, (child, local), slots);
         }
         // The elements that draw nothing are left out: the properties of a paragraph and of
         // the containers above (`w:pPr`, `w:sdtPr`, `w:sdtEndPr`, `w:customXmlPr`,
@@ -898,6 +898,37 @@ fn collect_slot_child(
         // element, such as one of another namespace, is left out without a warning too.
         _ => {}
     }
+}
+
+fn collect_bidi_control(
+    reader: &mut PartReader,
+    (node, local): (NodeId, &str),
+    slots: &mut ParagraphSlots,
+) {
+    let open = match (local, reader.doc.attribute(node, Some(W), "val")) {
+        ("dir", Some("ltr")) => crate::body::BidiControl::Lre,
+        ("dir", Some("rtl")) => crate::body::BidiControl::Rle,
+        ("bdo", Some("ltr")) => crate::body::BidiControl::Lro,
+        ("bdo", Some("rtl")) => crate::body::BidiControl::Rlo,
+        _ => {
+            reader.feature_not_supported(Feature::BidirectionalEmbedding);
+            return;
+        }
+    };
+    slots.push_run(Run {
+        content: vec![Content::Bidi(open)],
+        ..Run::default()
+    });
+    collect_slots(
+        reader,
+        node,
+        Equations::AsWritten { has_list: false },
+        slots,
+    );
+    slots.push_run(Run {
+        content: vec![Content::Bidi(crate::body::BidiControl::Pdf)],
+        ..Run::default()
+    });
 }
 
 fn collect_simple_field(reader: &mut PartReader, child: NodeId, slots: &mut ParagraphSlots) {
@@ -1164,6 +1195,8 @@ fn read_run_inner(reader: &mut PartReader, node: NodeId) -> Vec<Run> {
             change,
         ],
         starts_buffer: false,
+        starts_object: reader.text_store() == crate::TextStore::BinaryPages
+            && doc.attribute(node, Some(crate::ns::TEXT_OBJECT), "start") == Some("1"),
         source: SourceSpan::of(doc, node),
         ..Run::default()
     };
@@ -1191,12 +1224,15 @@ fn read_run_content(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>,
         read_run_child(reader, child, runs, run);
         return;
     }
-    let Some(symbol) = read_symbol(reader, child, run) else {
+    let Some(mut symbol) = read_symbol(reader, child, run) else {
         return;
     };
     let rest = run.part(run.props.clone(), Vec::new());
     let before = std::mem::replace(run, rest);
-    if !before.content.is_empty() {
+    if before.content.is_empty() {
+        // A symbol at the start of a run that starts a text object starts it.
+        symbol.starts_object = before.starts_object;
+    } else {
         runs.push(before);
     }
     runs.push(symbol);
@@ -1890,6 +1926,38 @@ mod tests {
             panic!("a paragraph gives a paragraph");
         };
         paragraph
+    }
+
+    /// Whether each run of the paragraph `runs` starts a text object, read for a document whose
+    /// text `store` holds.
+    fn object_starts(runs: &str, store: crate::TextStore) -> Vec<bool> {
+        let xml = format!(
+            r#"<w:p xmlns:w="{W}" xmlns:to="{}">{runs}</w:p>"#,
+            crate::ns::TEXT_OBJECT
+        );
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let mut reader = PartReader::new(&doc).with_text_store(store);
+        let read = read_paragraph(&mut reader, doc.root().unwrap());
+        let crate::body::Block::Paragraph(paragraph) = read.own else {
+            panic!("a paragraph gives a paragraph");
+        };
+        paragraph.runs.iter().map(|run| run.starts_object).collect()
+    }
+
+    #[test]
+    fn reads_the_marks_of_text_objects_only_for_the_pages_of_a_binary_file() {
+        let runs = concat!(
+            r#"<w:r to:start="1"><w:t>a</w:t></w:r><w:r><w:t>b</w:t></w:r>"#,
+            r#"<w:r to:start="1"><w:sym w:font="Symbol" w:char="F041"/><w:t>c</w:t></w:r>"#,
+        );
+        assert_eq!(
+            object_starts(runs, crate::TextStore::BinaryPages),
+            [true, false, true, false]
+        );
+        assert_eq!(
+            object_starts(runs, crate::TextStore::PackageMarkup),
+            [false, false, false, false]
+        );
     }
 
     #[test]

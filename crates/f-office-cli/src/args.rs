@@ -329,6 +329,8 @@ The keys:
                           for UTC+8 or -300 for UTC-5
   number_separators       the decimal and the group separator of the machine's numbers, such
                           as .,
+  region                  the region that Windows is set to on the machine, en-US or en-SG, for
+                          the month names and the short date of charts
   fonts.installed.FAMILY  true when Word's machine has the family, as Word has the family of a
                           face that a document carries; false when it lacks the family
   fonts.use.FAMILY        the family that draws FAMILY where this computer has no face of

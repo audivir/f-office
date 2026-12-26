@@ -68,9 +68,23 @@
     With ?bench, the page loads the bundle with the editor's benchmark hooks from bench/pkg/
     (?bench=baseline: the baseline's bundle from bench/baseline/pkg/), built with
     `--features bench`, and exposes window.__foffice_latency: report() (the input ledger's report
-    and the editor's memory), reset(), and injectRasterFaults(delayMs, suppress, inFrameDrawing).
+    and the editor's memory), reset(), and injectRasterFaults(delayMs, suppress, inFrameDrawing),
+    and, in a bundle that has them, window.__foffice_room_bench: state() (the shared document of a
+    live room that starts from the editor's document), writer(state, marker) (another copy of it,
+    which types after the first marker of its text) and keystroke(text) (the update of a keystroke
+    of that copy), whose updates window.__foffice_collab_apply_update takes after
+    window.__foffice_collab_join.
     With ?doc=NAME, the editor opens documents/NAME in place of a new document; each ?font=NAME
     adds the font file documents/NAME to the fonts that the editor starts with.
+
+    With ?room=NAME, the page is a local stand-in of the live room: the tabs of one browser that
+    open the same room and the same document see each other's carets, selections, flags and
+    avatars, over a BroadcastChannel. Each tab is one session; ?person=ID makes two tabs one
+    person, ?name=TEXT names them, ?role=editor|commenter|viewer|owner sets the role and ?agent
+    marks an agent. The stand-in gives each person a color, as the room does at the join, and
+    records the presences that it gives the editor in window.__foffice_presences and each change
+    of follow mode in window.__foffice_follows. Only the presence travels: an edit in one tab does
+    not reach the other.
   -->
   <header id="page-header">
     <strong>Page header</strong>
@@ -130,6 +144,13 @@
           injectRasterFaults: (delayMs, suppress, inFrameDrawing) =>
             mod.inject_raster_faults(delayMs, suppress, inFrameDrawing),
         };
+        if (mod.bench_room_state) {
+          window.__foffice_room_bench = {
+            state: () => mod.bench_room_state(),
+            writer: (state, marker) => mod.bench_room_writer(state, marker),
+            keystroke: (text) => mod.bench_room_keystroke(text),
+          };
+        }
       }
       let docx;
       if (docName) {
@@ -150,6 +171,12 @@
       window.__foffice_go_to_page = mod.go_to_page;
       window.__foffice_set_locale = mod.set_locale;
       window.__foffice_setLocale = mod.setLocale;
+      window.__foffice_set_remote_presences = mod.set_remote_presences;
+      window.__foffice_local_presence = mod.local_presence;
+      window.__foffice_jump_to_collaborator = mod.jump_to_collaborator;
+      window.__foffice_set_following_collaborator = mod.set_following_collaborator;
+      window.__foffice_collab_join = mod.collab_join;
+      window.__foffice_collab_apply_update = mod.collab_apply_update;
 
       // The editor holds no font: it fetches these when it starts, and draws its controls in the
       // family that uiFont names. When /fonts/manifest.json is served, it supplies the host's
@@ -222,8 +249,14 @@
           },
         });
       }
+      const room = params.get("room");
+      const live = room === null ? null : localRoom(room, params, mod);
+      if (live) {
+        Object.assign(host, live.callbacks);
+      }
       window.__foffice_editor_boot.documentFetchedMs = +(performance.now() - bootStart).toFixed(1);
       await mod.start_editor(fontUrls, host, docx);
+      live?.join();
       window.__foffice_editor_boot.editorStartMs = +(performance.now() - bootStart).toFixed(1);
       // From the navigation's start, the time origin of performance.now().
       window.__foffice_editor_boot.appReadyMs = +performance.now().toFixed(1);
@@ -231,6 +264,81 @@
     } catch (err) {
       errors.push(`boot-exception: ${String(err)}`);
       console.error("F-Office editor boot failed:", err);
+    }
+  </script>
+  <script>
+    // The local stand-in of the live room (?room=NAME): one BroadcastChannel per room, a message
+    // of each session's presence when it changes and every 3 seconds, and a goodbye when the tab
+    // goes. A session that sends nothing for 10 seconds has left.
+    function localRoom(room, params, mod) {
+      const HEARTBEAT_MS = 3000;
+      const GONE_AFTER_MS = 10000;
+      // The colors that the stand-in gives its people, as 0xRRGGBB.
+      const COLORS = [0x1e88e5, 0xe53935, 0x43a047, 0x8e24aa, 0xfb8c00, 0x00897b];
+      const sessionId = crypto.randomUUID();
+      const actorId = params.get("person") ?? sessionId;
+      const role = params.get("role") ?? "editor";
+      const isAgent = params.has("agent");
+      let hash = 0;
+      for (const char of actorId) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+      const me = {
+        sessionId,
+        actorId,
+        displayName: params.get("name") ?? `Tab ${sessionId.slice(0, 4)}`,
+        colorRgb: COLORS[hash % COLORS.length],
+        role,
+        isAgent,
+      };
+      let mine = { selection: null, viewTop: null };
+      let activeAt = Date.now();
+      const others = new Map();
+      const channel = new BroadcastChannel(`f-office-room-${room}`);
+      window.__foffice_presences = [];
+      window.__foffice_follows = [];
+
+      const send = (kind) => channel.postMessage({ kind, ...me, ...mine, activeAt });
+      const show = () => {
+        const now = Date.now();
+        const list = [...others.values()].map(({ seenAt, activeAt, ...presence }) => ({
+          ...presence,
+          inactiveMs: Math.max(0, now - activeAt),
+        }));
+        window.__foffice_presences = list;
+        mod.set_remote_presences(list).catch((error) => console.error("presence:", error));
+      };
+      channel.onmessage = ({ data }) => {
+        if (data.sessionId === sessionId) return;
+        if (data.kind === "bye") {
+          others.delete(data.sessionId);
+        } else {
+          const { kind, ...presence } = data;
+          others.set(data.sessionId, { ...presence, seenAt: Date.now() });
+          if (kind === "hello") send("presence");
+        }
+        show();
+      };
+      setInterval(() => {
+        const now = Date.now();
+        for (const [id, other] of others) {
+          if (now - other.seenAt > GONE_AFTER_MS) others.delete(id);
+        }
+        send("presence");
+        show();
+      }, HEARTBEAT_MS);
+      window.addEventListener("pagehide", () => send("bye"));
+      return {
+        callbacks: {
+          onPresenceChange(presence) {
+            mine = presence;
+            activeAt = Date.now();
+            send("presence");
+          },
+          onFollowChange({ actorId }) {
+            window.__foffice_follows.push(actorId);
+          },
+        },
+        join: () => send("hello"),
+      };
     }
   </script>
 </body>

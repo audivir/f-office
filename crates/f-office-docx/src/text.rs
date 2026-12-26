@@ -185,9 +185,10 @@ const MISSING_THAI_SERIF: FamilyName = FamilyName::from_static("Angsana New");
 /// or non-WGL4 Thai `w:csb0`).
 const MISSING_THAI_OTHER: FamilyName = FamilyName::from_static("Browallia New");
 
-/// Classic Windows font-name prefixes that Word maps to a standard Windows family when the
-/// requested font is missing (case-insensitive prefix match, ordered below `w:altName`, East
-/// Asian charsets, symbol charset `02`, and non-WGL4 Arabic/Hebrew/Thai or Vietnamese charsets).
+/// Font-name prefixes that Word maps to a family of Windows when the requested font is missing:
+/// classic Windows names, and names of fonts of other systems, foundries and Vietnamese font sets
+/// (case-insensitive prefix match, ordered below `w:altName`, East Asian charsets, symbol charset
+/// `02`, and non-WGL4 Arabic/Hebrew/Thai or Vietnamese charsets).
 const CLASSIC_PREFIXES: &[(FamilyName, FamilyName)] = &[
     (FamilyName::from_static("times"), MISSING_COMPLEX_SERIF),
     (FamilyName::from_static("tms rmn"), MISSING_COMPLEX_SERIF),
@@ -211,6 +212,61 @@ const CLASSIC_PREFIXES: &[(FamilyName, FamilyName)] = &[
     (
         FamilyName::from_static("cg omega"),
         FamilyName::from_static("Candara"),
+    ),
+    (
+        FamilyName::from_static("baskerville"),
+        FamilyName::from_static("Baskerville Old Face"),
+    ),
+    (
+        FamilyName::from_static("adobe garamond pro"),
+        FamilyName::from_static("Garamond"),
+    ),
+    (FamilyName::from_static(".vntime"), MISSING_COMPLEX_SERIF),
+    (
+        FamilyName::from_static("adobe caslon pro"),
+        FamilyName::from_static("Palatino Linotype"),
+    ),
+    (
+        FamilyName::from_static("myriad pro"),
+        FamilyName::from_static("Segoe UI"),
+    ),
+    (
+        FamilyName::from_static("futura"),
+        FamilyName::from_static("Century Gothic"),
+    ),
+    (
+        FamilyName::from_static("lucida grande"),
+        FamilyName::from_static("Segoe UI"),
+    ),
+    (
+        FamilyName::from_static("american typewriter"),
+        FamilyName::from_static("Courier New"),
+    ),
+    (
+        FamilyName::from_static("apple chancery"),
+        FamilyName::from_static("Courier New"),
+    ),
+    (
+        FamilyName::from_static("skia"),
+        FamilyName::from_static("Verdana"),
+    ),
+    (
+        FamilyName::from_static("segoe"),
+        FamilyName::from_static("Segoe UI"),
+    ),
+    (FamilyName::from_static("liberation sans"), MISSING_COMPLEX),
+    (
+        FamilyName::from_static("liberation serif"),
+        MISSING_COMPLEX_SERIF,
+    ),
+    (
+        FamilyName::from_static("dejavu sans"),
+        FamilyName::from_static("Verdana"),
+    ),
+    (FamilyName::from_static("albany"), MISSING_COMPLEX),
+    (
+        FamilyName::from_static("eurostile"),
+        FamilyName::from_static("Agency FB"),
     ),
 ];
 
@@ -429,7 +485,7 @@ fn charset_stand_in(
 
 /// The serif font of an East Asian set, which a missing font whose font table entry names the
 /// set and the font class roman gives way to where the target decides by the class: `MingLiU`
-/// for Big5 that only the Unicode range of Bopomofo names, `PMingLiU` for other Big5; Shift JIS has
+/// for Big5 that only the script range Bopomofo names, `PMingLiU` for other Big5; Shift JIS has
 /// none.
 const fn charset_serif(set: EntrySet) -> Option<FamilyName> {
     match (set.set, set.source) {
@@ -640,8 +696,8 @@ pub(crate) const fn public_text_char(ch: char) -> Option<char> {
     match ch {
         NON_BREAKING_HYPHEN => Some('\u{2011}'),
         SOFT_HYPHEN => Some('\u{00AD}'),
-        OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => Some('\u{00A0}'),
         AUTOMATIC_HYPHEN | LINE_END_HYPHEN => None,
+        other if operator_break_of(other).is_some() => Some('\u{00A0}'),
         other => match typed_math_space_of(other) {
             Some(space) => Some(space),
             None => match slash_of_break(other) {
@@ -792,6 +848,33 @@ pub const OPERATOR_BREAK_SPACE: char = '\u{E0A0}';
 /// space does.
 pub const OPERATOR_LOW_BREAK_SPACE: char = '\u{E0A1}';
 
+/// The private-use character for an operator break space of `rank` and `keep`
+/// ([`operator_break_of`]).
+pub(crate) const fn operator_break_char(rank: OperatorRank, keep: OperatorBreakKeep) -> char {
+    match (rank, keep) {
+        (OperatorRank::Main, OperatorBreakKeep::None) => OPERATOR_BREAK_SPACE,
+        (OperatorRank::Low, OperatorBreakKeep::None) => OPERATOR_LOW_BREAK_SPACE,
+        (OperatorRank::Main, OperatorBreakKeep::HalfBefore) => '\u{E0AB}',
+        (OperatorRank::Main, OperatorBreakKeep::HalfAfter) => '\u{E0AC}',
+        (OperatorRank::Low, OperatorBreakKeep::HalfBefore) => '\u{E0AD}',
+        (OperatorRank::Low, OperatorBreakKeep::HalfAfter) => '\u{E0AE}',
+    }
+}
+
+/// The rank and half-width retention of `ch` when it is one of the operator break characters of
+/// [`operator_break_char`].
+pub(crate) const fn operator_break_of(ch: char) -> Option<(OperatorRank, OperatorBreakKeep)> {
+    match ch {
+        OPERATOR_BREAK_SPACE => Some((OperatorRank::Main, OperatorBreakKeep::None)),
+        OPERATOR_LOW_BREAK_SPACE => Some((OperatorRank::Low, OperatorBreakKeep::None)),
+        '\u{E0AB}' => Some((OperatorRank::Main, OperatorBreakKeep::HalfBefore)),
+        '\u{E0AC}' => Some((OperatorRank::Main, OperatorBreakKeep::HalfAfter)),
+        '\u{E0AD}' => Some((OperatorRank::Low, OperatorBreakKeep::HalfBefore)),
+        '\u{E0AE}' => Some((OperatorRank::Low, OperatorBreakKeep::HalfAfter)),
+        _ => None,
+    }
+}
+
 /// The character that stands for a slash `/` or a backslash `\` of the top level of an
 /// equation where a line may break right before or right after it (`place`), and the slash
 /// itself for [`SlashBreak::None`] or another character. They are private-use characters, and
@@ -875,9 +958,10 @@ use decisions::Invisible;
 pub(crate) use decisions::StandInLines;
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
-    BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland, GapRowRole,
-    GlyphSource, HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide, RunBorder,
-    RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph, SplitPart, TrailingItalic,
+    AutoSpaceAtEnd, BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland,
+    GapRowRole, GlyphSource, HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide,
+    RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph, SplitPart,
+    TrailingItalic, UnitEastAsia,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
@@ -929,11 +1013,14 @@ pub(crate) fn shows_as_transcoded(source: char, shown: char) -> bool {
         .into_iter()
         .any(|font| symbol_table::text(font, symbol) == Some(shown))
 }
+pub(crate) use face::MathPlace;
+#[cfg(test)]
+pub use face::MathRole;
 pub use face::{
     DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces, FontSide,
-    Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorRank,
-    PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom, SpaceKind,
-    Standing, TextPlace, TextRelief,
+    Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorBreakKeep,
+    OperatorRank, PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom,
+    SpaceKind, Standing, TextPlace, TextRelief,
 };
 use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
@@ -1839,6 +1926,27 @@ enum FoundFace {
 
 type FindKey = (Option<String>, FaceStyle, Script);
 
+/// Which curly quotation marks (`‘’“”`) have the blank half of an East Asian mark, which kerning
+/// closes up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlankQuotes {
+    /// Those that the run's East Asian font draws.
+    EastAsian,
+    /// Those that its High-ANSI font draws too, in a paragraph with `w:wordWrap` off.
+    HighAnsiToo,
+}
+
+impl BlankQuotes {
+    /// The marks of a paragraph whose `w:wordWrap` is on or off.
+    pub(crate) const fn of(word_wrap: bool) -> Self {
+        if word_wrap {
+            Self::EastAsian
+        } else {
+            Self::HighAnsiToo
+        }
+    }
+}
+
 pub struct Shaper<'a> {
     fonts: &'a dyn Fonts,
     theme: &'a Theme,
@@ -1869,7 +1977,8 @@ pub struct Shaper<'a> {
     settings: ShaperSettings,
     /// Whether the text that the shaper measures is a list label ([`Self::measure_label`]).
     label: bool,
-    /// Whether the shaper is measuring ordinary lines or autofit table cell content.
+    /// Whether the shaper is measuring ordinary lines, autofit table cell content, or a stacked
+    /// warichu row.
     measure_pass: MeasurePass,
     /// Whether the document's default run properties name an East Asian font or East Asian theme
     /// slot in `w:eastAsia` / `w:eastAsiaTheme` ([`Self::names_east_asian_default`]).
@@ -1879,11 +1988,18 @@ pub struct Shaper<'a> {
     /// other than the Western `00` ([`Self::set_east_asian_default_in_use`]); true until the
     /// layout of a body finds otherwise.
     east_asian_default_in_use: bool,
+    /// The curly quotation marks that have a blank half in the paragraph that the shaper
+    /// measures ([`Self::set_blank_quotes`]).
+    blank_quotes: BlankQuotes,
     /// Sticky East Asian fallback family from the immediately preceding glyph in the current
     /// paragraph (paired with the primary East Asian face it fell back from), so consecutive
     /// glyphs missing from the primary face stay in that fallback font until a non-fallback glyph
     /// or line break resets it.
     sticky_ea_fallback: Option<(FaceIndex, &'static str)>,
+    /// Sticky block-substitute face from the immediately preceding glyph missing from its primary
+    /// face (`(primary_face, substitute_face)`), reused for consecutive missing glyphs that it
+    /// covers before consulting the block table again.
+    sticky_block_substitute: Option<(FaceIndex, FaceIndex)>,
     /// Memoized [`Self::find_noted`] lookups keyed by `(asked_family, style, script)`.
     found_faces: std::collections::HashMap<FindKey, FoundFace>,
 }
@@ -1895,6 +2011,7 @@ enum MeasurePass {
     #[default]
     Line,
     TableAutofit,
+    WarichuRow,
 }
 
 /// Owned, lifetime-free shaper state preserved across incremental layout steps.
@@ -1911,6 +2028,15 @@ pub(crate) struct ShaperState {
     measure_pass: MeasurePass,
     east_asian_default: bool,
     east_asian_default_in_use: bool,
+}
+
+/// Updates whether the nearest strong bidi character seen so far is left-to-right (`L`).
+fn update_strong_ltr(ch: char, ltr: &mut bool) {
+    match unicode_bidi::bidi_class(ch) {
+        unicode_bidi::BidiClass::L => *ltr = true,
+        unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => *ltr = false,
+        _ => {}
+    }
 }
 
 impl<'a> Shaper<'a> {
@@ -1957,7 +2083,9 @@ impl<'a> Shaper<'a> {
             measure_pass: state.measure_pass,
             east_asian_default: state.east_asian_default,
             east_asian_default_in_use: state.east_asian_default_in_use,
+            blank_quotes: BlankQuotes::EastAsian,
             sticky_ea_fallback: None,
+            sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
         }
     }
@@ -2140,7 +2268,9 @@ impl<'a> Shaper<'a> {
             measure_pass: MeasurePass::Line,
             east_asian_default: false,
             east_asian_default_in_use: true,
+            blank_quotes: BlankQuotes::EastAsian,
             sticky_ea_fallback: None,
+            sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
         }
     }
@@ -2162,9 +2292,11 @@ impl<'a> Shaper<'a> {
             .keeps_arabic_neutral(ch, complex, east_asia, measuring_table)
     }
 
-    /// Clears the sticky East Asian fallback font (at paragraph boundaries or non-text pieces).
+    /// Clears the sticky East Asian and block-substitute fallback fonts (at paragraph boundaries
+    /// or non-text pieces).
     pub(crate) fn reset_sticky_ea_fallback(&mut self) {
         self.sticky_ea_fallback = None;
+        self.sticky_block_substitute = None;
     }
 
     /// Records whether the document's default run properties name an East Asian font or theme slot
@@ -2365,9 +2497,13 @@ impl<'a> Shaper<'a> {
 
     /// What line breaking counts beside the advance of `glyph` for its own advance
     /// ([`Glyph::fit_rounding`]), as the target's line fit counts it
-    /// ([`ShaperSettings::fit_rounding`]).
-    fn fit_rounding(&self, glyph: &Glyph) -> i64 {
-        self.settings.fit_rounding(|| self.exact_own_advance(glyph))
+    /// ([`ShaperSettings::fit_rounding`]). When `em_1000` is true (under
+    /// `w:useWord97LineBreakRules` below compatibility mode 15 with a non-default East Asian
+    /// font), the glyph's advance rounds to whole thousandths of an em, half up, before
+    /// cutting to whole 4,096ths of a point.
+    fn fit_rounding(&self, glyph: &Glyph, em_1000: bool) -> i64 {
+        self.settings
+            .fit_rounding(|| self.fit_own_advance(glyph, em_1000))
     }
 
     /// The own advance of `glyph` at its face's size, the font's advance in font units at the
@@ -2375,12 +2511,50 @@ impl<'a> Shaper<'a> {
     /// to whole half-EMUs, which the glyph keeps. Nothing for a later part of a ligature, which
     /// has no advance, or for a glyph whose font gives none.
     fn exact_own_advance(&self, glyph: &Glyph) -> Option<((i64, i64), i64)> {
+        self.fit_own_advance(glyph, false)
+    }
+
+    /// The own advance of `glyph` for line-fit counting (with `em_1000` rounding font units to
+    /// whole thousandths of an em, half up) alongside the exact advance rounded to whole
+    /// half-EMUs that the glyph keeps.
+    fn fit_own_advance(&self, glyph: &Glyph, em_1000: bool) -> Option<((i64, i64), i64)> {
         let face = self.faces().get(glyph.face).filter(|_| !glyph.part)?;
         let units = i64::from(self.fonts.advance(face.font, self.width_glyph(glyph))?);
         let units = self.design_scaled_units(face, units).unwrap_or(units);
         let em = i64::from(face.metrics.units_per_em.max(1));
-        let scaled = units * face.size.units();
-        Some(((scaled, em), f_office_units::div_round(scaled, em)))
+        let size = face.size.units();
+        let kept = f_office_units::div_round(units * size, em);
+        let counted = if em_1000 {
+            let thousandths_per_em = f_office_units::scale::THOUSANDTHS;
+            let thousandths = f_office_units::div_round(units * thousandths_per_em, em);
+            (thousandths * size, thousandths_per_em)
+        } else {
+            (units * size, em)
+        };
+        Some((counted, kept))
+    }
+
+    /// Whether `props` uses Word 97's 1,000-unit em advance rounding for line fitting under
+    /// `<w:useWord97LineBreakRules/>` below compatibility mode 15: the option is active and
+    /// the run's East Asian font resolves to a family other than Word's default
+    /// `Times New Roman` (for `minorEastAsia`/`majorEastAsia` theme slots, only when resolved
+    /// through an East Asian script rather than the unnamed theme fallback).
+    fn uses_word97_em_fit(&self, props: &RunProps) -> bool {
+        if self.settings.use_word97_line_break_rules != crate::styles::CompatFlag::On {
+            return false;
+        }
+        let Some(slot) = props.font_east_asia.as_deref() else {
+            return false;
+        };
+        let family = match slot {
+            FontRef::MinorEastAsia | FontRef::MajorEastAsia => self
+                .settings
+                .east_asian_script
+                .or_else(|| props.east_asian_script())
+                .and_then(|script| self.theme().family_for(slot, Some(script))),
+            _ => self.asked_family(Some(slot), props),
+        };
+        family.is_some_and(|name| !LAST_RESORT.is(name))
     }
 
     /// The pair kerning in the advance of `glyph` that the device steps in whole dots on its
@@ -2422,6 +2596,19 @@ impl<'a> Shaper<'a> {
                 };
                 (source, stands_in)
             })
+    }
+
+    /// What the automatic space after a glyph of `face` gives to a line that would end there.
+    pub(crate) fn auto_space_at_end(&self, face: FaceIndex) -> AutoSpaceAtEnd {
+        let kerned_by_gpos = self.faces().get(face).is_some_and(|face| {
+            face.kerned
+                && self.fonts.kerning_source(face.font) == f_office_fonts::KerningSource::Gpos
+        });
+        if kerned_by_gpos {
+            AutoSpaceAtEnd::GivesNothing
+        } else {
+            AutoSpaceAtEnd::Shrinks
+        }
     }
 
     /// Whether `face` takes its pair kerning from the legacy `kern` table rather than `GPOS`.
@@ -2548,6 +2735,42 @@ impl<'a> Shaper<'a> {
             };
         }
         glyph.counted = self.bold_counted_length(glyph);
+    }
+
+    /// Whether the font of `chosen`, an East Asian font, gives some hiragana (`U+3041`..=`U+3093`)
+    /// an advance other than its em: the faces that draw kana at their own widths, such as
+    /// `MS PGothic`, `MS PMincho`, `BIZ UDPGothic` and `UD Digi Kyokasho NK-R`, against the faces
+    /// whose kana all fill the em, such as `MS Gothic`, `Yu Gothic` or `UD Digi Kyokasho NP-R`.
+    fn draws_proportional_kana(&self, chosen: &ChosenFace) -> bool {
+        let em = chosen.metrics.units_per_em;
+        chosen.metrics.east_asian
+            && em > 0
+            && ('\u{3041}'..='\u{3093}').any(|ch| {
+                self.fonts
+                    .glyph(chosen.font, ch)
+                    .and_then(|id| self.fonts.advance(chosen.font, id))
+                    .is_some_and(|advance| advance != em)
+            })
+    }
+
+    /// Whether a character grid gives `glyph` half of its pitch, and character spacing
+    /// (`w:spacing`) under `w:balanceSingleByteDoubleByteWidth` takes it once and not twice, in a
+    /// face that draws its kana at their own widths (`Face::proportional_kana`), whatever the
+    /// glyph's own advance: true for
+    /// the kana letters (hiragana `U+3041`..=`U+3096`, katakana `U+30A1`..=`U+30FA`, the
+    /// prolonged sound mark `U+30FC`), the ideographic space, comma and full stop
+    /// (`U+3000`..=`U+3002`), and every character outside [`CharacterClass::FullWidthCell`] such
+    /// as the reference mark, geometric shapes and the horizontal bar; the ideographs, the
+    /// full-width forms (`U+FF01`..=`U+FF5E`) and the corner and lenticular brackets keep the
+    /// whole pitch.
+    pub(crate) fn kana_grid_half(&self, glyph: &Glyph) -> bool {
+        self.faces()
+            .get(glyph.face)
+            .is_some_and(|face| face.proportional_kana)
+            && (matches!(
+                glyph.ch,
+                '\u{3000}'..='\u{3002}' | '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{30FC}'
+            ) || !CharacterClass::FullWidthCell.contains(glyph.ch))
     }
 
     /// Whether `glyph` occupies a full East Asian cell based on its character class and unscaled
@@ -2707,16 +2930,28 @@ impl<'a> Shaper<'a> {
     /// whole dots from the ink of its element.
     #[must_use]
     pub fn ink_dots(&self, glyph: &Glyph) -> Option<(Length, Length)> {
-        self.measured_ink(glyph, |face, (low, high)| {
-            let em = i128::from(face.metrics.units_per_em.max(1));
-            let size = i128::from(face.size.units());
-            let dot = self.settings.dot;
-            let at = |units: i64| {
-                dot.count_exact(size * i128::from(units), em)
-                    .map_or_else(|| face.scale(units), |dots| dot.dots(dots))
-            };
-            (at(low), at(high))
-        })
+        self.glyph_ink_dots(glyph.face, glyph.id)
+    }
+
+    /// As [`Self::ink_dots`], looked up directly by resolved [`FaceIndex`] and glyph ID.
+    #[must_use]
+    pub(crate) fn glyph_ink_dots(
+        &self,
+        face_index: FaceIndex,
+        id: u32,
+    ) -> Option<(Length, Length)> {
+        let face = self.faces().get(face_index)?;
+        let (low, high) = self.font_ink(face.font, id)?;
+        let em = i128::from(face.metrics.units_per_em.max(1));
+        let size = i128::from(face.size.units());
+        let dot = self.settings.dot;
+        let at = |units: i64| {
+            dot.count_exact(size * i128::from(units), em)
+                .map_or_else(|| face.scale(units), |dots| dot.dots(dots))
+        };
+        face.math
+            .room_limit
+            .of((at(i64::from(low)), at(i64::from(high))))
     }
 
     /// The ink of `glyph` as `measure` takes it from its face and the ink's lowest and highest
@@ -3104,7 +3339,7 @@ impl<'a> Shaper<'a> {
         let family = FamilyName::new(name);
         if family.as_str().encode_utf16().count() > crate::params::LONGEST_READ_FONT_NAME {
             let themed = self.theme().latin.minor.is_some();
-            let unread = || (FontEntry::Absent, None, None);
+            let unread = || (FontEntry::Absent, None, None, None);
             OthersFamily::Named(self.settings.missing_font_fallback(themed, &family, unread))
         } else if label && self.table.names_no_latin_code_page(&family) {
             OthersFamily::Named(LAST_RESORT)
@@ -3212,8 +3447,33 @@ impl<'a> Shaper<'a> {
         Some(self.face_of_chosen(props, (ascii, small), script, found))
     }
 
+    /// Returns the single-line height rule for `font`, specialized for its pitch.
+    fn single_line_for(&self, font: FontId) -> SingleLine {
+        self.settings
+            .single_line()
+            .for_pitch(self.fonts.fixed_pitch(font))
+    }
+
     /// Returns the face of a run for text of `script` with the caller's face `chosen`, which
     /// came from `origin`, at 4/5 of its size for small capitals.
+    fn face_line_size(
+        props: &RunProps,
+        (size, rise, in_fraction, small): (Length, Length, bool, bool),
+    ) -> (Length, Length, Length) {
+        let raised = props.ruby_raise.or(props.position).unwrap_or(Length::ZERO);
+        let (line_size, raised) = if in_fraction {
+            (size, rise)
+        } else {
+            (full_size(props), raised)
+        };
+        let size = if small {
+            small_caps_size(size, props.small_caps_form.unwrap_or_default())
+        } else {
+            size
+        };
+        (size, line_size, raised)
+    }
+
     fn face_of_chosen(
         &mut self,
         props: &RunProps,
@@ -3255,17 +3515,8 @@ impl<'a> Shaper<'a> {
                 let (size, rise) = size_and_rise(props, how, scale);
                 (size, rise, false, (Length::ZERO, Length::ZERO))
             };
-        let raised = props.ruby_raise.or(props.position).unwrap_or(Length::ZERO);
-        let (line_size, raised) = if in_fraction {
-            (size, rise)
-        } else {
-            (full_size(props), raised)
-        };
-        let size = if small {
-            small_caps_size(size, props.small_caps_form.unwrap_or_default())
-        } else {
-            size
-        };
+        let (size, line_size, raised) =
+            Self::face_line_size(props, (size, rise, in_fraction, small));
         let balance_width = self.face_balance_width(&chosen.metrics, props);
         let balance_bold_upm = self.face_balance_bold_upm(&chosen, balance_width, props);
         let mut face = Face {
@@ -3273,7 +3524,7 @@ impl<'a> Shaper<'a> {
             metrics: chosen.metrics,
             size,
             line_size,
-            single_line: self.settings.single_line(),
+            single_line: self.single_line_for(chosen.font),
             color: f_office_paint::Rgb::BLACK,
             lines: self.settings.run_lines(
                 (props.underline, props.strike),
@@ -3284,7 +3535,10 @@ impl<'a> Shaper<'a> {
             background_source: face::BackgroundSource::Shading,
             rise,
             raised,
-            ruby_guide: face::RubyGuide::of(props.ruby_raise.is_some()),
+            ruby_guide: face::RubyGuide::of_run(
+                props.ruby_raise.is_some(),
+                self.measure_pass == MeasurePass::WarichuRow,
+            ),
             math: face::MathFace {
                 shift_rest,
                 drawn_lift,
@@ -3309,6 +3563,7 @@ impl<'a> Shaper<'a> {
             border_room: Length::ZERO,
             border_spec: None,
             balance_width,
+            proportional_kana: self.draws_proportional_kana(&chosen),
             balance_bold_upm,
             math_symbol: (props.math == Some(true))
                 .then(|| self.symbol_font(props))
@@ -3413,7 +3668,12 @@ impl<'a> Shaper<'a> {
         face.background_pattern = (!has_highlight).then_some(props.shading_pattern).flatten();
         let (border, border_room, border_spec) = self.face_run_border(props);
         face.border = border;
-        face.border_room = border_room;
+        // Character borders inside an equation (`m:oMath`) do not expand line ascent/descent.
+        face.border_room = if props.math.is_some() {
+            Length::ZERO
+        } else {
+            border_room
+        };
         face.border_spec = border_spec;
         face.lines.under_color = props.underline_color.and_then(crate::props::Color::rgb);
         face.text_fill = text_fill;
@@ -3606,6 +3866,21 @@ impl<'a> Shaper<'a> {
         self.reset_sticky_ea_fallback();
     }
 
+    /// Measures one row of a stacked two-in-one warichu block, tagging its faces with
+    /// [`face::RubyGuide::Warichu`] so line height uses its shifted extents directly without
+    /// adding `shift_room` twice.
+    pub(crate) fn measure_warichu_row(
+        &mut self,
+        props: &RunProps,
+        text: &str,
+        out: &mut Vec<Glyph>,
+    ) {
+        let prev = self.measure_pass;
+        self.measure_pass = MeasurePass::WarichuRow;
+        self.measure(props, text, out);
+        self.measure_pass = prev;
+    }
+
     /// Measures text into glyphs. Hidden text has no glyphs.
     pub fn measure(&mut self, props: &RunProps, text: &str, out: &mut Vec<Glyph>) {
         self.measure_in(props, (text, ShapeContext::default()), out);
@@ -3672,7 +3947,8 @@ impl<'a> Shaper<'a> {
         let symbol_font = self.any_symbol_font(props);
         let chars: Vec<char> = text.chars().collect();
         let mut char_offsets = offsets.map(|buf| CharOffsets::new(start, chars.len(), buf));
-        let unit_brackets = !right_to_left && self.mirrors_unit_brackets(props, &chars);
+        let (unit_east_asia, unit_brackets) =
+            self.unit_ea_and_brackets(props, right_to_left, &chars);
         // A stretch of characters of a shaped script takes its glyphs from the font's layout
         // tables; every other character takes the glyph of the font's character map. The
         // stretches are in the order of the text and do not overlap, so one walk over them
@@ -3697,6 +3973,7 @@ impl<'a> Shaper<'a> {
         });
         let mut ahead = stretches.iter().peekable();
         let mut shaped_end = 0;
+        let mut last_strong_ltr = false;
         let mut format_characters = FormatCharacters::default();
         for (index, &original) in chars.iter().enumerate() {
             let starts = ahead.next_if(|stretch| {
@@ -3714,6 +3991,7 @@ impl<'a> Shaper<'a> {
                 shaped_end = stretch.range.end;
             }
             if index < shaped_end {
+                update_strong_ltr(original, &mut last_strong_ltr);
                 continue;
             }
             CharOffsets::record_opt(char_offsets.as_mut(), index, out.len());
@@ -3726,21 +4004,16 @@ impl<'a> Shaper<'a> {
             ) {
                 continue;
             }
-            let numeric = numeric_at(&chars, index);
+            let numeric = numeric_at(&chars, index) && !(right_to_left && last_strong_ltr);
+            update_strong_ltr(original, &mut last_strong_ltr);
             let small =
                 small_caps && small_in_caps(original, props.small_caps_form.unwrap_or_default());
+            let unit_flags = (unit_brackets, unit_east_asia);
             for ch in upper(original, caps || small) {
                 self.emit_unshaped_char(
                     &faces,
                     props,
-                    (
-                        ch,
-                        small,
-                        all_complex,
-                        numeric,
-                        right_to_left,
-                        unit_brackets,
-                    ),
+                    (ch, small, all_complex, numeric, right_to_left, unit_flags),
                     (symbol_font, measure, start),
                     out,
                 );
@@ -3766,13 +4039,13 @@ impl<'a> Shaper<'a> {
         &mut self,
         faces: &RunFaces,
         props: &RunProps,
-        (ch, small, all_complex, numeric, right_to_left, unit_brackets): (
+        (ch, small, all_complex, numeric, right_to_left, (unit_brackets, unit_east_asia)): (
             char,
             bool,
             bool,
             bool,
             bool,
-            bool,
+            (bool, face::UnitEastAsia),
         ),
         (symbol_font, measure, start): (Option<f_office_fonts::SymbolFont>, Measure, usize),
         out: &mut Vec<Glyph>,
@@ -3782,6 +4055,7 @@ impl<'a> Shaper<'a> {
         let measured = face.filter(|_| measure == Measure::Glyphs || out.len() == start);
         if let Some(mut glyph) = measured.and_then(|f| self.glyph(f, ch)) {
             glyph.unsticky_ea_face = unsticky_ea_face;
+            glyph.unit_east_asia = unit_east_asia;
             glyph.sizing = self.line_sizing(faces, (ch, small, all_complex), glyph.face);
             let mapped = self.settings.symbol_text(ch, symbol_font, glyph.id);
             if mapped != ch {
@@ -3794,6 +4068,36 @@ impl<'a> Shaper<'a> {
             self.mark_bracket(&mut glyph, right_to_left, unit_brackets);
             out.push(glyph);
         }
+    }
+
+    /// Returns the run's non-default East Asian marker and whether its brackets mirror inside
+    /// a left-to-right unit.
+    fn unit_ea_and_brackets(
+        &self,
+        props: &RunProps,
+        right_to_left: bool,
+        chars: &[char],
+    ) -> (face::UnitEastAsia, bool) {
+        let non_default = !right_to_left && self.has_non_default_east_asia(props);
+        let ea = if non_default {
+            face::UnitEastAsia::NonDefault
+        } else {
+            face::UnitEastAsia::Default
+        };
+        let brackets = !right_to_left && self.mirrors_unit_brackets(props, chars);
+        (ea, brackets)
+    }
+
+    /// Whether the brackets of the text `chars` of a run without `w:rtl` take a mirrored glyph
+    /// where they resolve right to left in a left-to-right unit: when the text holds a bracket
+    /// and a right-to-left letter, and the run's East Asian font is Times New Roman, by its name
+    /// or because no level of the run's chain names one, so that Word's default font stands.
+    /// With any other East Asian font, a missing one too, the brackets keep their own glyphs.
+    // quirk: MixedRunNumbers::UnitOrder (src/quirks.rs)
+    fn mirrors_unit_brackets(&self, props: &RunProps, chars: &[char]) -> bool {
+        chars.iter().any(|&ch| mirror(ch) != ch)
+            && chars.iter().any(|&ch| crate::lines::right_to_left(ch))
+            && !self.has_non_default_east_asia(props)
     }
 
     /// Whether the run's East Asian font resolves to a family other than Word's default
@@ -3812,26 +4116,22 @@ impl<'a> Shaper<'a> {
         })
     }
 
-    /// Whether the brackets of the text `chars` of a run without `w:rtl` take a mirrored glyph
-    /// where they resolve right to left in a left-to-right unit: when the text holds a bracket
-    /// and a right-to-left letter, and the run's East Asian font is Times New Roman, by its name
-    /// or because no level of the run's chain names one, so that Word's default font stands.
-    /// With any other East Asian font, a missing one too, the brackets keep their own glyphs.
-    // quirk: MixedRunNumbers::UnitOrder (src/quirks.rs)
-    fn mirrors_unit_brackets(&self, props: &RunProps, chars: &[char]) -> bool {
-        chars.iter().any(|&ch| mirror(ch) != ch)
-            && chars.iter().any(|&ch| crate::lines::right_to_left(ch))
-            && !self.has_non_default_east_asia(props)
-    }
-
     /// Gives a glyph of a run what its bracket asks: in a run with `w:rtl`, whose text is
     /// mirrored already, the character that the target writes for it, and with `unit_brackets`
-    /// ([`Self::mirrors_unit_brackets`]) the mirrored glyph that it takes where it resolves
-    /// right to left in a left-to-right unit. Another glyph stays as it is.
+    /// the mirrored glyph that it takes where it resolves right to left in a left-to-right unit.
+    /// Another glyph stays as it is.
     fn mark_bracket(&self, glyph: &mut Glyph, right_to_left: bool, unit_brackets: bool) {
         if right_to_left {
             glyph.ch = self.settings.bracket_text(glyph.ch);
         } else if unit_brackets {
+            glyph.unit_mirror = self.unit_mirror(glyph.face, glyph.ch);
+        }
+    }
+
+    /// Populates `glyph.unit_mirror` for brackets inside explicit `<w:dir>` or `<w:bdo>` spans
+    /// so UAX #9 mirroring applies whenever the glyph resolves to an odd (RTL) level.
+    pub(crate) fn fill_bidi_bracket_mirror(&self, glyph: &mut Glyph) {
+        if glyph.unit_mirror.is_none() {
             glyph.unit_mirror = self.unit_mirror(glyph.face, glyph.ch);
         }
     }
@@ -3898,6 +4198,12 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// Sets the curly quotation marks that have a blank half in the paragraph that the shaper
+    /// measures next, and returns those that stood before.
+    pub(crate) const fn set_blank_quotes(&mut self, quotes: BlankQuotes) -> BlankQuotes {
+        std::mem::replace(&mut self.blank_quotes, quotes)
+    }
+
     /// Assigns direction, East Asian language, font side, and punctuation half status to each
     /// measured glyph of a run, and places spaces beside split complex-script text on
     /// [`FontSide::Other`].
@@ -3947,6 +4253,19 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// The font side that decides whether `glyph` carries a blank half: the East Asian side for a
+    /// curly quotation mark of the High-ANSI font under [`BlankQuotes::HighAnsiToo`].
+    fn blank_mark_side(&self, glyph: &Glyph) -> FontSide {
+        if self.blank_quotes == BlankQuotes::HighAnsiToo
+            && matches!(glyph.side, FontSide::HighAnsi | FontSide::Other)
+            && matches!(glyph.ch, '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}')
+        {
+            FontSide::EastAsian
+        } else {
+            glyph.side
+        }
+    }
+
     /// Whether `glyph` carries no compressible East Asian punctuation blank half, either because
     /// its face uses proportional East Asian punctuation (`「` narrower than `一`) or because of
     /// its character, font side, advance, and East Asian script ([`lacks_punctuation_half`]).
@@ -3956,9 +4275,10 @@ impl<'a> Shaper<'a> {
         east_asian_language: Option<crate::props::EastAsianLanguage>,
         last_punct_face: &mut Option<(FaceIndex, bool)>,
     ) -> bool {
+        let side = self.blank_mark_side(glyph);
         let Some(entry) = self.faces().get(glyph.face) else {
             return lacks_punctuation_half(
-                (glyph.ch, glyph.side, glyph.advance),
+                (glyph.ch, side, glyph.advance),
                 east_asian_language,
                 self.settings.east_asian_script,
                 Length::ZERO,
@@ -3974,7 +4294,7 @@ impl<'a> Shaper<'a> {
         };
         proportional
             || lacks_punctuation_half(
-                (glyph.ch, glyph.side, glyph.advance),
+                (glyph.ch, side, glyph.advance),
                 east_asian_language,
                 self.settings.east_asian_script,
                 entry.size,
@@ -4040,24 +4360,24 @@ impl<'a> Shaper<'a> {
         let scaled = props
             .scale
             .is_some_and(|percent| percent != f_office_units::scale::PERCENT);
-        let fitted = props.fit_text.is_some_and(|ft| ft.width > Length::ZERO);
+        let fitted = props.fit_text().is_some_and(|ft| ft.width > Length::ZERO);
         if scaled || fitted || self.settings.spacing_on_its_own(spaced) == Some(true) {
             for glyph in measured.iter_mut() {
                 self.keep_own_width(glyph);
             }
         }
         self.scale_glyphs(measured, props.scale);
-        self.count_fit_roundings(measured);
+        self.count_fit_roundings(measured, self.uses_word97_em_fit(props));
         spread(measured, props.spacing, &self.settings, |glyph| {
-            self.is_full_width_cell(glyph)
+            self.is_full_width_cell(glyph) && !self.kana_grid_half(glyph)
         });
     }
 
     /// Records for each of `glyphs` what the line fit counts beside its kept advance for its
     /// own advance ([`Glyph::fit_rounding`]), to which its character spacing adds (`spread`).
-    fn count_fit_roundings(&self, glyphs: &mut [Glyph]) {
+    fn count_fit_roundings(&self, glyphs: &mut [Glyph], em_1000: bool) {
         for glyph in glyphs.iter_mut() {
-            glyph.fit_rounding = self.fit_rounding(glyph);
+            glyph.fit_rounding = self.fit_rounding(glyph, em_1000);
         }
     }
 
@@ -5096,7 +5416,13 @@ impl<'a> Shaper<'a> {
         } else {
             r.size
         };
-        if (l.font == r.font && l.size != right_size) || right.part || r.math_symbol.is_some() {
+        let same_lifted_border = l.math.outer == crate::props::EquationOuter::FirstBorder
+            && r.math.outer == crate::props::EquationOuter::Following;
+        if (l.font == r.font && l.size != right_size)
+            || right.part
+            || r.math_symbol.is_some()
+            || (l.border_spec != r.border_spec && !same_lifted_border)
+        {
             return;
         }
         let Some(correction) = self.trailing_italic_correction(left) else {
@@ -5403,6 +5729,7 @@ impl<'a> Shaper<'a> {
         let clear_sticky = |shaper: &mut Self| {
             if update_sticky {
                 shaper.sticky_ea_fallback = None;
+                shaper.sticky_block_substitute = None;
             }
         };
         let slot = face_slot(ch, small, (all_complex, faces.hinted));
@@ -5470,10 +5797,19 @@ impl<'a> Shaper<'a> {
             clear_sticky(self);
             return (Some(face), None);
         }
-        if let Some(substitute) =
-            settings.block_substitute(|| self.block_substitute(face, slot, props, ch))
-        {
-            clear_sticky(self);
+        if let Some(substitute) = settings.block_substitute(|| {
+            if props.form_text == Some(true) && substitute::kept_in_form_text(ch) {
+                return None;
+            }
+            self.sticky_block_substitute
+                .filter(|&(primary, sub)| primary == face && self.has_glyph(sub, ch))
+                .map(|(_, sub)| sub)
+                .or_else(|| self.block_substitute(face, slot, props, ch))
+        }) {
+            if update_sticky {
+                self.sticky_ea_fallback = None;
+                self.sticky_block_substitute = Some((face, substitute));
+            }
             return (
                 Some(self.with_primary_script_rise(face, substitute, props)),
                 None,
@@ -5831,7 +6167,7 @@ impl<'a> Shaper<'a> {
             (Length::ZERO, Length::ZERO),
             written,
         );
-        glyph.fit_rounding = self.fit_rounding(&glyph);
+        glyph.fit_rounding = self.fit_rounding(&glyph, false);
         Some(glyph)
     }
 
@@ -5864,20 +6200,37 @@ impl<'a> Shaper<'a> {
         ))
     }
 
-    /// The shift of a limit of an n-ary operator that a display draws with the larger variant of
-    /// its glyph (`step`), whose base has the size `base`, up positive, from the ink of that
-    /// variant at the size of the base. A limit over the operator rises from the top of the ink by
-    /// the math font's `UpperLimitBaselineRiseMin`, and one under it drops from the bottom by
-    /// `LowerLimitBaselineDropMin`. A limit beside the operator rises to the top of the ink less
-    /// `SuperscriptBaselineDropMax`, or drops to the bottom less `SubscriptBaselineDropMin`.
-    /// Nothing for another step, or when the font that places the limit, which `font` gives with
-    /// its units per em, lacks the operator or its `MATH` table.
+    /// The exact math-axis shift of a display n-ary operator with ink `(low, high)` in font units
+    /// at `size` when the device centers glyphs on the math axis in whole dots; zero otherwise.
+    fn display_nary_exact_axis(&self, size: Length, ink: (i64, i64), em: i64) -> Length {
+        if self
+            .settings
+            .whole_dot_math_axis_shift(size, ink, em)
+            .is_some()
+        {
+            crate::text::decisions::exact_math_axis_shift(size, ink, em)
+        } else {
+            Length::ZERO
+        }
+    }
+
+    /// The `(drawn, exact)` shift of a limit of an n-ary operator that a display draws with the
+    /// larger variant of its glyph (`step`), whose base has the size `base`, up positive, from the
+    /// ink of that variant at the size of the base. A limit over the operator rises from the top
+    /// of the ink by the math font's `UpperLimitBaselineRiseMin`, and one under it drops from the
+    /// bottom by `LowerLimitBaselineDropMin`. A limit beside the operator rises to the top of the
+    /// ink less `SuperscriptBaselineDropMax`, or drops to the bottom less
+    /// `SubscriptBaselineDropMin`. Under `BarStructureDots::GlyphBoxes`, the drawn shift takes the
+    /// operator edge from its whole-dot glyph box at `base` rounded to the nearest dot plus the
+    /// limit constant rounded to the nearest dot at `MathShiftSize`. Nothing for another step, or
+    /// when the font that places the limit, which `font` gives with its units per em, lacks the
+    /// operator or its `MATH` table.
     fn limit_shift(
         &self,
         font: &dyn Fn() -> (FontId, i64),
         step: crate::props::MathStep,
         base: Length,
-    ) -> Option<Length> {
+    ) -> Option<(Length, Length)> {
         use crate::props::MathStep;
         let (limit, upper) = match step {
             MathStep::UpperLimit(limit) => (limit, true),
@@ -5889,14 +6242,52 @@ impl<'a> Shaper<'a> {
         let glyph = self.fonts.glyph(font, limit.operator)?;
         let glyph = self.fonts.display_variant(font, glyph).unwrap_or(glyph);
         let (low, high) = self.font_ink(font, glyph)?;
+        let ink = (i64::from(low), i64::from(high));
         let (edge, gap) = match (upper, limit.beside) {
             (true, false) => (high, limits.upper_limit_baseline_rise_min),
             (false, false) => (low, -limits.lower_limit_baseline_drop_min),
             (true, true) => (high, -limits.superscript_baseline_drop_max),
             (false, true) => (low, -limits.subscript_baseline_drop_min),
         };
-        let units = i64::from(edge) + i64::from(gap);
-        Some((base * units).div_round(em))
+        let exact_axis = self.display_nary_exact_axis(base, ink, em);
+        let exact = exact_axis + (base * (i64::from(edge) + i64::from(gap))).div_round(em);
+        let drawn = self.settings.bar_glyph_box(base, ink, em).map_or_else(
+            || self.settings.math_drawn_step(exact),
+            |(box_low, box_high)| {
+                let axis_shift = self
+                    .settings
+                    .whole_dot_math_axis_shift(base, ink, em)
+                    .unwrap_or(Length::ZERO);
+                let box_edge = if upper { box_high } else { box_low };
+                let pixels = self.settings.dot.count(
+                    self.settings.math_shift_size(base),
+                    crate::grid::Rounding::HalfUp,
+                );
+                let gap_i = i64::from(gap);
+                let drawn_gap = self
+                    .settings
+                    .dot
+                    .dots(gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em));
+                axis_shift + box_edge + drawn_gap
+            },
+        );
+        Some((drawn, exact))
+    }
+
+    /// The exact baseline target of an `undOvr` upper limit above the operator glyph `op` of a
+    /// display n-ary structure with control properties `props`, matching the exact shift computed
+    /// by [`Self::limit_shift`] without the operator's drawn math-axis lift.
+    pub fn display_upper_limit_baseline(&mut self, op: &Glyph, props: &RunProps) -> Option<Length> {
+        let base_face = self
+            .face(props, true)
+            .and_then(|i| self.faces().get(i).copied())?;
+        let limits = self.fonts.math_limits(base_face.font)?;
+        let em = i64::from(base_face.metrics.units_per_em.max(1));
+        let (low, high) = self.font_ink(base_face.font, op.id)?;
+        let exact_axis =
+            self.display_nary_exact_axis(base_face.size, (i64::from(low), i64::from(high)), em);
+        let units = i64::from(high) + i64::from(limits.upper_limit_baseline_rise_min);
+        Some(base_face.rise + exact_axis + (base_face.size * units).div_round(em))
     }
 
     /// The size, the rise, whether it stands in a fraction, and the rest of its shift and its
@@ -5933,16 +6324,26 @@ impl<'a> Shaper<'a> {
         })
     }
 
-    /// The shift of the glyph of `ch` in the font `font`, with `em` units per em, at the size
-    /// `size`, up positive, that puts the middle of its ink on the math axis: the axis height
-    /// ([`crate::params::MATH_AXIS_HEIGHT`]) less the middle of the ink. Nothing when the font
-    /// lacks the character or the glyph has no ink.
-    fn axis_shift(&self, font: FontId, em: i64, ch: char, size: Length) -> Option<Length> {
+    /// The vertical shift (up positive) that centers the glyph of `ch` in the font `font` (with
+    /// `em` units per em, at `size`) on the math axis: the drawn shift (whole-dot box shift on
+    /// Word for Windows) and the exact shift (`axis - middle`) that keeps the line's ink room
+    /// unchanged.
+    fn axis_shift(
+        &self,
+        font: FontId,
+        em: i64,
+        ch: char,
+        size: Length,
+    ) -> Option<(Length, Length)> {
         let glyph = self.fonts.glyph(font, ch)?;
         let (low, high) = self.font_ink(font, glyph)?;
-        let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        let middle = (size * (i64::from(low) + i64::from(high))).div_round(2 * em);
-        Some((size * axis).div_round(axis_em) - middle)
+        let ink = (i64::from(low), i64::from(high));
+        let exact = crate::text::decisions::exact_math_axis_shift(size, ink, em);
+        let drawn = self
+            .settings
+            .whole_dot_math_axis_shift(size, ink, em)
+            .unwrap_or(exact);
+        Some((drawn, exact))
     }
 
     /// Builds the equation metadata for a resolved run face.
@@ -5952,6 +6353,18 @@ impl<'a> Shaper<'a> {
                 face::MathRole::Equation
             } else {
                 face::MathRole::Plain
+            },
+            outer: if props.math.is_none() {
+                crate::props::EquationOuter::Outside
+            } else {
+                match props.math_script.map(crate::props::MathScript::outer) {
+                    Some(
+                        role @ (crate::props::EquationOuter::FirstBg
+                        | crate::props::EquationOuter::FirstBorder
+                        | crate::props::EquationOuter::Following),
+                    ) => role,
+                    _ => crate::props::EquationOuter::Inside,
+                }
             },
             in_fraction,
             large: props
@@ -5965,13 +6378,7 @@ impl<'a> Shaper<'a> {
             } else {
                 face::MathOperatorKind::Ordinary
             },
-            size_match: if props.math == Some(true)
-                && props
-                    .math_space_size
-                    .as_deref()
-                    .and_then(crate::props::MathSpaceSize::half_points)
-                    .is_some_and(|eq_hp| eq_hp > 0 && eq_hp != props.drawn_half_points())
-            {
+            size_match: if Self::is_off_equation_size(props) {
                 face::MathSizeMatch::OffEquationSize
             } else {
                 face::MathSizeMatch::Matched
@@ -6017,18 +6424,30 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// Whether `props` is a math run whose full size differs from the equation's outermost
+    /// control size.
+    fn is_off_equation_size(props: &RunProps) -> bool {
+        props.math == Some(true)
+            && props
+                .math_space_size
+                .as_deref()
+                .and_then(crate::props::MathSpaceSize::half_points)
+                .is_some_and(|eq_hp| eq_hp > 0 && eq_hp != props.drawn_half_points())
+    }
+
     /// How the line gives a run its room: a display's n-ary operator drawn with the larger
     /// variant of its glyph, a run in a limit over or under it, a part of a fraction
     /// (`in_fraction`) of an inline equation, and on a target whose quirk variant is
     /// `DisplayFractionRoom::Ink` a part of a fraction of a display, the room of their ink with
     /// the `MathLeading` of the math font `font`, with `em` units per em, at the size of the
     /// equation above it, when the font has a `MATH` table; a part of a fraction of an inline
-    /// equation in a font without one, the room of its ink below the line; and on a target
+    /// equation in a font without one, the room of its ink below the line; on a target
     /// whose quirk variant is `ScriptRoom::Ink` a superscript or a subscript outside a
     /// fraction, of an inline equation or a display, the room of its font's lines and of its
-    /// ink with the same `MathLeading` above it. A run in a font without a `MATH` table, such
-    /// as a run of normal text, takes the `MathLeading` of the equation's math font where the
-    /// target's `LeadingFont` says.
+    /// ink with the same `MathLeading` above it; and a math run whose full size differs from
+    /// the equation's outermost control size, the room of its ink with the same `MathLeading`.
+    /// A run in a font without a `MATH` table, such as a run of normal text, takes the
+    /// `MathLeading` of the equation's math font where the target's `LeadingFont` says.
     fn math_room(&self, props: &RunProps, in_fraction: bool, font: FontId, em: i64) -> MathRoom {
         let operator = props
             .math_script
@@ -6037,8 +6456,9 @@ impl<'a> Shaper<'a> {
         let script = props
             .math_script
             .is_some_and(crate::props::MathScript::in_script);
+        let off_equation_size = Self::is_off_equation_size(props);
         self.settings.math_room(
-            (operator, part, in_fraction, script),
+            (operator, part, in_fraction, script, off_equation_size),
             (
                 || self.math_leading(props, font, em),
                 || {
@@ -6168,15 +6588,22 @@ impl<'a> Shaper<'a> {
         let Some((low, high)) = self.font_ink(f.font, id) else {
             return grown;
         };
-        let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        let middle = (f.size * (i64::from(low) + i64::from(high))).div_round(2 * em);
-        // The glyph stands in whole dots, as a delimiter of base glyphs does.
-        let by = (f.size * axis).div_round(axis_em) - middle;
+        // The glyph stands in whole dots, as a delimiter of base glyphs does, while the line's
+        // ink room keeps the exact axis-centered shift.
+        let ink = (i64::from(low), i64::from(high));
+        let exact_by = crate::text::decisions::exact_math_axis_shift(f.size, ink, em);
+        let by = self
+            .settings
+            .whole_dot_math_axis_shift(f.size, ink, em)
+            .unwrap_or(exact_by);
         let mut drawn = f;
-        drawn.rise = self.settings.dot.snap(f.rise + by);
-        drawn.raised = drawn.rise;
+        let exact_rise = self.settings.dot.snap(f.rise + exact_by);
+        let drawn_rise = self.settings.dot.snap(f.rise + by);
+        drawn.rise = exact_rise;
+        drawn.raised = exact_rise;
         drawn.math.room = MathRoom::Ink { leading };
         drawn.math.stand_at_own_place(face::MathPlace::Own);
+        drawn.math.drawn_lift = drawn_rise - exact_rise;
         self.draw_variant(glyph, (f, drawn), id);
         grown
     }
@@ -6214,16 +6641,27 @@ impl<'a> Shaper<'a> {
             Some(least) => self.reaching_vertical_variant(&base_face, base, first, least)?,
         };
         if variant == base || variant == glyph.id {
+            if display {
+                self.center_ungrown_display_nary(glyph, (&old_face, &base_face), em);
+            }
             return None;
         }
+        let (v_low, v_high) = self.font_ink(base_face.font, variant)?;
         let leading = self
             .math_leading(props, base_face.font, em)
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
-        drawn.raised = drawn.rise;
+        let exact_axis =
+            self.display_nary_exact_axis(base_face.size, (i64::from(v_low), i64::from(v_high)), em);
+        let exact_op = base_face.rise + exact_axis;
+        let exact_rise = self.settings.dot.snap(exact_op);
+        let op_y = self.nary_operator_y(&base_face, (v_low, v_high), em, base_y);
+        drawn.rise = exact_rise;
+        drawn.raised = exact_rise;
+        drawn.math.shift_rest = exact_op - exact_rise;
+        drawn.math.drawn_lift = op_y - exact_rise;
         drawn.math.room = MathRoom::Ink { leading };
         self.draw_variant(glyph, (old_face, drawn), variant);
-        let (v_low, v_high) = self.font_ink(base_face.font, variant)?;
         let italic_correction = self
             .fonts
             .italic_correction(base_face.font, variant)
@@ -6231,12 +6669,61 @@ impl<'a> Shaper<'a> {
         Some(GrownNary {
             low: base_y + base_face.scale(i64::from(v_low)),
             high: base_y + base_face.scale(i64::from(v_high)),
+            exact_axis,
             upper_rise: base_face.scale(i64::from(limits.upper_limit_baseline_rise_min)),
             lower_drop: base_face.scale(i64::from(limits.lower_limit_baseline_drop_min)),
             sup_drop: base_face.scale(i64::from(limits.superscript_baseline_drop_max)),
             sub_drop: base_face.scale(i64::from(limits.subscript_baseline_drop_min)),
             italic_correction,
         })
+    }
+
+    fn center_ungrown_display_nary(
+        &mut self,
+        glyph: &mut Glyph,
+        (old_face, base_face): (&Face, &Face),
+        em: i64,
+    ) {
+        let Some((v_low, v_high)) = self.font_ink(base_face.font, glyph.id) else {
+            return;
+        };
+        let ink = (i64::from(v_low), i64::from(v_high));
+        let Some(by) = self
+            .settings
+            .whole_dot_math_axis_shift(base_face.size, ink, em)
+        else {
+            return;
+        };
+        let exact_axis = crate::text::decisions::exact_math_axis_shift(base_face.size, ink, em);
+        let exact_op = base_face.rise + exact_axis;
+        let exact_rise = self.settings.dot.snap(exact_op);
+        let shift_rest = exact_op - exact_rise;
+        let op_y = self.settings.dot.snap(base_face.rise + by);
+        let drawn_lift = op_y - exact_rise;
+        if exact_rise != old_face.rise
+            || exact_rise != old_face.raised
+            || shift_rest != old_face.math.shift_rest
+            || drawn_lift != old_face.math.drawn_lift
+        {
+            let mut drawn = *old_face;
+            drawn.rise = exact_rise;
+            drawn.raised = exact_rise;
+            drawn.math.shift_rest = shift_rest;
+            drawn.math.drawn_lift = drawn_lift;
+            self.draw_variant(glyph, (*old_face, drawn), glyph.id);
+        }
+    }
+
+    fn nary_operator_y(
+        &self,
+        base_face: &Face,
+        (v_low, v_high): (i32, i32),
+        em: i64,
+        base_y: Length,
+    ) -> Length {
+        self.settings
+            .whole_dot_math_axis_shift(base_face.size, (i64::from(v_low), i64::from(v_high)), em)
+            .map_or(base_y, |by| self.settings.dot.snap(base_face.rise + by))
     }
 
     /// Smallest vertical variant of `base`, from `first` on when it is given, whose ink at
@@ -6316,41 +6803,51 @@ impl<'a> Shaper<'a> {
     }
 
     /// The baseline drop/rise and ink gap minimums for a lower or upper limit structure at the
-    /// size of `props`, from the font's `MATH` table: `(baseline_min, gap_min)` and the face's
-    /// baseline rise, or none for a font without `MATH` limit constants.
+    /// size of `props`, from the font's `MATH` table: `(baseline_min, gap_min)`, the same pair at
+    /// the size used for drawn shifts (`MathShiftSize`), and the face's baseline rise, or none for
+    /// a font without `MATH` limit constants.
     pub fn limit_lengths(
         &mut self,
         props: &RunProps,
         lower: bool,
-    ) -> Option<(Length, Length, Length)> {
+    ) -> Option<(Length, Length, Length, Length, Length)> {
         let face = self.face(props, true)?;
         let f = self.faces().get(face).copied()?;
         let limits = self.fonts.math_limits(f.font)?;
         let gaps = self.fonts.math_limit_gaps(f.font);
-        let (baseline_min, gap_min) = if lower {
+        let em = i64::from(f.metrics.units_per_em.max(1));
+        let sized = self.settings.math_shift_size(f.size);
+        let (baseline_units, gap_units) = if lower {
             (
-                f.scale(i64::from(limits.lower_limit_baseline_drop_min)),
-                f.scale(i64::from(gaps.map_or(0, |g| g.lower_limit_gap_min))),
+                i64::from(limits.lower_limit_baseline_drop_min),
+                i64::from(gaps.map_or(0, |g| g.lower_limit_gap_min)),
             )
         } else {
             (
-                f.scale(i64::from(limits.upper_limit_baseline_rise_min)),
-                f.scale(i64::from(gaps.map_or(0, |g| g.upper_limit_gap_min))),
+                i64::from(limits.upper_limit_baseline_rise_min),
+                i64::from(gaps.map_or(0, |g| g.upper_limit_gap_min)),
             )
         };
-        Some((baseline_min, gap_min, f.rise))
+        Some((
+            f.scale(baseline_units),
+            f.scale(gap_units),
+            (sized * baseline_units).div_round(em),
+            (sized * gap_units).div_round(em),
+            f.rise,
+        ))
     }
 
     /// Sizes and places `glyph`, the fraction slash (`U+2044`) of a linear or skewed fraction,
-    /// about the math axis `axis` (above the line's baseline), where the fraction's ink reaches
-    /// `above` above `axis` and `below` below `axis`.
+    /// about the math axis `axis` (above the line's baseline), where `(above, below)` carries the
+    /// fraction's vertical span (`above + below`, from the numerator's ink top down to the
+    /// denominator's ink bottom).
     ///
-    /// Chooses the first vertical variant of the slash whose height reaches `(above + below)`
-    /// less `params::MATH_FRACTION_SLASH_SHORTFALL` (and at least one em when `skewed`), or else the
-    /// tallest variant. For a linear fraction, centers the variant's ink vertically on `axis`
-    /// and keeps the base glyph's line room when the base glyph is drawn. For a skewed fraction,
-    /// splits the variant's ink height about `axis` in the ratio of `above` to `below` and takes
-    /// the room of its ink with `leading` above it.
+    /// Chooses the largest vertical variant of the slash whose advance measurement does not exceed
+    /// `above + below` (falling back to the first/base variant when every variant is taller). For
+    /// a linear fraction, centers the variant's ink vertically on `axis` and keeps the base
+    /// glyph's line room when the base glyph is drawn. For a skewed fraction, splits the variant's
+    /// ink height about `axis` in the ratio of `above` to `below` and takes the room of its ink
+    /// with `leading` above it.
     pub fn place_fraction_slash(
         &mut self,
         glyph: &mut Glyph,
@@ -6367,22 +6864,21 @@ impl<'a> Shaper<'a> {
             return;
         };
         let span = above + below;
-        let (shortfall, shortfall_em) = crate::params::MATH_FRACTION_SLASH_SHORTFALL;
-        let least = (span - (f.size * shortfall).div_round(shortfall_em)).max(Length::ZERO);
-        let mut least_units = f_office_units::div_round(least.units() * em, f.size.units().max(1));
-        if skewed {
-            least_units = least_units.max(em);
-        }
-        let least_units = i32::try_from(least_units.max(0)).unwrap_or(i32::MAX);
+        let span_units = (span.units() * em).div_euclid(f.size.units().max(1));
+        let span_units = i32::try_from(span_units.max(0)).unwrap_or(i32::MAX);
         let id = self
             .fonts
-            .vertical_variant(f.font, base, least_units)
-            .map_or(
-                glyph.id,
-                |(variant, _)| {
-                    if variant == base { glyph.id } else { variant }
-                },
-            );
+            .glyph_construction(f.font, base, f_office_fonts::StretchDirection::Vertical)
+            .and_then(|construction| {
+                construction
+                    .variants
+                    .iter()
+                    .rev()
+                    .find(|&&(_, height)| height <= span_units)
+                    .or_else(|| construction.variants.first())
+                    .map(|&(variant, _)| if variant == base { glyph.id } else { variant })
+            })
+            .unwrap_or(glyph.id);
         let Some((low, high)) = self.font_ink(f.font, id) else {
             return;
         };
@@ -6762,8 +7258,9 @@ impl<'a> Shaper<'a> {
     ) -> impl Iterator<Item = FaceSource<'s>> + 's {
         // Text that names no font at all keeps Times New Roman, even with a theme. A font that
         // is missing gives way to Calibri in a document with a theme, and to Cambria without;
-        // or, where the target decides by the font table, to Cambria when the table has no
-        // entry for it or its entry's font class is roman, and to Calibri otherwise. When even
+        // or, where the target decides by the font table, to the face of the script range that
+        // its entry's signature names first, to Cambria when the table has no entry for it or
+        // its entry's font class is roman, and to Calibri otherwise. When even
         // that font is missing, Word's own default keeps the text visible.
         let fallback = family.map_or(LAST_RESORT, |family| {
             let themed = self.theme().latin.minor.is_some();
@@ -6777,6 +7274,7 @@ impl<'a> Shaper<'a> {
                     self.table.entry(family),
                     self.table.symbol_charset(family),
                     latin_script,
+                    read.then(|| self.table.script_range(family)).flatten(),
                 )
             })
         });
@@ -6788,8 +7286,8 @@ impl<'a> Shaper<'a> {
             .map(|(head, _)| FamilyName::new(head.trim()));
         // A missing font whose font table entry names an East Asian set gives way to that set's
         // font for East Asian and Latin text. The entry names it by its character set, or,
-        // where the target reads the signature too, by the signature's code pages or range of
-        // Bopomofo, for a name that the target has no substitute of its own for. Where the
+        // where the target reads the signature too, by the signature's code pages or the script
+        // range Bopomofo, for a name that the target has no substitute of its own for. Where the
         // target reads the name too, a name without an entry and without such a substitute
         // gives what Word knows of it ([`name_set`]): a set, or a font that it stands for. The
         // East Asian text of any other missing font takes Microsoft YaHei, or, where the target
@@ -6873,9 +7371,9 @@ impl<'a> Shaper<'a> {
     /// What the font table entry or the name of the missing font `family` gives its text
     /// ([`MissingFontSet`]): the set of the entry's character set (`w:charset`); where the target
     /// reads the signature too and has no substitute of its own for the name, the set of the
-    /// signature's code pages or range of Bopomofo; and where the target reads the name too, for
-    /// a name without an entry and without such a substitute, what Word knows of the name
-    /// ([`name_set`]).
+    /// signature's code pages or of the script range Bopomofo; and where the target reads the
+    /// name too, for a name without an entry and without such a substitute, what Word knows of
+    /// the name ([`name_set`]).
     fn missing_font_set(&self, family: &FamilyName) -> MissingFontSet {
         let charset = self.table.east_asian_charset(family).map(|set| EntrySet {
             set,
@@ -7091,6 +7589,8 @@ pub struct GrownNary {
     pub low: Length,
     /// Top of the grown operator's ink, above the line's baseline.
     pub high: Length,
+    /// Exact math-axis shift of the grown operator variant for line ink room.
+    pub exact_axis: Length,
     /// `UpperLimitBaselineRiseMin` at the operator's size.
     pub upper_rise: Length,
     /// `LowerLimitBaselineDropMin` at the operator's size.
@@ -7116,7 +7616,8 @@ fn least_height(size: Length, need: Length) -> Length {
 ///   is explicitly non-East-Asian.
 /// - Curly quotation marks (`‘`, `’`, `“`, `”`) have a compressible blank half only when shaped on
 ///   the East Asian slot (`FontSide::EastAsian`), wider than half an em (full-width rather than a
-///   narrow proportional quote), and in Simplified Chinese or Japanese.
+///   narrow proportional quote), and in Simplified Chinese or Japanese. Under `w:wordWrap` off the
+///   caller passes the High-ANSI slot as the East Asian one ([`BlankQuotes::HighAnsiToo`]).
 /// - White lenticular brackets (`〖`, `〗`) have a blank half in Simplified Chinese only.
 /// - Double prime quotation marks (`〝`, `〞`) have a blank half in Traditional Chinese only.
 fn lacks_punctuation_half(
@@ -7172,6 +7673,7 @@ fn text_glyph(
         kerning: Length::ZERO,
         auto_space: Length::ZERO,
         trailing_auto_space: Length::ZERO,
+        auto_space_at_end: crate::text::AutoSpaceAtEnd::Shrinks,
         cell_lead: Length::ZERO,
         cell_trail: Length::ZERO,
         split: None,
@@ -7207,6 +7709,7 @@ fn text_glyph(
         symbol_source: None,
         unsticky_ea_face: None,
         source: face::GlyphSource::Text,
+        unit_east_asia: face::UnitEastAsia::Default,
         horizontal: None,
     }
 }

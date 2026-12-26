@@ -357,6 +357,19 @@ fn apply_style_attrs(node: Node<'_, '_>, style: &mut TextStyle) {
     }
 }
 
+/// Whether the CSS `font-weight` `value` asks for a bold face: `bold`, `bolder`, or a weight of
+/// 600 or more.
+#[must_use]
+pub fn bold_weight(value: &str) -> bool {
+    matches!(value, "bold" | "bolder") || value.parse::<u32>().is_ok_and(|weight| weight >= 600)
+}
+
+/// Whether the CSS `font-style` `value` asks for an italic face: `italic` or `oblique`.
+#[must_use]
+pub fn italic_style(value: &str) -> bool {
+    matches!(value, "italic" | "oblique")
+}
+
 fn apply_one_attr(key: &str, val: &str, style: &mut TextStyle) {
     match key {
         "font-family" => set_font_family(val, &mut style.family),
@@ -365,11 +378,8 @@ fn apply_one_attr(key: &str, val: &str, style: &mut TextStyle) {
                 style.font_size = px;
             }
         }
-        "font-weight" => {
-            style.bold = matches!(val, "bold" | "bolder")
-                || val.parse::<u32>().is_ok_and(|weight| weight >= 600);
-        }
-        "font-style" => style.italic = matches!(val, "italic" | "oblique"),
+        "font-weight" => style.bold = bold_weight(val),
+        "font-style" => style.italic = italic_style(val),
         "fill" => {
             style.fill = if val == "none" {
                 None

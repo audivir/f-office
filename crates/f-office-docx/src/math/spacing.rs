@@ -13,8 +13,8 @@ use crate::body::{
 };
 use crate::props::{BinaryBreak, Limit, MathDelimiter, MathScript, MathSpaceSize, MathStyle};
 use crate::text::{
-    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, SlashBreak, slash_break_char, slash_of_break,
-    typed_math_space_char, typed_math_space_of,
+    OperatorBreakKeep, OperatorRank, SlashBreak, operator_break_char, operator_break_of,
+    slash_break_char, slash_of_break, typed_math_space_char, typed_math_space_of,
 };
 
 use super::atoms::{
@@ -144,6 +144,32 @@ enum GrownEnd {
     After(Option<i64>),
 }
 
+/// Whether the immediately preceding emitted item was a math structure (`MathItem::Structure`),
+/// optionally separated from the current position only by typed math spaces (`U+0020`, `U+2009`,
+/// `U+200A`, `U+2000`, `U+2001`).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum AfterStructure {
+    #[default]
+    None,
+    /// Immediately after (or before, for lookahead) a math structure with no typed space between.
+    Immediate,
+    /// Separated from a math structure by one or more typed math spaces only.
+    Spaced,
+}
+
+impl AfterStructure {
+    const fn step_raw(self, ch: char) -> Self {
+        if is_typed_wrap_space(ch) {
+            match self {
+                Self::Immediate | Self::Spaced => Self::Spaced,
+                Self::None => Self::None,
+            }
+        } else {
+            Self::None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct PrevState {
     operand: OperandState,
@@ -159,6 +185,8 @@ struct PrevState {
     preceding: Preceding,
     /// Trailing non-normal comma/period state for cross-run space swallowing.
     trailing_punct: TrailingPunct,
+    /// Whether a math structure immediately precedes (with or without intervening typed spaces).
+    after_structure: AfterStructure,
 }
 
 /// What the immediately preceding emitted text was, for the thin space before a structure
@@ -232,6 +260,7 @@ impl PrevState {
         self.after_grown_end = GrownEnd::None;
         self.preceding = Preceding::Other;
         self.trailing_punct = TrailingPunct::None;
+        self.after_structure = AfterStructure::None;
     }
 
     /// Marks the end of a completed structure (`m:nary`, `m:func`, non-`opEmu` `m:box`, or
@@ -246,6 +275,7 @@ impl PrevState {
         }
         self.preceding = Preceding::Other;
         self.trailing_punct = TrailingPunct::None;
+        self.after_structure = AfterStructure::None;
     }
 
     /// Updates state after a character of a delimiter by its role, whatever the character is:
@@ -291,6 +321,7 @@ impl PrevState {
         self.operand = OperandState::Operand;
         self.wants_fraction_space = true;
         self.last_char = text.chars().last();
+        self.after_structure = AfterStructure::None;
     }
 
     /// Updates state after an emitted text piece (math run or control symbol).
@@ -328,11 +359,15 @@ impl PrevState {
         if !is_math_space(ch) {
             self.last_char = Some(ch);
         }
-        if !matches!(
-            ch,
-            OPERATOR_SPACE | OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE | HAIR_SPACE
-        ) {
+        if !matches!(ch, OPERATOR_SPACE | HAIR_SPACE) && operator_break_of(ch).is_none() {
             self.after_midline_trigger = midline_ellipsis_trigger(ch);
+        }
+        if is_emitted_typed_wrap_space(ch) {
+            if self.after_structure == AfterStructure::Immediate {
+                self.after_structure = AfterStructure::Spaced;
+            }
+        } else if !is_math_space(ch) {
+            self.after_structure = AfterStructure::None;
         }
         self.preceding = if (!self.after_operand() || force_unary)
             && operator_class(ch) == Some(OperatorClass::Sign)
@@ -572,6 +607,9 @@ fn emit_part(
     runs: &mut Vec<Run>,
 ) {
     let track_changes = !part.changes.is_empty();
+    let outer_first = (ctx.part_end == PartEnd::EquationEnd)
+        .then(|| part.items.first().and_then(first_item_outer_kind))
+        .flatten();
     let mut item_ranges = if track_changes {
         Vec::with_capacity(part.items.len())
     } else {
@@ -594,12 +632,56 @@ fn emit_part(
             align.as_deref_mut(),
             runs,
         );
+        if let Some(first_role) = outer_first {
+            let role = if index == 0 {
+                first_role
+            } else {
+                crate::props::EquationOuter::Following
+            };
+            tag_equation_outer(
+                runs.get_mut(run_start..).unwrap_or_default(),
+                ctx.script,
+                role,
+            );
+        }
         if track_changes {
             item_ranges.push((run_start, runs.len()));
         }
     }
     if track_changes {
         apply_change_spans(&part.changes, &item_ranges, runs);
+    }
+}
+
+/// Whether the first top-level item of an `m:oMath` equation carries a character border or run
+/// shading/highlight that Word lifts to the equation's outer full-line band.
+fn first_item_outer_kind(item: &MathItem) -> Option<crate::props::EquationOuter> {
+    let props = match item {
+        MathItem::MathRun(run) => &run.props,
+        MathItem::NormalRun(run) => &run.props,
+        MathItem::Structure(structure) => &structure.control.props,
+        _ => return None,
+    };
+    if props
+        .border
+        .as_deref()
+        .is_some_and(|spec| spec.border.is_some())
+    {
+        Some(crate::props::EquationOuter::FirstBorder)
+    } else if props.highlight.is_some()
+        || props.shading.is_some()
+        || props.shading_pattern.is_some()
+    {
+        Some(crate::props::EquationOuter::FirstBg)
+    } else {
+        None
+    }
+}
+
+fn tag_equation_outer(runs: &mut [Run], base: MathScript, role: crate::props::EquationOuter) {
+    for run in runs {
+        let script = run.props.math_script.get_or_insert(base);
+        *script = script.with_outer(role);
     }
 }
 
@@ -663,7 +745,11 @@ fn emit_item(
             emit_part(part, &PartEmitContext::closed(*script), state, None, runs);
         }
         MathItem::Structure(structure) => {
+            let is_op_emu = matches!(&structure.kind, StructureKind::MathBox(b) if b.op_emu);
             emit_structure(structure, (rest, next_item, next_tail), ctx, state, runs);
+            if !is_op_emu {
+                state.after_structure = AfterStructure::Immediate;
+            }
         }
     }
 }
@@ -724,6 +810,8 @@ fn emit_math_run(
         unary_leading_sign: run.unary_leading_sign,
         after_edge: state.preceding == Preceding::Edge,
         next_after,
+        after_structure: state.after_structure,
+        after_structure_tail: classify_after_structure_tail(rest),
     };
     let next_takes_comma_space = next_run_swallows_comma_space(next_item, next_tail, part_end);
     let (mut shown_text, omitted_comma_space) =
@@ -2907,6 +2995,8 @@ struct RunContext {
     /// starts it keeps the class of one after an operand and only the space after it.
     after_edge: bool,
     next_after: NextAfter,
+    after_structure: AfterStructure,
+    after_structure_tail: AfterStructure,
 }
 
 fn styled(
@@ -2921,6 +3011,11 @@ fn styled(
     let start = consume_leading_comma_spaces(&mut out, &chars, ctx, script);
     let mut after_operand = ctx.before.is_operand();
     let mut after_ellipsis = ctx.before.is_ellipsis();
+    let mut after_structure = if start > 0 {
+        AfterStructure::None
+    } else {
+        ctx.after_structure
+    };
     let omit_last =
         next_takes_comma_space && ends_with_cross_run_comma_space(&chars, start, ctx.before);
     let limit = if omit_last {
@@ -2937,11 +3032,18 @@ fn styled(
         let unary_sign = ctx.unary_leading_sign && index == start;
         let step = if beyond_edge && !unary_sign && operator_class(ch).is_some() {
             let next_after = next_after_in_run(&chars, index, ctx.next_after);
+            let keep_after = if has_spaced_structure_after(&chars, index, ctx.after_structure_tail)
+            {
+                OperatorBreakKeep::HalfAfter
+            } else {
+                OperatorBreakKeep::None
+            };
             leading(
                 &mut out,
                 script,
                 ch,
                 next_after.is_some() && !next_after.stops_after(),
+                keep_after,
             );
             1
         } else {
@@ -2950,7 +3052,7 @@ fn styled(
                 (letters, script, ctx),
                 &chars,
                 index,
-                (after_operand, after_ellipsis, unary_sign),
+                (after_operand, after_ellipsis, unary_sign, after_structure),
             )
         };
         if ch != BAR && ch != ' ' {
@@ -2958,6 +3060,7 @@ fn styled(
             after_operand = ends_operand(ch);
             after_ellipsis = ELLIPSES.contains(&ch);
         }
+        after_structure = after_structure.step_raw(ch);
         index += step;
     }
     (out, omit_last)
@@ -3056,7 +3159,12 @@ fn emit_math_char(
     (letters, script, ctx): (Letters, MathScript, RunContext),
     chars: &[char],
     index: usize,
-    (after_operand, after_ellipsis, unary_sign): (bool, bool, bool),
+    (after_operand, after_ellipsis, unary_sign, after_structure): (
+        bool,
+        bool,
+        bool,
+        AfterStructure,
+    ),
 ) -> usize {
     let Some(&ch) = chars.get(index) else {
         return 1;
@@ -3067,9 +3175,26 @@ fn emit_math_char(
         out.push(slash_break_char(ch, place));
         return 1;
     }
+    let keep_before = if after_structure == AfterStructure::Spaced {
+        OperatorBreakKeep::HalfBefore
+    } else {
+        OperatorBreakKeep::None
+    };
+    let keep_after = if has_spaced_structure_after(chars, index, ctx.after_structure_tail) {
+        OperatorBreakKeep::HalfAfter
+    } else {
+        OperatorBreakKeep::None
+    };
     match operator_class(ch) {
         Some(class) if after_operand && !(unary_sign && class == OperatorClass::Sign) => {
-            between(out, script, (ch, class), next_after, after_ellipsis);
+            between(
+                out,
+                script,
+                (ch, class),
+                next_after,
+                after_ellipsis,
+                (keep_before, keep_after),
+            );
             1
         }
         Some(OperatorClass::Binary | OperatorClass::Relation) => {
@@ -3078,6 +3203,7 @@ fn emit_math_char(
                 script,
                 ch,
                 next_after.is_some() && !next_after.stops_after(),
+                keep_after,
             );
             1
         }
@@ -3085,7 +3211,13 @@ fn emit_math_char(
     }
 }
 
-fn leading(out: &mut String, script: MathScript, ch: char, more: bool) {
+fn leading(
+    out: &mut String,
+    script: MathScript,
+    ch: char,
+    more: bool,
+    keep_after: OperatorBreakKeep,
+) {
     out.push(ch);
     if !more {
         return;
@@ -3093,7 +3225,7 @@ fn leading(out: &mut String, script: MathScript, ch: char, more: bool) {
     if ch == HELD_LEADING {
         out.extend(operator_space(script, ch));
     } else {
-        out.extend(space_after_operator(script, ch));
+        push_space_after_operator(out, script, ch, keep_after);
     }
 }
 
@@ -3103,6 +3235,7 @@ fn between(
     (ch, class): (char, OperatorClass),
     next_after: NextAfter,
     after_ellipsis: bool,
+    (keep_before, keep_after): (OperatorBreakKeep, OperatorBreakKeep),
 ) {
     let postfix_sign = class == OperatorClass::Sign && next_after.is_postfix_sign();
     if !postfix_sign {
@@ -3110,12 +3243,12 @@ fn between(
         {
             out.push(THIN_SPACE);
         } else {
-            out.extend(space_before_operator(script, ch));
+            push_space_before_operator(out, script, ch, keep_before);
         }
     }
     out.push(ch);
     if next_after.is_some() && !next_after.stops_after() {
-        out.extend(space_after_operator(script, ch));
+        push_space_after_operator(out, script, ch, keep_after);
     }
 }
 
@@ -3279,41 +3412,114 @@ fn slash_break(
     }
 }
 
-/// The space after a binary operator or a relation. At the top level of an equation in a line,
-/// and of a display that breaks after its operators (`m:brkBin` after or repeat), the line may
-/// break after it.
-fn space_after_operator(script: MathScript, ch: char) -> &'static [char] {
+/// Whether `ch` is a typed math space character that separates a math structure from a breaking
+/// operator (excluding `U+00A0`, which glues an operator instead of breaking).
+const fn is_typed_wrap_space(ch: char) -> bool {
+    matches!(ch, ' ' | '\u{2009}' | '\u{200A}' | '\u{2000}' | '\u{2001}')
+}
+
+/// Whether an already-emitted character `ch` in `PrevState` represents a typed wrap space.
+const fn is_emitted_typed_wrap_space(ch: char) -> bool {
+    ch == ' ' || matches!(typed_math_space_of(ch), Some(s) if s != '\u{00A0}')
+}
+
+/// Whether `rest` begins with a math structure, optionally preceded only by typed wrap spaces.
+fn classify_after_structure_tail(rest: &[MathItem]) -> AfterStructure {
+    let mut saw_space = false;
+    for item in rest {
+        match item {
+            MathItem::MathRun(run) => {
+                if run.text.is_empty() {
+                    continue;
+                }
+                if run.text.chars().all(is_typed_wrap_space) {
+                    saw_space = true;
+                    continue;
+                }
+                return AfterStructure::None;
+            }
+            MathItem::Structure(s) if !matches!(&s.kind, StructureKind::MathBox(b) if b.op_emu) => {
+                return if saw_space {
+                    AfterStructure::Spaced
+                } else {
+                    AfterStructure::Immediate
+                };
+            }
+            _ => return AfterStructure::None,
+        }
+    }
+    AfterStructure::None
+}
+
+/// Whether the operator at `chars[index]` is followed by one or more typed wrap spaces and then
+/// immediately by a math structure.
+fn has_spaced_structure_after(chars: &[char], index: usize, tail_state: AfterStructure) -> bool {
+    let tail = chars.get(index + 1..).unwrap_or(&[]);
+    if !tail.iter().copied().all(is_typed_wrap_space) {
+        return false;
+    }
+    match tail_state {
+        AfterStructure::Spaced => true,
+        AfterStructure::Immediate => !tail.is_empty(),
+        AfterStructure::None => false,
+    }
+}
+
+/// Emits the space after a binary operator or a relation. At the top level of an equation in a
+/// line, and of a display that breaks after its operators (`m:brkBin` after or repeat), the line
+/// may break after it.
+fn push_space_after_operator(
+    out: &mut String,
+    script: MathScript,
+    ch: char,
+    keep: OperatorBreakKeep,
+) {
     let space = operator_space(script, ch);
     if space.is_empty() || !script.in_no_structure() || breaks_before_operators(script) {
-        space
+        out.extend(space);
     } else {
-        breaking_space(ch)
+        push_breaking_space(out, ch, keep);
     }
 }
 
-/// The space before a binary operator or a relation after an operand. At the top level of a
-/// display that breaks before its operators (`m:brkBin` before, the default), the line may
-/// break after it, so that the operator starts the next line.
-fn space_before_operator(script: MathScript, ch: char) -> &'static [char] {
+/// The space after a binary operator or relation without structure-space retention (for control
+/// symbols of structures such as `m:opEmu` and `m:limLow`).
+fn space_after_operator(script: MathScript, ch: char) -> Vec<char> {
+    let mut out = String::new();
+    push_space_after_operator(&mut out, script, ch, OperatorBreakKeep::None);
+    out.chars().collect()
+}
+
+/// Emits the space before a binary operator or a relation after an operand. At the top level of a
+/// display that breaks before its operators (`m:brkBin` before, the default), the line may break
+/// after it, so that the operator starts the next line.
+fn push_space_before_operator(
+    out: &mut String,
+    script: MathScript,
+    ch: char,
+    keep: OperatorBreakKeep,
+) {
     let space = operator_space(script, ch);
     if space.is_empty() || !script.in_no_structure() || !breaks_before_operators(script) {
-        space
+        out.extend(space);
     } else {
-        breaking_space(ch)
+        push_breaking_space(out, ch, keep);
     }
 }
 
-/// The space of an operator where the line may break after it: the operator break space, after
-/// the hair space of a relation's space, and of the low rank for an operator that ranks low
-/// ([`ranks_low`]).
-fn breaking_space(ch: char) -> &'static [char] {
-    if relation(ch) {
-        &[HAIR_SPACE, OPERATOR_BREAK_SPACE]
+/// Emits the space of an operator where the line may break after it: the operator break space,
+/// after the hair space of a relation's space, and of the low rank for an operator that ranks
+/// low ([`ranks_low`]).
+fn push_breaking_space(out: &mut String, ch: char, keep: OperatorBreakKeep) {
+    let rank = if relation(ch) {
+        out.push(HAIR_SPACE);
+        OperatorRank::Main
     } else if ranks_low(ch) {
-        &[OPERATOR_LOW_BREAK_SPACE]
+        OperatorRank::Low
     } else {
-        &[OPERATOR_BREAK_SPACE]
-    }
+        OperatorRank::Main
+    };
+    out.push(operator_break_char(rank, keep));
 }
 
 fn clause_space(script: MathScript) -> &'static [char] {
@@ -3327,14 +3533,9 @@ fn clause_space(script: MathScript) -> &'static [char] {
 fn is_math_space(ch: char) -> bool {
     matches!(
         ch,
-        OPERATOR_SPACE
-            | OPERATOR_BREAK_SPACE
-            | OPERATOR_LOW_BREAK_SPACE
-            | HAIR_SPACE
-            | THIN_SPACE
-            | EN_QUAD
-            | EM_QUAD
-    ) || typed_math_space_of(ch).is_some()
+        OPERATOR_SPACE | HAIR_SPACE | THIN_SPACE | EN_QUAD | EM_QUAD
+    ) || operator_break_of(ch).is_some()
+        || typed_math_space_of(ch).is_some()
 }
 
 fn ends_operand(ch: char) -> bool {

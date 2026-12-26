@@ -147,7 +147,7 @@ impl Layout<'_> {
             &turned,
             (y, width - x - size.width, frame_size, size.width, paragraph),
             (None, None),
-            para_order,
+            (para_order, false, None),
         );
     }
 }

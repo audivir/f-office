@@ -532,6 +532,11 @@ impl InternalFlags {
     /// keeps its line, which stays on its page also where that line has no room at the page's
     /// foot, as the reader marks it for a target where it does.
     const SECTION_END_STAYS: u8 = Self::CONTINUOUS_PAGE_BREAK_END << 1;
+    /// Empty or bookmark-only paragraph that ends a section before a continuous section on the
+    /// same page and keeps its blank line (either as the only block of its section or after a
+    /// table from mode 15 on), where Word draws no list label or paragraph border, does not
+    /// count it in any list, and carries any remaining space before across a page break.
+    const KEPT_CONTINUOUS_END: u8 = Self::SECTION_END_STAYS << 1;
 
     pub(crate) const fn continuous_break_end(self) -> bool {
         self.0 & Self::CONTINUOUS_BREAK_END != 0
@@ -561,6 +566,10 @@ impl InternalFlags {
         self.0 & Self::SECTION_END_STAYS != 0
     }
 
+    pub(crate) const fn kept_continuous_end(self) -> bool {
+        self.0 & Self::KEPT_CONTINUOUS_END != 0
+    }
+
     pub(crate) const fn set_continuous_break_end(&mut self) {
         self.0 |= Self::CONTINUOUS_BREAK_END;
     }
@@ -587,6 +596,10 @@ impl InternalFlags {
 
     pub(crate) const fn set_section_end_stays(&mut self) {
         self.0 |= Self::SECTION_END_STAYS;
+    }
+
+    pub(crate) const fn set_kept_continuous_end(&mut self) {
+        self.0 |= Self::KEPT_CONTINUOUS_END;
     }
 
     const fn overlay(&mut self, other: Self) {

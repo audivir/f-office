@@ -5,6 +5,8 @@
 
 use f_office_xml::enumeration::{Values, another, own};
 
+use crate::params;
+
 /// What the position of a frame or a floating table is measured from (`ST_HAnchor`,
 /// `ST_VAnchor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,6 +49,22 @@ impl XAlign {
             Self::Right => Align::End,
             Self::Inside => Align::Inside,
             Self::Outside => Align::Outside,
+        }
+    }
+}
+
+impl XAlign {
+    /// The alignment that an offset across of `twips` names where small offsets stand for
+    /// alignments: 0 left, -4 center, -8 right, -12 inside and -16 outside. `None` for every
+    /// other offset.
+    pub(crate) const fn of_offset_code(twips: i64) -> Option<Self> {
+        match twips {
+            0 => Some(Self::Left),
+            params::CENTER_OFFSET_CODE => Some(Self::Center),
+            params::RIGHT_OFFSET_CODE => Some(Self::Right),
+            params::INSIDE_OFFSET_CODE => Some(Self::Inside),
+            params::OUTSIDE_OFFSET_CODE => Some(Self::Outside),
+            _ => None,
         }
     }
 }

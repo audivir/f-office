@@ -119,9 +119,23 @@ fn assert_report_reply(reply: &serde_json::Value, endpoint: &str) {
 fn assert_report_requests(reqs: &[RecordedRequest]) {
     assert_eq!(reqs.len(), 2);
     has(&reqs[0].head, "POST /api/checks HTTP/1.1");
+    has(
+        &reqs[0].head.to_lowercase(),
+        &format!(
+            "user-agent: foffice/{}",
+            crate::channel::BUILD_VERSION.to_lowercase()
+        ),
+    );
     has(&reqs[0].head.to_lowercase(), "agent/cursor");
     let post_body = String::from_utf8_lossy(&reqs[0].body);
     has(&post_body, "name=\"document\"; filename=\"contract.docx\"");
+    has(
+        &post_body,
+        &format!(
+            "name=\"f_office_version\"\r\n\r\n{}",
+            crate::channel::BUILD_VERSION
+        ),
+    );
     has(&post_body, "name=\"access_mode\"\r\n\r\npublic_link");
     has(&post_body, "name=\"affected_pages\"\r\n\r\n2");
     has(&post_body, "name=\"issue_note\"\r\n\r\nTable splits early");

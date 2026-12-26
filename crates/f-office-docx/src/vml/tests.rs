@@ -4,7 +4,10 @@ use super::{
 };
 use crate::body::{Content, HorizontalRule, RuleAlign, RuleWidth};
 use crate::enumerations::assert_names;
-use crate::floating::{Floating, PageArea, Position, Relative, Wrap, WrapSides};
+use crate::floating::{
+    Floating, PageArea, Position, Relative, TextPathAlign, TextPathFit, TextPathRails, Wrap,
+    WrapSides,
+};
 use crate::ns::{O, R, V, W, W10};
 use crate::picture::turn;
 use crate::props::Align;
@@ -1216,16 +1219,28 @@ fn reads_the_position_of_a_shape_once() {
 
 #[test]
 fn turns_a_text_box_by_its_layout_flow_in_any_case() {
-    let kinds = |flow: &str| {
-        warning_kinds(&format!(
-            r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="layout-flow:{flow}"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#
-        ))
-    };
-    let turned = [("turned-text-box-not-supported", 1)];
-    assert_eq!(kinds("Vertical"), turned);
-    assert_eq!(kinds("vertical-ideographic"), turned);
-    assert_eq!(kinds("horizontal-ideographic"), []);
-    assert_eq!(kinds("upright"), [("invalid-value", 1)]);
+    use crate::floating::TextTurn;
+    for (style, expected) in [
+        ("layout-flow:Vertical", TextTurn::Down { with_shape: false }),
+        (
+            "layout-flow:vertical;mso-layout-flow-alt:bottom-to-top",
+            TextTurn::Up { with_shape: false },
+        ),
+        (
+            "layout-flow:vertical-ideographic",
+            TextTurn::EastAsianDown { with_shape: false },
+        ),
+        ("layout-flow:horizontal-ideographic", TextTurn::Upright),
+    ] {
+        let xml = format!(
+            r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="{style}"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#
+        );
+        let (floating, warnings) = read_floating_with_warnings(&xml);
+        assert_eq!(floating.text_turn, expected, "{style}");
+        assert_eq!(warnings.len(), 0, "{style}");
+    }
+    let bad = r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="layout-flow:upright"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#;
+    assert_eq!(warning_kinds(bad), [("invalid-value", 1)]);
 }
 
 #[test]
@@ -1520,6 +1535,192 @@ fn reads_no_line_of_text_from_a_shape_of_another_type() {
         PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
     let floating = read_floating(&mut reader, doc.root().unwrap()).unwrap();
     assert_eq!(floating.text_path, None);
+}
+
+/// The formulas of the slant shape types: the adjust value, and the height less it.
+const SLANT_FORMULAS: &[&str] = &["val #0", "sum 21600 0 #0"];
+
+/// A shape type with its text path on: the type, the default adjust value and the path of
+/// `(spt, adj, path)`, the formulas `formulas` and the attributes `handle` of its one handle.
+fn text_path_shape_type(
+    (spt, adj, path): (u16, u32, &str),
+    formulas: &[&str],
+    handle: &str,
+) -> String {
+    let formulas: String = formulas
+        .iter()
+        .flat_map(|eqn| [r#"<v:f eqn=""#, eqn, r#""/>"#])
+        .collect();
+    format!(
+        r#"<v:shapetype id="_x0000_t{spt}" coordsize="21600,21600" o:spt="{spt}" adj="{adj}" path="{path}"><v:formulas>{formulas}</v:formulas><v:path textpathok="t"/><v:textpath on="t" fitshape="t"/><v:handles><v:h {handle}/></v:handles></v:shapetype>"#
+    )
+}
+
+#[test]
+fn reads_the_rails_and_looks_of_wordart_from_its_shape_type_and_text_path() {
+    let shape_type = text_path_shape_type(
+        (172, 12_000, "m0@0l21600,m,21600l21600@1e"),
+        SLANT_FORMULAS,
+        r#"position="topLeft,#0" yrange="0,15429""#,
+    );
+    let doc = parse(&format!(
+        r##"{shape_type}<v:shape type="#_x0000_t172" adj="20000" style="position:absolute;width:216pt;height:216pt" fillcolor="black" strokecolor="red" strokeweight="2pt"><v:textpath style="font-family:&quot;Arial Black&quot;;font-weight:bold;font-style:italic;v-text-kern:t;v-text-align:letter-justify" trim="t" string="A&#xA;B"/></v:shape>"##
+    ));
+    let mut reader =
+        PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+    let path = read_floating(&mut reader, doc.root().unwrap())
+        .and_then(|floating| floating.text_path)
+        .unwrap();
+    // The handle holds the adjust value of 20000 at 15429: the top rail falls from 15429 at
+    // the left to 0, and the bottom one from 21600 to 6171.
+    assert_eq!(
+        path.rails,
+        TextPathRails::new(
+            [[0, 15_429], [21_600, 0]],
+            [[0, 21_600], [21_600, 6_171]],
+            [21_600, 21_600]
+        )
+    );
+    let red = Rgb { r: 255, g: 0, b: 0 };
+    assert_eq!(
+        (
+            path.string.as_str(),
+            path.face.as_str(),
+            (path.style, path.kern),
+            (path.align, path.fit),
+            (path.filled, path.color),
+            path.line,
+        ),
+        (
+            "A\nB",
+            "Arial Black",
+            (f_office_fonts::FaceStyle::BoldItalic, true),
+            (TextPathAlign::LetterJustify, TextPathFit::Ink),
+            (true, Rgb::BLACK),
+            Some((red, points(2_000))),
+        )
+    );
+}
+
+#[test]
+fn reads_the_rails_of_slant_down_held_by_its_handle() {
+    let shape_type = text_path_shape_type(
+        (173, 9_600, "m,l21600@1m,@0l21600,21600e"),
+        SLANT_FORMULAS,
+        r#"position="topLeft,#0" yrange="6171,21600""#,
+    );
+    let rails = |adjust: &str| {
+        let doc = parse(&format!(
+            r##"{shape_type}<v:shape type="#_x0000_t173" {adjust} style="position:absolute;width:100pt;height:50pt"><v:textpath style="font-family:Arial" string="A"/></v:shape>"##
+        ));
+        let mut reader =
+            PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+        read_floating(&mut reader, doc.root().unwrap())
+            .and_then(|floating| floating.text_path)
+            .map(|path| path.rails)
+    };
+    let slant = |left: i64| {
+        Some(TextPathRails::new(
+            [[0, 0], [21_600, 21_600 - left]],
+            [[0, left], [21_600, 21_600]],
+            [21_600, 21_600],
+        ))
+    };
+    assert_eq!(rails(""), slant(9_600));
+    assert_eq!(rails(r#"adj="3000""#), slant(6_171));
+}
+
+#[test]
+fn reads_the_rails_of_plain_text_from_its_formulas_and_handle() {
+    let shape_type = text_path_shape_type(
+        (136, 10_800, "m@7,l@8,m@5,21600l@6,21600e"),
+        &[
+            "sum #0 0 10800",
+            "prod #0 2 1",
+            "sum 21600 0 @1",
+            "sum 0 0 @2",
+            "sum 21600 0 @3",
+            "if @0 @3 0",
+            "if @0 21600 @1",
+            "if @0 0 @2",
+            "if @0 @4 21600",
+        ],
+        r##"position="#0,bottomRight" xrange="6629,14971""##,
+    );
+    let rails = |adjust: &str, text_path: &str| {
+        let doc = parse(&format!(
+            r##"{shape_type}<v:shape type="#_x0000_t136" {adjust} style="position:absolute;width:100pt;height:50pt" filled="f"><v:textpath style="font-family:Arial" string="A" {text_path}/></v:shape>"##
+        ));
+        let mut reader =
+            PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+        read_floating(&mut reader, doc.root().unwrap())
+            .and_then(|floating| floating.text_path)
+            .map(|path| (path.rails, path.filled, path.line, path.fit))
+    };
+    let hairline = Some((Rgb::BLACK, crate::params::VML_STROKE_WEIGHT));
+    // The default adjust value fills the whole box.
+    assert_eq!(
+        rails("", ""),
+        Some((TextPathRails::BOX, false, hairline, TextPathFit::Em))
+    );
+    // The handle holds 20000 at 14971: the top rail ends at 13258 and the bottom one starts at
+    // 8342.
+    let held = TextPathRails::new(
+        [[0, 0], [13_258, 0]],
+        [[8_342, 21_600], [21_600, 21_600]],
+        [21_600, 21_600],
+    );
+    assert_eq!(
+        rails(r#"adj="20000""#, ""),
+        Some((held, false, hairline, TextPathFit::Em))
+    );
+    // A text path turned off draws no text.
+    assert_eq!(rails("", r#"on="f""#), None);
+}
+
+#[test]
+fn reads_inline_single_line_and_unfit_text_paths() {
+    let parse_inline = |xml: &str| {
+        let doc = parse(xml);
+        let mut reader =
+            PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+        let Some(Content::Drawing(drawing)) = read_inline_shape(&mut reader, doc.root().unwrap())
+        else {
+            panic!("expected inline drawing");
+        };
+        drawing.shape.text_path.clone()
+    };
+    let inline = parse_inline(
+        r##"<v:shape style="width:280pt;height:70pt" coordsize="21600,21600" path="m0,10800l21600,10800e" fillcolor="#2F5597" strokecolor="#1F3864"><v:path textpathok="t"/><v:textpath on="t" style="font-family:Arial;font-weight:bold;font-size:28pt" string="BANNER"/></v:shape>"##,
+    )
+    .unwrap();
+    assert_eq!(inline.font_size, Length::from_points(28));
+    assert_eq!(
+        inline.rails,
+        TextPathRails::new(
+            [[0, 10_800], [21_600, 10_800]],
+            [[0, 10_800], [21_600, 10_800]],
+            [21_600, 21_600],
+        )
+    );
+    let default_sz = parse_inline(
+        r#"<v:shape style="width:280pt;height:60pt" coordsize="21600,21600" path="m0,10800l21600,10800e"><v:path textpathok="t"/><v:textpath on="t" style="font-family:Arial" string="DEF"/></v:shape>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        default_sz.font_size,
+        Some(crate::params::VML_TEXT_PATH_DEFAULT_SIZE)
+    );
+    let t136_unfit = parse_inline(
+        r##"<v:shape type="#_x0000_t136" style="width:280pt;height:60pt"><v:textpath on="t" fitshape="f" style="font-family:Arial;font-size:24pt" string="UNFIT"/></v:shape>"##,
+    )
+    .unwrap();
+    assert_eq!(t136_unfit.font_size, Length::from_points(24));
+    let t136_watermark = parse_inline(
+        r##"<v:shape type="#_x0000_t136" style="width:280pt;height:60pt"><v:textpath style="font-family:Arial;font-size:1pt" string="WM"/></v:shape>"##,
+    )
+    .unwrap();
+    assert_eq!(t136_watermark.font_size, None);
 }
 
 #[test]

@@ -29,6 +29,10 @@ pub(in crate::layout) struct LineBox {
     /// descent, on a line of automatic spacing, which its held box holds in its descent and its
     /// height where the device's `HeldBoxRoom` says so ([`Device::held_box_room`]); otherwise 0.
     pub(in crate::layout) held_room: Length,
+    /// The equation below-text room used for the run highlight/shading band: [`Self::held_room`]
+    /// on automatic spacing, and the equation's `drop` on at-least spacing when no inline object
+    /// exceeds the line's text height.
+    pub(in crate::layout) band_drop: Length,
     /// The offset of the baseline from its top.
     pub(in crate::layout) baseline: Length,
     /// How the page puts the baseline whole dots of the device below the rounded top of the
@@ -86,10 +90,35 @@ pub(in crate::layout) struct LineBox {
     /// rounds the top of its steps and their height, and its steps part ([`GridPlace`],
     /// [`steps_top`]). Its baseline lies whole dots below that top. `None` for another line.
     pub(in crate::layout) grid_place: Option<GridPlace>,
+    /// On a line grid, where it lies in its steps with its ascent and descent rounded apart, for
+    /// the band of its run highlights and run shading ([`StepsBand`]). `None` for another line.
+    pub(in crate::layout) steps_band: Option<StepsBand>,
     /// Its fit room: how much taller its box is when the faces that its fit measures its glyphs
     /// with ([`crate::text::Glyph::fit_face`]) size it beside its own faces, which its
     /// paragraph adds below its last line without moving a line (`Layout::add_fit_room`).
     pub(in crate::layout) fit_room: Length,
+}
+
+/// A line's height and baseline on a line grid, where it lies in its steps ([`GridPlace`]) and
+/// where its text lies in them for its band ([`StepsBand`]).
+type GridLine = (Length, Length, Option<GridPlace>, Option<StepsBand>);
+
+/// Where a line lies in the steps of a line grid ([`GridPlace`]) and where its text lies in them
+/// for its band ([`StepsBand`]).
+type StepsPlaces = (Option<GridPlace>, Option<StepsBand>);
+
+/// Where the single text of a line of a line grid lies in its steps, for the band of its run
+/// highlights and run shading ([`LineBox::steps_band`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) struct StepsBand {
+    /// How far above its baseline, in whole dots, the nearest dot of the exact top of its single
+    /// text centered in its steps lies: half of what the steps' exact height adds to the text's
+    /// exact height below the steps' top, and on a line of at-least spacing whose minimum is
+    /// taller than its steps, the room that the minimum adds above them as well, below the
+    /// line's top.
+    pub(in crate::layout) above: Length,
+    /// The height of its steps in whole dots, or of its at-least minimum where that is taller.
+    pub(in crate::layout) height: Length,
 }
 
 /// Where a line lies in the steps of a line grid with its ascent and descent rounded apart
@@ -563,7 +592,7 @@ impl Layout<'_> {
         ) {
             return short;
         }
-        let (mut height, mut baseline, mut grid_place) = self.on_grid(
+        let (mut height, mut baseline, mut grid_place, steps_band) = self.on_grid(
             line,
             rule,
             (ascent, descent),
@@ -594,7 +623,7 @@ impl Layout<'_> {
                 text_height,
                 baseline,
                 rest,
-                grid_place,
+                (grid_place, steps_band.filter(|_| !em_changed)),
                 fit_room,
                 turned_descent,
             ),
@@ -617,12 +646,12 @@ impl Layout<'_> {
             Length,
             Length,
         ),
-        (height, text_height, baseline, rest, grid_place, fit_room, turned_descent): (
+        (height, text_height, baseline, rest, (grid_place, steps_band), fit_room, turned_descent): (
             Length,
             Length,
             Length,
             i64,
-            Option<GridPlace>,
+            StepsPlaces,
             Length,
             Length,
         ),
@@ -639,6 +668,11 @@ impl Layout<'_> {
             height,
             text_height,
             held_room: room,
+            band_drop: if matches!(rule, LineSpacing::AtLeast(_)) && excess <= Length::ZERO {
+                drop
+            } else {
+                room
+            },
             baseline,
             dots_baseline,
             text_bottom,
@@ -655,6 +689,7 @@ impl Layout<'_> {
             centered: self.centered_face(line, props, excess, grid_place.is_some(), turned_descent),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
+            steps_band,
             fit_room,
         }
     }
@@ -883,19 +918,16 @@ impl Layout<'_> {
         (ascent, descent): (Length, Length),
         (excess, after, depth): (Length, Length, Length),
         (height, baseline, rest): (Length, Length, i64),
-    ) -> (Length, Length, Option<GridPlace>) {
+    ) -> GridLine {
         let Some(pitch) = self.grid_pitch else {
-            return (height, baseline, None);
+            return (height, baseline, None, None);
         };
         if let Some((obj_ascent, obj_descent)) =
             self.grid_object_alone_box(line, rule, descent, depth)
         {
-            return on_grid_object_alone(
-                rule,
-                pitch,
-                (obj_ascent, obj_descent),
-                (height, baseline),
-            );
+            let (height, baseline, place) =
+                on_grid_object_alone(rule, pitch, (obj_ascent, obj_descent), (height, baseline));
+            return (height, baseline, place, None);
         }
         match rule {
             LineSpacing::Auto(n) => self.on_grid_auto(
@@ -912,7 +944,7 @@ impl Layout<'_> {
                 (excess, after),
                 (height, baseline, rest),
             ),
-            LineSpacing::Exact(_) => (height, baseline, None),
+            LineSpacing::Exact(_) => (height, baseline, None, None),
         }
     }
 
@@ -949,7 +981,7 @@ impl Layout<'_> {
         (ascent, descent): (Length, Length),
         (excess, after): (Length, Length),
         (height, baseline, rest): (Length, Length, i64),
-    ) -> (Length, Length, Option<GridPlace>) {
+    ) -> GridLine {
         // The count of whole pitches that a length fills, rounded up.
         let steps = |length: Length| (length.units() + pitch.units() - 1) / pitch.units();
         let rounded = (n == LINE && excess <= Length::ZERO)
@@ -974,7 +1006,12 @@ impl Layout<'_> {
             )
         } else if n == LINE || excess > Length::ZERO {
             let grown = pitch * steps(height).max(1);
-            (grown, baseline + (grown - height).div_toward_zero(2), None)
+            (
+                grown,
+                baseline + (grown - height).div_toward_zero(2),
+                None,
+                None,
+            )
         } else {
             let text = ascent + descent;
             let multiplied = times_lines(pitch, n);
@@ -995,7 +1032,7 @@ impl Layout<'_> {
             }
             let baseline = text_baseline(&self.device, (ascent, descent), n, after > Length::ZERO)
                 + (grown - text).div_toward_zero(2);
-            (grown, baseline, None)
+            (grown, baseline, None, None)
         }
     }
 
@@ -1003,7 +1040,10 @@ impl Layout<'_> {
     /// line's natural single height to whole grid steps `grown` (centering the single line inside
     /// `grown`), then enforces `min`, putting any extra `min - grown` above the grid-padded line.
     /// The line's natural single height is its `height`, with its `baseline` and height rest
-    /// `rest`, or, where its minimum sets that height, its text's ascent and descent.
+    /// `rest`, or, where its minimum sets that height, its text's ascent and descent. Where the
+    /// target rounds the ascent and the descent apart and the minimum is taller than the steps,
+    /// the text's rounded ascent and descent stand centered between the dots of its exact top
+    /// and bottom, and never end below the dot of the bottom of the minimum and the space after.
     fn on_grid_at_least(
         &self,
         min: Length,
@@ -1011,7 +1051,7 @@ impl Layout<'_> {
         (ascent, descent): (Length, Length),
         (excess, after): (Length, Length),
         (height, baseline, rest): (Length, Length, i64),
-    ) -> (Length, Length, Option<GridPlace>) {
+    ) -> GridLine {
         let text = ascent + descent;
         let natural = if excess <= Length::ZERO && min > text && height == min {
             (
@@ -1022,38 +1062,47 @@ impl Layout<'_> {
         } else {
             (height, baseline, rest)
         };
-        let (grown, grid_base, grid_place) =
+        let (grown, grid_base, grid_place, steps_band) =
             self.on_grid_auto(LINE, pitch, (ascent, descent), (excess, after), natural);
         if min <= grown {
-            return (grown, grid_base, grid_place);
+            return (grown, grid_base, grid_place, steps_band);
         }
-        if let Some(GridPlace { ties, .. }) = grid_place {
-            if after > Length::ZERO {
-                let (_, steps, _, after_parts, extra) = grid_box_parts(
-                    &self.device,
-                    (pitch, LineSpacing::Auto(LINE), grown),
-                    (natural.0, natural.2, after),
-                );
-                let min_parts = in_steps_parts(min, twips_rest(&self.device, min).unwrap_or(0));
-                let above = self.device.snap(ascent);
-                let below = self.device.snap(descent);
-                let from_top = self
-                    .device
-                    .dots(nearest_dots(&self.device, min_parts - steps + extra))
-                    + above;
-                let from_bottom = self.device.dots(
-                    nearest_dots(&self.device, min_parts + after_parts)
-                        - nearest_dots(&self.device, extra + after_parts),
-                ) - below;
-                return (min, from_top.max(from_bottom), None);
-            }
-            let grown_dots = self.device.dots(self.device.count(grown, ties.pitch()));
-            let grid_descent = grown_dots - grid_base;
-            (min, self.device.snap(min) - grid_descent, None)
-        } else {
+        if grid_place.is_none() {
             let grid_descent = grown - grid_base;
-            (min, min - grid_descent, None)
+            return (min, min - grid_descent, None, None);
         }
+        let (_, steps, _, after_parts, extra) = grid_box_parts(
+            &self.device,
+            (pitch, LineSpacing::Auto(LINE), grown),
+            (natural.0, natural.2, after),
+        );
+        let min_parts = in_steps_parts(min, twips_rest(&self.device, min).unwrap_or(0));
+        // The text's exact top lies the room that the minimum adds above the steps, plus where
+        // it lies in them, below the line's top; its exact bottom lies where it lies in the
+        // steps, with the space after, above the bottom of the minimum and the space after.
+        let text_top = self
+            .device
+            .dots(nearest_dots(&self.device, min_parts - steps + extra));
+        let box_bottom = nearest_dots(&self.device, min_parts + after_parts);
+        let text_bottom = self
+            .device
+            .dots(box_bottom - nearest_dots(&self.device, extra + after_parts));
+        // The rounded ascent and descent stand centered between the dots of the text's exact
+        // top and bottom: half of the dots that they leave free goes above them, a half dot
+        // down the page, but the rounded descent never ends below the dot of the bottom of the
+        // minimum and the space after.
+        let above = self.device.snap(ascent);
+        let below = self.device.snap(descent);
+        let free = self
+            .device
+            .count(text_bottom - text_top - above - below, Rounding::HalfUp);
+        let baseline = (text_top + above + self.device.dots((free + 1).div_euclid(2)))
+            .min(self.device.dots(box_bottom) - below);
+        let steps_band = steps_band.map(|_| StepsBand {
+            above: baseline - text_top,
+            height: self.device.dots(nearest_dots(&self.device, min_parts)),
+        });
+        (min, baseline, None, steps_band)
     }
 
     /// The kind of a line of the spacing `rule` that the page places up from its bottom
@@ -1241,6 +1290,35 @@ impl Layout<'_> {
         }
     }
 
+    /// Returns vertical shift room for text faces, excluding stacked ruby guides and warichu rows
+    /// whose offsets already count as part of their base extent under multiple spacing.
+    fn line_shift_room(&self, text: &[FaceIndex]) -> Length {
+        let metric = |f: fn(&Face) -> Length| {
+            text.iter()
+                .filter_map(|&i| self.shaper.faces().get(i))
+                .map(f)
+                .max()
+                .unwrap_or(Length::ZERO)
+        };
+        let base_ascent = |face: &Face| {
+            if face.ruby_guide.is_stacked() {
+                face.shifted_ascent()
+            } else {
+                face.ascent()
+            }
+        };
+        let base_descent = |face: &Face| {
+            if face.ruby_guide.is_warichu() {
+                face.shifted_descent()
+            } else {
+                face.descent()
+            }
+        };
+        (metric(Face::shifted_ascent) - metric(base_ascent)
+            + (metric(Face::shifted_descent) - metric(base_descent)))
+        .max(Length::ZERO)
+    }
+
     /// The tallest ascent and descent on a line, and how far a list label's ascent rises above
     /// the ascent of the text. The rise of superscripts and subscripts does not count.
     fn line_metrics(
@@ -1312,16 +1390,7 @@ impl Layout<'_> {
         // text already comes on top of the line as the rise. The room of a shadow or of a
         // phonetic guide's raised guide text (`w:ruby/w:rt`) is not a shift: a multiple spacing
         // scales it with the line.
-        let base_ascent = |face: &Face| {
-            if face.ruby_guide.is_guide() {
-                face.shifted_ascent()
-            } else {
-                face.ascent()
-            }
-        };
-        let shift_room = (metric(&text, Face::shifted_ascent) - metric(&text, base_ascent)
-            + (metric(&text, Face::shifted_descent) - metric(&text, Face::descent)))
-        .max(Length::ZERO);
+        let shift_room = self.line_shift_room(&text);
         // The room that a part of a fraction needs below the text comes below the line. The
         // parts of a fraction whose face has the room of its ink reach down as far as the ink
         // of their glyphs, as do those of an inline equation in a font without a `MATH` table;
@@ -1813,9 +1882,14 @@ impl Layout<'_> {
                 .placed
                 .iter()
                 .filter_map(|p| match p.piece {
-                    Piece::Object { height, raised, .. }
-                        if text
-                            || (raised < Length::ZERO && matches!(rule, LineSpacing::Auto(_))) =>
+                    Piece::Object {
+                        height,
+                        raised,
+                        label,
+                        ..
+                    } if text
+                        || label
+                        || (raised < Length::ZERO && matches!(rule, LineSpacing::Auto(_))) =>
                     {
                         Some(height + raised)
                     }
@@ -1823,8 +1897,17 @@ impl Layout<'_> {
                 })
                 .max()
                 .unwrap_or(Length::ZERO);
-            (above > ascent && above <= ascent + descent)
-                .then(|| (above, rise + (above - ascent), None, above - ascent))
+            (above > ascent && above <= ascent + descent).then(|| {
+                let extra = above - ascent;
+                // Only rise above text or a lowered body inline object stays unscaled under
+                // multiple spacing; an empty picture-bullet paragraph scales its full single line.
+                let new_rise = if text || Self::holds_body_object(line) {
+                    rise + extra
+                } else {
+                    rise
+                };
+                (above, new_rise, None, extra)
+            })
         })
         .unwrap_or(kept)
     }
@@ -2037,7 +2120,7 @@ impl Layout<'_> {
         (descent, excess): (Length, Length),
         (height, baseline): (Length, Length),
     ) -> Length {
-        if excess <= Length::ZERO || holds_glyph_besides_white_space(line) {
+        if excess <= Length::ZERO || Self::keeps_text_below_object(line) {
             return height;
         }
         let mut height = height;
@@ -2150,32 +2233,56 @@ impl Layout<'_> {
         })
     }
 
-    /// Whether `line` holds only inline objects and optional ASCII spaces/tabs (no text glyphs —
-    /// including non-breaking spaces `\u{00A0}`, which Word treats as text — and no struts,
-    /// rules, check boxes, notes, or equation pieces).
-    fn holds_only_objects_and_space(line: &Line) -> bool {
-        !line.placed.iter().any(|p| {
+    /// Whether `line` holds any non-label inline object (`picture` or `drawing`, excluding
+    /// picture bullets and zero-height legacy list spacers).
+    fn holds_body_object(line: &Line) -> bool {
+        line.placed.iter().any(|p| {
             matches!(
                 p.piece,
-                Piece::Glyph(g) if g.ch != ' '
-            ) || matches!(
-                p.piece,
-                Piece::Strut(_)
-                    | Piece::Rule { .. }
-                    | Piece::CheckBox { .. }
-                    | Piece::Note(_, _)
-                    | Piece::Endnote(_)
-                    | Piece::NoteMarkEnd(_)
-                    | Piece::EndnoteMarkEnd(_)
-                    | Piece::DropDownEnd(_)
-                    | Piece::BorderPad(_)
-                    | Piece::Shift(_)
-                    | Piece::Advance(_)
-                    | Piece::Bar { .. }
-                    | Piece::Vinculum { .. }
-                    | Piece::Diagonal { .. }
+                Piece::Object {
+                    label: false,
+                    picture,
+                    drawing,
+                    ..
+                } if picture.is_some() || drawing.is_some()
             )
         })
+    }
+
+    /// Whether a line with an inline object keeps text descent and text-line rules below the
+    /// object: lines holding non-whitespace glyphs, or empty picture-bullet paragraphs with no
+    /// body inline object (a picture bullet is a list label, not a body object standing alone).
+    fn keeps_text_below_object(line: &Line) -> bool {
+        holds_glyph_besides_white_space(line) || !Self::holds_body_object(line)
+    }
+
+    /// Whether `line` holds only body inline objects (at least one) and optional picture bullets /
+    /// ASCII spaces / tabs (no text glyphs — including non-breaking spaces `\u{00A0}`, which Word
+    /// treats as text — and no struts, rules, check boxes, notes, or equation pieces).
+    fn holds_only_objects_and_space(line: &Line) -> bool {
+        Self::holds_body_object(line)
+            && !line.placed.iter().any(|p| {
+                matches!(
+                    p.piece,
+                    Piece::Glyph(g) if g.ch != ' '
+                ) || matches!(
+                    p.piece,
+                    Piece::Strut(_)
+                        | Piece::Rule { .. }
+                        | Piece::CheckBox { .. }
+                        | Piece::Note(_, _)
+                        | Piece::Endnote(_)
+                        | Piece::NoteMarkEnd(_)
+                        | Piece::EndnoteMarkEnd(_)
+                        | Piece::DropDownEnd(_)
+                        | Piece::BorderPad(_)
+                        | Piece::Shift(_)
+                        | Piece::Advance(_)
+                        | Piece::Bar { .. }
+                        | Piece::Vinculum { .. }
+                        | Piece::Diagonal { .. }
+                )
+            })
     }
 
     /// The ascent and the descent of the box of a line of single automatic spacing whose height
@@ -2199,7 +2306,7 @@ impl Layout<'_> {
                 && depth <= Length::ZERO
                 && self.grid_pitch.is_none()
                 && !self.smartart_text()
-                && holds_glyph_besides_white_space(line))
+                && Self::keeps_text_below_object(line))
             .then_some((baseline, height - baseline))
         })
     }
@@ -2255,8 +2362,13 @@ impl Layout<'_> {
             baseline,
             (depth, Length::ZERO),
         ) + self.foot_border_room(last);
-        let text_bottom =
-            self.grid_text_bottom(text_bottom, (rule, excess), (baseline, descent), last);
+        let text_bottom = self.grid_text_bottom(
+            line,
+            text_bottom,
+            (rule, excess, depth),
+            (baseline, descent),
+            last,
+        );
         let dots = self.whole_dots_baseline(line, rule, (excess, spaced, depth), baseline);
         // The box of a line beside a taller object that holds its spaces holds its space after.
         let hold_after = !smartart_tall
@@ -2268,19 +2380,25 @@ impl Layout<'_> {
 
     /// Where the text of a line ends below its top, from `text_bottom` without a grid: on a
     /// document grid, the grid places the baseline of a line of text of automatic spacing below
-    /// the text's ascent, and the text ends its descent below that baseline. A taller object's
-    /// line (`excess` above zero) ends where the object does.
+    /// the text's ascent, and the text ends its descent below that baseline. A line of inline
+    /// objects alone placed by [`Self::grid_object_alone_box`] ends `obj_descent` below its
+    /// grid-placed baseline without the paragraph mark's font descent; a taller object beside
+    /// text (`excess` above zero) ends where the object does.
     fn grid_text_bottom(
         &self,
+        line: &Line,
         text_bottom: Length,
-        (rule, excess): (LineSpacing, Length),
+        (rule, excess, depth): (LineSpacing, Length, Length),
         (baseline, descent): (Length, Length),
         last: bool,
     ) -> Length {
-        if self.grid_pitch.is_some()
-            && excess <= Length::ZERO
-            && matches!(rule, LineSpacing::Auto(_))
-        {
+        if self.grid_pitch.is_none() || matches!(rule, LineSpacing::Exact(_)) {
+            return text_bottom;
+        }
+        if let Some((_, obj_descent)) = self.grid_object_alone_box(line, rule, descent, depth) {
+            return baseline + obj_descent + self.foot_border_room(last);
+        }
+        if excess <= Length::ZERO && matches!(rule, LineSpacing::Auto(_)) {
             text_bottom.max(baseline + descent + self.foot_border_room(last))
         } else {
             text_bottom
@@ -2367,7 +2485,7 @@ impl Layout<'_> {
                 *height = h;
                 *baseline = h - descent - drop;
             }
-        } else if holds_glyph_besides_white_space(line) {
+        } else if Self::keeps_text_below_object(line) {
             *height = h.max(text + excess + descent + drop);
             *baseline = *height - descent - drop;
         }
@@ -2425,7 +2543,7 @@ impl Layout<'_> {
         // line (with multiple spacing above single spacing below it for `Auto`, or at least the
         // configured minimum for `AtLeast`). A line with no text but spaces keeps the object's
         // height.
-        if excess > Length::ZERO && holds_glyph_besides_white_space(line) {
+        if excess > Length::ZERO && Self::keeps_text_below_object(line) {
             match rule {
                 LineSpacing::Auto(n) => {
                     height = height.max(text_below_object(n, (ascent, descent), baseline));
@@ -2490,6 +2608,7 @@ impl Layout<'_> {
             height,
             text_height: height,
             held_room: Length::ZERO,
+            band_drop: Length::ZERO,
             baseline: height - below,
             dots_baseline: None,
             text_bottom: height + self.foot_border_room(last),
@@ -2508,6 +2627,7 @@ impl Layout<'_> {
             twips: height_twips(&self.device, height, 0),
             centered: self.centered_face(line, props, Length::ZERO, false, Length::ZERO),
             grid_place: None,
+            steps_band: None,
             fit_room: Length::ZERO,
         })
     }
@@ -2587,7 +2707,7 @@ impl Layout<'_> {
                 && depth <= Length::ZERO
                 && self.grid_pitch.is_none()
                 && !self.smartart_text()
-                && holds_glyph_besides_white_space(line)
+                && Self::keeps_text_below_object(line)
         })
     }
 
@@ -2670,7 +2790,7 @@ impl Layout<'_> {
     fn object_alone_no_descent(&self, line: &Line, rule: LineSpacing) -> bool {
         let underlined = decisions::underlined_object_room(&self.context.quirks)
             && self.tallest_object_underlined(line, rule);
-        !holds_glyph_besides_white_space(line) && !underlined
+        !Self::keeps_text_below_object(line) && !underlined
     }
 }
 
@@ -3182,18 +3302,19 @@ fn grid_box_parts(
 /// what the steps' effective rounded height adds to the rounded `parts`, a half away from zero,
 /// below the top's dot. When `after > 0`, the effective steps height in whole dots holds `after` in
 /// the grid box: `round(steps + after) - (round(extra + after) - round(extra))`, reducing
-/// identically to `whole` when `after == 0`.
+/// identically to `whole` when `after == 0`. It also gives where its single text, centered in its
+/// exact steps, lies in them below the top's dot ([`StepsBand`]).
 fn grid_parts_line(
     device: &Device,
     (pitch, rule, grown): (Length, LineSpacing, Length),
     (height, rest, after): (Length, i64, Length),
     (above, parts): (Length, Length),
     ties: GridTies,
-) -> (Length, Length, Option<GridPlace>) {
+) -> GridLine {
     let whole = device.count(grown, ties.pitch());
+    let (_, steps, _, after_parts, centered_top) =
+        grid_box_parts(device, (pitch, rule, grown), (height, rest, after));
     let eff_whole = if after > Length::ZERO {
-        let (_, steps, _, after_parts, centered_top) =
-            grid_box_parts(device, (pitch, rule, grown), (height, rest, after));
         nearest_dots(device, steps + after_parts)
             - (nearest_dots(device, centered_top + after_parts)
                 - nearest_dots(device, centered_top))
@@ -3202,6 +3323,12 @@ fn grid_parts_line(
     };
     let added = device.dots(eff_whole) - parts;
     let baseline = above + device.snap_half_away(added.div_toward_zero(2));
+    // The single text centered in the steps has its exact top half of what the steps add to it
+    // below their top.
+    let band = StepsBand {
+        above: baseline - device.dots(nearest_dots(device, centered_top)),
+        height: device.dots(eff_whole),
+    };
     let parts = steps_parts(
         device,
         (pitch, rule, grown, whole),
@@ -3217,6 +3344,7 @@ fn grid_parts_line(
             eff_whole,
             parts,
         }),
+        Some(band),
     )
 }
 

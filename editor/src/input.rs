@@ -549,6 +549,7 @@ impl EditorView {
         self.begin_input();
         window.focus(&self.focus_handle, cx);
         self.commit_composition(window, cx);
+        self.stop_following(cx);
         let at = viewport_point(self.canvas_bounds().origin, event.position);
         if event.modifiers.secondary(cx)
             && !event.modifiers.shift
@@ -716,6 +717,8 @@ impl EditorView {
             return;
         }
         let Some((press, _)) = self.press else {
+            let at = viewport_point(self.canvas_bounds().origin, event.position);
+            self.hover_remote_carets(at, cx);
             return;
         };
         self.begin_input();
@@ -836,6 +839,7 @@ impl EditorView {
             return;
         }
         self.begin_input();
+        self.stop_following(cx);
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         if event.modifiers.control {
@@ -916,7 +920,7 @@ impl EditorView {
     /// Ends what Escape ends: a table line drag, which leaves its line where it was, or else the
     /// paint format. Whether it ended one.
     fn cancel_on_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.cancel_table_drag(cx) {
+        if self.cancel_table_drag(cx) || self.stop_following(cx) {
             return true;
         }
         if !self.doc.session().view_state().paint_format_active {

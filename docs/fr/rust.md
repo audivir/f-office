@@ -6,7 +6,9 @@ section: "SDK"
 order: 5
 ---
 
-La crate `f-office` offre aux applications Rust un accès direct à la mise en page Word, à l'export PDF et à l'édition de documents, sans aucune dépendance C ni suite bureautique externe.
+`f-office` est la bibliothèque Rust de F-Office. Un programme Rust l'utilise pour mettre en page des documents Word et écrire leurs pages en PDF ou en images de pages, et elle peut aussi modifier des documents. Chaque résultat est accompagné d'une liste d'avertissements, par exemple quand la bibliothèque a utilisé une autre police que celle que demande le document. La bibliothèque n'a aucune dépendance C et n'a besoin d'aucun autre logiciel de bureautique sur la machine.
+
+Cette page montre comment ajouter la crate, ouvrir un document, lire ses avertissements et écrire un PDF. Elle montre ensuite comment fixer des limites pour les fichiers d'utilisateurs auxquels vous ne faites pas confiance, et comment la bibliothèque choisit entre deux fichiers de police du même style.
 
 ## Installation
 

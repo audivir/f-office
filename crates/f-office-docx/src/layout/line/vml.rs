@@ -35,7 +35,11 @@ impl Layout<'_> {
 
     /// The bottom of the single line's room on a line that holds a horizontal rule, before
     /// multiple spacing, in whole dots: the line's `baseline` as it is drawn, in whole dots, and
-    /// the room below its `exact` baseline, to the nearest dot.
+    /// the room below its `exact` baseline, to the nearest dot. On a line of at-least spacing
+    /// the room is the line's whole height, and its bottom goes to the nearest dot from the
+    /// line's top, wherever the line puts its baseline: a bottom border's room that the line's
+    /// box holds as space after moves the baseline of its text, and leaves the rule at the
+    /// bottom of its line.
     pub(super) fn rule_bottom(
         &self,
         line: &Line,
@@ -44,12 +48,13 @@ impl Layout<'_> {
         (baseline, exact): (Length, Length),
     ) -> Option<Length> {
         self.holds_horizontal_rule(line).then(|| {
-            let bottom = if matches!(rule, LineSpacing::AtLeast(_)) {
-                self.y + size.height
-            } else {
-                self.single_bottom(line, rule, size)
-            };
-            baseline + self.device.snap(bottom - exact)
+            if matches!(rule, LineSpacing::AtLeast(_)) {
+                return self.device.snap(self.y + size.height);
+            }
+            baseline
+                + self
+                    .device
+                    .snap(self.single_bottom(line, rule, size) - exact)
         })
     }
 
