@@ -4486,15 +4486,23 @@ impl Breaker<'_> {
             });
         let full_width = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.is_east_asian_cell());
         let labeled = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.label);
+        // The letters of a phonetic guide take no gap between them, as in the drawn line.
+        let in_guide = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.phonetic_guide == crate::text::PhoneticGuide::Inside);
         let letter_gaps = LetterGaps::of(self.frame.kinsoku);
+        // The moves that set a guide over its base are no text beside a gap.
+        let text: Vec<&Placed> = placed
+            .iter()
+            .filter(|p| !matches!(p.piece, Piece::Shift(_)))
+            .collect();
         let cjk_gaps = i64::try_from(
-            placed
-                .windows(2)
+            text.windows(2)
                 .filter(|pair| {
                     let (Some(a), Some(b)) = (pair.first(), pair.get(1)) else {
                         return false;
                     };
-                    !labeled(a)
+                    let one_guide = in_guide(a) && in_guide(b);
+                    !one_guide
+                        && !labeled(a)
                         && !labeled(b)
                         && !stretches(&a.piece)
                         && (full_width(a)
@@ -10058,6 +10066,75 @@ mod tests {
         assert_eq!(texts(&break_lines(&pieces, &frame(24, 32))), ["永", "永」"]);
         // A line that is not justified has no ratio and shrinks nothing.
         assert_eq!(texts(&break_lines(&pieces, &frame(25, 0))), ["永", "永」"]);
+    }
+
+    #[test]
+    fn the_letters_of_a_phonetic_guide_take_no_gap_in_the_shrink_of_a_justified_line() {
+        let inside = |text: &str, advance: i64| -> Vec<Piece> {
+            glyphs(text)
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Glyph(g) => Piece::Glyph(crate::text::Glyph {
+                        phonetic_guide: crate::text::PhoneticGuide::Inside,
+                        advance: Length::from_units(advance),
+                        ..g
+                    }),
+                    other => other,
+                })
+                .collect()
+        };
+        // Twenty cells of 1200 with two commas, and a guide of eight letters over the third.
+        let line =
+            |guide: bool| -> Vec<Piece> {
+                let mut pieces = Vec::new();
+                for (index, ch) in "永永永永永永、永永永永永、永永永永永永永"
+                    .chars()
+                    .enumerate()
+                {
+                    if guide && index == 2 {
+                        pieces.extend(inside("くくくくくくくく", 100));
+                        pieces.push(Piece::Shift(Length::from_units(-800)));
+                        pieces.extend(inside("永", 1_200));
+                    } else {
+                        pieces.extend(glyphs(&ch.to_string()).into_iter().map(
+                            |piece| match piece {
+                                Piece::Glyph(g) => Piece::Glyph(crate::text::Glyph {
+                                    advance: Length::from_units(1_200),
+                                    ..g
+                                }),
+                                other => other,
+                            },
+                        ));
+                    }
+                }
+                pieces
+            };
+        let whole = |guide: bool, width: i64| {
+            let frame = Frame {
+                kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                    crate::props::EastAsianScript::Japanese,
+                )),
+                punctuation: Some(super::Compression {
+                    ratio: 32,
+                    marks: super::BlankMarks::Japanese,
+                    trailing_trim: super::TrailingTrim::None,
+                    opening_without_half: super::OpeningWithoutHalf::LineStart,
+                    cap: super::ShrinkCap::EachHalf,
+                    compound_symbols: super::CompoundSymbols::All,
+                    lone_mark: super::LoneMarkStart::AfterShrink,
+                }),
+                ..frame(width)
+            };
+            break_lines(&line(guide), &frame).len() == 1
+        };
+        // The line takes its last cell up to the same overrun with the guide as without it.
+        let last_kept = |guide: bool| {
+            (0..=130)
+                .rev()
+                .find(|over| whole(guide, 24_000 - over * 10))
+        };
+        assert!(last_kept(false).is_some_and(|over| over > 0));
+        assert_eq!(last_kept(true), last_kept(false));
     }
 
     #[test]
