@@ -45,24 +45,35 @@ struct FitSpan {
     target: Length,
 }
 
-/// Applies `w:rPr/w:fitText` to all active fitted runs in `pieces[offset..]`.
+/// Applies `w:rPr/w:fitText` to all active fitted runs in `pieces[offset..]`, whose spaces at the
+/// indices `balanced_spaces`, counted from `offset`, have their balanced width.
 ///
 /// Fast-paths out with zero work when `fit_runs` is empty.
 pub(super) fn apply(
     shaper: &mut Shaper<'_>,
     pieces: &mut [Piece],
     offset: usize,
-    fit_runs: &[FitRun],
+    (fit_runs, balanced_spaces): (&[FitRun], &[usize]),
 ) {
     if fit_runs.is_empty() {
         return;
     }
     let spans = collect_spans(pieces, offset, fit_runs);
+    let is_balanced_space = |at: usize| {
+        at.checked_sub(offset)
+            .is_some_and(|at| balanced_spaces.contains(&at))
+    };
     for (index, span) in spans.into_iter().enumerate() {
         let Some(group_id) = u16::try_from(index + 1).ok().and_then(NonZeroU16::new) else {
             break;
         };
-        fit_span(shaper, pieces, &span, fit_runs, group_id);
+        fit_span(
+            shaper,
+            pieces,
+            &span,
+            (fit_runs, &is_balanced_space),
+            group_id,
+        );
     }
 }
 
@@ -211,12 +222,13 @@ fn fit_multi_span(
     compressed || expanded
 }
 
-/// Fits a single merged span `span` inside `pieces` to `span.target`.
+/// Fits a single merged span `span` inside `pieces` to `span.target`. A space that
+/// `is_balanced_space` finds counts as a full-width cell.
 fn fit_span(
     shaper: &mut Shaper<'_>,
     pieces: &mut [Piece],
     span: &FitSpan,
-    fit_runs: &[FitRun],
+    (fit_runs, is_balanced_space): (&[FitRun], &dyn Fn(usize) -> bool),
     group_id: NonZeroU16,
 ) {
     let indices: Vec<usize> = (span.start..span.end)
@@ -245,7 +257,7 @@ fn fit_span(
                     } else {
                         g.trailing_auto_space
                     };
-                    is_full_width_cell(shaper, g, g.advance - auto_part)
+                    is_balanced_space(idx) || is_full_width_cell(shaper, g, g.advance - auto_part)
                 }
                 _ => false,
             };
@@ -253,7 +265,6 @@ fn fit_span(
         })
         .collect();
     let mut has_pos_spacing = false;
-    let mut inner_pos_spacing = false;
     let mut has_neg_spacing = false;
     let mut has_compress_scale = false;
     for &(i, _) in &glyphs {
@@ -265,7 +276,6 @@ fn fit_span(
         };
         if let Some(sp) = entry.original_spacing {
             has_pos_spacing |= sp > Length::ZERO;
-            inner_pos_spacing |= sp > Length::ZERO && i != last_idx;
             has_neg_spacing |= sp < Length::ZERO;
         }
         has_compress_scale |= entry.original_scale.is_some_and(|p| p < PERCENT);
@@ -279,12 +289,19 @@ fn fit_span(
         has_pos_spacing,
     );
     if has_pos_spacing && (prefit - span.target).units().abs() <= FIT_TEXT_RESIDUAL_FLOOR.units() {
-        restore_original_fit(shaper, pieces, span, last_idx, last_ext_auto, fit_runs);
+        restore_original_fit(
+            shaper,
+            pieces,
+            span,
+            &glyphs,
+            (last_idx, last_ext_auto),
+            fit_runs,
+        );
         mark_span_pieces(pieces, span, group_id);
         return;
     }
-    // A span that is fitted again leaves out positive spacing that only its last character has.
-    let prefit = if has_pos_spacing && !inner_pos_spacing {
+    // A span that is fitted again leaves out the spacing that its characters had.
+    let prefit = if has_pos_spacing {
         span_natural_width(
             shaper,
             pieces,
@@ -320,11 +337,10 @@ fn restore_original_fit(
     shaper: &mut Shaper<'_>,
     pieces: &mut [Piece],
     span: &FitSpan,
-    last_idx: usize,
-    last_ext_auto: Length,
+    glyphs: &[(usize, bool)],
+    (last_idx, last_ext_auto): (usize, Length),
     fit_runs: &[FitRun],
 ) {
-    let balanced = shaper.settings().full_width_spacing == FullWidthSpacing::Twice;
     for idx in span.start..span.end {
         let Some(Piece::Glyph(glyph)) = pieces.get_mut(idx) else {
             continue;
@@ -337,7 +353,7 @@ fn restore_original_fit(
         } else {
             glyph.trailing_auto_space
         };
-        let full = !glyph.part && is_full_width_cell(shaper, glyph, glyph.advance - auto_part);
+        let full = glyphs.iter().any(|&(at, full)| at == idx && full);
         if let Some(pct) = entry.original_scale {
             shaper.record_own_width(glyph);
             glyph.face = shaper.scaled_face(glyph.face, Some(pct));
@@ -350,11 +366,7 @@ fn restore_original_fit(
         if !glyph.part
             && let Some(sp) = entry.original_spacing
         {
-            let cells = if balanced && full && !shaper.kana_grid_half(glyph) {
-                2
-            } else {
-                1
-            };
+            let cells = saved_spacing_cells(shaper, glyph, full);
             let own_adv = glyph.advance - auto_part;
             let extra = (sp * cells).max(-own_adv);
             shaper.record_own_width(glyph);
@@ -398,7 +410,6 @@ fn span_natural_width(
     fit_runs: &[FitRun],
     has_pos_spacing: bool,
 ) -> Length {
-    let balanced = shaper.settings().full_width_spacing == FullWidthSpacing::Twice;
     let mut total = Length::ZERO;
     for &(idx, full) in glyphs {
         let Some(Piece::Glyph(g)) = pieces.get(idx) else {
@@ -426,11 +437,7 @@ fn span_natural_width(
         let spacing = if has_pos_spacing {
             match entry.and_then(|e| e.original_spacing) {
                 Some(sp) => {
-                    let cells = if balanced && full && !shaper.kana_grid_half(g) {
-                        2
-                    } else {
-                        1
-                    };
+                    let cells = saved_spacing_cells(shaper, g, full);
                     (sp * cells).max(-scaled)
                 }
                 None => Length::ZERO,
@@ -639,14 +646,17 @@ fn expand_span(
     true
 }
 
+/// How many times `glyph` takes the `w:spacing` that its run had before the fit.
+fn saved_spacing_cells(shaper: &Shaper<'_>, glyph: &crate::text::Glyph, full_width: bool) -> i64 {
+    let twice = shaper.settings().full_width_spacing == FullWidthSpacing::Twice
+        && full_width
+        && !shaper.kana_grid_half(glyph);
+    if twice { 2 } else { 1 }
+}
+
 /// Gap expansion weight in quarter-cells for `glyph`.
 fn gap_weight(glyph: &crate::text::Glyph, full_width: bool, balanced: bool) -> i64 {
-    let is_full = full_width
-        || matches!(
-            glyph.space,
-            SpaceKind::Balanced | SpaceKind::BalancedStretch | SpaceKind::BalancedShrink
-        );
-    let base = if balanced && is_full {
+    let base = if balanced && full_width {
         2 * FIT_TEXT_QUARTER_CELLS
     } else {
         FIT_TEXT_QUARTER_CELLS

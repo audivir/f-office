@@ -51,6 +51,7 @@ struct MeasuredRuns {
     pieces: Vec<Piece>,
     off_grid: Vec<u32>,
     fit_runs: Vec<fit_text::FitRun>,
+    balanced_spaces: Vec<usize>,
     page_fields: Vec<std::ops::Range<usize>>,
     open_ruby: Option<rubies::OpenRuby>,
     rubies: Vec<rubies::Ruby>,
@@ -2254,7 +2255,12 @@ impl Layout<'_> {
         offset: usize,
         measured: &MeasuredRuns,
     ) {
-        fit_text::apply(&mut self.shaper, pieces, offset, &measured.fit_runs);
+        fit_text::apply(
+            &mut self.shaper,
+            pieces,
+            offset,
+            (&measured.fit_runs, &measured.balanced_spaces),
+        );
         rubies::place_all(pieces, offset, &measured.rubies, &self.context.quirks);
         let overstrike_ranges: Vec<(usize, usize)> = measured
             .overstrikes
@@ -3668,6 +3674,14 @@ impl Layout<'_> {
         });
         name_runs(&mut out.pieces, named, index);
         equation_edges.close(out.pieces.len());
+        if !out.fit_runs.is_empty() {
+            out.balanced_spaces = self.balanced_spaces(
+                &out.pieces,
+                word_wrap_off_balance,
+                &out.page_fields,
+                &equation_edges.ranges,
+            );
+        }
         self.balance_spaces(
             &mut out.pieces,
             word_wrap_off_balance,
@@ -4109,6 +4123,33 @@ impl Layout<'_> {
                         self.shaper.balance_space(glyph);
                     }
                 }
+            }
+        }
+    }
+
+    /// The indices of the spaces in `pieces` that [`Self::balance_spaces`] balances with the same
+    /// arguments.
+    fn balanced_spaces(
+        &self,
+        pieces: &[Piece],
+        all_spaces: bool,
+        page_fields: &[std::ops::Range<usize>],
+        equations: &[(usize, usize)],
+    ) -> Vec<usize> {
+        if all_spaces {
+            return (0..pieces.len())
+                .filter(|&at| non_part_glyph(pieces, at).is_some_and(|glyph| glyph.ch == ' '))
+                .collect();
+        }
+        match self.space_balance_mode() {
+            decisions::SpaceBalance::None => Vec::new(),
+            decisions::SpaceBalance::BesideEastAsian => spaces_beside_east_asian(pieces),
+            decisions::SpaceBalance::ConsecutiveAndLeading { .. }
+            | decisions::SpaceBalance::PreMode15Native => {
+                balanced_spaces_with_fields(pieces, page_fields, equations)
+                    .into_iter()
+                    .map(|space| space.index)
+                    .collect()
             }
         }
     }

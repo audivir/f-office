@@ -3020,8 +3020,9 @@ fn glyph_xs_by_line(list: &f_office_paint::DisplayList) -> Vec<Vec<i64>> {
     xs_by_line
 }
 
-#[test]
-fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
+/// The places of the glyphs of each line of `body`, in an East Asian face with full-em and half-em
+/// glyphs, under `w:balanceSingleByteDoubleByteWidth` and `w:useFELayout`.
+fn balanced_full_em_lines(body: &str) -> Vec<Vec<i64>> {
     use f_office_fonts::{FamilyName, FontId};
 
     struct FullEmEastAsian;
@@ -3040,15 +3041,10 @@ fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
     let styles = format!(
         r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
     );
-    // Both `●` (with hint="eastAsia") and Cyrillic `А` (without hint="eastAsia") are full-em
-    // glyphs in the East Asian face and must share expansion gaps equally (1:1) with CJK `漢`/`Ｆ`.
-    let body = concat!(
-        r#"<w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:fitText w:val="1440" w:id="1"/></w:rPr><w:t>漢●字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
-        "<w:p><w:r><w:rPr><w:fitText w:val=\"1440\" w:id=\"2\"/></w:rPr><w:t>Ｆ\u{0410}Ｘ</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>",
-    );
     let (device, quirks) = crate::layout::testing::on_base();
     let mut shaper = crate::text::ShaperSettings::base();
     shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
     let list = crate::layout::testing::pass_on(
         body,
         (&styles, None),
@@ -3058,12 +3054,46 @@ fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
         &(&FullEmEastAsian as &dyn crate::Fonts, shaper),
     )
     .list;
-    let xs_by_line = glyph_xs_by_line(&list);
+    glyph_xs_by_line(&list)
+}
+
+#[test]
+fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
+    // Both `●` (with hint="eastAsia") and Cyrillic `А` (without hint="eastAsia") are full-em
+    // glyphs in the East Asian face and must share expansion gaps equally (1:1) with CJK `漢`/`Ｆ`.
+    let body = concat!(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:fitText w:val="1440" w:id="1"/></w:rPr><w:t>漢●字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+        "<w:p><w:r><w:rPr><w:fitText w:val=\"1440\" w:id=\"2\"/></w:rPr><w:t>Ｆ\u{0410}Ｘ</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>",
+    );
+    let xs_by_line = balanced_full_em_lines(body);
     assert_eq!(xs_by_line.len(), 2);
     for line in &xs_by_line {
         assert_eq!(line[1] - line[0], line[2] - line[1]);
         assert_eq!(line[3] - line[0], 72 * 25_400);
     }
+}
+
+#[test]
+fn fit_text_counts_the_saved_spacing_of_a_balanced_space_twice() {
+    let fitted = |target: i64| {
+        let run = |spacing: i64, text: &str| {
+            format!(
+                r#"<w:r><w:rPr><w:spacing w:val="{spacing}"/><w:fitText w:val="{target}" w:id="1"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+            )
+        };
+        let runs = [run(60, "漢"), run(10, " 字"), run(0, "漢")].concat();
+        let lines = balanced_full_em_lines(&format!("<w:p>{runs}<w:r><w:t>|</w:t></w:r></w:p>"));
+        lines[0]
+            .iter()
+            .map(|x| (x - lines[0][0]) / 1_270)
+            .collect::<Vec<_>>()
+    };
+
+    // In twips: 240 + 2 * 60, 120 + 2 * 10, 240 + 2 * 10 and 240 are the 1,000 of w:fitText.
+    assert_eq!(fitted(1_000), [0, 360, 500, 760, 1_000]);
+    // The fit misses 920 twips: the 80 twips that the unspaced glyphs leave spread by 13 for each
+    // half cell.
+    assert_eq!(fitted(920), [0, 266, 412, 678, 920]);
 }
 
 /// The run of an inline rectangle filled black, 1 inch wide and `high` twips high.
