@@ -2174,6 +2174,10 @@ pub struct Settings {
     /// external leading from line height and line-top pixel heights in compatibility modes
     /// below 15.
     pub(crate) no_leading: CompatFlag,
+    /// Whether `w:compat/w:suppressTopSpacing` is set, which takes away the room that at-least
+    /// and exact line spacing puts above the first line of a page
+    /// ([`crate::params::TOP_SPACING_LINE`]).
+    pub(crate) suppress_top_spacing: CompatFlag,
     /// Whether `w:compat/w:suppressTopSpacingWP` is set (ECMA-376 Part 4, 14.8.3.43,
     /// "Emulate `WordPerfect` 5.x Line Spacing"), which replaces non-East-Asian single-line
     /// height with `em_size` (+ 2 pt when variable-pitch and `w:noLeading` is off) and adds
@@ -2644,6 +2648,7 @@ impl Default for Settings {
             no_tab_hang_ind: CompatFlag::Off,
             allow_space_of_same_style_in_table: CompatFlag::Off,
             no_leading: CompatFlag::Off,
+            suppress_top_spacing: CompatFlag::Off,
             suppress_top_spacing_wp: CompatFlag::Off,
             use_word97_line_break_rules: CompatFlag::Off,
         }
@@ -2835,6 +2840,7 @@ impl Settings {
                 "allowSpaceOfSameStyleInTable",
             )),
             no_leading: CompatFlag::of(compat_on("noLeading")),
+            suppress_top_spacing: CompatFlag::of(compat_on("suppressTopSpacing")),
             suppress_top_spacing_wp: CompatFlag::of(compat_on("suppressTopSpacingWP")),
             use_word97_line_break_rules: CompatFlag::of(compat_on("useWord97LineBreakRules")),
         }
@@ -4538,6 +4544,26 @@ mod tests {
         assert_eq!(read("<w:noLeading/>"), super::CompatFlag::On);
         assert_eq!(
             read(r#"<w:noLeading w:val="true"/>"#),
+            super::CompatFlag::On
+        );
+    }
+
+    #[test]
+    fn reads_suppress_top_spacing_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).suppress_top_spacing
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacing w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:suppressTopSpacing/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacing w:val="true"/>"#),
             super::CompatFlag::On
         );
     }
