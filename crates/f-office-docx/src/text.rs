@@ -1931,6 +1931,29 @@ enum FoundFace {
 
 type FindKey = (Option<String>, FaceStyle, Script);
 
+/// How [`Shaper::balance_space_width`] widens a space, and how a justified line treats it then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BalancedAs {
+    /// Half an em; the line stretches and shrinks it as any other space.
+    Free,
+    /// The balance width of its face; the line never shrinks it.
+    OfFace {
+        /// Whether the line doesn't stretch it either where it was that wide already.
+        mark_unwidened: bool,
+    },
+}
+
+impl BalancedAs {
+    /// How a justified line treats the space, which the balancing `widened` or not.
+    fn space_kind(self, widened: bool) -> SpaceKind {
+        match self {
+            Self::Free => SpaceKind::Free,
+            Self::OfFace { mark_unwidened } if widened || mark_unwidened => SpaceKind::Balanced,
+            Self::OfFace { .. } => SpaceKind::BalancedStretch,
+        }
+    }
+}
+
 /// Which curly quotation marks (`‘’“”`) have the blank half of an East Asian mark, which kerning
 /// closes up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2637,7 +2660,7 @@ impl<'a> Shaper<'a> {
     /// Gives a space next to East Asian text half an em of its face as its advance. The space
     /// keeps its own width for the PDF writer, as a kerned glyph does.
     pub fn balance_space(&self, glyph: &mut Glyph) {
-        self.balance_space_width(glyph, false, false);
+        self.balance_space_width(glyph, BalancedAs::Free);
     }
 
     /// The face's `OS/2` `xAvgCharWidth` scaled to its drawn size, or `None` when the face is
@@ -2672,33 +2695,29 @@ impl<'a> Shaper<'a> {
         (length * percent).div_toward_zero(f_office_units::scale::PERCENT)
     }
 
-    /// Gives a balanced space either half an em (when `use_average_width` is false, or the face
-    /// uses the East Asian balance unit) or the face's scaled `OS/2` `xAvgCharWidth`, scaled by
+    /// Gives a balanced space either half an em (unless `balanced` is [`BalancedAs::OfFace`], or
+    /// where the face uses the East Asian balance unit) or the face's scaled `OS/2` `xAvgCharWidth`, scaled by
     /// `w:w` (`face.scale`), plus its run's character spacing (twice the spacing when
     /// `w:balanceSingleByteDoubleByteWidth` is set). The space keeps its own width for the PDF
     /// writer, as a kerned glyph does. Under `DeviceAdvance::ExtrasOnTheirOwn`, an unspaced run
     /// records the balance widening in `glyph.auto_space` so the device steps the space's native
     /// device width and the balance extra separately in whole dots. The line fit counts the
     /// balanced width as the space's own advance and the spacing of each cell as [`look::spread`]
-    /// counts it ([`Glyph::fit_rounding`]). When `use_average_width` is true, marks the space
-    /// [`SpaceKind::Balanced`] if balancing widened it (`target > unspaced`) or `mark_unwidened`
-    /// is true.
-    pub(crate) fn balance_space_width(
-        &self,
-        glyph: &mut Glyph,
-        use_average_width: bool,
-        mark_unwidened: bool,
-    ) {
+    /// counts it ([`Glyph::fit_rounding`]). Unless `balanced` is [`BalancedAs::Free`], marks the
+    /// space [`SpaceKind::Balanced`] if balancing widened it (`target > unspaced`) or
+    /// `mark_unwidened` is true, and [`SpaceKind::BalancedStretch`] otherwise.
+    pub(crate) fn balance_space_width(&self, glyph: &mut Glyph, balanced: BalancedAs) {
         let Some(face) = self.faces().get(glyph.face) else {
             return;
         };
-        let raw_target =
-            if use_average_width && face.balance_width == face::BalanceWidth::AverageWidth {
-                self.scaled_average_width(glyph.face)
-                    .unwrap_or_else(|| face.size.div_toward_zero(2))
-            } else {
-                face.size.div_toward_zero(2)
-            };
+        let raw_target = if matches!(balanced, BalancedAs::OfFace { .. })
+            && face.balance_width == face::BalanceWidth::AverageWidth
+        {
+            self.scaled_average_width(glyph.face)
+                .unwrap_or_else(|| face.size.div_toward_zero(2))
+        } else {
+            face.size.div_toward_zero(2)
+        };
         let target = self.scale_length_for_face(face, raw_target);
         let unspaced = if glyph.run_spacing == Length::ZERO {
             glyph.advance
@@ -2737,12 +2756,8 @@ impl<'a> Shaper<'a> {
         let own = target.units();
         glyph.fit_rounding =
             self.settings.fit_rounding(|| Some(((own, 1), own))) + spacing_rounding;
-        if use_average_width && glyph.space == SpaceKind::Free {
-            glyph.space = if widened || mark_unwidened {
-                SpaceKind::Balanced
-            } else {
-                SpaceKind::BalancedStretch
-            };
+        if glyph.space == SpaceKind::Free {
+            glyph.space = balanced.space_kind(widened);
         }
         glyph.counted = self.bold_counted_length(glyph);
     }

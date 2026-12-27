@@ -4,8 +4,8 @@ use f_office_fonts::FamilyName;
 use f_office_paint::{Join, Outline, Rgb};
 
 use super::{
-    Edges, MathRoom, ScriptMove, ScriptScale, SpaceKind, SymbolFont, background, outline,
-    size_and_rise, symbol_stand_in,
+    BalancedAs, Edges, MathRoom, ScriptMove, ScriptScale, SpaceKind, SymbolFont, background,
+    outline, size_and_rise, symbol_stand_in,
 };
 use crate::body::RowSpacing;
 use crate::character_class::CharacterClass;
@@ -3555,6 +3555,11 @@ fn gives_full_width_characters_the_spacing_twice_when_byte_widths_balance() {
     );
 }
 
+/// A space of its face's balance width, which a justified line neither stretches nor shrinks.
+const OF_FACE: BalancedAs = BalancedAs::OfFace {
+    mark_unwidened: true,
+};
+
 #[test]
 fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
     struct FullEmEa;
@@ -3651,7 +3656,7 @@ fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
     // Balanced spaces under FullWidthSpacing::Twice keep 2 * w:spacing and clear glyph.spacing.
     let mut sp_glyphs = Vec::new();
     shaper.measure(&base_props, " ", &mut sp_glyphs);
-    shaper.balance_space_width(&mut sp_glyphs[0], true, true);
+    shaper.balance_space_width(&mut sp_glyphs[0], OF_FACE);
     assert_eq!(sp_glyphs[0].advance, Length::from_points(8).unwrap());
     assert_eq!(sp_glyphs[0].spacing, Length::ZERO);
 
@@ -3661,7 +3666,7 @@ fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
     };
     let mut neg_sp = Vec::new();
     shaper.measure(&neg_props, " ", &mut neg_sp);
-    shaper.balance_space_width(&mut neg_sp[0], true, true);
+    shaper.balance_space_width(&mut neg_sp[0], OF_FACE);
     assert_eq!(neg_sp[0].advance, Length::from_points(4).unwrap());
     assert_eq!(neg_sp[0].spacing, Length::ZERO);
 }
@@ -3724,7 +3729,7 @@ fn balanced_space_records_widening_extra_for_own_device_step() {
         let mut glyphs = Vec::new();
         shaper.measure(&run(font, spacing, scale), " ", &mut glyphs);
         for _ in 0..times {
-            shaper.balance_space_width(&mut glyphs[0], true, true);
+            shaper.balance_space_width(&mut glyphs[0], OF_FACE);
         }
         (glyphs[0].advance, glyphs[0].auto_space, glyphs[0].spacing)
     };
@@ -10107,7 +10112,7 @@ fn horizontal_scale_scales_balanced_space_and_punctuation_kerning() {
     // Balanced space scales half-em target (6 pt * 80% = 4.8 pt) while keeping w:spacing unscaled.
     let mut sp = Vec::new();
     shaper.measure(&props, " ", &mut sp);
-    shaper.balance_space_width(&mut sp[0], true, true);
+    shaper.balance_space_width(&mut sp[0], OF_FACE);
     let pt4_8 = (Length::from_points(6).unwrap() * 80).div_toward_zero(100);
     assert_eq!(sp[0].advance, pt4_8);
     assert_eq!(
@@ -10125,7 +10130,7 @@ fn horizontal_scale_scales_balanced_space_and_punctuation_kerning() {
     };
     let mut sp_spaced = Vec::new();
     shaper.measure(&spaced_props, " ", &mut sp_spaced);
-    shaper.balance_space_width(&mut sp_spaced[0], true, true);
+    shaper.balance_space_width(&mut sp_spaced[0], OF_FACE);
     assert_eq!(
         sp_spaced[0].advance,
         pt4_8 + Length::from_points(2).unwrap()

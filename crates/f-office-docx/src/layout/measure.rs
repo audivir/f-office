@@ -30,7 +30,7 @@ use crate::props::{
 };
 use crate::styles::Justification;
 use crate::tabs::Tabs;
-use crate::text::{FaceIndex, SpaceKind};
+use crate::text::{BalancedAs, FaceIndex, SpaceKind};
 use crate::warnings::Feature;
 
 use super::decisions::{self, RevisionReading};
@@ -3774,7 +3774,10 @@ impl Layout<'_> {
             && matches!(glyph.space, SpaceKind::Free | SpaceKind::BalancedStretch)
         {
             if widen {
-                self.shaper.balance_space_width(glyph, true, true);
+                let balanced = BalancedAs::OfFace {
+                    mark_unwidened: true,
+                };
+                self.shaper.balance_space_width(glyph, balanced);
             }
             glyph.space = SpaceKind::InlineEdge;
         }
@@ -4070,7 +4073,12 @@ impl Layout<'_> {
         equations: &[(usize, usize)],
     ) {
         if all_spaces {
-            self.balance_all_plain_spaces(pieces);
+            let between = balanced_spaces_with_fields(pieces, page_fields, equations)
+                .into_iter()
+                .filter(|space| space.between_east_asian)
+                .map(|space| space.index)
+                .collect::<Vec<_>>();
+            self.balance_all_plain_spaces(pieces, &between);
             return;
         }
         match self.space_balance_mode() {
@@ -4082,7 +4090,8 @@ impl Layout<'_> {
                 Self::apply_balanced_spaces(pieces, page_fields, equations, |glyph, between_ea| {
                     let mark_unwidened = !width_share_mode || between_ea;
                     let kind = glyph.space;
-                    self.shaper.balance_space_width(glyph, true, mark_unwidened);
+                    self.shaper
+                        .balance_space_width(glyph, BalancedAs::OfFace { mark_unwidened });
                     if plain {
                         glyph.space = kind;
                     }
@@ -4117,15 +4126,34 @@ impl Layout<'_> {
         }
     }
 
-    /// Balances every plain space in `pieces` (used under non-Korean `w:wordWrap w:val="0"`).
-    fn balance_all_plain_spaces(&self, pieces: &mut [Piece]) {
-        for piece in pieces {
+    /// Balances every plain space in `pieces` (used under non-Korean `w:wordWrap w:val="0"`), of
+    /// which those at the indices `between` stand alone between two East Asian characters. Where
+    /// the target keeps balanced spaces out of a justified line's shrinking
+    /// ([`decisions::SpaceBalance::ConsecutiveAndLeading`]), it keeps every one of these out,
+    /// also those between Latin words.
+    fn balance_all_plain_spaces(&self, pieces: &mut [Piece], between: &[usize]) {
+        let share_mode = match self.space_balance_mode() {
+            decisions::SpaceBalance::ConsecutiveAndLeading { width_share_mode }
+                if self.justifies_east_asian() =>
+            {
+                Some(width_share_mode)
+            }
+            _ => None,
+        };
+        for (at, piece) in pieces.iter_mut().enumerate() {
             if let Piece::Glyph(glyph) = piece
                 && !glyph.part
                 && glyph.ch == ' '
                 && glyph.space == SpaceKind::Free
             {
-                self.shaper.balance_space(glyph);
+                let left_to_right = glyph.direction == crate::text::RunDirection::LeftToRight;
+                let balanced = share_mode.filter(|_| left_to_right).map_or(
+                    BalancedAs::Free,
+                    |width_share_mode| BalancedAs::OfFace {
+                        mark_unwidened: !width_share_mode || between.contains(&at),
+                    },
+                );
+                self.shaper.balance_space_width(glyph, balanced);
             }
         }
     }
@@ -6353,6 +6381,32 @@ mod tests {
             Shaper::new(&NarrowSpaceFonts, &theme, &table, &shaper),
         );
         run(&mut layout, &styles)
+    }
+
+    /// With `w:wordWrap` off, a justified line shrinks no space between Latin words either, where
+    /// the paragraph balances its spaces.
+    #[test]
+    fn keeps_every_space_out_of_shrinking_with_word_wrap_off() {
+        let xml = format!(r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>a b</w:t></w:r></w:p></w:hdr>"#);
+        let parsed = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let blocks = read_story(&mut PartReader::new(&parsed), parsed.root().unwrap());
+        let Some(Block::Paragraph(paragraph)) = blocks.first() else {
+            panic!("no paragraph");
+        };
+        let space = |word_wrap_off: bool| {
+            run_ea_test_layout(r#"w:eastAsia="Fake Mincho""#, 22, true, |layout, styles| {
+                let features = &mut super::RunFeatures::default();
+                let mut pieces = layout.measure(paragraph, styles.default_run(), None, features);
+                layout.balance_spaces(&mut pieces, word_wrap_off, &[], &[]);
+                match pieces.get(1) {
+                    Some(Piece::Glyph(glyph)) => (glyph.space, glyph.advance),
+                    _ => panic!("no space"),
+                }
+            })
+        };
+        let half_em = f_office_units::Length::from_half_points(11).unwrap();
+        assert_eq!(space(true), (crate::text::SpaceKind::Balanced, half_em));
+        assert_eq!(space(false).0, crate::text::SpaceKind::Free);
     }
 
     fn measure_note_mark_case(
