@@ -10114,15 +10114,15 @@ mod tests {
                 kinsoku: Some(crate::kinsoku::Kinsoku::of(
                     crate::props::EastAsianScript::Japanese,
                 )),
-                punctuation: Some(super::Compression {
-                    ratio: 32,
-                    marks: super::BlankMarks::Japanese,
-                    trailing_trim: super::TrailingTrim::None,
-                    opening_without_half: super::OpeningWithoutHalf::LineStart,
-                    cap: super::ShrinkCap::EachHalf,
-                    compound_symbols: super::CompoundSymbols::All,
-                    lone_mark: super::LoneMarkStart::AfterShrink,
-                }),
+                punctuation: line_cap_frame(width)
+                    .punctuation
+                    .map(|line_cap| super::Compression {
+                        ratio: 32,
+                        marks: super::BlankMarks::Japanese,
+                        trailing_trim: super::TrailingTrim::None,
+                        cap: super::ShrinkCap::EachHalf,
+                        ..line_cap
+                    }),
                 ..frame(width)
             };
             break_lines(&line(guide), &frame).len() == 1
