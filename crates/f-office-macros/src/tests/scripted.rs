@@ -12,12 +12,12 @@ use std::time::Duration;
 use super::*;
 
 /// The end of a run that prints `ok`.
-const FINISHED: [u8; 40] = finished(false);
+const FINISHED: [u8; 38] = finished(false);
 /// The end of a run that ends the session.
-const ENDED: [u8; 40] = finished(true);
+const ENDED: [u8; 38] = finished(true);
 
-const fn finished(ended: bool) -> [u8; 40] {
-    let mut bytes = [0; 40];
+const fn finished(ended: bool) -> [u8; 38] {
+    let mut bytes = [0; 38];
     bytes[0] = 1;
     bytes[1] = 0x10;
     bytes[2] = ended as u8;
@@ -96,13 +96,13 @@ fn module(version: u32, request: &[u8]) -> Vec<u8> {
     (if (i32.eq (local.get $name) (i32.const {g}))
       (then (call $say (i32.const 2240) (i32.const 2)) (return (i32.const 100))))
     (if (i32.eq (local.get $name) (i32.const {p}))
-      (then (call $say (i32.const 2112) (i32.const 40)) (return (i32.const 5))))
+      (then (call $say (i32.const 2112) (i32.const 38)) (return (i32.const 5))))
     (call $say (i32.const 1024) (i32.const {request_length}))
     (i32.const 100))
   (func (export "vb_wasm_session_step") (param i64 i32 i32) (result i32)
     (global.set $diag (local.get 1))
     (global.set $diag_len (local.get 2))
-    (call $say (i32.const 2048) (i32.const 40))
+    (call $say (i32.const 2048) (i32.const 38))
     (i32.const 0))
   (func (export "vb_wasm_session_cancel") (param i64) (result i32) (i32.const 1))
   (func (export "vb_wasm_session_close_hosted") (param i64) (result i32)
