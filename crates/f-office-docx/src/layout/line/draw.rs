@@ -2267,7 +2267,11 @@ impl Layout<'_> {
                 }
                 return;
             }
-            Piece::Shift(_) | Piece::ScriptPart(_) | Piece::Diagonal { .. } | Piece::Strut(_) => {
+            Piece::Shift(_)
+            | Piece::ScriptPart(_)
+            | Piece::Diagonal { .. }
+            | Piece::Strut(_)
+            | Piece::MathStrut(_) => {
                 return;
             }
             _ => {

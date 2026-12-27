@@ -77,7 +77,8 @@ fn limit_room(shaper: &mut Shaper, content: &mut [Piece], zeros: PhantomZeros, b
             Piece::Bar { face, .. }
             | Piece::Vinculum { face, .. }
             | Piece::Diagonal { face, .. }
-            | Piece::Strut(face) => face,
+            | Piece::Strut(face)
+            | Piece::MathStrut(face) => face,
             _ => continue,
         };
         *face = *faces.entry(*face).or_insert_with(|| {

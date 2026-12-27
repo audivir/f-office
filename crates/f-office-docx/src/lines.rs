@@ -88,6 +88,9 @@ pub enum Piece {
     /// A mark without width that draws nothing and sizes its line with this face, such as the
     /// reference mark in a comment's text.
     Strut(FaceIndex),
+    /// A zero-width mark emitted at the end of an equation structure that gives its line the room
+    /// of the structure's own size without breaking words, CJK breaks, or tab segments.
+    MathStrut(FaceIndex),
     /// A zero-width UAX #9 explicit bidirectional formatting control from `<w:dir>` or `<w:bdo>`.
     Bidi(crate::body::BidiControl),
     /// A mark without width at the start of a line after a clearing line break: the line
@@ -2843,6 +2846,7 @@ impl Breaker<'_> {
                 | Piece::ScriptPart(_)
                 | Piece::Comment(_)
                 | Piece::Strut(_)
+                | Piece::MathStrut(_)
                 | Piece::Bidi(_)
                 | Piece::Clear),
             ) => {
@@ -5069,6 +5073,15 @@ fn word_end_with(pieces: &[Piece], i: usize, frame: &Frame, break_auto_hyphen: b
     word_end_with_joined(pieces, i, frame, break_auto_hyphen).0
 }
 
+/// Skips zero-width equation sizing struts starting at `at`, returning the first index after
+/// them so a structure's strut stays with the structure when a word ends after it.
+fn skip_math_struts(pieces: &[Piece], mut at: usize) -> usize {
+    while matches!(pieces.get(at), Some(Piece::MathStrut(_))) {
+        at += 1;
+    }
+    at
+}
+
 fn word_end_with_joined(
     pieces: &[Piece],
     i: usize,
@@ -5091,12 +5104,18 @@ fn word_end_with_joined(
                     ) =>
             {
                 j += 1;
-                if (matches!(g.space, SpaceKind::Operator { .. })
-                    && !pieces.get(j).is_some_and(is_operator_space))
+                let after = skip_math_struts(pieces, j);
+                let breaks_after = (matches!(g.space, SpaceKind::Operator { .. })
+                    && !pieces.get(after).is_some_and(is_operator_space))
                     || (break_auto_hyphen && is_hyphen_point(g.ch))
-                    || ends_word_after(g, pieces.get(j), frame.kinsoku, frame.breaking.dash_break)
-                {
-                    return (j, had_joined_space);
+                    || ends_word_after(
+                        g,
+                        pieces.get(after),
+                        frame.kinsoku,
+                        frame.breaking.dash_break,
+                    );
+                if breaks_after {
+                    return (after, had_joined_space);
                 }
             }
             // The parts of a stacked fraction stay on one line, and a note's own mark with the
@@ -5111,7 +5130,8 @@ fn word_end_with_joined(
                 | Piece::NoteMarkEnd(_)
                 | Piece::EndnoteMarkEnd(_)
                 | Piece::DropDownEnd(_)
-                | Piece::ScriptPart(_),
+                | Piece::ScriptPart(_)
+                | Piece::MathStrut(_),
             ) => j += 1,
             // A single inline VML vector shape attaches to the word before it and allows a break
             // after it.
@@ -6013,7 +6033,8 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
             | Piece::ScriptPart(_)
             | Piece::Comment(_)
             | Piece::Anchor(_)
-            | Piece::DisplayLine(_) => {}
+            | Piece::DisplayLine(_)
+            | Piece::MathStrut(_) => {}
             Piece::Tab(_)
             | Piece::LabelTab(_)
             | Piece::PositionTab(..)
@@ -6135,6 +6156,7 @@ pub(crate) const fn advance(piece: &Piece) -> Length {
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
         | Piece::Strut(_)
+        | Piece::MathStrut(_)
         | Piece::Bidi(_)
         | Piece::Clear => Length::ZERO,
     }
@@ -12040,5 +12062,37 @@ mod tests {
         assert_eq!(all.len(), 2_050);
         assert_eq!(Line::first_index(&all, LeadingBreaks::All), 2_048);
         assert_eq!(texts(&all[2_048..]), ["aaaa ", "bbbb"]);
+    }
+
+    #[test]
+    fn sizing_struts_keep_words_tabs_and_cjk_breaks_intact() {
+        let strut = Piece::MathStrut(FaceIndex::nth(0));
+
+        // An equation sizing strut between a structure and the next glyph neither splits the word
+        // nor hides the following CJK character's break opportunity from `ends_word_after`.
+        let mut latin = glyphs("a");
+        latin.push(strut);
+        latin.extend(glyphs("b"));
+        assert_eq!(super::word_end(&latin, 0, &frame(100)), 3);
+
+        let mut cjk = glyphs("α");
+        cjk.push(strut);
+        cjk.extend(glyphs("为"));
+        let mut cjk_frame = frame(100);
+        cjk_frame.kinsoku = Some(crate::kinsoku::Kinsoku::of(
+            crate::props::EastAsianScript::Simplified,
+        ));
+        assert_eq!(super::word_end(&cjk, 0, &cjk_frame), 2);
+        // The strut (`|`) stays on the line with the structure before it.
+        assert_eq!(texts(&break_lines(&cjk, &frame(10))), ["α|", "为"]);
+
+        // Tab width measurement continues past an equation structure's sizing strut.
+        let mut after_tab = glyphs("x");
+        after_tab.push(strut);
+        after_tab.extend(glyphs("yz"));
+        assert_eq!(
+            super::following_width(&after_tab, None),
+            Length::from_units(30)
+        );
     }
 }

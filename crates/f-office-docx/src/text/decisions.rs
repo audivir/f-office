@@ -1348,7 +1348,8 @@ impl ShaperSettings {
     /// (`EquationMathFont`). The room of the ink with the leading above it for an operator, a
     /// part and, under `DisplayFractionRoom::Ink`, a part of a display's fraction; under
     /// `ScriptRoom::Ink` the room of the font's lines and of the ink for a script outside a
-    /// fraction; without a leading the room of the ink below the line for a part; and
+    /// fraction, but of the ink alone for one of another size than its equation; without a
+    /// leading the room of the ink below the line for a part; and
     /// otherwise the room of the font's lines.
     pub(super) fn math_room(
         self,
@@ -1373,7 +1374,7 @@ impl ShaperSettings {
             .then(|| own().or_else(|| borrows.then(equation).flatten()))
             .flatten();
         match leading {
-            Some(leading) if script => MathRoom::LinesAndInk { leading },
+            Some(leading) if script && !off_equation_size => MathRoom::LinesAndInk { leading },
             Some(leading) => MathRoom::Ink { leading },
             None if part => MathRoom::InkBelow,
             None => MathRoom::Lines,

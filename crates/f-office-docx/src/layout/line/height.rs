@@ -2268,6 +2268,7 @@ impl Layout<'_> {
                 ) || matches!(
                     p.piece,
                     Piece::Strut(_)
+                        | Piece::MathStrut(_)
                         | Piece::Rule { .. }
                         | Piece::CheckBox { .. }
                         | Piece::Note(_, _)

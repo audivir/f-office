@@ -17,14 +17,18 @@ use crate::warnings::ReadAs;
 use f_office_units::Length;
 use f_office_xml::{Document, Limits};
 
-/// The runs of an equation without the marks of [`ScriptMark`] or [`MathBoxMark::BoxEdge`], which
-/// only place scripts or close structure-box italic correction.
+/// The runs of an equation without the marks of [`ScriptMark`], [`MathBoxMark::BoxEdge`] or
+/// [`MathBoxMark::LineRoom`], which only place scripts, close structure-box italic correction or
+/// give the line room.
 fn runs(math: &str) -> Vec<Run> {
     let mut runs = marked_runs(math);
     runs.retain(|r| {
         !matches!(
             r.content.first(),
-            Some(Content::Scripts(_) | Content::MathBox(MathBoxMark::BoxEdge))
+            Some(
+                Content::Scripts(_)
+                    | Content::MathBox(MathBoxMark::BoxEdge | MathBoxMark::LineRoom)
+            )
         )
     });
     runs
@@ -50,7 +54,9 @@ fn text(runs: &[Run]) -> String {
             Content::Text(t) => t.clone(),
             Content::LineBreak => "/".into(),
             // The marks of a grown delimiter or structure-box italic edge draw nothing themselves.
-            Content::Grown(_) | Content::MathBox(MathBoxMark::BoxEdge) => String::new(),
+            Content::Grown(_) | Content::MathBox(MathBoxMark::BoxEdge | MathBoxMark::LineRoom) => {
+                String::new()
+            }
             _ => "?".into(),
         })
         .collect()
@@ -3501,6 +3507,7 @@ fn stacks_pre_scripts_right_aligned_with_empty_placeholders() {
             &Content::Scripts(ScriptMark::PreBase(PreBaseBoxes::default())),
             &Content::Text("\u{1D44B}".into()),
             &Content::Scripts(ScriptMark::PreEnd),
+            &Content::MathBox(MathBoxMark::LineRoom),
         ]
     );
     // An empty pre-subscript reserves an invisible dotted square placeholder.

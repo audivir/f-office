@@ -455,6 +455,7 @@ const fn is_border_transparent(piece: &Piece) -> bool {
             | Piece::ScriptPart(_)
             | Piece::Comment(_)
             | Piece::Strut(_)
+            | Piece::MathStrut(_)
             | Piece::Bidi(_)
             | Piece::Clear
     )
@@ -918,6 +919,7 @@ pub(in crate::layout) const fn is_space_transparent(piece: &Piece) -> bool {
             | Piece::Anchor(_)
             | Piece::DisplayLine(_)
             | Piece::Strut(_)
+            | Piece::MathStrut(_)
     )
 }
 

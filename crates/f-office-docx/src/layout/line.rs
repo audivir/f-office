@@ -1947,7 +1947,10 @@ pub(super) fn needed_room(size: &height::LineBox, after: Length, notes: Length) 
 fn face_of(piece: &Piece) -> Option<FaceIndex> {
     match piece {
         Piece::Glyph(g) => (g.sizing != LineSizing::Nothing).then_some(g.face),
-        Piece::Rule { face, .. } | Piece::CheckBox { face, .. } | Piece::Strut(face) => Some(*face),
+        Piece::Rule { face, .. }
+        | Piece::CheckBox { face, .. }
+        | Piece::Strut(face)
+        | Piece::MathStrut(face) => Some(*face),
         Piece::Tab(face) | Piece::LabelTab(face) | Piece::PositionTab(face, _) => *face,
         Piece::LineBreak(_)
         | Piece::PageBreak

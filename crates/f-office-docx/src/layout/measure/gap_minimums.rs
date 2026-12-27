@@ -229,7 +229,8 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
         Piece::Bar { face, .. }
         | Piece::Vinculum { face, .. }
         | Piece::Diagonal { face, .. }
-        | Piece::Strut(face) => Some(face),
+        | Piece::Strut(face)
+        | Piece::MathStrut(face) => Some(face),
         _ => None,
     }
 }
@@ -570,7 +571,8 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         Piece::Bar { face, .. }
         | Piece::Vinculum { face, .. }
         | Piece::Diagonal { face, .. }
-        | Piece::Strut(face) => Some(*face),
+        | Piece::Strut(face)
+        | Piece::MathStrut(face) => Some(*face),
         _ => None,
     }
 }

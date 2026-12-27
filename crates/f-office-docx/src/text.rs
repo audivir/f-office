@@ -3545,6 +3545,12 @@ impl<'a> Shaper<'a> {
             Self::face_line_size(props, (size, rise, in_fraction, small));
         let balance_width = self.face_balance_width(&chosen.metrics, props);
         let balance_bold_upm = self.face_balance_bold_upm(&chosen, balance_width, props);
+        let math = face::MathFace {
+            shift_rest,
+            drawn_lift,
+            ..self.math_face(props, in_fraction, math_font, math_em)
+        };
+        let raised = Self::script_ink_raised(props, in_fraction, math.room, rise, raised);
         let mut face = Face {
             font: chosen.font,
             metrics: chosen.metrics,
@@ -3565,11 +3571,7 @@ impl<'a> Shaper<'a> {
                 props.ruby_raise.is_some(),
                 self.measure_pass == MeasurePass::WarichuRow,
             ),
-            math: face::MathFace {
-                shift_rest,
-                drawn_lift,
-                ..self.math_face(props, in_fraction, math_font, math_em)
-            },
+            math,
             outline: None,
             outline_path_fill: None,
             bold_drawing: face::BoldDrawing::Line,
@@ -3606,6 +3608,25 @@ impl<'a> Shaper<'a> {
         face.emphasis = self.resolve_emphasis(props, &face);
         self.apply_face_effects(&mut face, props);
         self.intern(&face)
+    }
+
+    /// A script outside a fraction that gives its line only the room of its ink takes that room
+    /// where it stands (`rise`); otherwise `raised`.
+    fn script_ink_raised(
+        props: &RunProps,
+        in_fraction: bool,
+        room: MathRoom,
+        rise: Length,
+        raised: Length,
+    ) -> Length {
+        let in_script = props
+            .math_script
+            .is_some_and(crate::props::MathScript::in_script);
+        if in_script && !in_fraction && matches!(room, MathRoom::Ink { .. }) {
+            rise
+        } else {
+            raised
+        }
     }
 
     /// Resolves `<w:em>` (`props.emphasis`) into the mark font, glyph, size, offset geometry, and
