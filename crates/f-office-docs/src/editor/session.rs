@@ -20,14 +20,14 @@ use f_office::transaction::{
     Affinity, BlockChange, ChangeSet, Commit, Edit, EditPosition, EditRange, FindQuery,
     HistoryMode, NodeKey, RunProperty, SelectionFormat, SourceDocument, VersionId, WordCount,
 };
-use f_office::{
-    BlankDocument, BlankError, Limits, Options, PreparedDocument, WriteError, blank_document,
-};
+use f_office::{BlankError, WriteError};
 
 use super::commands::{
     CommandOutcome, EditingAccess, EditingMode, EditorCommand, EditorViewState, ImeComposition,
     UiDialog,
 };
+use super::document::DocumentEditor;
+use super::ranges::TrackedRanges;
 use super::{EditRefusal, Selection, SourceHost};
 
 /// Whether `changes` changed the content of its story: its text, or the elements that it added
@@ -94,16 +94,15 @@ struct Composing {
     /// The selection when the composition started: its cancel gives it back, and its commit's
     /// step of the history keeps it as the selection before the step.
     selection_before: Selection,
+    /// The tracked ranges when the composition started, which its cancel gives back.
+    ranges_before: TrackedRanges,
 }
 
 /// An editor session on the document whose source `H` owns.
 #[derive(Debug)]
 pub struct EditorSession<H = SourceDocument> {
-    host: H,
-    /// The package that the source was read from, which a save writes again with the changed
-    /// parts.
-    original: Arc<[u8]>,
-    selection: Selection,
+    /// The document without its view: the source, the selection and the tracked ranges.
+    document: DocumentEditor<H>,
     /// The formatting that the next text typed at the caret takes on top of the formatting
     /// there: what the formatting commands set while the selection was a caret.
     pending: Vec<RunProperty>,
@@ -120,7 +119,6 @@ pub struct EditorSession<H = SourceDocument> {
     focus_scroll: bool,
     /// Whether a transaction of the command that runs changed the content of the document.
     content_changed: bool,
-    revision: u64,
     /// The fonts chosen for text while the host had no face for them, which go to the text's
     /// East Asian characters too once a face arrives that is East Asian
     /// ([`Self::give_waiting_fonts`]).
@@ -137,10 +135,7 @@ impl EditorSession<SourceDocument> {
     /// Returns [`OpenError::Read`] when the file cannot be read, and [`OpenError::NoBody`] when
     /// its body holds no paragraph.
     pub fn from_docx_bytes(bytes: &[u8]) -> Result<Self, OpenError> {
-        let source = PreparedDocument::open(bytes, &Options::default())
-            .and_then(|prepared| prepared.source_document())
-            .map_err(OpenError::Read)?;
-        Self::new(source, bytes).map_err(|_| OpenError::NoBody)
+        DocumentEditor::from_docx_bytes(bytes).map(Self::of)
     }
 
     /// A session on a new blank document.
@@ -150,8 +145,7 @@ impl EditorSession<SourceDocument> {
     /// Returns [`OpenError::Blank`] when the blank document cannot be made, and the errors of
     /// [`Self::from_docx_bytes`].
     pub fn blank() -> Result<Self, OpenError> {
-        let bytes = blank_document(&BlankDocument::default()).map_err(OpenError::Blank)?;
-        Self::from_docx_bytes(&bytes)
+        DocumentEditor::blank().map(Self::of)
     }
 }
 
@@ -163,11 +157,13 @@ impl<H: SourceHost> EditorSession<H> {
     ///
     /// Returns [`EditRefusal::InvalidPosition`] when the body holds no paragraph.
     pub fn new(host: H, original: impl Into<Arc<[u8]>>) -> Result<Self, EditRefusal> {
-        let start = host.source().start().ok_or(EditRefusal::InvalidPosition)?;
-        Ok(Self {
-            host,
-            original: original.into(),
-            selection: Selection::caret(start),
+        DocumentEditor::new(host, original).map(Self::of)
+    }
+
+    /// A session around `document`, with the selection that it has.
+    fn of(document: DocumentEditor<H>) -> Self {
+        Self {
+            document,
             pending: Vec::new(),
             painter: None,
             composing: None,
@@ -177,46 +173,89 @@ impl<H: SourceHost> EditorSession<H> {
             last_refusal: None,
             focus_scroll: false,
             content_changed: false,
-            revision: 0,
             waiting_fonts: Vec::new(),
             editing_access: EditingAccess::default(),
-        })
+        }
+    }
+
+    /// The document without its view: its source, its selection and the ranges that a program
+    /// holds.
+    #[must_use]
+    pub const fn document(&self) -> &DocumentEditor<H> {
+        &self.document
+    }
+
+    /// Runs `edits` on the document as one step of the history ([`DocumentEditor::transaction`]),
+    /// as a macro or a tool edits the document that a person has open, and moves what the
+    /// session holds with it. An open composition is committed first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditRefusal::NotAllowed`] in Viewing, and the refusal of the composition.
+    pub fn edit_document<R>(
+        &mut self,
+        edits: impl FnOnce(&mut DocumentEditor<H>) -> R,
+    ) -> Result<R, EditRefusal> {
+        if self.view_state.editing_mode == EditingMode::Viewing {
+            return Err(EditRefusal::NotAllowed);
+        }
+        self.content_changed = false;
+        if let Some(composing) = &self.composing {
+            let text = composing.shown.text.clone();
+            self.end_composition(&text)?;
+        }
+        let before = self.document.selection;
+        let (result, commit) = self.document.grouped(edits);
+        self.typing = None;
+        if let Some(commit) = &commit {
+            self.follow_places(commit);
+        }
+        if commit.is_some() || self.document.selection != before {
+            self.pending.clear();
+        }
+        self.focus_scroll = self.content_changed || self.document.selection != before;
+        Ok(result)
+    }
+
+    /// Opens the document read-only, or for writing ([`DocumentEditor::set_read_only`]).
+    pub const fn set_read_only(&mut self, read_only: bool) {
+        self.document.set_read_only(read_only);
     }
 
     /// The owner of the source.
     #[must_use]
     pub const fn host(&self) -> &H {
-        &self.host
+        &self.document.host
     }
 
     /// The owner of the source, for what it does besides the session's transactions, such as
     /// laying out pages. A transaction made through it moves no place of the session.
     pub const fn host_mut(&mut self) -> &mut H {
-        &mut self.host
+        &mut self.document.host
     }
 
     /// The current version of the source.
     #[must_use]
     pub fn source(&self) -> &SourceDocument {
-        self.host.source()
+        self.document.host.source()
     }
 
     /// The session's revision, which rises with each transaction, undo and redo.
     #[must_use]
     pub const fn revision(&self) -> u64 {
-        self.revision
+        self.document.revision
     }
 
     /// The caret or the selection.
     #[must_use]
     pub const fn selection(&self) -> Selection {
-        self.selection
+        self.document.selection
     }
 
     /// The text of the selection, in the order of the text.
     #[must_use]
     pub fn selection_range(&self) -> EditRange {
-        self.selection.range(self.source())
+        self.document.selection.range(self.source())
     }
 
     /// The composition of the input method, while one is open.
@@ -272,7 +311,7 @@ impl<H: SourceHost> EditorSession<H> {
 
     /// Sets the person's name, which their suggestions and comments record.
     pub fn set_revision_author(&mut self, author: Option<String>) {
-        self.host.set_revision_author(author);
+        self.document.host.set_revision_author(author);
     }
 
     /// Why the last refused command changed nothing, for the editor's notice.
@@ -289,13 +328,13 @@ impl<H: SourceHost> EditorSession<H> {
     /// Whether a transaction is left to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.host.can_undo()
+        self.document.host.can_undo()
     }
 
     /// Whether an undone transaction is left to redo.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.host.can_redo()
+        self.document.host.can_redo()
     }
 
     /// Whether Format Painter holds formatting for [`EditorCommand::PasteFormatting`].
@@ -370,13 +409,13 @@ impl<H: SourceHost> EditorSession<H> {
     /// the caret, or nothing.
     #[must_use]
     pub fn link_text(&self) -> String {
-        if !self.selection.is_collapsed() {
+        if !self.document.selection.is_collapsed() {
             return self
                 .source()
                 .plain_text(Some(self.selection_range()))
                 .replace('\n', " ");
         }
-        let caret = self.selection.focus;
+        let caret = self.document.selection.focus;
         let Ok(text) = self.paragraph_text(caret.paragraph) else {
             return String::new();
         };
@@ -395,8 +434,7 @@ impl<H: SourceHost> EditorSession<H> {
     ///
     /// Returns the package writer's error when the package cannot be written.
     pub fn to_docx_bytes(&self) -> Result<Vec<u8>, WriteError> {
-        self.source()
-            .write_package(&self.original, &Limits::default())
+        self.document.to_docx_bytes()
     }
 
     /// Inserts a table of `rows` by `cols` at the selection, with the caret in its first cell.
@@ -434,10 +472,10 @@ impl<H: SourceHost> EditorSession<H> {
         expected_revision: u64,
         cmd: EditorCommand,
     ) -> Result<CommandOutcome, EditRefusal> {
-        if self.revision != expected_revision {
+        if self.document.revision != expected_revision {
             let refusal = EditRefusal::RevisionMismatch {
                 expected: expected_revision,
-                actual: self.revision,
+                actual: self.document.revision,
             };
             self.last_refusal = Some(refusal.clone());
             return Err(refusal);
@@ -452,12 +490,12 @@ impl<H: SourceHost> EditorSession<H> {
     ///
     /// Returns why the command changed nothing.
     pub fn dispatch(&mut self, cmd: EditorCommand) -> Result<CommandOutcome, EditRefusal> {
-        let before = self.selection;
+        let before = self.document.selection;
         let select_all = matches!(cmd, EditorCommand::SelectAll);
         self.content_changed = false;
         let result = self.dispatch_inner(cmd);
-        self.focus_scroll =
-            result.is_ok() && (self.content_changed || (self.selection != before && !select_all));
+        self.focus_scroll = result.is_ok()
+            && (self.content_changed || (self.document.selection != before && !select_all));
         if let Err(refusal) = &result
             && !matches!(
                 refusal,
@@ -489,7 +527,7 @@ impl<H: SourceHost> EditorSession<H> {
         match cmd {
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
-            EditorCommand::SaveNow => Ok(CommandOutcome::SaveRequested),
+            EditorCommand::SaveNow => self.request_save(),
             EditorCommand::InsertText(text) => self.type_text(&text, typing),
             cmd if clipboard::handles(&cmd) => self.dispatch_clipboard(cmd),
             cmd if find::handles(&cmd) => self.dispatch_find(cmd),
@@ -498,6 +536,14 @@ impl<H: SourceHost> EditorSession<H> {
             cmd if review::handles(&cmd) => self.dispatch_review(cmd),
             cmd => self.dispatch_insert(cmd),
         }
+    }
+
+    /// Asks the host to save, unless the document is open read-only.
+    const fn request_save(&self) -> Result<CommandOutcome, EditRefusal> {
+        if self.document.is_read_only() {
+            return Err(EditRefusal::ReadOnly);
+        }
+        Ok(CommandOutcome::SaveRequested)
     }
 
     fn dispatch_view(&mut self, cmd: &EditorCommand) -> CommandOutcome {
@@ -539,11 +585,7 @@ impl<H: SourceHost> EditorSession<H> {
     /// Makes the version before the last transaction current again, with the selection before
     /// it.
     fn undo(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let commit = self
-            .host
-            .undo()
-            .map_err(Into::into)?
-            .ok_or(EditRefusal::NothingToUndo)?;
+        let commit = self.document.undo_step()?;
         self.after_history(&commit);
         Ok(self.changed())
     }
@@ -551,11 +593,7 @@ impl<H: SourceHost> EditorSession<H> {
     /// Makes the version after the last undone transaction current again, with the selection
     /// after it.
     fn redo(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let commit = self
-            .host
-            .redo()
-            .map_err(Into::into)?
-            .ok_or(EditRefusal::NothingToRedo)?;
+        let commit = self.document.redo_step()?;
         self.after_history(&commit);
         Ok(self.changed())
     }
@@ -565,18 +603,16 @@ impl<H: SourceHost> EditorSession<H> {
     /// stays at its text, and the session counts a revision.
     pub fn follow_host_commit(&mut self, commit: &Commit) {
         self.follow(commit);
-        self.selection = Selection::new(
-            commit.positions.map(self.selection.anchor),
-            commit.positions.map(self.selection.focus),
+        self.document.selection = Selection::new(
+            commit.positions.map(self.document.selection.anchor),
+            commit.positions.map(self.document.selection.focus),
         );
     }
 
-    /// Takes the selection of an undo or a redo, and drops what the selection held.
+    /// Moves the session's places through an undo or a redo of the document, and drops what
+    /// the selection held.
     fn after_history(&mut self, commit: &Commit) {
-        self.follow(commit);
-        if let Some(selection) = commit.selection {
-            self.selection = Selection::of(selection);
-        }
+        self.follow_places(commit);
         self.pending.clear();
     }
 
@@ -584,14 +620,11 @@ impl<H: SourceHost> EditorSession<H> {
     /// as `mode` says, and moves the session's places with it; the selection maps through it.
     fn commit(&mut self, edits: &[Edit], mode: HistoryMode) -> Result<Commit, EditRefusal> {
         let before = self.selection_range();
-        let commit = self
-            .host
-            .apply(edits, Some(before), mode)
-            .map_err(Into::into)?;
-        self.follow(&commit);
-        self.selection = Selection::new(
-            commit.positions.map(self.selection.anchor),
-            commit.positions.map(self.selection.focus),
+        let commit = self.document.apply(edits, before, mode)?;
+        self.follow_places(&commit);
+        self.document.selection = Selection::new(
+            commit.positions.map(self.document.selection.anchor),
+            commit.positions.map(self.document.selection.focus),
         );
         Ok(commit)
     }
@@ -606,13 +639,19 @@ impl<H: SourceHost> EditorSession<H> {
     /// Puts the caret at the end of the selection that `commit` leaves.
     fn caret_after(&mut self, commit: &Commit) {
         if let Some(selection) = commit.selection {
-            self.selection = Selection::caret(selection.end);
+            self.document.selection = Selection::caret(selection.end);
         }
     }
 
-    /// Moves the places that the session keeps through `commit`, and counts a revision.
+    /// Moves the places of the document and of the session through `commit`, which the
+    /// document's own transactions did not make, and counts a revision.
     fn follow(&mut self, commit: &Commit) {
-        self.revision += 1;
+        self.document.follow(commit);
+        self.follow_places(commit);
+    }
+
+    /// Moves the places that the session keeps besides those of the document through `commit`.
+    fn follow_places(&mut self, commit: &Commit) {
         self.content_changed |= changes_content(&commit.changes);
         if let Some(painter) = &mut self.painter {
             painter.from = commit.positions.map(painter.from);
@@ -628,7 +667,7 @@ impl<H: SourceHost> EditorSession<H> {
     /// The outcome of a command that changed the document.
     const fn changed(&self) -> CommandOutcome {
         CommandOutcome::DocumentChanged {
-            revision: self.revision,
+            revision: self.document.revision,
         }
     }
 

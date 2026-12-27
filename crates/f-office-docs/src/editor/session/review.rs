@@ -75,7 +75,7 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::OpenCommentDraft => {
                 let range = self.comment_range()?;
-                self.selection = Selection::of(range);
+                self.document.selection = Selection::of(range);
                 self.pending.clear();
                 self.view_state.active_dialog = Some(UiDialog::CommentDraft);
                 Ok(CommandOutcome::SelectionChanged)
@@ -88,7 +88,9 @@ impl<H: SourceHost> EditorSession<H> {
     /// ends Format Painter, which would change the next selection.
     pub(super) fn switch_mode(&mut self, mode: EditingMode) {
         self.view_state.editing_mode = mode;
-        self.host.set_own_tracking(mode == EditingMode::Suggesting);
+        self.document
+            .host
+            .set_own_tracking(mode == EditingMode::Suggesting);
         if mode == EditingMode::Viewing {
             self.view_state.paint_format_active = false;
         }
@@ -120,7 +122,7 @@ impl<H: SourceHost> EditorSession<H> {
         if !super::is_empty(range) {
             return Ok(range);
         }
-        let caret = self.selection.focus;
+        let caret = self.document.selection.focus;
         let text = self.paragraph_text(caret.paragraph)?;
         let (left, right) = crate::editor::words::word_sides(&text, caret.offset);
         if !left && !right {

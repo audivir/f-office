@@ -134,7 +134,7 @@ impl<H: SourceHost> EditorSession<H> {
                 left_twips,
                 right_twips,
             } => {
-                let mut setup = self.source().page_setup(self.selection.focus);
+                let mut setup = self.source().page_setup(self.document.selection.focus);
                 let margins = [
                     (top_twips, &mut setup.margin_top_twips),
                     (bottom_twips, &mut setup.margin_bottom_twips),
@@ -146,7 +146,7 @@ impl<H: SourceHost> EditorSession<H> {
                         *slot = value;
                     }
                 }
-                let here = EditRange::caret(self.selection.focus);
+                let here = EditRange::caret(self.document.selection.focus);
                 self.set_page_setup(here, setup)
             }
             EditorCommand::SetColumns(columns) => self.set_columns(columns),
@@ -179,7 +179,7 @@ impl<H: SourceHost> EditorSession<H> {
         self.commit_to_caret(&edits)?;
         let source = self.source();
         let rule = source
-            .paragraph_before(self.selection.focus.paragraph)
+            .paragraph_before(self.document.selection.focus.paragraph)
             .ok_or(EditRefusal::InvalidPosition)?;
         let place = EditRange::caret(EditPosition::typing(rule, 0));
         self.commit(
@@ -221,7 +221,7 @@ impl<H: SourceHost> EditorSession<H> {
                 "Nested tables are not supported.".to_owned(),
             ));
         }
-        let setup = self.source().page_setup(self.selection.focus);
+        let setup = self.source().page_setup(self.document.selection.focus);
         let width = u32::try_from(column_width(&setup)).unwrap_or_default();
         let table = NewTable::new(rows, cols, width).with_style(TABLE_STYLE);
         let mut edits = vec![Edit::AddStyle {
@@ -425,7 +425,7 @@ impl<H: SourceHost> EditorSession<H> {
         });
         let commit = self.commit(&edits, HistoryMode::New)?;
         if let Some(selection) = commit.selection {
-            self.selection = Selection::of(selection);
+            self.document.selection = Selection::of(selection);
         }
         Ok(self.changed())
     }
@@ -501,7 +501,7 @@ impl<H: SourceHost> EditorSession<H> {
                 "Column count must be between 1 and {MOST_COLUMNS}."
             )));
         }
-        let mut setup = self.source().page_setup(self.selection.focus);
+        let mut setup = self.source().page_setup(self.document.selection.focus);
         setup.columns = columns;
         setup.column_space_twips = i32::try_from(COLUMN_SPACE).unwrap_or_default();
         check_page_setup(&setup)?;

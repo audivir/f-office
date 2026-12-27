@@ -373,7 +373,7 @@ impl<H: SourceHost> EditorSession<H> {
     /// Latin slots and, for an East Asian font, the East Asian slot too, as Word gives it; a
     /// font that the host has no face for yet waits for one ([`WaitingFont`]).
     fn set_font_family(&mut self, family: String) -> Result<CommandOutcome, EditRefusal> {
-        let east_asian = self.host.east_asian_family(&family);
+        let east_asian = self.document.host.east_asian_family(&family);
         let mut slots = vec![FontSlot::Ascii, FontSlot::HighAnsi];
         if east_asian == Some(true) {
             slots.push(FontSlot::EastAsian);
@@ -403,7 +403,7 @@ impl<H: SourceHost> EditorSession<H> {
             self.waiting_fonts.push(WaitingFont {
                 family,
                 range,
-                revision: self.revision,
+                revision: self.document.revision,
             });
         }
         Ok(outcome)
@@ -415,7 +415,7 @@ impl<H: SourceHost> EditorSession<H> {
     pub(super) fn give_waiting_east_asian_fonts(&mut self) -> Result<bool, EditRefusal> {
         let mut changed = false;
         for waiting in std::mem::take(&mut self.waiting_fonts) {
-            match self.host.east_asian_family(&waiting.family) {
+            match self.document.host.east_asian_family(&waiting.family) {
                 None => {
                     self.waiting_fonts.push(waiting);
                     continue;
@@ -432,7 +432,7 @@ impl<H: SourceHost> EditorSession<H> {
             if is_empty(waiting.range) || !self.asks_for(waiting.range, &waiting.family) {
                 continue;
             }
-            let mode = if self.revision == waiting.revision {
+            let mode = if self.document.revision == waiting.revision {
                 HistoryMode::Join
             } else {
                 HistoryMode::New

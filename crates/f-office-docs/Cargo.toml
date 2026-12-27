@@ -34,3 +34,7 @@ f-office-paint = { version = "0.15.0", path = "../f-office-paint" }
 icu_provider = { version = "2.4.0", default-features = false, features = ["deserialize_postcard_1"] }
 icu_provider_blob = { version = "2.4.0", default-features = false, features = ["alloc"] }
 icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data", "serde"] }
+
+[dev-dependencies]
+# The DOCX package builder of the tests that save a package with parts of its own.
+f-office-docx = { path = "../f-office-docx", features = ["testing"] }

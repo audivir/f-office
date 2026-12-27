@@ -34,6 +34,8 @@ pub enum EditRefusal {
     /// Viewing, and for a person who may only comment, no acceptance and no review or removal
     /// of what another person wrote.
     NotAllowed,
+    /// The document is open read-only, so that its file cannot be saved in its place.
+    ReadOnly,
 }
 
 impl EditRefusal {
@@ -59,6 +61,9 @@ impl EditRefusal {
             Self::InvalidArgument(reason) => reason.clone(),
             Self::NothingToUndo => "Nothing to undo.".to_owned(),
             Self::NothingToRedo => "Nothing to redo.".to_owned(),
+            Self::ReadOnly => {
+                "This document is open read-only. Save a copy to keep the changes.".to_owned()
+            }
             Self::NotAllowed => "This change is not allowed in this mode.".to_owned(),
         }
     }

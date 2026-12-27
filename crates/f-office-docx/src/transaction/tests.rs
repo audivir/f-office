@@ -376,6 +376,99 @@ fn enter_at_the_end_of_a_heading_starts_a_paragraph_of_the_following_style() {
     );
 }
 
+/// The edit that puts `texts`, one for each paragraph, in place of the bytes `bytes` of the
+/// first paragraph of `source`.
+fn paragraphs_in_place(
+    source: &SourceDocument,
+    bytes: std::ops::Range<usize>,
+    texts: &[&str],
+) -> Edit {
+    let first = paragraphs(source.main())[0];
+    Edit::ReplaceParagraphs {
+        range: EditRange::new(
+            EditPosition::new(first, bytes.start, Affinity::After),
+            EditPosition::new(first, bytes.end, Affinity::Before),
+        ),
+        paragraphs: texts.iter().map(|text| (*text).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn text_of_several_paragraphs_keeps_the_look_and_the_paragraph_of_the_text_it_replaces() {
+    let definitions = EditDefinitions {
+        following: HashMap::from([("Heading1".to_owned(), "Normal".to_owned())]),
+        ..EditDefinitions::default()
+    };
+    let heading = concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>ab</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:b/></w:rPr><w:t>cd</w:t></w:r><w:r><w:t>ef</w:t></w:r></w:p>"#
+    );
+    let mut source = source_with(heading, definitions);
+    let first = paragraphs(source.main())[0];
+    let edit = paragraphs_in_place(&source, 2..5, &["1", "", "23"]);
+    let commit = source.apply(&[edit], None, HistoryMode::New).unwrap();
+    assert_eq!(texts(&source), ["ab1", "", "23f"]);
+    let found = paragraphs(source.main());
+    assert_eq!(found[0], first);
+    let caret = commit.selection.unwrap().end;
+    assert_eq!((caret.paragraph, caret.offset), (found[2], 2));
+    let body = body(&source);
+    assert_eq!(body.matches(r#"<w:pStyle w:val="Heading1"/>"#).count(), 3);
+    check_style_at_the_end(&mut source);
+    for bold in ["1", "23"] {
+        assert!(
+            body.contains(&format!("<w:rPr><w:b/></w:rPr><w:t>{bold}</w:t>")),
+            "{body}"
+        );
+    }
+}
+
+/// Checks that a new paragraph at the end of the text of the heading `ab1` is a heading too.
+fn check_style_at_the_end(source: &mut SourceDocument) {
+    let edit = paragraphs_in_place(source, 3..3, &["x", ""]);
+    source.apply(&[edit], None, HistoryMode::New).unwrap();
+    assert_eq!(texts(source), ["ab1x", "", "", "23f"]);
+    let body = body(source);
+    assert_eq!(body.matches(r#"<w:pStyle w:val="Heading1"/>"#).count(), 4);
+}
+
+#[test]
+fn text_of_several_paragraphs_holds_no_paragraph_end_itself() {
+    let mut source = source("<w:p><w:r><w:t>ab</w:t></w:r></w:p>");
+    let edit = paragraphs_in_place(&source, 0..1, &["1", "2\r3"]);
+    check_refused(&mut source, &[edit], &Refusal::ParagraphBreak);
+}
+
+#[test]
+fn a_paragraph_of_plain_text_holds_nothing_that_its_text_leaves_out() {
+    let plain = |content: &str| {
+        let source = source(&format!("<w:p>{content}</w:p>"));
+        source.holds_plain_text(paragraphs(source.main())[0])
+    };
+    for content in [
+        "",
+        "<w:r><w:rPr><w:b/></w:rPr><w:t>a</w:t><w:tab/><w:br/></w:r>",
+        r#"<w:pPr><w:jc w:val="left"/></w:pPr><w:bookmarkStart w:id="0" w:name="a"/><w:bookmarkEnd w:id="0"/>"#,
+        r#"<w:ins w:id="1" w:author="A"><w:r><w:t>a</w:t></w:r></w:ins>"#,
+    ] {
+        assert!(plain(content), "{content}");
+    }
+    for content in [
+        "<w:pPr><w:sectPr/></w:pPr>",
+        r#"<w:r><w:br w:type="page"/></w:r>"#,
+        r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        "<w:sdt><w:sdtContent><w:r><w:t>a</w:t></w:r></w:sdtContent></w:sdt>",
+        r#"<w:hyperlink w:anchor="a"><w:r><w:t>a</w:t></w:r></w:hyperlink>"#,
+        r#"<w:del w:id="1" w:author="A"><w:r><w:delText>a</w:delText></w:r></w:del>"#,
+        "<w:r><w:noBreakHyphen/></w:r>",
+    ] {
+        assert!(!plain(content), "{content}");
+    }
+    let control = source("<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>");
+    assert!(!control.holds_plain_text(control.paragraphs()[0]));
+}
+
 #[test]
 fn the_styles_part_gives_the_following_and_the_default_paragraph_style() {
     let xml = testing::word(

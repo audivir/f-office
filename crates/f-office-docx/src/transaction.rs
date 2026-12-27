@@ -56,6 +56,7 @@ use lower::numbers::NextNumbers;
 pub(crate) use parts::SourceParts;
 
 mod query;
+pub use lower::settings::DocumentProtection;
 pub(crate) use query::Formats;
 pub use query::format::{ListKind, SelectionFormat, TabStop, TriState};
 pub use query::review::{CommentThread, ThreadComment, TrackedChange, TrackedChangeKind};
@@ -150,6 +151,16 @@ pub enum Edit {
         range: EditRange,
         /// The new text.
         text: String,
+    },
+    /// Puts the text `paragraphs` in place of the text of `range` as [`Edit::ReplaceText`]
+    /// does, with a paragraph's end between each two of them. All of the new text looks like
+    /// the text that one replacement of the range puts there, and each new paragraph keeps the
+    /// properties of the paragraph where the range starts, its style among them.
+    ReplaceParagraphs {
+        /// The text to replace.
+        range: EditRange,
+        /// The new text, one item for each paragraph that it touches.
+        paragraphs: Vec<String>,
     },
     /// Ends the paragraph at `at` and starts a new paragraph with the content after it, as the
     /// Enter key does.
@@ -1130,6 +1141,14 @@ impl SourceDocument {
         let on = lower::settings::parts_track_revisions(parts);
         self.tracking = Some((self.version, on));
         on
+    }
+
+    /// The edits that the document leaves to a reader while its settings part enforces its
+    /// protection (`w:documentProtection`), none for a document that is not protected. The
+    /// edits of the source do not ask for it: their caller does.
+    #[must_use]
+    pub fn protection(&self) -> Option<DocumentProtection> {
+        lower::settings::parts_protection(&self.parts)
     }
 
     /// The current version.
