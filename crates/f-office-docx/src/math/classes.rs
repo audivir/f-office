@@ -158,7 +158,7 @@ pub(crate) fn ordinary(ch: char) -> bool {
             ch,
             '/' | '\\' | '\u{2061}' | '\u{2062}' | '\u{2064}' | '\u{22EF}'
         )
-        || matches!(ch, '!' | '\u{203C}')
+        || matches!(ch, '!' | '\u{203C}' | '^' | '_' | '~')
         || matches!(
             ch,
             '\u{00AC}'

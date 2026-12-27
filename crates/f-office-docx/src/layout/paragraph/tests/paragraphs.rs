@@ -6379,6 +6379,12 @@ fn drops_the_italic_correction_before_an_ordinary_run_and_keeps_it_at_structure_
         math_run("1")
     );
     assert!(step(&before_lim, MATH_Y) - plain > DOT);
+    // ASCII `~`, `^`, and `_` keep the preceding slanted glyph's italic correction.
+    for sym in ["~", "^", "_"] {
+        let eq = format!("{}{}", math_run("x"), math_run(sym));
+        let ch = sym.chars().next().unwrap_or(' ');
+        assert!(step(&eq, ch) - plain > DOT, "{sym}");
+    }
 }
 
 #[test]
