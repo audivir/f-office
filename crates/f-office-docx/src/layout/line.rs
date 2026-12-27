@@ -1909,7 +1909,7 @@ impl Layout<'_> {
             return;
         }
         if line.end != LineEnd::PageBreak {
-            self.next_column();
+            self.break_column();
         } else if !(last && self.holds_page_break(line)) {
             self.start_break_page();
         }

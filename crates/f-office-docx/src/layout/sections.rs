@@ -99,7 +99,7 @@ impl Layout<'_> {
         if entry == SectionEntry::New
             && let Some(kind) = self.section_balance_kind(flushes_endnotes, continuous)
         {
-            self.balanced_blocks(body_part, kind);
+            self.balanced_blocks(body_part, blocks.get(end), kind);
             self.finish_section_tail(
                 part,
                 body_part.len(),

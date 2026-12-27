@@ -7742,3 +7742,163 @@ fn macrobutton_and_gotobutton_lay_out_display_text_with_per_run_formatting() {
     assert_eq!(click_run.color, red);
     assert!(!text.contains("Ignored"));
 }
+
+fn continuous_sect(cols: u8, space: i64) -> String {
+    format!(
+        r#"<w:sectPr><w:type w:val="continuous"/><w:cols w:num="{cols}" w:space="{space}"/></w:sectPr>"#
+    )
+}
+
+fn contextual_styles(id: &str, before: i64, after: i64, line: i64) -> String {
+    format!(
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+             <w:name w:val="Normal"/>
+             <w:pPr><w:spacing w:before="0" w:after="0" w:line="{line}" w:lineRule="exact"/></w:pPr>
+           </w:style>
+           <w:style w:type="paragraph" w:styleId="{id}">
+             <w:name w:val="{id}"/>
+             <w:basedOn w:val="Normal"/>
+             <w:pPr><w:spacing w:before="{before}" w:after="{after}" w:line="{line}" w:lineRule="exact"/><w:contextualSpacing/></w:pPr>
+           </w:style>"#
+    )
+}
+
+#[test]
+fn text_after_columns_starts_below_the_longest_column_with_its_space_after() {
+    use super::testing::{NORMAL, at, du, lay_out, lay_out_as};
+    use crate::quirks::ColumnBalanceBefore15;
+    let para = |props: &str, text: &str| format!("<w:p><w:pPr>{props}</w:pPr>{text}</w:p>");
+    let spacing = |before: i64, after: i64| {
+        format!(
+            r#"<w:spacing w:before="{before}" w:after="{after}" w:line="400" w:lineRule="exact"/>"#
+        )
+    };
+    let (s1, s2) = (continuous_sect(1, 240), continuous_sect(2, 240));
+    let below =
+        |first_after: i64, last_after: i64, next_before: i64, col_break: bool, mode: u32| {
+            let last_run = if col_break {
+                r#"<w:r><w:br w:type="column"/></w:r><w:r><w:t>B</w:t></w:r>"#
+            } else {
+                "<w:r><w:t>B</w:t></w:r>"
+            };
+            let body = format!(
+                "{}{}{}{}{}",
+                para(&format!("{}{s1}", spacing(0, 0)), "<w:r><w:t>T</w:t></w:r>"),
+                para(&spacing(0, first_after), "<w:r><w:t>A</w:t></w:r>"),
+                para(&format!("{}{s2}", spacing(0, last_after)), last_run),
+                para(&spacing(next_before, 0), "<w:r><w:t>N</w:t></w:r>"),
+                s1,
+            );
+            let list = if mode < 15 {
+                lay_out_as(&body, None, mode, ColumnBalanceBefore15::MeanLine)
+            } else {
+                lay_out(&body, NORMAL, Some(mode))
+            };
+            at(&list, 'N').1 - at(&list, 'T').1
+        };
+    // (first_after, last_after, next_before, col_break, mode, expected_twips)
+    let cases = [
+        // Mode 15 balanced: each column ends with its line plus its own space after.
+        (0, 0, 0, false, 15, 400 + 400),
+        (200, 200, 0, false, 15, 400 + 600),
+        (600, 200, 0, false, 15, 400 + 1000),
+        // Mode 15 with column break: column 1 has line + after + 400 break line; column 2 wins
+        // when its after (600) makes it taller (1000 > 920).
+        (120, 120, 0, true, 15, 400 + 920),
+        (120, 600, 0, true, 15, 400 + 1000),
+        // Only the part of the next paragraph's space before beyond the last paragraph's space
+        // after is added below the longest column (both mode 15 and mode 14).
+        (200, 200, 500, false, 15, 400 + 900),
+        (600, 200, 500, false, 15, 400 + 1300),
+        (600, 200, 200, false, 15, 400 + 1000),
+        (600, 200, 100, false, 15, 400 + 1000),
+        (600, 200, 500, true, 14, 400 + 1300),
+        // Mode 14 with explicit column break keeps full trailing space after (unclamped).
+        (120, 600, 0, true, 14, 400 + 1000),
+        // Mode 14 balanced without column break: trailing space after clamps at mean ((400*3)/2).
+        (0, 400, 0, false, 14, 400 + 600),
+    ];
+    for (first_after, last_after, next_before, col_break, mode, expected) in cases {
+        let got = below(first_after, last_after, next_before, col_break, mode);
+        let want = du(expected);
+        assert!(
+            (got - want).abs() <= 1,
+            "case ({first_after}, {last_after}, {next_before}, {col_break}, mode {mode}): {got} dots, want {want}"
+        );
+    }
+}
+
+#[test]
+fn contextual_spacing_across_visible_column_end_respects_longest_column() {
+    use super::testing::{at, du, lay_out};
+    let styles = contextual_styles("Item", 0, 400, 400);
+    let (s1, s2) = (continuous_sect(1, 240), continuous_sect(2, 240));
+    // Column 1 has two lines + column-break line (1200 twips), column 2 has one Item line
+    // (400 twips + 400 after).
+    let col1_long = format!(
+        r#"<w:p><w:pPr>{s1}</w:pPr><w:r><w:t>T</w:t></w:r></w:p>
+           <w:p><w:r><w:t>A</w:t></w:r></w:p>
+           <w:p><w:r><w:t>B</w:t></w:r></w:p>
+           <w:p><w:pPr><w:pStyle w:val="Item"/>{s2}</w:pPr><w:r><w:br w:type="column"/></w:r><w:r><w:t>C</w:t></w:r></w:p>"#
+    );
+    let next_para = format!(
+        r#"{col1_long}<w:p><w:pPr><w:pStyle w:val="Item"/><w:spacing w:before="600"/></w:pPr><w:r><w:t>N</w:t></w:r></w:p>{s1}"#
+    );
+    let next_table = format!(
+        r#"{col1_long}<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>
+             <w:p><w:pPr><w:pStyle w:val="Item"/></w:pPr><w:r><w:t>N</w:t></w:r></w:p>
+           </w:tc></w:tr></w:tbl>{s1}"#
+    );
+    // When column 2 is otherwise level with column 1, contextual spacing drops column 2's
+    // trailing space after so the next Item paragraph starts right below the lines.
+    let col2_ctx = format!(
+        r#"<w:p><w:pPr>{s1}</w:pPr><w:r><w:t>T</w:t></w:r></w:p>
+           <w:p><w:r><w:t>A</w:t></w:r></w:p>
+           <w:p><w:pPr><w:pStyle w:val="Item"/>{s2}</w:pPr><w:r><w:t>C</w:t></w:r></w:p>
+           <w:p><w:pPr><w:pStyle w:val="Item"/></w:pPr><w:r><w:t>N</w:t></w:r></w:p>{s1}"#
+    );
+    for (body, expected) in [
+        (&next_para, 400 + 1200),
+        (&next_table, 400 + 1200),
+        (&col2_ctx, 400 + 400),
+    ] {
+        let list = lay_out(body, &styles, Some(15));
+        let got = at(&list, 'N').1 - at(&list, 'T').1;
+        let want = du(expected);
+        assert!((got - want).abs() <= 1, "{got} dots, want {want}");
+    }
+}
+
+#[test]
+fn balanced_columns_with_visible_section_end_count_trailing_space_after() {
+    use super::testing::{at, du, lay_out};
+    let styles = contextual_styles("Compact", 40, 120, 240);
+    let (s1, s2) = (continuous_sect(1, 720), continuous_sect(2, 720));
+    let third_in_col1 = |ctx_same: bool| {
+        let (p_style, next_style) = if ctx_same {
+            (
+                r#"<w:pStyle w:val="Compact"/>"#,
+                r#"<w:pStyle w:val="Compact"/>"#,
+            )
+        } else {
+            (
+                r#"<w:spacing w:before="40" w:after="120" w:line="240" w:lineRule="exact"/>"#,
+                r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#,
+            )
+        };
+        let body = format!(
+            "<w:p><w:pPr>{s1}</w:pPr><w:r><w:t>T</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>1</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>2</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>3</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>4</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}{s2}</w:pPr><w:r><w:t>5</w:t></w:r></w:p>
+               <w:p><w:pPr>{next_style}</w:pPr><w:r><w:t>N</w:t></w:r></w:p>{s1}"
+        );
+        at(&lay_out(&body, &styles, Some(15)), '3').0 < du(4000)
+    };
+    // With trailing space after kept, 5 lines balance 3 and 2 (line 3 in col 1); when contextual
+    // spacing drops it, they balance 2 and 3 (line 3 in col 2).
+    assert!(third_in_col1(false));
+    assert!(!third_in_col1(true));
+}

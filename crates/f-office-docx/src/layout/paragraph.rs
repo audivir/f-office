@@ -2235,7 +2235,7 @@ impl Layout<'_> {
         let page = self.output.pages.len();
         self.y -= before;
         if no_room {
-            self.next_column();
+            self.break_column();
         } else {
             let spaced = self.written_end_spaces(line, next, props, run_script);
             self.line(

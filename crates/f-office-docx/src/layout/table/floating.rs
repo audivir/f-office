@@ -191,27 +191,35 @@ impl Layout<'_> {
     /// Consumes the preceding paragraph's space-after before `table` (unless contextual spacing
     /// removes it against the first paragraph of the first cell) and returns the preceding style
     /// for `table_prev_style`.
+    /// Whether contextual spacing drops `previous`'s space after before `table`'s first cell
+    /// paragraph.
+    pub(in crate::layout) fn table_drops_after(
+        &self,
+        previous: &crate::layout::Previous,
+        table: &Table,
+    ) -> bool {
+        let first = table
+            .rows
+            .first()
+            .and_then(|r| r.cells.first())
+            .and_then(|c| c.blocks.first());
+        match first {
+            Some(crate::body::Block::Paragraph(p)) => {
+                let props = self
+                    .styles
+                    .paragraph_properties_without_list_level(&p.props, self.column.cell.as_deref());
+                previous.drops_after_before(props.style.as_deref())
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn advance_before_table(&mut self, table: &Table) -> Option<String> {
         let prev = self.previous.take();
-        if let Some(previous) = &prev {
-            let first = table
-                .rows
-                .first()
-                .and_then(|r| r.cells.first())
-                .and_then(|c| c.blocks.first());
-            let drops = match first {
-                Some(crate::body::Block::Paragraph(p)) => {
-                    let props = self.styles.paragraph_properties_without_list_level(
-                        &p.props,
-                        self.column.cell.as_deref(),
-                    );
-                    previous.drops_after_before(props.style.as_deref())
-                }
-                _ => false,
-            };
-            if !drops {
-                self.advance_space(previous.after);
-            }
+        if let Some(previous) = &prev
+            && !self.table_drops_after(previous, table)
+        {
+            self.advance_space(previous.after);
         }
         prev.map_or_else(|| self.cell_prev_style.clone(), |p| p.style)
     }
