@@ -414,6 +414,7 @@ fn text_of_several_paragraphs_keeps_the_look_and_the_paragraph_of_the_text_it_re
     assert_eq!((caret.paragraph, caret.offset), (found[2], 2));
     let body = body(&source);
     assert_eq!(body.matches(r#"<w:pStyle w:val="Heading1"/>"#).count(), 3);
+    check_bold_ends(&body);
     check_style_at_the_end(&mut source);
     for bold in ["1", "23"] {
         assert!(
@@ -421,6 +422,14 @@ fn text_of_several_paragraphs_keeps_the_look_and_the_paragraph_of_the_text_it_re
             "{body}"
         );
     }
+}
+
+/// Checks that the two new paragraph ends in the markup `body` are bold as the new text, and
+/// that the last one stayed as it was.
+fn check_bold_ends(body: &str) {
+    let bold = r#"<w:pPr><w:pStyle w:val="Heading1"/><w:rPr><w:b/></w:rPr></w:pPr>"#;
+    assert_eq!(body.matches(bold).count(), 2, "{body}");
+    assert!(body.rfind(bold) < body.rfind("<w:p>"), "{body}");
 }
 
 /// Checks that a new paragraph at the end of the text of the heading `ab1` is a heading too.

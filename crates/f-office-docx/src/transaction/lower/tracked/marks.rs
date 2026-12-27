@@ -7,8 +7,8 @@
 
 use f_office_xml::NodeKey;
 
-use super::super::Work;
 use super::super::revisions::{RevisionStamp, paragraph_properties_marked, prefix, track_attrs};
+use super::super::{CaretMark, Work};
 use super::{Fault, refusal};
 use crate::ns::W;
 use crate::text_source::Affinity;
@@ -198,6 +198,30 @@ impl Work<'_> {
             self.remove(mark)?;
         }
         Ok(found)
+    }
+
+    /// Gives the mark of `paragraph` the look `look` of a run, and keeps its tracked changes.
+    pub(in crate::transaction::lower) fn look_like_text(
+        &mut self,
+        paragraph: NodeKey,
+        look: CaretMark,
+    ) -> Result<(), Refusal> {
+        let CaretMark::Run(run) = look else {
+            return Ok(());
+        };
+        let records = self.take_mark_changes(paragraph)?;
+        match (w_child(&self.part, paragraph, "pPr"), run) {
+            (Some(properties), run) => self.set_mark(properties, run)?,
+            (None, Some(_)) => {
+                let properties = self.new_properties(paragraph)?;
+                self.set_mark(properties, run)?;
+            }
+            (None, None) => {}
+        }
+        for record in records {
+            self.put_mark_change(paragraph, &record)?;
+        }
+        Ok(())
     }
 
     /// Gives the mark of `paragraph` the tracked change `record`, in place of a change of its

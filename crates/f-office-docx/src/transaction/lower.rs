@@ -602,7 +602,7 @@ impl<'d> Work<'d> {
     /// Puts the text `paragraphs` in place of the text of `range`, with a paragraph's end
     /// between each two of them: all of the text first, as one replacement, and then the ends
     /// from the last to the first, so that the paragraph where the range starts keeps its
-    /// identity.
+    /// identity. The new ends look like the new text, and the end after it keeps its look.
     fn replace_paragraphs(
         &mut self,
         range: EditRange,
@@ -617,6 +617,7 @@ impl<'d> Work<'d> {
         } else {
             self.replace(range, &text)?
         };
+        let look = self.caret_properties(&self.text_map(caret.paragraph)?, caret)?;
         let mut after = caret;
         let mut end = caret.offset;
         let ends = paragraphs.get(1..).unwrap_or_default().iter().rev();
@@ -631,6 +632,7 @@ impl<'d> Work<'d> {
             };
             if index == 0 {
                 after = EditPosition::typing(new.paragraph, text.len());
+                self.look_like_text(at.paragraph, look)?;
             }
         }
         Ok(after)
@@ -1185,7 +1187,8 @@ impl<'d> Work<'d> {
     }
 
     /// Splits the paragraph at `at` into two paragraphs. At the end of the paragraph's text,
-    /// the new paragraph takes the style that follows the paragraph's style when `follows`.
+    /// the new paragraph takes the style that follows the paragraph's style when `follows`, as
+    /// the Enter key does. Else its mark keeps the look of the paragraph's mark, which it is.
     fn split_at(&mut self, at: EditPosition, follows: bool) -> Result<EditPosition, Refusal> {
         let paragraph = at.paragraph;
         let map = self.text_map(paragraph)?;
@@ -1193,7 +1196,11 @@ impl<'d> Work<'d> {
         self.check_unjoined(paragraph)?;
         check_unlocked(&self.part, paragraph)?;
         let at_end = follows && at.offset == map.text().len();
-        let caret = self.caret_properties(&map, at)?;
+        let caret = if follows {
+            self.caret_properties(&map, at)?
+        } else {
+            CaretMark::Kept
+        };
         let boundary = self.boundary(paragraph, &map, at)?;
         let new = self.new_paragraph_after(paragraph, caret, at_end)?;
         let moving: Vec<NodeKey> = self.part.children(paragraph).skip(boundary).collect();

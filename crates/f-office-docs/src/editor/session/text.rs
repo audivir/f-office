@@ -442,8 +442,8 @@ impl<H: SourceHost> EditorSession<H> {
             return Ok(CommandOutcome::NoOp);
         }
         let (_, edits) = self.typed(replaced, &text);
-        let commit = self.document.host.compose(&edits).map_err(Into::into)?;
-        self.follow(&commit);
+        let commit = self.document.compose(&edits, self.composing.is_none())?;
+        self.follow_places(&commit);
         self.caret_after(&commit);
         let end = self.document.selection.focus;
         let start = EditPosition::typing(end.paragraph, end.offset.saturating_sub(text.len()));
@@ -474,7 +474,7 @@ impl<H: SourceHost> EditorSession<H> {
         }
         let before = composing.selection_before.range(self.source());
         let (_, edits) = self.typed(composing.replaced, text);
-        let commit = self.document.apply(&edits, before, HistoryMode::New)?;
+        let commit = self.document.commit_composition(&edits, before)?;
         self.follow_places(&commit);
         self.caret_after(&commit);
         self.composing = None;

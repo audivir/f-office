@@ -12,7 +12,7 @@ use f_office::transaction::{
 };
 use f_office::{BlankDocument, Limits, Options, PreparedDocument, WriteError, blank_document};
 
-use super::ranges::TrackedRanges;
+use super::ranges::{Ends, TrackedRanges};
 use super::session::OpenError;
 use super::{EditRefusal, Selection, SourceHost};
 
@@ -260,17 +260,54 @@ impl<H: SourceHost> DocumentEditor<H> {
         before: EditRange,
         mode: HistoryMode,
     ) -> Result<Commit, EditRefusal> {
+        let ends = self.ranges.before(edits, self.host.source());
+        self.apply_moving(edits, (before, mode), ends)
+    }
+
+    /// Ends the composition that the source shows with `edits`, as one transaction with `before`
+    /// the selection before it. The places of `edits` are places of the committed version, and
+    /// the tracked ranges moved to the shown one as the composition started.
+    pub(super) fn commit_composition(
+        &mut self,
+        edits: &[Edit],
+        before: EditRange,
+    ) -> Result<Commit, EditRefusal> {
+        let ends = self.ranges.ends_now();
+        self.apply_moving(edits, (before, HistoryMode::New), ends)
+    }
+
+    /// Shows `edits` as the composition of an input method over the committed version, which
+    /// `starts` when the source shows none yet, and moves the tracked ranges with it.
+    pub(super) fn compose(&mut self, edits: &[Edit], starts: bool) -> Result<Commit, EditRefusal> {
+        let ends = if starts {
+            self.ranges.before(edits, self.host.source())
+        } else {
+            self.ranges.ends_now()
+        };
+        let commit = self.host.compose(edits).map_err(Into::into)?;
+        self.ranges.take(ends);
+        self.follow(&commit);
+        Ok(commit)
+    }
+
+    /// [`Self::apply`], where the tracked ranges have the ends `ends` before the edits insert
+    /// their text.
+    fn apply_moving(
+        &mut self,
+        edits: &[Edit],
+        (before, mode): (EditRange, HistoryMode),
+        ends: Ends,
+    ) -> Result<Commit, EditRefusal> {
         let mode = match &self.step {
             Some(Group { commit: Some(_) }) => HistoryMode::Join,
             Some(Group { commit: None }) => HistoryMode::New,
             None => mode,
         };
-        let ranges = self.ranges.before(edits, self.host.source());
         let commit = self
             .host
             .apply(edits, Some(before), mode)
             .map_err(Into::into)?;
-        self.ranges.take(ranges);
+        self.ranges.take(ends);
         self.follow(&commit);
         if let Some(group) = &mut self.step {
             group.commit = Some(match group.commit.take() {

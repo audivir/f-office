@@ -121,6 +121,28 @@ fn a_cancelled_composition_gives_the_ranges_back() {
 }
 
 #[test]
+fn a_composition_moves_the_ranges_as_typed_text_does() {
+    let mut session = session_of(TWO);
+    let ranges = session
+        .edit_document(|document| {
+            [at(2, 8), at(6, 7), at(0, 11)].map(|range| document.track_range(range).unwrap())
+        })
+        .unwrap();
+    select(&mut session, 0, 0, 5);
+    for text in ["x", "xyzxyz", "xy"] {
+        let preedit = EditorCommand::ImePreedit {
+            text: text.to_owned(),
+            cursor_utf8: None,
+        };
+        run(&mut session, preedit);
+    }
+    run(&mut session, EditorCommand::ImeCommit("abc".to_owned()));
+    let found = ranges.map(|range| session.document().range_bounds(range).unwrap());
+    assert_eq!(text(&session), "abc words\nsecond");
+    assert_eq!(found, [at(0, 6), at(4, 5), at(0, 9)]);
+}
+
+#[test]
 fn a_read_only_document_takes_edits_and_refuses_the_save() {
     let mut session = session_of(TWO);
     session.set_read_only(true);
@@ -265,7 +287,10 @@ fn a_document_that_tracks_changes_records_the_edits_of_a_range() {
         .edit_document(|document| {
             let range = document.track_range(at(0, 5)).unwrap();
             document.set_range_text(range, "1st\r2nd").unwrap();
-            assert_eq!(range_text(document, range), "1st\r2nd");
+            // The deleted text stays in the file and is no text of the document, so the places
+            // from that paragraph on do not count.
+            let not_counted = RangeError::Unsupported(UnsupportedRange::Place);
+            assert_eq!(document.range_text(range), Err(not_counted));
         })
         .unwrap();
     assert_eq!(text(&session), "1st\n2nd words\nsecond");
@@ -277,7 +302,7 @@ fn a_document_that_tracks_changes_records_the_edits_of_a_range() {
 }
 
 #[test]
-fn a_removed_paragraph_takes_its_ranges_along() {
+fn a_range_in_a_removed_table_goes_to_the_text_after_it() {
     let mut session = session_of(&format!(
         "{TWO}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"900\"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p/></w:tc></w:tr></w:tbl><w:p/>"
     ));
@@ -290,8 +315,5 @@ fn a_removed_paragraph_takes_its_ranges_along() {
         &mut session,
         EditorCommand::EditTable(TableEdit::DeleteTable),
     );
-    assert_eq!(
-        session.document().range_bounds(held),
-        Err(RangeError::Removed)
-    );
+    assert_eq!(session.document().range_bounds(held), Ok(at(19, 19)));
 }

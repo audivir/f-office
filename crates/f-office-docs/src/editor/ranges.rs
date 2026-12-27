@@ -206,10 +206,13 @@ const fn replaced(edit: &Edit) -> Option<EditRange> {
     }
 }
 
+/// The two ends of each held range, by its ID.
+pub(super) type Ends = BTreeMap<RangeId, [Place; 2]>;
+
 /// The ranges that a program holds, by their IDs, and the places of the text in UTF-16 units.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TrackedRanges {
-    held: BTreeMap<RangeId, [Place; 2]>,
+    held: Ends,
     made: u64,
     index: RefCell<TextIndex>,
 }
@@ -217,11 +220,7 @@ pub(super) struct TrackedRanges {
 impl TrackedRanges {
     /// The ends of the held ranges before `edits` run on `source`: each edit deletes the text
     /// that it replaces, so that an end inside it or behind it goes to its start.
-    pub(super) fn before(
-        &self,
-        edits: &[Edit],
-        source: &SourceDocument,
-    ) -> BTreeMap<RangeId, [Place; 2]> {
+    pub(super) fn before(&self, edits: &[Edit], source: &SourceDocument) -> Ends {
         let mut held = self.held.clone();
         for range in edits.iter().filter_map(replaced) {
             for place in held.values_mut().flatten() {
@@ -231,9 +230,14 @@ impl TrackedRanges {
         held
     }
 
+    /// The ends of the held ranges as they are.
+    pub(super) fn ends_now(&self) -> Ends {
+        self.held.clone()
+    }
+
     /// Takes `held`, the ends that [`Self::before`] gave for the edits of a commit that was
     /// then made.
-    pub(super) fn take(&mut self, held: BTreeMap<RangeId, [Place; 2]>) {
+    pub(super) fn take(&mut self, held: Ends) {
         self.held = held;
     }
 
@@ -357,7 +361,9 @@ impl<H: SourceHost> DocumentEditor<H> {
     /// and a tab is a tab. The new text looks like the first character that it replaces; at an
     /// empty range it looks like the character before it, or at the start of a paragraph like
     /// the character after it. The end of the last paragraph stays, also when the range holds
-    /// it. The selection and the other ranges move as [the module](self) says.
+    /// it. For the selection and the other ranges the edit deletes the old text and then inserts
+    /// the new: a place inside the old text goes to its start, and a place where the new text
+    /// goes in stays in front of it.
     ///
     /// # Errors
     ///

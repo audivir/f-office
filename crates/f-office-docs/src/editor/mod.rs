@@ -7,10 +7,10 @@
 //! takes no lock, so that it runs on `wasm32` as it runs natively.
 
 pub mod commands;
-pub mod document;
+mod document;
 pub mod host;
 mod layout_host;
-pub mod ranges;
+mod ranges;
 mod refusal;
 mod selection;
 pub mod session;
