@@ -2593,6 +2593,7 @@ impl Layout<'_> {
             clip: None,
             places: GroupPlaces::Page,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         }));
         self.items
             .push_paragraph_picture(crate::layout::page_items::ParagraphPictureClip {
@@ -2928,6 +2929,7 @@ impl Layout<'_> {
                 clip: None,
                 places: GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             }));
         } else {
             self.items.extend(items);

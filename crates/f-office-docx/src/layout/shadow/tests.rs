@@ -133,6 +133,7 @@ fn casts_the_shadow_of_a_translucent_paint_s_items_as_of_opaque_ones() {
         clip: None,
         places: GroupPlaces::Page,
         opacity: f_office_paint::Opacity::clamped(50_000),
+        mask: None,
     })];
     let opaque = items(Length::ZERO, offset(), black(100_000), &shape());
     assert!(opaque.is_some());
@@ -680,6 +681,7 @@ fn does_not_double_trim_chart_shadow_inside_own_group_but_marks_office_art_seen(
         items: vec![chart_pic],
         places: GroupPlaces::Own,
         opacity: Opacity::FULL,
+        mask: None,
     });
     let later = sample_shadow_item();
     let later_orig = image_size(&later);

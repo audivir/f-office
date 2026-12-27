@@ -330,6 +330,7 @@ fn fills_the_items_of_a_group_only_inside_its_clip_and_ends_the_clip_after_them(
         clip: Some(clip),
         places: f_office_paint::GroupPlaces::Own,
         opacity: f_office_paint::Opacity::FULL,
+        mask: None,
     });
     let after = rect(8, 8, 1, 1, TEAL);
     let pixmap = render_page(&page(10, 10, vec![before, group, after]), &fonts, 72).unwrap();
@@ -366,6 +367,53 @@ fn lays_a_groups_items_over_the_page_at_its_opacity_as_one_picture() {
 }
 
 #[test]
+fn shows_a_groups_items_at_each_pixel_at_the_share_that_its_soft_mask_gives() {
+    // A black square in a group that shows through a luminosity mask: white from x 0 to 4, a
+    // gray of 60% from 4 to 7, and the mask's black backdrop beyond, where nothing shows.
+    let fonts = FontDb::new();
+    let gray = Rgb {
+        r: 153,
+        g: 153,
+        b: 153,
+    };
+    let square = || vec![rect(0, 0, 10, 10, Rgb::BLACK)];
+    let luminosity = f_office_paint::SoftMask::new(
+        f_office_paint::MaskKind::Luminosity,
+        Rgb::BLACK,
+        vec![rect(0, 0, 4, 10, Rgb::WHITE), rect(4, 0, 3, 10, gray)],
+    );
+    let group = Item::Group(f_office_paint::Group::new(square()).masked(luminosity));
+    let pixmap = render_page(&page(10, 10, vec![group]), &fonts, 72).unwrap();
+    for x in 0..10 {
+        let expected = match x {
+            0..=3 => [0, 0, 0, 255],
+            4..=6 => [102, 102, 102, 255],
+            _ => WHITE,
+        };
+        let drawn = pixel(&pixmap, x, 5);
+        let near = drawn.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1);
+        assert!(near, "pixel {x}: {drawn:?}, not within 1 of {expected:?}");
+    }
+    // An alpha mask shows the square where its items cover the page, whatever their color; a
+    // luminosity mask over a white backdrop shows it where its black items do not lie.
+    let alpha = f_office_paint::SoftMask::new(
+        f_office_paint::MaskKind::Alpha,
+        Rgb::BLACK,
+        vec![rect(0, 0, 4, 10, Rgb::BLACK)],
+    );
+    let over_white = f_office_paint::SoftMask::new(
+        f_office_paint::MaskKind::Luminosity,
+        Rgb::WHITE,
+        vec![rect(0, 0, 4, 10, Rgb::BLACK)],
+    );
+    for (mask, inside, outside) in [(alpha, [0, 0, 0, 255], WHITE), (over_white, WHITE, [0, 0, 0, 255])] {
+        let group = Item::Group(f_office_paint::Group::new(square()).masked(mask));
+        let pixmap = render_page(&page(10, 10, vec![group]), &fonts, 72).unwrap();
+        assert_eq!([pixel(&pixmap, 1, 5), pixel(&pixmap, 8, 5)], [inside, outside]);
+    }
+}
+
+#[test]
 fn clips_a_group_to_a_path_by_the_clips_fill_rule() {
     // The clip holds the square from 1 to 9 and the square from 3 to 7, drawn the same way
     // round: the even-odd rule keeps only the ring between them, the nonzero rule all of it.
@@ -390,6 +438,7 @@ fn clips_a_group_to_a_path_by_the_clips_fill_rule() {
             }),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         });
         render_page(&page(10, 10, vec![group]), &fonts, 72).unwrap()
     };
@@ -449,6 +498,7 @@ fn gives_a_pixel_at_a_rectangle_clips_edge_the_coverage_of_the_overlap() {
             )),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         });
         let pixmap = render_page(&page(10, 20, vec![group]), &fonts, 72).unwrap();
         // Half of the teal over white: 255 - (255 - 10) / 2 = 132.5 in the red channel.
@@ -494,6 +544,7 @@ fn gives_a_pixel_at_a_rectangle_clips_edge_the_coverage_of_the_overlap_of_nested
             )),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })
     };
     let left_cut = |item| {
@@ -507,6 +558,7 @@ fn gives_a_pixel_at_a_rectangle_clips_edge_the_coverage_of_the_overlap_of_nested
             )),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })
     };
     let half_red = |[red, green, blue, alpha]: [u8; 4]| {
@@ -560,6 +612,7 @@ fn keeps_each_pixel_away_from_a_rectangle_clips_edge_as_the_whole_path_draws_it(
         clip: Some(f_office_paint::GroupClip::rect(pt(0), half, pt(60), pt(30))),
         places: f_office_paint::GroupPlaces::Own,
         opacity: f_office_paint::Opacity::FULL,
+        mask: None,
     });
     let whole = render_page(&page(60, 60, vec![circle]), &fonts, 72).unwrap();
     let cut = render_page(&page(60, 60, vec![group]), &fonts, 72).unwrap();
@@ -612,6 +665,7 @@ fn non_cutting_rectangle_clip_sides_do_not_alter_overlapping_subpaths() {
             clip: Some(clip),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })
     };
     let without_inner = render_page(
@@ -741,6 +795,7 @@ fn gives_a_glyph_at_a_rectangle_clips_edge_the_coverage_of_the_overlap() {
         )),
         places: f_office_paint::GroupPlaces::Own,
         opacity: f_office_paint::Opacity::FULL,
+        mask: None,
     });
     let whole = render_page(&page(200, 200, vec![glyph()]), &fonts, 108).unwrap();
     let cut = render_page(&page(200, 200, vec![clipped]), &fonts, 108).unwrap();
@@ -778,6 +833,7 @@ fn leaves_out_a_glyph_outside_its_rectangle_clip_and_cuts_one_across_its_edge() 
             )),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })
     };
     let first = render_page(
@@ -855,6 +911,7 @@ fn masks_the_line_along_the_outlines_only_when_the_clip_cuts_a_glyph() {
             )),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         });
         render_page(&page(200, 200, vec![group]), &fonts, 72).unwrap()
     };

@@ -99,6 +99,7 @@ impl Layout<'_> {
                 }),
                 places: GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             })]
         } else {
             image
@@ -425,6 +426,7 @@ impl Layout<'_> {
             clip,
             places: GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })]
     }
 
@@ -440,6 +442,7 @@ impl Layout<'_> {
                     clip: Some(clipped.clip),
                     places: GroupPlaces::Own,
                     opacity: f_office_paint::Opacity::FULL,
+                    mask: None,
                 })),
             }
         }
@@ -966,6 +969,7 @@ fn clip_one_item(item: Item, bounds: Edges<Length>, cut: PictureCut) -> Item {
             clip: Some(clip_rect(left, top, right, bottom)),
             places: GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         }),
         other => other,
     }

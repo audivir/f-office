@@ -6,8 +6,8 @@ use f_office_fonts::{FontDb, FontId};
 use f_office_paint::testing::{carlito, encoded};
 use f_office_paint::{
     FillRule, Glyph, GlyphRun, GradientItem, GradientShape, GradientStop, Group, GroupClip,
-    GroupPlaces, Image, ImageItem, Item, Join, Opacity, Orientation, Outline, Page, PathCommand,
-    PathItem, Point, Rect, Rgb, TilingItem, Turn,
+    GroupPlaces, Image, ImageItem, Item, Join, MaskKind, Opacity, Orientation, Outline, Page,
+    PathCommand, PathItem, Point, Rect, Rgb, SoftMask, TilingItem, Turn,
 };
 use f_office_units::Length;
 
@@ -308,8 +308,8 @@ fn tiling_page(steps: &mut Steps) -> Page {
     a4(items)
 }
 
-/// Groups at an opacity, groups cut by a rectangle that cuts their items, and groups clipped to
-/// a triangle.
+/// Groups at an opacity, groups cut by a rectangle that cuts their items, groups clipped to a
+/// triangle, and groups that show through a soft mask.
 fn group_page(steps: &mut Steps) -> Page {
     let items = (0..90)
         .map(|index| {
@@ -348,15 +348,37 @@ fn group_page(steps: &mut Steps) -> Page {
                     fill_rule: FillRule::NonZero,
                 }),
             };
+            let opacity = if index % 2 == 0 {
+                Opacity::clamped(steps.within(10_000, 90_000))
+            } else {
+                Opacity::FULL
+            };
+            // Every fourth group shows through a soft mask of an ellipse about its centre: a
+            // luminosity mask over a backdrop of its own, or an alpha mask.
+            let mask = (index % 4 == 3).then(|| {
+                let kind = if index % 8 == 3 {
+                    MaskKind::Luminosity
+                } else {
+                    MaskKind::Alpha
+                };
+                let shape = ellipse(
+                    centre,
+                    steps.within(5 * POINT, 50 * POINT),
+                    steps.within(5 * POINT, 50 * POINT),
+                );
+                let backdrop = steps.color();
+                Box::new(SoftMask::new(
+                    kind,
+                    backdrop,
+                    vec![path(shape, steps.color())],
+                ))
+            });
             Item::Group(Group {
                 items: inner,
                 clip,
                 places: GroupPlaces::Own,
-                opacity: if index % 2 == 0 {
-                    Opacity::clamped(steps.within(10_000, 90_000))
-                } else {
-                    Opacity::FULL
-                },
+                opacity,
+                mask,
             })
         })
         .collect();
@@ -417,6 +439,7 @@ fn clipped_glyph_page(font: FontId, steps: &mut Steps) -> Page {
                 } else {
                     Opacity::FULL
                 },
+                mask: None,
             })
         })
         .collect();

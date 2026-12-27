@@ -250,6 +250,7 @@ impl Layout<'_> {
             clip: Some(clip),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })])
     }
 

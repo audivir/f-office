@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Soft masks (`f-office-paint`)**: A group can now show through a soft mask (`Group::mask`, `Group::masked`, `SoftMask`, `MaskKind`), as a PDF's soft mask does: the group's items paint one over another as one picture of their own, which shows at each point at the share that the mask gives there, the gray of the mask's own items over its backdrop (`MaskKind::Luminosity`) or how much of the point they cover (`MaskKind::Alpha`). The mask's items draw nothing of the page; `SoftMask::painted` and `SoftMask::replay` give them to an output. The raster draws such a group as a layer with a mask, and the PDF writer as a form that is a transparency group, painted under a graphics state with a `/SMask`. `Painted::LayerStart` and `PageSink::layer_start` now carry the group's `Layer`, its opacity and its soft mask.
+
 ### Changed
 
 - **Optional `collab` feature in `f-office-wasm`**: made `f-office-docs-collab` an optional `collab` Cargo feature (enabled by default) so render-only WebAssembly builds can omit collaborative CRDT support with `--no-default-features --features woff2` or `node packages/core/scripts/build.mjs --no-collab`, and recorded the active Cargo features in `dist/wasm/build.json` (thanks @benben-user).

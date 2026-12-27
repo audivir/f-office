@@ -266,6 +266,7 @@ impl Layout<'_> {
                 clip: None,
                 places,
                 opacity: Opacity::FULL,
+                mask: None,
             }));
             return;
         }
@@ -351,6 +352,7 @@ impl Layout<'_> {
                 clip: None,
                 places,
                 opacity: Opacity::FULL,
+                mask: None,
             }));
         }
     }

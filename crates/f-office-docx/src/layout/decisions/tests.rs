@@ -1672,6 +1672,7 @@ fn lays_each_item_of_a_translucent_paint_in_a_layer_of_its_opacity_and_an_opaque
             clip: None,
             places: GroupPlaces::Page,
             opacity: half,
+            mask: None,
         })
     };
     let two = vec![square.clone(), square.clone()];

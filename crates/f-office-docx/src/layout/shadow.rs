@@ -727,6 +727,7 @@ impl IsoProjection {
                         clip,
                         places: group.places,
                         opacity: group.opacity,
+                        mask: None,
                     }));
                 }
                 Item::Glyphs(run) => {
@@ -999,6 +1000,7 @@ pub(super) fn bevel_item_for(item: &Item, bevel: ShapeBevel) -> Option<Item> {
                 items: vec![inner],
                 places: group.places,
                 opacity: group.opacity,
+                mask: None,
             }))
         }
         _ => None,

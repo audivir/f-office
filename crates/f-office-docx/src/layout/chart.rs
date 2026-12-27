@@ -4485,6 +4485,7 @@ impl Layout<'_> {
                 items,
                 places: f_office_paint::GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             }));
         } else {
             drawn.extend(items);
@@ -4576,6 +4577,7 @@ impl Layout<'_> {
                     items: shadow_items,
                     places: f_office_paint::GroupPlaces::Own,
                     opacity: Opacity::FULL,
+                    mask: None,
                 }));
             }
         }
@@ -4609,6 +4611,7 @@ impl Layout<'_> {
                 items: shadows,
                 places: f_office_paint::GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             }));
         }
         for &(item_idx, slot, cat_idx) in bevels {
@@ -4846,6 +4849,7 @@ impl Layout<'_> {
                 items: shadows,
                 places: f_office_paint::GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             })
         })
     }

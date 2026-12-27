@@ -18,8 +18,8 @@ use f_office_fonts::{FontError, FontId, OutlineError};
 use f_office_paint::{
     Clip, ColorEffect, FillRule, Glyph, GlyphRun, GradientItem, GradientShape, GradientStop, Group,
     GroupClip, GroupPlaces, Image, ImageColor, ImageData, ImageFault, ImageFormat, ImageItem,
-    InkConversion, Item, Join, Opacity, Orientation, Outline, Page, PathCommand, PathItem, Point,
-    Rect, Rgb, TilingItem, Turn,
+    InkConversion, Item, Join, MaskKind, Opacity, Orientation, Outline, Page, PathCommand,
+    PathItem, Point, Rect, Rgb, SoftMask, TilingItem, Turn,
 };
 use f_office_units::Length;
 
@@ -434,6 +434,11 @@ macro_rules! kinds {
 }
 
 kinds!(Join, "line join", [Join::Round, Join::Miter]);
+kinds!(
+    MaskKind,
+    "soft mask's kind",
+    [MaskKind::Luminosity, MaskKind::Alpha]
+);
 kinds!(
     FillRule,
     "fill rule",
@@ -878,14 +883,17 @@ impl Wire for Group {
             clip,
             places,
             opacity,
+            mask,
         } = self;
         items.put(out)?;
         clip.put(out)?;
         places.put(out)?;
-        opacity.put(out)
+        opacity.put(out)?;
+        mask.put(out)
     }
 
-    /// Reads a group, inside at most [`MAX_GROUP_DEPTH`] groups with the groups that it holds.
+    /// Reads a group, inside at most [`MAX_GROUP_DEPTH`] groups with the groups that it and its
+    /// soft mask hold.
     fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
         if input.depth >= MAX_GROUP_DEPTH {
             return Err(WireError::Depth);
@@ -893,12 +901,46 @@ impl Wire for Group {
         input.depth += 1;
         let items = Wire::take(input);
         input.depth -= 1;
+        let (items, clip, places, opacity) = (
+            items?,
+            Wire::take(input)?,
+            Wire::take(input)?,
+            Wire::take(input)?,
+        );
+        input.depth += 1;
+        let mask = Wire::take(input);
+        input.depth -= 1;
         Ok(Self {
-            items: items?,
-            clip: Wire::take(input)?,
-            places: Wire::take(input)?,
-            opacity: Wire::take(input)?,
+            items,
+            clip,
+            places,
+            opacity,
+            mask: mask?,
         })
+    }
+}
+
+impl Wire for SoftMask {
+    fn put(&self, out: &mut Writer) -> Result<(), WireError> {
+        self.kind.put(out)?;
+        self.backdrop.put(out)?;
+        self.items.put(out)
+    }
+
+    fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
+        let kind = Wire::take(input)?;
+        let backdrop = Wire::take(input)?;
+        Ok(Self::new(kind, backdrop, Wire::take(input)?))
+    }
+}
+
+impl<T: Wire> Wire for Box<T> {
+    fn put(&self, out: &mut Writer) -> Result<(), WireError> {
+        (**self).put(out)
+    }
+
+    fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
+        T::take(input).map(Box::new)
     }
 }
 

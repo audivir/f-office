@@ -1196,6 +1196,7 @@ impl SolidPaint {
             clip: None,
             places: GroupPlaces::Page,
             opacity: self.opacity,
+            mask: None,
         })
     }
 }

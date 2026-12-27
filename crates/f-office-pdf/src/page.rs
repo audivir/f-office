@@ -9,8 +9,8 @@ use f_office_paint::{
 };
 use f_office_units::Length;
 use pdf_writer::types::{
-    ColorSpaceOperand, FunctionShadingType, LineJoinStyle, PaintType, TabOrder, TextRenderingMode,
-    TilingType,
+    ColorSpaceOperand, FunctionShadingType, LineJoinStyle, MaskType, PaintType, TabOrder,
+    TextRenderingMode, TilingType,
 };
 use pdf_writer::{Chunk, Content, Filter, Finish, Name, Rect, Ref, Str};
 
@@ -328,7 +328,7 @@ fn write_items<W: Write>(
             Painted::Tiling(tiling) => fill_tiling(ctx, tiling, state)?,
             Painted::Image(image) => draw_image(ctx, image, state)?,
             Painted::ClipStart(clip) => draw_clipped(ctx, clip, painted, state)?,
-            Painted::LayerStart(opacity) => draw_layer(ctx, opacity, painted, state)?,
+            Painted::LayerStart(layer) => draw_layer(ctx, layer, painted, state)?,
             Painted::ClipEnd | Painted::LayerEnd => return Ok(()),
         }
     }
@@ -336,35 +336,30 @@ fn write_items<W: Write>(
 }
 
 /// Writes the items of a layer, up to its end, into a form of their own that is a transparency
-/// group, and paints that form at the layer's opacity, which an `ExtGState` gives: the items
-/// paint one over another inside the group, and the group then lies over what is under it at
-/// the opacity (ISO 32000-1, 11.6.6). The form has the page's coordinates.
+/// group, and paints that form at the layer's opacity and through its soft mask, which an
+/// `ExtGState` gives: the items paint one over another inside the group, and the group then
+/// lies over what is under it at the opacity, at each point at the share that the mask gives
+/// there (ISO 32000-1, 11.6.5 and 11.6.6). The form has the page's coordinates.
 fn draw_layer<W: Write>(
     ctx: &mut PageCtx,
-    opacity: paint::Opacity,
+    layer: paint::Layer<'_>,
     painted: &mut std::vec::IntoIter<Painted<'_>>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(), Error> {
-    let mut layer = PageCtx {
+    let mut group = PageCtx {
         width: ctx.width,
         height: ctx.height,
         content: Content::new(),
         resources: PageResources::default(),
         bounds: ctx.bounds,
     };
-    write_items(&mut layer, painted, state)?;
-    let form_bytes = deflate(&layer.content.finish())?;
-    let form_ref = state.pdf.alloc();
-    let mut form_chunk = Chunk::new();
-    let mut form = form_chunk.form_xobject(form_ref, &form_bytes);
-    form.filter(Filter::FlateDecode);
-    form.bbox(layer.bounds.to_rect());
-    form.group().transparency();
-    write_resources(form.resources(), &layer.resources);
-    form.finish();
-    state.pdf.emit(form_ref, &form_chunk)?;
-    ctx.bounds = layer.bounds;
-    let gs_ref = state.opacity_gstate(opacity.share())?;
+    write_items(&mut group, painted, state)?;
+    let form_ref = group_form(group.content, &group.resources, group.bounds, false, state)?;
+    ctx.bounds = group.bounds;
+    let gs_ref = match layer.mask {
+        None => state.opacity_gstate(layer.opacity.share())?,
+        Some(mask) => masked_gstate(ctx, layer.opacity, mask, state)?,
+    };
     let gs_name = ctx.resources.gstates.intern("Gs", gs_ref);
     let form_name = ctx.resources.xobjects.intern("Fm", form_ref);
     ctx.content.save_state();
@@ -372,6 +367,83 @@ fn draw_layer<W: Write>(
     ctx.content.x_object(Name(form_name.as_bytes()));
     ctx.content.restore_state();
     Ok(())
+}
+
+/// Streams `content` with its resources as a form that is a transparency group, with `bounds`
+/// as its box, and returns the form's reference. The group of a soft mask, `in_rgb`, names
+/// DeviceRGB as its color space, in which a luminosity mask's backdrop and gray are given.
+fn group_form<W: Write>(
+    content: Content,
+    resources: &PageResources,
+    bounds: PageBounds,
+    in_rgb: bool,
+    state: &mut DocState<'_, '_, W>,
+) -> Result<Ref, Error> {
+    let form_bytes = deflate(&content.finish())?;
+    let form_ref = state.pdf.alloc();
+    let mut form_chunk = Chunk::new();
+    let mut form = form_chunk.form_xobject(form_ref, &form_bytes);
+    form.filter(Filter::FlateDecode);
+    form.bbox(bounds.to_rect());
+    let mut group = form.group();
+    group.transparency();
+    if in_rgb {
+        group.color_space().device_rgb();
+    }
+    group.finish();
+    write_resources(form.resources(), resources);
+    form.finish();
+    state.pdf.emit(form_ref, &form_chunk)?;
+    Ok(form_ref)
+}
+
+/// Streams the `ExtGState` of a layer at `opacity` with the soft mask `mask`, whose items go
+/// into a form of their own with the page's coordinates, and returns its reference. Each
+/// masked layer has its own.
+fn masked_gstate<W: Write>(
+    ctx: &PageCtx,
+    opacity: paint::Opacity,
+    mask: &paint::SoftMask,
+    state: &mut DocState<'_, '_, W>,
+) -> Result<Ref, Error> {
+    let mut items = PageCtx {
+        width: ctx.width,
+        height: ctx.height,
+        content: Content::new(),
+        resources: PageResources::default(),
+        bounds: PageBounds::new(points(ctx.width), points(ctx.height)),
+    };
+    write_items(&mut items, &mut mask.painted().into_iter(), state)?;
+    let form_ref = group_form(items.content, &items.resources, items.bounds, true, state)?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "opacity share is at most 100,000"
+    )]
+    let alpha = opacity.share() as f32 / f_office_units::scale::DRAWING_WHOLE as f32;
+    let id = state.pdf.alloc();
+    let mut chunk = Chunk::new();
+    let mut gstate = chunk.ext_graphics(id);
+    gstate
+        .non_stroking_alpha(alpha)
+        .stroking_alpha(alpha)
+        .alpha_source(false);
+    let mut soft_mask = gstate.soft_mask();
+    soft_mask.group(form_ref);
+    match mask.kind {
+        paint::MaskKind::Alpha => {
+            soft_mask.subtype(MaskType::Alpha);
+        }
+        // A luminosity mask.
+        _ => {
+            let Rgb { r, g, b } = mask.backdrop;
+            let backdrop = [r, g, b].map(|channel| f32::from(channel) / 255.0);
+            soft_mask.subtype(MaskType::Luminosity).backdrop(backdrop);
+        }
+    }
+    soft_mask.finish();
+    gstate.finish();
+    state.pdf.emit(id, &chunk)?;
+    Ok(id)
 }
 
 fn draw_clipped<W: Write>(

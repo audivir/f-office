@@ -19,7 +19,7 @@ use vello_cpu::{ImageSource, Level, RasterizerSettings, RenderContext, Resources
 
 use crate::cache::{DEFAULT_IMAGE_CACHE_BYTES, ImageCache, ImageKey};
 use crate::canvas::{Canvas, STRIP_ROWS, WIDE_TILE_COLUMNS};
-use crate::{Pixmap, picture, rect_clip};
+use crate::{Pixmap, picture, rect_clip, soft_mask};
 
 /// Half-EMUs in one inch, unsigned.
 const UNITS_PER_INCH: u64 = Length::UNITS_PER_INCH.unsigned_abs();
@@ -512,6 +512,39 @@ impl<'a> Painter<'a> {
             clips: Vec::new(),
             warnings: Warnings::new(),
         }
+    }
+
+    /// The mask of a layer, of the canvas's size: the mask's items drawn on a context of their
+    /// own over the mask's ground, on the same part of the page, and the share that the drawn
+    /// picture gives at each pixel.
+    fn soft_mask(&mut self, mask: &paint::SoftMask) -> Result<vello_cpu::Mask, RasterError> {
+        let (width, height) = (self.canvas.context.width(), self.canvas.context.height());
+        let mut context = RenderContext::new(width, height);
+        let mut painter = Painter {
+            canvas: self.canvas.alike(&mut context),
+            fonts: self.fonts,
+            dpi: self.dpi,
+            outlines: &mut *self.outlines,
+            shared_images: &mut *self.shared_images,
+            pixmaps: HashMap::new(),
+            clips: Vec::new(),
+            warnings: Warnings::new(),
+        };
+        let replayed = mask.replay(&mut painter);
+        self.warnings.extend(painter.warnings, |warning| warning);
+        replayed?;
+        context.flush();
+        let mut picture = vello_cpu::Pixmap::new(width, height);
+        let settings = RasterizerSettings {
+            target_init: TargetInit::Clear(soft_mask::ground(mask.kind, mask.backdrop)),
+            ..RasterizerSettings::default()
+        };
+        context.render_with(&mut picture, &mut Resources::new(), settings);
+        Ok(vello_cpu::Mask::from_parts(
+            soft_mask::shares(&picture, mask.kind),
+            width,
+            height,
+        ))
     }
 
     /// Whether an item whose ink lies within `bounds`, in the page's pixels, misses the drawing
@@ -1238,14 +1271,17 @@ impl PageSink for Painter<'_> {
     }
 
     /// The items of a layer paint into a clear picture of their own, which then lies over the
-    /// page at the layer's opacity.
-    fn layer_start(&mut self, opacity: paint::Opacity) -> Result<(), RasterError> {
+    /// page at the layer's opacity, and at each pixel at the share that its soft mask gives.
+    fn layer_start(&mut self, layer: paint::Layer<'_>) -> Result<(), RasterError> {
         #[expect(
             clippy::cast_precision_loss,
             reason = "an opacity's share is at most 100,000"
         )]
-        let alpha = opacity.share() as f32 / f_office_units::scale::DRAWING_WHOLE as f32;
-        self.canvas.context.push_opacity_layer(alpha);
+        let alpha = layer.opacity.share() as f32 / f_office_units::scale::DRAWING_WHOLE as f32;
+        let mask = layer.mask.map(|mask| self.soft_mask(mask)).transpose()?;
+        self.canvas
+            .context
+            .push_layer(None, None, Some(alpha), mask, None);
         Ok(())
     }
 

@@ -87,6 +87,7 @@ impl Layout<'_> {
             clip,
             places: GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })])
     }
 
@@ -109,6 +110,7 @@ impl Layout<'_> {
                             clip: Some(clipped.clip),
                             places: GroupPlaces::Own,
                             opacity: f_office_paint::Opacity::FULL,
+                            mask: None,
                         }));
                     }
                 }
