@@ -1744,6 +1744,7 @@ impl Layout<'_> {
             None => self.skip(crate::Drawing::Chart, drawing, crate::Reason::NotPlaced),
         }
         items.extend(line);
+        self.warn_unprojected_three_d(drawing);
         items
     }
 
@@ -1783,7 +1784,7 @@ impl Layout<'_> {
             };
         let Edges { top, bottom, .. } = insets;
         text_top += anchor_shift;
-        let mut items = self.shape_and_picture_items(drawing, (x, y), fitted_size);
+        let (mut shape, solo_fill) = self.shape_and_picture_items_raw(drawing, (x, y), fitted_size);
         let area = self.text_area_with_insets(drawing, (tx, ty), tsize, height, insets);
         let story = self.text_box_story(drawing, None, area, in_group);
         let drops = drops_last_line(drawing, in_group);
@@ -1841,25 +1842,27 @@ impl Layout<'_> {
             let page_width = self.page.unwrap_or(s).width;
             text = wrap_box_clipped(text, GroupClip::rect(Length::ZERO, ty, page_width, height));
         }
-        if let Some(three_d) = drawing.look.as_ref().and_then(|look| look.three_d())
-            && let Some(frame) = Edges::placed(x, y, size.width, shape_height)
-        {
-            let proj = super::shadow::IsoProjection::of(three_d, frame);
-            let projected = proj.project_glyph_items(self.shaper.fonts(), &text);
-            items.extend(projected);
-            return items;
+        if self.apply_iso3d_all(
+            drawing,
+            (x, y),
+            fitted_size,
+            (&mut shape, solo_fill),
+            Some(&mut text),
+        ) {
+            shape.extend(text);
+            return shape;
         }
         if apply_shape_turn(drawing, (x, y), size.with_height(shape_height), &mut text) {
-            items.extend(text);
-            return items;
+            shape.extend(text);
+            return shape;
         }
-        items.extend(text);
+        shape.extend(text);
         self.output.placed.extend(
             lines
                 .into_iter()
                 .filter(|line| !empty_clip && !hidden.contains(&band(line))),
         );
-        items
+        shape
     }
 
     /// Resolves the text-layout origin, size, and insets for a horizontal text box, swapping
@@ -2049,7 +2052,8 @@ impl Layout<'_> {
                 TextAnchor::Bottom => room,
             };
         }
-        let mut items = self.shape_and_picture_items(drawing, (x, y), size);
+        let (mut items, _) = self.shape_and_picture_items_raw(drawing, (x, y), size);
+        self.warn_unprojected_three_d(drawing);
         let (mut text, ..) = self.placed_story(&section, &drawing.blocks, text_top, story);
         // The frame's top side turns to the side of the first line, and its start to the start
         // of the lines.
@@ -2268,45 +2272,54 @@ impl Layout<'_> {
         }
     }
 
-    /// The fill and the line of a drawing's shape, in a box of `size` at `x` and `y`. A white
-    /// fill or line is drawn as any other color, so that it covers what lies under it, and a
-    /// color with an opacity takes the target's paint of it ([`decisions::translucent_paint`]):
-    /// each of its solid items lies over what is under it at that opacity, or is mixed with
-    /// white. A shape whose custom path gives a place out of range is left out with
-    /// a warning. A shape that takes a style of the theme, or a part of one, that F-Office does
-    /// not draw warns of it here, where the theme is known. The shape's own outer shadow goes
-    /// before it where the target draws shadows ([`decisions::shape_shadow`]); where it does
-    /// not, or the shape casts nothing, the shadow warns.
-    fn shape_items(
-        &mut self,
-        drawing: &Floating,
-        (x, y): (Length, Length),
-        size: Size,
-    ) -> Vec<Item> {
-        self.shape_parts(drawing, (x, y), size).into_items()
-    }
-
     /// Draws a shape's fill and outer effects, its optional picture fill over its solid fill,
-    /// and its outline and inner shadow over the picture fill.
+    /// and its outline and inner shadow over the picture fill, projecting into isometric 3-D when
+    /// supported.
     fn shape_and_picture_items(
         &mut self,
         drawing: &Floating,
         (x, y): (Length, Length),
         size: Size,
     ) -> Vec<Item> {
-        let Some(picture) = &drawing.picture else {
-            return self.shape_items(drawing, (x, y), size);
-        };
+        let (mut items, solo_fill) = self.shape_and_picture_items_raw(drawing, (x, y), size);
+        self.apply_iso3d_all(drawing, (x, y), size, (&mut items, solo_fill), None);
+        items
+    }
+
+    /// Draws a shape's flat fill, outer effects, optional picture fill, outline, and inner
+    /// shadow without applying isometric 3-D projection. The returned flag is `true` only when
+    /// the output is a single solid fill item with no picture, outline, shadow, or overlay.
+    fn shape_and_picture_items_raw(
+        &mut self,
+        drawing: &Floating,
+        (x, y): (Length, Length),
+        size: Size,
+    ) -> (Vec<Item>, bool) {
         let parts = self.shape_parts(drawing, (x, y), size);
+        let Some(picture) = &drawing.picture else {
+            let solo_fill = parts.under.len() == 1
+                && parts.line.is_empty()
+                && parts.over.is_none()
+                && matches!(parts.under.first(), Some(Item::Path(_)));
+            return (parts.into_items(), solo_fill);
+        };
         let mut items = parts.under;
         items.extend(self.picture_items(picture, x, y));
         items.extend(parts.line);
         items.extend(parts.over);
-        items
+        (items, false)
     }
 
-    /// The items of [`Self::shape_items`] in three parts: those under the shape's line, the
-    /// line's own and an inner shadow over the line.
+    /// The fill and the line of a drawing's shape, in a box of `size` at `x` and `y`, in three
+    /// parts: those under the shape's line, the line's own and an inner shadow over the line.
+    /// A white fill or line is drawn as any other color, so that it covers what lies under it,
+    /// and a color with an opacity takes the target's paint of it
+    /// ([`decisions::translucent_paint`]): each of its solid items lies over what is under it at
+    /// that opacity, or is mixed with white. A shape whose custom path gives a place out of
+    /// range is left out with a warning. A shape that takes a style of the theme, or a part of
+    /// one, that F-Office does not draw warns of it here, where the theme is known. The shape's
+    /// own outer shadow goes before it where the target draws shadows ([`decisions::shape_shadow`]);
+    /// where it does not, or the shape casts nothing, the shadow warns.
     fn shape_parts(
         &mut self,
         drawing: &Floating,
@@ -2405,7 +2418,6 @@ impl Layout<'_> {
             effect_gradient.as_ref(),
             line_effect_gradient.as_ref(),
         );
-        Self::apply_iso3d(&mut items, look);
         let has_line_gradient = line_effect_gradient.is_some()
             || items
                 .get(fill_items..)
@@ -2443,18 +2455,73 @@ impl Layout<'_> {
         }
     }
 
-    fn apply_iso3d(items: &mut [Item], look: &f_office_drawingml::shape::ShapeLook) {
-        if let Some(three_d) = look.three_d()
-            && let Some(first) = items.first_mut()
-            && let Item::Path(fill_path) = first
-            && let Some(iso) = super::shadow::iso3d_item(
+    /// Projects a shape's solid fill and optional `text` into isometric 3-D under one decision.
+    /// Returns `true` when projected. When `look.three_d()` is set and any requirement fails
+    /// (picture fill, shape rotation, non-solid/missing fill, outline, shadow/glow/reflection,
+    /// translucent fill, unsupported text item, or `iso3d_item` limit), both body and text stay
+    /// flat and `Feature::ThreeD` is emitted.
+    fn apply_iso3d_all(
+        &mut self,
+        drawing: &Floating,
+        (x, y): (Length, Length),
+        size: Size,
+        (items, solo_fill): (&mut [Item], bool),
+        text: Option<&mut Vec<Item>>,
+    ) -> bool {
+        let Some(look) = drawing.look.as_ref() else {
+            return false;
+        };
+        let Some(three_d) = look.three_d() else {
+            return false;
+        };
+        let projected = (|| {
+            if !solo_fill || look.text_rotation() != 0 || items.len() != 1 {
+                return None;
+            }
+            let Item::Path(fill_path) = items.first()? else {
+                return None;
+            };
+            let frame = Edges::placed(x, y, size.width, size.height)?;
+            let projected_text = match text.as_deref() {
+                Some(t) if !t.is_empty() => {
+                    let proj = super::shadow::IsoProjection::of(three_d, frame);
+                    Some(proj.project_items(self.shaper.fonts(), t)?)
+                }
+                _ => None,
+            };
+            let iso = super::shadow::iso3d_item(
                 three_d,
                 fill_path.color,
                 &fill_path.commands,
                 fill_path.fill_rule,
-            )
+            )?;
+            Some((iso, projected_text))
+        })();
+        if let Some((iso, projected_text)) = projected {
+            if let Some(first) = items.first_mut() {
+                *first = iso;
+            }
+            if let (Some(dst), Some(src)) = (text, projected_text) {
+                *dst = src;
+            }
+            return true;
+        }
+        self.warn_unprojected_three_d(drawing);
+        false
+    }
+
+    fn warn_unprojected_three_d(&mut self, drawing: &Floating) {
+        if drawing
+            .look
+            .as_ref()
+            .is_some_and(|look| look.three_d().is_some())
         {
-            *first = iso;
+            self.output.warnings.push(crate::Warning::DrawingMl {
+                part: drawing.part.clone(),
+                warning: DrawingMlWarning::FeatureNotSupported {
+                    feature: DrawingMlFeature::ThreeD,
+                },
+            });
         }
     }
 

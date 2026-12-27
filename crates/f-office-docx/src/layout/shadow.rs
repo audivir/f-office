@@ -705,28 +705,77 @@ impl IsoProjection {
         }
     }
 
-    /// Converts laid-out glyph items into isometrically projected `Item::Path` outlines so
-    /// 3-D shape text shares the exact top-face affine plane and produces no flat PDF text line.
-    pub(super) fn project_glyph_items(
+    /// Projects laid-out text-box items (`Glyphs`, `Rect`, `Path`, and `Group` with optional
+    /// clip/opacity) onto the isometric top face. Returns `None` if any item cannot be projected
+    /// (such as `Image`, `Gradient`, or `Tiling`) so the caller can keep the whole shape flat.
+    pub(super) fn project_items(
         &self,
         fonts: &dyn crate::Fonts,
         items: &[Item],
-    ) -> Vec<Item> {
-        let mut out = Vec::new();
+    ) -> Option<Vec<Item>> {
+        let mut out = Vec::with_capacity(items.len());
         for item in items {
             match item {
                 Item::Group(group) => {
-                    out.extend(self.project_glyph_items(fonts, &group.items));
+                    let projected = self.project_items(fonts, &group.items)?;
+                    let clip = group.clip.as_ref().map(|c| f_office_paint::GroupClip {
+                        commands: self.map_commands(&c.commands),
+                        fill_rule: c.fill_rule,
+                    });
+                    out.push(Item::Group(f_office_paint::Group {
+                        items: projected,
+                        clip,
+                        places: group.places,
+                        opacity: group.opacity,
+                    }));
                 }
                 Item::Glyphs(run) => {
                     if let Some(path) = self.project_run(fonts, run) {
                         out.push(path);
                     }
                 }
-                _ => {}
+                Item::Rect(rect) => {
+                    let (x0, y0) = (rect.x, rect.y);
+                    let (x1, y1) = (rect.x + rect.width, rect.y + rect.height);
+                    let pt = |x, y| self.map(Point { x, y });
+                    out.push(Item::Path(PathItem {
+                        commands: vec![
+                            PathCommand::MoveTo(pt(x0, y0)),
+                            PathCommand::LineTo(pt(x1, y0)),
+                            PathCommand::LineTo(pt(x1, y1)),
+                            PathCommand::LineTo(pt(x0, y1)),
+                            PathCommand::Close,
+                        ],
+                        color: rect.color,
+                        fill_rule: FillRule::NonZero,
+                    }));
+                }
+                Item::Path(path) => {
+                    out.push(Item::Path(PathItem {
+                        commands: self.map_commands(&path.commands),
+                        color: path.color,
+                        fill_rule: path.fill_rule,
+                    }));
+                }
+                Item::Image(_) | Item::Gradient(_) | Item::Tiling(_) => return None,
             }
         }
-        out
+        Some(out)
+    }
+
+    fn map_commands(&self, commands: &[PathCommand]) -> Vec<PathCommand> {
+        commands
+            .iter()
+            .map(|cmd| match *cmd {
+                PathCommand::MoveTo(p) => PathCommand::MoveTo(self.map(p)),
+                PathCommand::LineTo(p) => PathCommand::LineTo(self.map(p)),
+                PathCommand::QuadTo(c, p) => PathCommand::QuadTo(self.map(c), self.map(p)),
+                PathCommand::CubicTo(a, b, p) => {
+                    PathCommand::CubicTo(self.map(a), self.map(b), self.map(p))
+                }
+                PathCommand::Close => PathCommand::Close,
+            })
+            .collect()
     }
 
     fn project_run(

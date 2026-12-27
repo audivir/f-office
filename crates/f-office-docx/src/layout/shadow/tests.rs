@@ -723,3 +723,116 @@ fn trimmable_effect_header_matches_encoded_scene_tags() {
     .encode();
     assert_eq!(trimmable_effect_pixels(&pixels_bytes), None);
 }
+
+#[test]
+fn iso_projection_maps_rects_paths_groups_and_rejects_unprojectable_items() {
+    use f_office_drawingml::effect::ShapeThreeD;
+    use f_office_paint::{
+        GradientItem, GradientStop, Group, GroupClip, Image, ImageColor, ImageFormat, ImageItem,
+        InkConversion, Rect,
+    };
+    use f_office_units::{Edges, Length};
+    use f_office_warnings::Warnings;
+    use f_office_xml::{Document, Limits};
+
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{}"><a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d extrusionH="127000"/></a:spPr>"#,
+        crate::ns::A
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let three_d = ShapeThreeD::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    let frame = Edges {
+        left: Length::from_points(0).unwrap(),
+        top: Length::from_points(0).unwrap(),
+        right: Length::from_points(100).unwrap(),
+        bottom: Length::from_points(50).unwrap(),
+    };
+    let proj = super::IsoProjection::of(&three_d, frame);
+    let fonts = crate::layout::testing::Fake;
+
+    let rect = Item::Rect(Rect {
+        x: Length::from_points(10).unwrap(),
+        y: Length::from_points(20).unwrap(),
+        width: Length::from_points(30).unwrap(),
+        height: Length::from_points(4).unwrap(),
+        color: Rgb {
+            r: 255,
+            g: 255,
+            b: 0,
+        },
+    });
+    let clip = GroupClip::rect(
+        Length::from_points(0).unwrap(),
+        Length::from_points(0).unwrap(),
+        Length::from_points(100).unwrap(),
+        Length::from_points(50).unwrap(),
+    );
+    let group = Item::Group(Group::of_page(vec![rect], clip));
+    let out = proj.project_items(&fonts, &[group]).unwrap();
+    let [Item::Group(projected)] = out.as_slice() else {
+        panic!("expected projected group");
+    };
+    assert!(projected.clip.is_some());
+    assert_eq!(projected.opacity, Opacity::FULL);
+    let [Item::Path(path)] = projected.items.as_slice() else {
+        panic!("expected rect projected as path");
+    };
+    assert_eq!(path.commands.len(), 5);
+    assert_eq!(
+        path.color,
+        Rgb {
+            r: 255,
+            g: 255,
+            b: 0
+        }
+    );
+
+    // An image inside a text-box group must decline projection so the caller keeps the whole
+    // shape flat with a warning.
+    let img = Item::Image(ImageItem {
+        x: frame.left,
+        y: frame.top,
+        width: frame.width(),
+        height: frame.height(),
+        clip: None,
+        turn: None,
+        image: Image {
+            format: ImageFormat::Png,
+            data: Vec::<u8>::new().into(),
+            opacity: Opacity::FULL,
+            color: ImageColor::Original,
+            inks: InkConversion::EmbeddedProfile,
+        },
+    });
+    let nested = Item::Group(Group::of_page(
+        vec![img],
+        GroupClip::rect(
+            Length::ZERO,
+            Length::ZERO,
+            Length::from_points(10).unwrap(),
+            Length::from_points(10).unwrap(),
+        ),
+    ));
+    assert!(proj.project_items(&fonts, &[nested]).is_none());
+
+    let grad = Item::Gradient(GradientItem::new(
+        Vec::new(),
+        FillRule::NonZero,
+        (
+            Point {
+                x: Length::ZERO,
+                y: Length::ZERO,
+            },
+            Point {
+                x: Length::from_points(10).unwrap(),
+                y: Length::ZERO,
+            },
+        ),
+        vec![
+            GradientStop::new(0, Rgb::BLACK),
+            GradientStop::new(GradientStop::END, Rgb::WHITE),
+        ],
+    ));
+    assert!(proj.project_items(&fonts, &[grad]).is_none());
+}
