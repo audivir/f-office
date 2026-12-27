@@ -2876,51 +2876,19 @@ pub enum NarrowedPercentTwips {
     /// - status: derived
     #[default]
     LargestRemainder,
-    /// Each share cut down to whole twips, and the twips that are left given one per column
-    /// from the first.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    DownFromFirst,
-    /// Each share rounded to the nearest twip, a half up, and the rest less the sum of the
-    /// rounded shares given out, or taken back, one twip per column from the first.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    NearestFromFirst,
     /// The rest first taken in whole fiftieths of a percent of the table's width, the nearest, a
-    /// half up, and shared among the percents in whole fiftieths, each the nearest, a half up;
-    /// then each column the nearest twip of its fiftieths of the table's width, a half up, and
-    /// the rest less the sum of those twips given out, or taken back, one twip per column from
-    /// the first.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    WholeFiftieths,
-    /// As `WholeFiftieths`, but where the percents' fiftieths add up to less than the rest's
-    /// fiftieths, the fiftieths that they lack first given one per column from the first; where
-    /// they add up to more, they are kept.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    FiftiethsMadeUpFromFirst,
-    /// As `WholeFiftieths`, with no fiftieth made up, but where the percent columns' twips add
-    /// up to less than the rest, the twips that they lack given one per column of the whole
-    /// table from the first, the columns that ask for no percent among them; where they add up
-    /// to more, the twips too many taken back one per percent column from the first.
+    /// half up, and shared among the percents in whole fiftieths, each the nearest, a half up,
+    /// with no fiftieth made up; then each column the nearest twip of its fiftieths of the
+    /// table's width, a half up. Where the percent columns' twips add up to less than the rest,
+    /// the twips that they lack go one per column of the whole table from the first, the columns
+    /// that ask for no percent among them; where they add up to more, the twips too many are
+    /// taken back one per percent column from the first.
     ///
     /// - class: undocumented
     /// - status: measured
     WholeFiftiethsSpareToAll,
 }
-quirk!(
-    NarrowedPercentTwips: LargestRemainder,
-    DownFromFirst,
-    NearestFromFirst,
-    WholeFiftieths,
-    FiftiethsMadeUpFromFirst,
-    WholeFiftiethsSpareToAll
-);
+quirk!(NarrowedPercentTwips: LargestRemainder, WholeFiftiethsSpareToAll);
 
 /// Which of its cells that ask for nothing (`w:tcW` absent) widen what a column of a table of
 /// automatic layout whose cells ask for a width (`w:tcW` of type `dxa`) asks for, the largest

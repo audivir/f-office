@@ -1835,22 +1835,6 @@ fn shares_narrowed_percent_twips_in_the_form_of_each_variant() {
             TwipShares::LargestRemainder,
         ),
         (
-            NarrowedPercentTwips::DownFromFirst,
-            TwipShares::DownFromFirst,
-        ),
-        (
-            NarrowedPercentTwips::NearestFromFirst,
-            TwipShares::NearestFromFirst,
-        ),
-        (
-            NarrowedPercentTwips::WholeFiftieths,
-            TwipShares::WholeFiftieths,
-        ),
-        (
-            NarrowedPercentTwips::FiftiethsMadeUpFromFirst,
-            TwipShares::FiftiethsMadeUpFromFirst,
-        ),
-        (
             NarrowedPercentTwips::WholeFiftiethsSpareToAll,
             TwipShares::WholeFiftiethsSpareToAll,
         ),

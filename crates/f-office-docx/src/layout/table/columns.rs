@@ -4580,8 +4580,10 @@ mod tests {
             },
             ..ColumnSpec::default()
         };
-        let narrowed = |variant: NarrowedPercentTwips, specs: &[ColumnSpec]| {
-            let rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
+        let narrowed = |specs: &[ColumnSpec]| {
+            let profile =
+                Profile::base().with_variant(NarrowedPercentTwips::WholeFiftiethsSpareToAll);
+            let rules = TableRules::of(&profile.quirks());
             let percent_columns: Vec<usize> = (1..specs.len()).collect();
             let widths = scale_pct_around_other_min(
                 specs,
@@ -4594,28 +4596,13 @@ mod tests {
         };
         // 7,856 of 9,000 twips take 4,364 fiftieths: 30% and 40% take 1,870 and 2,494, so 3,366
         // and 4,489 twips, one short of the rest: the first column of the table takes it, though
-        // it asks for no percent, where the plain form gives it to the first percent column.
+        // it asks for no percent.
         let short = [auto, percent(1_500), percent(2_000)];
-        assert_eq!(
-            narrowed(NarrowedPercentTwips::WholeFiftiethsSpareToAll, &short),
-            Some(vec![1_145, 3_366, 4_489])
-        );
-        assert_eq!(
-            narrowed(NarrowedPercentTwips::WholeFiftieths, &short),
-            Some(vec![1_144, 3_367, 4_489])
-        );
+        assert_eq!(narrowed(&short), Some(vec![1_145, 3_366, 4_489]));
         // Three times 20% take 1,455 fiftieths each, so 2,619 twips, one too many: the first
-        // percent column gives it back in both forms.
+        // percent column gives it back.
         let over = [auto, percent(1_000), percent(1_000), percent(1_000)];
-        for variant in [
-            NarrowedPercentTwips::WholeFiftiethsSpareToAll,
-            NarrowedPercentTwips::WholeFiftieths,
-        ] {
-            assert_eq!(
-                narrowed(variant, &over),
-                Some(vec![1_144, 2_618, 2_619, 2_619])
-            );
-        }
+        assert_eq!(narrowed(&over), Some(vec![1_144, 2_618, 2_619, 2_619]));
     }
 
     #[test]

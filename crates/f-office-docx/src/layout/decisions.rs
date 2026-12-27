@@ -2451,14 +2451,6 @@ impl TableRules {
     pub(in crate::layout) fn narrowed_percent_twips(self) -> TwipShares {
         match self.0.narrowed_percent_twips {
             NarrowedPercentTwips::LargestRemainder => TwipShares::LargestRemainder,
-            // quirk: NarrowedPercentTwips::DownFromFirst (src/quirks.rs)
-            NarrowedPercentTwips::DownFromFirst => TwipShares::DownFromFirst,
-            // quirk: NarrowedPercentTwips::NearestFromFirst (src/quirks.rs)
-            NarrowedPercentTwips::NearestFromFirst => TwipShares::NearestFromFirst,
-            // quirk: NarrowedPercentTwips::WholeFiftieths (src/quirks.rs)
-            NarrowedPercentTwips::WholeFiftieths => TwipShares::WholeFiftieths,
-            // quirk: NarrowedPercentTwips::FiftiethsMadeUpFromFirst (src/quirks.rs)
-            NarrowedPercentTwips::FiftiethsMadeUpFromFirst => TwipShares::FiftiethsMadeUpFromFirst,
             // quirk: NarrowedPercentTwips::WholeFiftiethsSpareToAll (src/quirks.rs)
             NarrowedPercentTwips::WholeFiftiethsSpareToAll => TwipShares::WholeFiftiethsSpareToAll,
         }
