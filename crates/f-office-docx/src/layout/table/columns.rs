@@ -1846,6 +1846,7 @@ fn propagate_span_bounds(
     for spec in specs.iter_mut() {
         spec.own_max = spec.max;
     }
+    let own_mins: Vec<Length> = specs.iter().map(|s| s.min).collect();
     let mut held = Vec::new();
     match rules.span_order() {
         SpanOrder::WidestFirst => {
@@ -1856,7 +1857,7 @@ fn propagate_span_bounds(
                 .filter(|&k| {
                     multi_spans
                         .get(k)
-                        .is_some_and(|&sc| holds_until_fit(specs, sc, rules))
+                        .is_some_and(|&sc| holds_until_fit(specs, &own_mins, sc, rules))
                 })
                 .collect();
             held = held_at
@@ -1874,7 +1875,7 @@ fn propagate_span_bounds(
                 if let Some(&(_, span_w)) = in_turn.iter().find(|&&(i, _)| i == k) {
                     distribute_span_unknowns_only(specs, sc, span_w, rules.span_share());
                 }
-                if holds_until_fit(specs, sc, rules) {
+                if holds_until_fit(specs, &own_mins, sc, rules) {
                     held.push(sc);
                 } else {
                     propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
@@ -1888,16 +1889,24 @@ fn propagate_span_bounds(
 
 /// Whether the target's `rules` count the least width of the cell `sc` only after the fit
 /// (`PercentLeast::AfterTheFit`, `widen_to_shares`): where its columns of `specs` all ask for a
-/// percent and its least width does not pass their percents together, whatever least widths
-/// other cells gave them.
-fn holds_until_fit(specs: &[ColumnSpec], sc: SpanConstraint, rules: &TableRules) -> bool {
+/// percent and its least width does not pass what they hold together: each column its percent or
+/// the least width of its own cells (`own_mins`) where that is wider, whatever least widths other
+/// cells over several columns gave it.
+fn holds_until_fit(
+    specs: &[ColumnSpec],
+    own_mins: &[Length],
+    sc: SpanConstraint,
+    rules: &TableRules,
+) -> bool {
     rules.percent_least() == PercentLeast::AfterTheFit
         && specs.get(sc.first..sc.end).is_some_and(|slice| {
+            let own = own_mins.get(sc.first..sc.end).unwrap_or(&[]);
             slice.iter().all(|s| s.asked.is_pct())
                 && sc.min
                     <= slice
                         .iter()
-                        .filter_map(|s| s.asked.explicit())
+                        .zip(own)
+                        .filter_map(|(s, &own_min)| s.asked.explicit().map(|w| w.max(own_min)))
                         .sum::<Length>()
         })
 }
