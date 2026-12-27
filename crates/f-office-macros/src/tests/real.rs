@@ -121,6 +121,37 @@ fn a_hooked_handler_changes_an_argument_of_its_event() {
     assert_eq!(released, [DOCUMENT, APPLICATION]);
 }
 
+/// The host gets back each object of an event's arguments once: when the engine refuses the event
+/// for a missing argument or for the object of another session, and when no macro handles it.
+#[test]
+#[ignore = "needs the engine's file in F_OFFICE_MACRO_ENGINE"]
+fn an_event_that_does_not_run_gives_its_objects_back_once() {
+    let foreign = HostHandle {
+        session_id: 1,
+        ..object(9)
+    };
+    for (event, given) in [
+        ("DocumentBeforeSave", object(9)),
+        ("DocumentBeforeSave", foreign),
+        ("DocumentBeforeClose", object(9)),
+    ] {
+        let mut host = TestHost::default();
+        let mut session = engine()
+            .open_office(PROJECT, &mut host, &options(Policy::SafeReadOnly))
+            .unwrap();
+        session.call("ThisDocument.Hook", &[]).unwrap();
+        let twice = HostValue::Array(vec![HostValue::Object(given); 2]);
+        let outcome = session.raise_event(APPLICATION, event, &[twice]).unwrap();
+        assert_eq!(outcome.output, "", "{event} {given:?}");
+        session.close();
+        let mut released = host.released;
+        released.sort_unstable();
+        let mut expected = [DOCUMENT, APPLICATION, given];
+        expected.sort_unstable();
+        assert_eq!(released, expected, "{event} {given:?}");
+    }
+}
+
 /// A host that calls every use a use of the outside: the policy then stops the macro.
 #[test]
 #[ignore = "needs the engine's file in F_OFFICE_MACRO_ENGINE"]

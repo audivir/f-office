@@ -28,8 +28,9 @@ pub struct SessionOptions {
     pub session_id: u64,
     /// The names of the host's root objects.
     pub roots: Vec<String>,
-    /// The objects that document modules stand for, such as `ThisDocument`. The engine holds
-    /// each from the start.
+    /// The objects that document modules stand for, by the names of the modules, such as
+    /// `ThisDocument`. The engine holds each from the start, and it opens no file that has no
+    /// module of a name here. It asks the host for the others when a macro uses them.
     pub documents: Vec<(String, HostHandle)>,
     /// The switch that stops the session.
     pub cancel: CancelToken,
@@ -177,6 +178,7 @@ fn configuration(options: &SessionOptions) -> serde_json::Value {
             "call_frames": limits.call_frames.to_string(),
             "max_host_requests": limits.host_requests.to_string(),
         },
+        "capabilities": { "filesystem": false },
     })
 }
 

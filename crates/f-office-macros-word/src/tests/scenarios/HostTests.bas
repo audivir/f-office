@@ -34,3 +34,12 @@ Public Sub ManyRanges()
         ActiveDocument.Range(0, 1).Font.Bold = (i Mod 2 = 0)
     Next i
 End Sub
+
+' It takes the document by the name of its module, which holds no code.
+Public Function NamedDocument() As String
+    NamedDocument = TextOf(ThisDocument)
+End Function
+
+Private Function TextOf(ByVal doc As ThisDocument) As String
+    TextOf = doc.Range(0, 2).Text
+End Function

@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Macro engine (`f-office-macros`)**: the crate needs a newer Visual Blood engine file and refuses the earlier one. A host can exchange arrays of rows and columns (`HostValue::Array2D`) and error values (`HostValue::Error`) with a macro.
 - **Optional `collab` feature in `f-office-wasm`**: made `f-office-docs-collab` an optional `collab` Cargo feature (enabled by default) so render-only WebAssembly builds can omit collaborative CRDT support with `--no-default-features --features woff2` or `node packages/core/scripts/build.mjs --no-collab`, and recorded the active Cargo features in `dist/wasm/build.json` (thanks @benben-user).
 
 ## [0.15.0] - 2026-12-26

@@ -1,9 +1,10 @@
 //! The messages of the host.
 
 use super::{
-    MAX_ARGUMENTS, MAX_ARRAY_ITEMS, MAX_DEPTH, MAX_TEXT_BYTES, Reply, VERSION, WireError, tag,
+    MAX_ARGUMENTS, MAX_ARRAY_ITEMS, MAX_DEPTH, MAX_TEXT_BYTES, MAX_VALUES, Reply, VERSION,
+    WireError, tag,
 };
-use crate::value::{HostError, HostHandle, HostValue};
+use crate::value::{Array2D, HostError, HostHandle, HostValue};
 
 /// The message of the answer `reply` to a request.
 ///
@@ -15,7 +16,7 @@ pub fn encode_reply(reply: &Reply) -> Result<Vec<u8>, WireError> {
     match reply {
         Ok(value) => {
             out.push(0);
-            put_value(&mut out, value, 0)?;
+            put_value(&mut out, value, 0, &mut 0)?;
         }
         Err(error) => {
             out.push(1);
@@ -33,8 +34,9 @@ pub fn encode_reply(reply: &Reply) -> Result<Vec<u8>, WireError> {
 pub fn encode_arguments(arguments: &[HostValue]) -> Result<Vec<u8>, WireError> {
     let mut out = vec![VERSION];
     put_count(&mut out, arguments.len(), MAX_ARGUMENTS)?;
+    let mut values = 0;
     for argument in arguments {
-        put_value(&mut out, argument, 0)?;
+        put_value(&mut out, argument, 0, &mut values)?;
     }
     Ok(out)
 }
@@ -67,8 +69,17 @@ fn put_number<const N: usize>(out: &mut Vec<u8>, tag: u8, bytes: [u8; N]) {
     out.extend(bytes);
 }
 
-/// Writes `value`, which lies in `depth` arrays.
-fn put_value(out: &mut Vec<u8>, value: &HostValue, depth: usize) -> Result<(), WireError> {
+/// Writes `value`, which lies in `depth` arrays, after `values` other values of the message.
+fn put_value(
+    out: &mut Vec<u8>,
+    value: &HostValue,
+    depth: usize,
+    values: &mut usize,
+) -> Result<(), WireError> {
+    if *values >= MAX_VALUES {
+        return Err(WireError::TooLong);
+    }
+    *values += 1;
     match value {
         HostValue::Empty => out.push(tag::EMPTY),
         HostValue::Null => out.push(tag::NULL),
@@ -89,21 +100,47 @@ fn put_value(out: &mut Vec<u8>, value: &HostValue, depth: usize) -> Result<(), W
             out.push(tag::OBJECT);
             put_handle(out, *handle);
         }
-        HostValue::Array(items) => put_array(out, items, depth)?,
+        HostValue::Error(number) => put_number(out, tag::ERROR, number.to_le_bytes()),
+        HostValue::Array(items) => {
+            out.push(tag::ARRAY);
+            put_count(out, items.len(), MAX_ARRAY_ITEMS)?;
+            put_items(out, items, depth, values)?;
+        }
+        HostValue::Array2D(array) => {
+            put_dimensions(out, array)?;
+            put_items(out, array.items(), depth, values)?;
+        }
     }
     Ok(())
 }
 
-fn put_array(out: &mut Vec<u8>, items: &[HostValue], depth: usize) -> Result<(), WireError> {
+/// Writes what stands before the values of `array`.
+fn put_dimensions(out: &mut Vec<u8>, array: &Array2D) -> Result<(), WireError> {
+    if array.items().len() > MAX_ARRAY_ITEMS {
+        return Err(WireError::TooLong);
+    }
+    out.push(tag::ARRAY_2D);
+    out.extend(array.rows().to_le_bytes());
+    out.extend(array.columns().to_le_bytes());
+    let (row, column) = array.lower();
+    out.extend(row.to_le_bytes());
+    out.extend(column.to_le_bytes());
+    Ok(())
+}
+
+/// Writes the values `items` of an array that lies in `depth` others.
+fn put_items(
+    out: &mut Vec<u8>,
+    items: &[HostValue],
+    depth: usize,
+    values: &mut usize,
+) -> Result<(), WireError> {
     if depth >= MAX_DEPTH {
         return Err(WireError::TooDeep);
     }
-    out.push(tag::ARRAY);
-    put_count(out, items.len(), MAX_ARRAY_ITEMS)?;
-    for item in items {
-        put_value(out, item, depth + 1)?;
-    }
-    Ok(())
+    items
+        .iter()
+        .try_for_each(|item| put_value(out, item, depth + 1, values))
 }
 
 fn put_error(out: &mut Vec<u8>, error: &HostError) -> Result<(), WireError> {

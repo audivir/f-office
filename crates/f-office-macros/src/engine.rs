@@ -11,10 +11,10 @@ use crate::instance::{Answer, Instance};
 use crate::limits::{CancelToken, Limits};
 
 /// The commit of Visual Blood that the engine is built from.
-pub const ENGINE_COMMIT: &str = "733c55cd6271b96ad8bd78fdcb31966a979952bc";
+pub const ENGINE_COMMIT: &str = "8773bf8e985867ea6cf192fe0fb112a5f30686be";
 
 /// The checksum of the engine's module, SHA-256 in hexadecimal digits.
-pub const ENGINE_SHA256: &str = "b53eab217f8034b7f23aa7a7a0fdbb1903ca302d9e6a91bf3f12de372ab9c94d";
+pub const ENGINE_SHA256: &str = "9e2414aaa183547af54f166dc2091990b1b675c7c3171fcbbbc8fb16830a23e0";
 
 /// The version of the engine's interface.
 pub const ENGINE_INTERFACE: u32 = 6;
@@ -36,7 +36,7 @@ pub(crate) mod status {
 }
 
 /// The engine's word for a package without the part that holds the macros.
-const NO_PROJECT: &str = "PackageError.MissingRelationship";
+const NO_PROJECT: &str = "file contains no VBA project";
 
 /// The object models that the engine knows the names of when it compiles a project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use super::*;
+use crate::value::Array2D;
 
 const VECTORS: &str = include_str!("vectors.json");
 
@@ -61,6 +62,16 @@ fn host_value(json: &Value) -> HostValue {
         "string" => HostValue::Text(text(value)),
         "object" => HostValue::Object(handle(&json["handle"])),
         "array" => HostValue::Array(list(&json["items"], host_value)),
+        "error" => HostValue::Error(integer(&json["code"])),
+        "array2d" => HostValue::Array2D(
+            Array2D::new(
+                integer(&json["rows"]),
+                integer(&json["cols"]),
+                (integer(&json["lowerRow"]), integer(&json["lowerCol"])),
+                list(&json["items"], host_value),
+            )
+            .unwrap(),
+        ),
         other => panic!("the vectors hold the new kind {other}"),
     }
 }
@@ -75,6 +86,14 @@ fn host_error(json: &Value) -> HostError {
         },
         other => panic!("the vectors hold the new error {other}"),
     }
+}
+
+/// The vectors of the messages that a session of this crate gets, and of the others.
+fn step_messages() -> (Vec<Value>, Vec<Value>) {
+    vectors("step_messages").into_iter().partition(|vector| {
+        let kind = vector["expected"]["kind"].as_str().unwrap();
+        !["file_request", "event_done"].contains(&kind)
+    })
 }
 
 fn message(json: &Value) -> Message {
@@ -99,7 +118,7 @@ fn message(json: &Value) -> Message {
 #[test]
 fn a_reply_has_the_bytes_of_the_engines_vectors() {
     let vectors = vectors("host_replies");
-    assert_eq!(vectors.len(), 15);
+    assert_eq!(vectors.len(), 17);
     for vector in vectors {
         let reply = match vector["reply"].get("ok") {
             Some(value) => Ok(host_value(value)),
@@ -124,17 +143,30 @@ fn the_arguments_of_an_event_have_the_bytes_of_the_engines_vectors() {
 
 #[test]
 fn a_message_of_the_engines_vectors_reads() {
-    let vectors = vectors("step_messages");
-    assert_eq!(vectors.len(), 3);
-    for vector in vectors {
+    let (read, others) = step_messages();
+    assert_eq!((read.len(), others.len()), (3, 2));
+    for vector in read {
         let expected = message(&vector["expected"]);
         assert_eq!(decode_message(&bytes(&vector)).unwrap(), expected);
     }
 }
 
+/// The engine asks for a file, or tells the end of an event in the middle of a run, only when
+/// its host offers files or raises such an event.
+#[test]
+fn a_message_that_a_session_never_gets_is_refused() {
+    let (_, others) = step_messages();
+    for (vector, kind) in others.iter().zip([0x04, 0x05]) {
+        assert_eq!(
+            decode_message(&bytes(vector)),
+            Err(WireError::UnknownTag(kind))
+        );
+    }
+}
+
 #[test]
 fn a_message_that_is_cut_or_longer_is_refused() {
-    for vector in vectors("step_messages") {
+    for vector in step_messages().0 {
         let mut bytes = bytes(&vector);
         for end in 0..bytes.len() {
             assert_eq!(decode_message(&bytes[..end]), Err(WireError::Truncated));
@@ -194,6 +226,7 @@ fn a_named_request_and_the_end_of_a_run_read() {
     finished.extend(4608i32.to_le_bytes());
     finished.extend([1, 0, 0, 0, b'o', 1, 0, 0, 0, b'v', 1, 0, 0, 0, b'e']);
     finished.extend([0, 0, 0, 0, 1, 0, 0, 0, 0x0c]);
+    finished.extend([0; 4]);
     assert_eq!(
         decode_message(&finished),
         Ok(Message::Finished(Finished {
@@ -224,6 +257,32 @@ fn a_value_past_a_limit_is_refused() {
     assert_eq!(encode_arguments(&many), Err(WireError::TooLong));
     let text = HostValue::Text("a".repeat(MAX_TEXT_BYTES + 1));
     assert_eq!(encode_reply(&Ok(text)), Err(WireError::TooLong));
+    let items = vec![HostValue::Empty; MAX_ARRAY_ITEMS + 1];
+    let wide = Array2D::new(1, 65_537, (0, 0), items).unwrap();
+    let wide = encode_reply(&Ok(HostValue::Array2D(wide)));
+    assert_eq!(wide, Err(WireError::TooLong));
+}
+
+/// The values of all arguments count together, and each array counts as one more.
+#[test]
+fn the_values_of_a_message_have_a_limit() {
+    let array = |items| HostValue::Array(vec![HostValue::Empty; items]);
+    let mut arguments = vec![array(MAX_ARRAY_ITEMS - 1), array(MAX_ARRAY_ITEMS - 1)];
+    assert!(encode_arguments(&arguments).is_ok());
+    arguments.push(HostValue::Empty);
+    assert_eq!(encode_arguments(&arguments), Err(WireError::TooLong));
+}
+
+#[test]
+fn an_array_of_rows_has_as_many_values_as_places() {
+    let array = |rows, columns, lower, items| {
+        Array2D::new(rows, columns, lower, vec![HostValue::Null; items])
+    };
+    assert!(array(2, 3, (0, -5), 6).is_some());
+    assert!(array(1, 2, (i32::MAX, i32::MAX - 1), 2).is_some());
+    assert!(array(1, 2, (0, i32::MAX), 2).is_none());
+    assert!(array(2, 3, (0, 0), 5).is_none());
+    assert!(array(0, 3, (0, 0), 0).is_none());
 }
 
 /// The end of a run whose first argument after the run has the bytes `value`.
@@ -232,6 +291,7 @@ fn finished_with(value: &[u8]) -> Vec<u8> {
     bytes.extend([0; 12 + 12 + 4]);
     bytes.extend([1, 0, 0, 0]);
     bytes.extend(value);
+    bytes.extend([0; 4]);
     bytes
 }
 
@@ -239,7 +299,10 @@ fn finished_with(value: &[u8]) -> Vec<u8> {
 fn wrong_bytes_are_refused() {
     let error = |value: &[u8]| decode_message(&finished_with(value)).unwrap_err();
     assert_eq!(error(&[0x02, 2]), WireError::UnknownTag(2));
-    assert_eq!(error(&[0x0e]), WireError::UnknownTag(0x0e));
+    assert_eq!(error(&[0x10]), WireError::UnknownTag(0x10));
+    let array = |rows: u8, items: u8| [vec![0x0e, rows, 0, 0, 0], vec![1, 0, items, 0], vec![0; 8]];
+    assert_eq!(error(&array(0, 0).concat()), WireError::Dimensions);
+    assert_eq!(error(&array(1, 1).concat()), WireError::TooLong);
     assert_eq!(error(&[0x09, 1, 0, 0, 0, 0xff]), WireError::TextNotUtf8);
     assert_eq!(error(&[0x09, 0, 0, 0, 0x7f]), WireError::TooLong);
     assert_eq!(error(&[0x0b, 1, 0, 1, 0]), WireError::TooLong);
@@ -255,6 +318,13 @@ fn a_deep_value_or_another_message_is_refused() {
     );
     assert_eq!(decode_message(&[2, 1]), Err(WireError::Version(2)));
     assert_eq!(decode_message(&[1, 9]), Err(WireError::UnknownTag(9)));
+}
+
+#[test]
+fn an_open_file_of_the_engine_is_refused() {
+    let mut closed = vec![1, 0x11, 0, 0, 0, 0, 1, 0, 0, 0];
+    closed.extend([0; 8]);
+    assert_eq!(decode_message(&closed), Err(WireError::OpenFiles));
 }
 
 /// A count of 4 billion items in a short message ends at the message's end.

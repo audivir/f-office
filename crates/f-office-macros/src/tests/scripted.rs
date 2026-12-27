@@ -12,12 +12,12 @@ use std::time::Duration;
 use super::*;
 
 /// The end of a run that prints `ok`.
-const FINISHED: [u8; 38] = finished(false);
+const FINISHED: [u8; 42] = finished(false);
 /// The end of a run that ends the session.
-const ENDED: [u8; 38] = finished(true);
+const ENDED: [u8; 42] = finished(true);
 
-const fn finished(ended: bool) -> [u8; 38] {
-    let mut bytes = [0; 38];
+const fn finished(ended: bool) -> [u8; 42] {
+    let mut bytes = [0; 42];
     bytes[0] = 1;
     bytes[1] = 0x10;
     bytes[2] = ended as u8;
@@ -67,7 +67,7 @@ fn module(version: u32, request: &[u8]) -> Vec<u8> {
   (data (i32.const 1024) "{request}")
   (data (i32.const 2048) "{finished}")
   (data (i32.const 2112) "{ended}")
-  (data (i32.const 2176) "\01\11\00\00\00\00")
+  (data (i32.const 2176) "\01\11\00\00\00\00\00\00\00\00")
   (data (i32.const 2240) "\09\09")
   (func (export "vb_wasm_version") (result i32) (i32.const {version}))
   (func (export "vb_alloc") (param i32) (result i32)
@@ -96,17 +96,17 @@ fn module(version: u32, request: &[u8]) -> Vec<u8> {
     (if (i32.eq (local.get $name) (i32.const {g}))
       (then (call $say (i32.const 2240) (i32.const 2)) (return (i32.const 100))))
     (if (i32.eq (local.get $name) (i32.const {p}))
-      (then (call $say (i32.const 2112) (i32.const 38)) (return (i32.const 5))))
+      (then (call $say (i32.const 2112) (i32.const 42)) (return (i32.const 5))))
     (call $say (i32.const 1024) (i32.const {request_length}))
     (i32.const 100))
   (func (export "vb_wasm_session_step") (param i64 i32 i32) (result i32)
     (global.set $diag (local.get 1))
     (global.set $diag_len (local.get 2))
-    (call $say (i32.const 2048) (i32.const 38))
+    (call $say (i32.const 2048) (i32.const 42))
     (i32.const 0))
   (func (export "vb_wasm_session_cancel") (param i64) (result i32) (i32.const 1))
   (func (export "vb_wasm_session_close_hosted") (param i64) (result i32)
-    (call $say (i32.const 2176) (i32.const 6))
+    (call $say (i32.const 2176) (i32.const 10))
     (i32.const 1))
 )"#,
         t = u32::from(b't'),
@@ -211,6 +211,18 @@ fn a_reply_that_the_engine_would_not_take_gives_its_objects_back() {
         assert_eq!(outcome.diagnostics.as_bytes()[..3], [1, 1, error]);
         assert_eq!(host.released, [back, DOCUMENT]);
     }
+}
+
+#[test]
+fn the_objects_of_an_array_of_rows_go_back_too() {
+    let items = vec![HostValue::Object(object(7)), HostValue::Error(2042)];
+    let array = Array2D::new(1, 2, (1, 1), items).unwrap();
+    let mut host = TestHost {
+        answer: Some(Ok(HostValue::Array2D(array))),
+        ..TestHost::default()
+    };
+    run("r", &read_name(), &mut host, &options(Policy::Trusted)).unwrap();
+    assert_eq!(host.released, [DOCUMENT, object(7)]);
 }
 
 /// However a run ends, the host gets back each object once: the document that the engine held

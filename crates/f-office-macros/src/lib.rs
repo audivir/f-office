@@ -34,4 +34,4 @@ pub use inspection::{Capability, Handler, Inspection, Macro, Module, ProgramInfo
 pub use limits::{CancelToken, Limits, MAX_INPUT_BYTES};
 pub use policy::{Effect, Policy};
 pub use session::{Outcome, ReturnValue, RunError, Session, SessionOptions, Status};
-pub use value::{HostError, HostHandle, HostValue, InvokeKind, NamedArgument};
+pub use value::{Array2D, HostError, HostHandle, HostValue, InvokeKind, NamedArgument};

@@ -74,7 +74,8 @@ const fn kind_of(value: &HostValue) -> &'static str {
         HostValue::Double(_) => "a Double",
         HostValue::Text(_) => "a String",
         HostValue::Object(_) => "an object",
-        HostValue::Array(_) => "an array",
+        HostValue::Array(_) | HostValue::Array2D(_) => "an array",
+        HostValue::Error(_) => "an error value",
         HostValue::Nothing => "Nothing",
         HostValue::Missing => "a missing argument",
     }

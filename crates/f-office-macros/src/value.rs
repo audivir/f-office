@@ -39,6 +39,10 @@ pub enum HostValue {
     Object(HostHandle),
     /// An array, such as the items that `For Each` goes through.
     Array(Vec<Self>),
+    /// An array of rows and columns, such as the values of a range of cells.
+    Array2D(Array2D),
+    /// An error value, such as `CVErr` gives, by its number.
+    Error(i32),
     /// `Nothing`.
     Nothing,
     /// An optional argument that the macro left out.
@@ -50,13 +54,73 @@ impl HostValue {
     pub(crate) fn collect_handles(&self, handles: &mut Vec<HostHandle>) {
         match self {
             Self::Object(handle) => handles.push(*handle),
-            Self::Array(items) => {
+            Self::Array(items) | Self::Array2D(Array2D { items, .. }) => {
                 for item in items {
                     item.collect_handles(handles);
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// An array of rows and columns, each counted from a lower bound of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Array2D {
+    rows: u32,
+    columns: u32,
+    lower_row: i32,
+    lower_column: i32,
+    /// The values, row by row.
+    items: Vec<HostValue>,
+}
+
+impl Array2D {
+    /// The array of `rows` and `columns` whose first row and column have the numbers `lower`,
+    /// with the values `items` row by row. None when it has no row or no column, when the number
+    /// of the values is another, or when a bound is no `Long`.
+    #[must_use]
+    pub fn new(rows: u32, columns: u32, lower: (i32, i32), items: Vec<HostValue>) -> Option<Self> {
+        let (lower_row, lower_column) = lower;
+        let has_bounds = |lower: i32, count: u32| {
+            count
+                .checked_sub(1)
+                .is_some_and(|last| lower.checked_add_unsigned(last).is_some())
+        };
+        let fits = has_bounds(lower_row, rows)
+            && has_bounds(lower_column, columns)
+            && u64::from(rows) * u64::from(columns) == u64::try_from(items.len()).ok()?;
+        fits.then_some(Self {
+            rows,
+            columns,
+            lower_row,
+            lower_column,
+            items,
+        })
+    }
+
+    /// The number of rows.
+    #[must_use]
+    pub const fn rows(&self) -> u32 {
+        self.rows
+    }
+
+    /// The number of columns.
+    #[must_use]
+    pub const fn columns(&self) -> u32 {
+        self.columns
+    }
+
+    /// The numbers of the first row and of the first column.
+    #[must_use]
+    pub const fn lower(&self) -> (i32, i32) {
+        (self.lower_row, self.lower_column)
+    }
+
+    /// The values, row by row.
+    #[must_use]
+    pub fn items(&self) -> &[HostValue] {
+        &self.items
     }
 }
 

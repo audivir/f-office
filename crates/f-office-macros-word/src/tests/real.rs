@@ -1,5 +1,6 @@
 //! Macro tests run through the real engine, whose file the variable `F_OFFICE_MACRO_ENGINE`
-//! names. `macros.bin` holds the test modules `WordMacro`, `WordScenarios`, and `HostTests`.
+//! names. `macros.bin` holds the test modules `WordMacro`, `WordScenarios`, and `HostTests`;
+//! `renamed.bin` holds `Renamed`.
 
 use serde_json::{Map, Value, json};
 
@@ -95,6 +96,33 @@ fn the_other_members_give_their_values() {
     let run = run(&mut editor, "HostTests.Members");
     assert_eq!(returned(run.outcome.unwrap()), "True;6;6;ra;1|3;ra;False");
     assert!(!run.edited && !run.closed);
+}
+
+/// A procedure takes `ThisDocument` as a type, also when that module holds no code.
+#[test]
+#[ignore = "needs the engine's file in F_OFFICE_MACRO_ENGINE"]
+fn an_empty_document_module_is_a_type() {
+    let mut editor = document("draft", false);
+    let run = run(&mut editor, "HostTests.NamedDocument");
+    assert_eq!(returned(run.outcome.unwrap()), "dr");
+}
+
+/// The project of `Renamed.bas`, whose document module has the name `Letter`.
+#[test]
+#[ignore = "needs the engine's file in F_OFFICE_MACRO_ENGINE"]
+fn a_document_module_can_have_another_name() {
+    const RENAMED: &[u8] = include_bytes!("scenarios/renamed.bin");
+    let mut editor = document("draft", false);
+    let options = options(Policy::SafeReadOnly);
+    let run = run_macro(
+        &engine(),
+        RENAMED,
+        &mut editor,
+        "Renamed.Start",
+        &[],
+        options,
+    );
+    assert_eq!(returned(run.outcome.unwrap()), "dr");
 }
 
 /// The edits before the member that the host does not know stay, and one undo takes them back.

@@ -16,9 +16,6 @@ use crate::members::{Action, Class, Member, find};
 /// Word's `wdUndefined`, the value of a property that differs inside a range.
 const UNDEFINED: i32 = 9_999_999;
 
-/// The name of the document module of a Word project, which stands for the document.
-const DOCUMENT_MODULE: &str = "ThisDocument";
-
 /// An object that a macro holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Object {
@@ -82,20 +79,16 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
     }
 
     /// What a macro session on this host starts from. Its policy is still the default, under
-    /// which no macro runs.
+    /// which no macro runs. It names no document module, because a project can give that module
+    /// any name. A session that raises events adds the module's own name with
+    /// [`Self::document`].
     #[must_use]
     pub fn session_options(&self) -> SessionOptions {
-        let roots = [
-            "Application",
-            "ActiveDocument",
-            DOCUMENT_MODULE,
-            "Selection",
-        ];
+        let roots = ["Application", "ActiveDocument", "ThisDocument", "Selection"];
         SessionOptions {
             libraries: TypeLibraries::Word,
             session_id: self.objects.session_id(),
             roots: roots.map(str::to_owned).to_vec(),
-            documents: vec![(DOCUMENT_MODULE.to_owned(), self.document)],
             ..SessionOptions::default()
         }
     }

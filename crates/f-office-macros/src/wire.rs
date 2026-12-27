@@ -23,6 +23,9 @@ pub const MAX_DEPTH: usize = 16;
 /// The items of one array.
 pub const MAX_ARRAY_ITEMS: usize = 65_536;
 
+/// The values of one message of the host, with each array and each of its items.
+pub const MAX_VALUES: usize = 131_072;
+
 /// The arguments of an event.
 pub const MAX_ARGUMENTS: usize = 64;
 
@@ -112,8 +115,12 @@ pub enum WireError {
     TextNotUtf8,
     /// Arrays lie deeper than [`MAX_DEPTH`].
     TooDeep,
-    /// An array, a text or a list of arguments is longer than its limit.
+    /// An array, a text, a list of arguments or all values together are more than their limit.
     TooLong,
+    /// An array of rows and columns has no row, no column or a bound that is no `Long`.
+    Dimensions,
+    /// The engine names open files, which a session of this crate never has.
+    OpenFiles,
 }
 
 impl fmt::Display for WireError {
@@ -126,6 +133,8 @@ impl fmt::Display for WireError {
             Self::TextNotUtf8 => f.write_str("a text of it is not UTF-8"),
             Self::TooDeep => f.write_str("its arrays lie too deep"),
             Self::TooLong => f.write_str("a list or a text of it is too long"),
+            Self::Dimensions => f.write_str("an array of it has wrong bounds"),
+            Self::OpenFiles => f.write_str("it names open files"),
         }
     }
 }
@@ -148,4 +157,6 @@ mod tag {
     pub(super) const ARRAY: u8 = 0x0b;
     pub(super) const NOTHING: u8 = 0x0c;
     pub(super) const MISSING: u8 = 0x0d;
+    pub(super) const ARRAY_2D: u8 = 0x0e;
+    pub(super) const ERROR: u8 = 0x0f;
 }

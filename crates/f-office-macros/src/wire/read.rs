@@ -4,7 +4,7 @@ use super::{
     Finished, Invocation, MAX_ARRAY_ITEMS, MAX_DEPTH, MAX_TEXT_BYTES, Message, Request, VERSION,
     WireError, tag,
 };
-use crate::value::{HostHandle, HostValue, InvokeKind, NamedArgument};
+use crate::value::{Array2D, HostHandle, HostValue, InvokeKind, NamedArgument};
 
 /// The message of the engine that `bytes` hold.
 ///
@@ -117,6 +117,8 @@ impl<'b> Reader<'b> {
             tag::TEXT => HostValue::Text(self.text()?),
             tag::OBJECT => HostValue::Object(self.handle()?),
             tag::ARRAY => self.items(depth)?,
+            tag::ARRAY_2D => self.table(depth)?,
+            tag::ERROR => HostValue::Error(self.i32()?),
             other => return Err(WireError::UnknownTag(other)),
         })
     }
@@ -133,6 +135,33 @@ impl<'b> Reader<'b> {
             .map(HostValue::Array)
     }
 
+    /// An array of rows and columns that lies in `depth` arrays.
+    fn table(&mut self, depth: usize) -> Result<HostValue, WireError> {
+        if depth >= MAX_DEPTH {
+            return Err(WireError::TooDeep);
+        }
+        let (rows, columns) = (self.u32()?, self.u32()?);
+        let lower = (self.i32()?, self.i32()?);
+        let count = usize::try_from(u64::from(rows) * u64::from(columns))
+            .ok()
+            .filter(|count| *count <= MAX_ARRAY_ITEMS)
+            .ok_or(WireError::TooLong)?;
+        let items = (0..count)
+            .map(|_| self.value(depth + 1))
+            .collect::<Result<_, _>>()?;
+        Array2D::new(rows, columns, lower, items)
+            .map(HostValue::Array2D)
+            .ok_or(WireError::Dimensions)
+    }
+
+    /// The list of the engine's open files, which must be empty: a session offers no files.
+    fn no_files(&mut self) -> Result<(), WireError> {
+        match self.u32()? {
+            0 => Ok(()),
+            _ => Err(WireError::OpenFiles),
+        }
+    }
+
     fn message(&mut self) -> Result<Message, WireError> {
         match self.byte()? {
             0x01 => self.request(|reader| reader.text().map(Request::GetRoot)),
@@ -143,7 +172,11 @@ impl<'b> Reader<'b> {
                 Ok(Request::InvokeNamed(invocation, named))
             }),
             0x10 => self.finished().map(Message::Finished),
-            0x11 => self.handles().map(|freed| Message::Closed { freed }),
+            0x11 => {
+                let freed = self.handles()?;
+                self.no_files()?;
+                Ok(Message::Closed { freed })
+            }
             other => Err(WireError::UnknownTag(other)),
         }
     }
@@ -192,7 +225,7 @@ impl<'b> Reader<'b> {
         let vba_error_number = self.i32()?;
         let output = self.text()?;
         let value_text = self.text()?;
-        Ok(Finished {
+        let finished = Finished {
             ended,
             value: has_value.then_some((value_type, value_text)),
             error_line,
@@ -201,6 +234,8 @@ impl<'b> Reader<'b> {
             error_code: self.text()?,
             freed: self.handles()?,
             arguments: self.values()?,
-        })
+        };
+        self.no_files()?;
+        Ok(finished)
     }
 }
