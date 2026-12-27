@@ -2,10 +2,8 @@
 //! antialiasing, clips coverage above `clip_y`, applies the linear vertical opacity fade from
 //! `fade_start_y` to `fade_end_y`, blurs with a separable Gaussian, and paints in one color.
 
-use crate::shadow::{
-    MOST_BLUR_PIXELS, MOST_STROKE_PIXELS, alpha, blur, pixels, rasterize_outline,
-    rasterize_outlines,
-};
+use crate::params::{MOST_BLUR_PIXELS, MOST_STROKE_PIXELS};
+use crate::shadow::{alpha, blur, pixels, rasterize_outline, rasterize_outlines};
 use crate::soft_edge::sample_bilinear;
 use crate::{
     ColoredLayer, DrawError, MaskFormat, Reflection, ReflectionContent, Rgba, SoftEdgeBorder,

@@ -6,115 +6,35 @@
 use crate::columns::dot;
 use crate::gradient::{parameter, pixel_center, sample_stops};
 use crate::math::pow_unit;
+use crate::params::{
+    BALANCED_RIG, CIRCLE_RADICAND_FLOOR, FLAT_RIG, RELAXED_INSET_GROOVE_SLOPE,
+    RELAXED_INSET_OUTER_END, RELAXED_INSET_OUTER_SLOPE, RELAXED_INSET_SHELF_END,
+    SOFT_ROUND_RADICAND_FLOOR, SOFT_ROUND_SLOPE_SCALE, THREE_PT_LIGHTS,
+};
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels, rasterize_outline};
 use crate::trig::{cos_half_turn, sin_cos, sin_half_turn};
 use crate::{Angle, Bevel, BevelFill, BevelPreset, DrawError, LightRig};
 
 /// Unrotated specification for one directional light in `+x right, +y up, +z viewer` coordinates.
-struct LightSpec {
-    dir: [f64; 3],
-    diffuse: f64,
-    specular: f64,
-    shininess: f64,
+pub(crate) struct LightSpec {
+    pub(crate) dir: [f64; 3],
+    pub(crate) diffuse: f64,
+    pub(crate) specular: f64,
+    pub(crate) shininess: f64,
 }
 
 /// Ambient and two-light Blinn-Phong specification for a [`LightRig`].
-struct RigSpec {
-    ambient: f64,
-    lights: [LightSpec; 2],
+pub(crate) struct RigSpec {
+    pub(crate) ambient: f64,
+    pub(crate) lights: [LightSpec; 2],
 }
 
 /// One directional Phong light in `+x right, +y up, +z out` coordinates.
 pub(crate) struct PhongLight {
-    dir: [f64; 3],
-    diffuse: f64,
-    specular: f64,
+    pub(crate) dir: [f64; 3],
+    pub(crate) diffuse: f64,
+    pub(crate) specular: f64,
 }
-
-/// Shared three-point Phong rig (`threePt`, shininess `8`, zero ambient, pure white additive
-/// specular in sRGB) used by both 2-D `orthographicFront` bevels (`view = [0, 0, 1]`) and
-/// isometric 3-D shapes (`view` along the camera axis), rotated around `+Z` by the light-rig
-/// direction angle.
-const THREE_PT_LIGHTS: [PhongLight; 3] = [
-    PhongLight {
-        dir: [-0.28141, 0.70367, 0.65243],
-        diffuse: 1.0553,
-        specular: 0.3268,
-    },
-    PhongLight {
-        dir: [-0.28883, -0.59524, -0.74984],
-        diffuse: 0.9951,
-        specular: 0.2714,
-    },
-    PhongLight {
-        dir: [0.22733, -0.72970, 0.64487],
-        diffuse: 0.5312,
-        specular: 0.1340,
-    },
-];
-
-/// Uniform diffuse rig (`flat`): near-unit ambient with gentle top-right and opposing specular
-/// highlights, matching `a:lightRig rig="flat"`.
-const FLAT_RIG: RigSpec = RigSpec {
-    ambient: 0.992,
-    lights: [
-        LightSpec {
-            dir: [0.45, 0.45, 0.77],
-            diffuse: 0.0,
-            specular: 0.07,
-            shininess: 48.0,
-        },
-        LightSpec {
-            dir: [-0.45, -0.45, 0.77],
-            diffuse: 0.0,
-            specular: 0.01,
-            shininess: 48.0,
-        },
-    ],
-};
-
-/// Balanced two-light studio rig (`balanced`): angled top-left key light and lower-right fill,
-/// matching `a:lightRig rig="balanced"`.
-const BALANCED_RIG: RigSpec = RigSpec {
-    ambient: 0.32,
-    lights: [
-        LightSpec {
-            dir: [-0.35, 0.65, 0.67],
-            diffuse: 0.68,
-            specular: 0.22,
-            shininess: 24.0,
-        },
-        LightSpec {
-            dir: [0.40, -0.55, 0.73],
-            diffuse: 0.30,
-            specular: 0.06,
-            shininess: 24.0,
-        },
-    ],
-};
-
-/// Minimum radicand `1 - (1 - u)^2` for `BevelPreset::Circle`, bounding the edge slope at `u = 0`.
-const CIRCLE_RADICAND_FLOOR: f64 = 0.02;
-
-/// Minimum radicand `1 - (1 - u)^2` for `BevelPreset::SoftRound`, bounding the edge slope at
-/// `u = 0`.
-const SOFT_ROUND_RADICAND_FLOOR: f64 = 0.015;
-
-/// Slope scale of `BevelPreset::SoftRound` relative to `BevelPreset::Circle`.
-const SOFT_ROUND_SLOPE_SCALE: f64 = 0.85;
-
-/// Normalized inward distance where the outer ramp of `BevelPreset::RelaxedInset` ends.
-const RELAXED_INSET_OUTER_END: f64 = 0.35;
-
-/// Slope factor of the outer ramp of `BevelPreset::RelaxedInset`.
-const RELAXED_INSET_OUTER_SLOPE: f64 = 1.2;
-
-/// Normalized inward distance where the flat shelf of `BevelPreset::RelaxedInset` ends and the
-/// inner groove begins.
-const RELAXED_INSET_SHELF_END: f64 = 0.50;
-
-/// Peak negative slope factor of the inner half-sine groove of `BevelPreset::RelaxedInset`.
-const RELAXED_INSET_GROOVE_SLOPE: f64 = 2.2;
 
 /// Slopes below this magnitude are treated as flat faces to avoid zero-length normal division.
 const FLAT_SLOPE_EPSILON: f64 = 1e-6;

@@ -4,6 +4,7 @@
 
 use super::camera::Camera;
 use super::texture::Texture;
+use crate::params::{PIE_AMBIENT, PIE_LIGHT_PART};
 use crate::samples::{Inks, Projected, Triangle, TriangleFill};
 use crate::{DEGREE, Pie, SUBPIXELS, Slice, SliceGradient, WHOLE, trig};
 
@@ -13,16 +14,10 @@ const STEP: i64 = DEGREE;
 /// A full turn.
 const FULL_TURN: i64 = 360 * DEGREE;
 
-/// The share of a face's color that it keeps without light.
-const AMBIENT: f64 = 0.3895;
-
 /// The light in the camera's space, to the right, up the picture and away from the viewer: a
-/// face whose outward normal is `n` keeps [`AMBIENT`] and the dot product of `n` and this, when
+/// face whose outward normal is `n` keeps [`PIE_AMBIENT`] and the dot product of `n` and this, when
 /// above 0, of its color. It comes from the left, from above and from the viewer's side alike.
-const LIGHT: (f64, f64, f64) = (-LIGHT_PART, LIGHT_PART, -LIGHT_PART);
-
-/// Each part of [`LIGHT`].
-const LIGHT_PART: f64 = 0.4355;
+const LIGHT: (f64, f64, f64) = (-PIE_LIGHT_PART, PIE_LIGHT_PART, -PIE_LIGHT_PART);
 
 /// The triangles of `pie` seen by `camera`, with the gradients and the pattern tiles from which
 /// they take their colors.
@@ -384,7 +379,7 @@ fn push_edge(
 /// `normal`.
 fn brightness((x, y, z): (f64, f64, f64)) -> f64 {
     let (lx, ly, lz) = LIGHT;
-    AMBIENT + (x * lx + y * ly + z * lz).max(0.0)
+    PIE_AMBIENT + (x * lx + y * ly + z * lz).max(0.0)
 }
 
 /// `color` at `share` of each channel, rounded to the nearest, at most 255.

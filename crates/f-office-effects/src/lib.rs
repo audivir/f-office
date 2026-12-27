@@ -13,6 +13,7 @@ mod columns;
 mod gradient;
 mod iso3d;
 mod math;
+mod params;
 mod pie;
 mod reflection;
 mod samples;

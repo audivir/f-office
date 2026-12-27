@@ -5,6 +5,7 @@
 
 use crate::bevel::{BevelProfile, BoundedEdge, RigLights, lit_pixel};
 use crate::gradient::pixel_center;
+use crate::params::EDGE_BUCKET_COUNT;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels};
 use crate::{Angle, BevelPreset, DrawError, Iso3D, IsoCamera, LightRig};
 
@@ -92,7 +93,7 @@ impl Basis {
     pub(crate) fn of(camera: IsoCamera) -> Self {
         let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
         let inv_s3 = (1.0_f64 / 3.0).sqrt();
-        let inv_s6 = (1.0_f64 / 6.0).sqrt();
+        let inv_s6 = (1.0_f64 / (2.0 * 3.0)).sqrt();
         let z_y = (2.0_f64 / 3.0).sqrt();
         match camera {
             IsoCamera::TopUp => Self {
@@ -201,7 +202,6 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
 
 /// Number of horizontal `y`-buckets used to bound per-pixel edge queries.
 const EDGE_BUCKETS: usize = 256;
-const EDGE_BUCKETS_F64: f64 = 256.0;
 
 /// Maximum total edge references across all `y`-buckets.
 const MAX_BUCKET_ENTRIES: usize = 1 << 20;
@@ -254,7 +254,7 @@ impl EdgeRows {
 
     fn bucket(&self, y: f64) -> Option<usize> {
         let raw = ((y - self.y_min) * self.inv_span).floor();
-        if !raw.is_finite() || raw < 0.0 || raw >= EDGE_BUCKETS_F64 {
+        if !raw.is_finite() || raw < 0.0 || raw >= EDGE_BUCKET_COUNT {
             return None;
         }
         #[expect(
@@ -292,7 +292,7 @@ fn edge_bucket_range(
     (ay, by): (f64, f64),
     (margin, y_min, inv_span): (f64, f64, f64),
 ) -> (usize, usize) {
-    let last = EDGE_BUCKETS_F64 - 1.0;
+    let last = EDGE_BUCKET_COUNT - 1.0;
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -479,7 +479,7 @@ fn visible_walls(
         let top_b = basis.project([bx, by, top_z]);
         let bot_b = basis.project([bx, by, bot_z]);
         let bot_a = basis.project([ax, ay, bot_z]);
-        let depth = (top_a[2] + top_b[2] + bot_b[2] + bot_a[2]) * 0.25;
+        let depth = (top_a[2] + top_b[2] + bot_b[2] + bot_a[2]) / 4.0;
         let to_screen = |p: [f64; 3]| (tx + p[0], ty - p[1]);
         let poly = [
             to_screen(top_a),
