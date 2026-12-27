@@ -15306,6 +15306,41 @@ fn lays_out_3d_line_area_and_surface_scene_charts() {
     }
 }
 
+/// The names of a series axis take the widest one's width, half a line and 6.5 pt in the place of
+/// the 11 pt at the plot area's right, and nothing when the axis is hidden.
+#[test]
+fn leaves_the_names_of_a_series_axis_half_a_line_and_the_start_of_the_labels() {
+    let mut chart = three_reds(test_3d_group(false, true, None));
+    for (series, name) in chart.series.iter_mut().zip(["I", "Weekend", "II"]) {
+        series.name = Some(name.to_owned());
+    }
+    chart.series_axis = Some(Box::new(crate::chart::SeriesAxis {
+        hidden: false,
+        font: chart.font.clone(),
+        label_size: chart.label_size,
+        style: crate::chart::AxisTextStyle::default(),
+        label_fill: None,
+        line: ShapeLook::plain(Geometry::Line, None, None),
+        ticks: crate::chart::AxisTicks::NONE,
+    }));
+    with_layout_on(
+        |profile| profile.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let axis = chart.series_axis.as_deref().unwrap();
+            let props = super::styled_props(&axis.font, axis.label_size, axis.style);
+            let half_line = layout.lines_of(&props).unwrap().line.div_toward_zero(2);
+            let widest = layout.chart_text(&props, "Weekend").unwrap().width();
+            assert_eq!(
+                layout.series_axis_room(&chart, true),
+                Some(widest + half_line + half_points(13) - points(11))
+            );
+            assert_eq!(layout.series_axis_room(&chart, false), Some(Length::ZERO));
+            chart.series_axis.as_mut().unwrap().hidden = true;
+            assert_eq!(layout.series_axis_room(&chart, true), Some(Length::ZERO));
+        },
+    );
+}
+
 fn o07_bevel_test_theme() -> crate::Theme {
     use std::fmt::Write as _;
     let mut clr_slots = String::new();

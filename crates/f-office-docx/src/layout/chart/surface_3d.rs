@@ -24,7 +24,8 @@ use crate::chart::{
 use crate::layout::{Layout, decisions};
 use crate::params::{
     CHART_AXIS_STEPS, CHART_BUBBLE_NEG_OUTLINE_WIDTH, CHART_COLUMN_3D_LINE_TONE,
-    CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_OUTER_GAP, CHART_VALUE_LABEL_LEFT,
+    CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_LABEL_START, CHART_PLOT_RIGHT,
+    CHART_SERIES_NAME_BACK, CHART_SERIES_NAME_START,
 };
 
 /// A 3-D grid vertex with its exact numeric value (for contour-band clipping) and its 3-D
@@ -110,6 +111,17 @@ pub(super) fn series_axis_names(chart: &Columns) -> Vec<String> {
         .collect()
 }
 
+/// How far the line through the points `from` and `to` of the page runs across over the height
+/// `up`, rounded to the nearest unit, or nothing for a line that is level.
+fn run_beside(from: (Length, Length), to: (Length, Length), up: Length) -> Option<Length> {
+    let run = to.0 - from.0;
+    let rise = from.1 - to.1;
+    if rise <= Length::ZERO {
+        return Some(Length::ZERO);
+    }
+    up.checked_mul(run.units())?.checked_div_round(rise.units())
+}
+
 /// Elevation-band `(label, color)` entries for a surface chart legend over `axis`. Filled surfaces
 /// honor an explicit solid fill on series 0 if present; wireframe surfaces always take their band
 /// stroke colors from the chart style palette.
@@ -165,8 +177,9 @@ fn format_band_value(value: Decimal, format: Option<&crate::chart::LabelFormat>)
 }
 
 impl Layout<'_> {
-    /// Width to reserve on `plot.right` for visible `<c:serAx>` depth-axis labels, or zero when
-    /// no depth axis is shown.
+    /// How much further left the plot area ends for the names of a visible series axis at its
+    /// right, or zero when none is shown. The widest name, half a line of the names and
+    /// [`CHART_LINES_LABEL_START`] take the place of [`CHART_PLOT_RIGHT`].
     pub(super) fn series_axis_room(&mut self, chart: &Columns, active: bool) -> Option<Length> {
         let Some(axis) = chart.series_axis.as_deref() else {
             return Some(Length::ZERO);
@@ -179,17 +192,21 @@ impl Layout<'_> {
         for name in series_axis_names(chart) {
             widest = widest.max(self.chart_text(&props, &name)?.width());
         }
-        Some(widest + CHART_LINES_OUTER_GAP.div_toward_zero(2))
+        let half_line = self.lines_of(&props)?.line.div_toward_zero(2);
+        Some(widest + half_line + CHART_LINES_LABEL_START - CHART_PLOT_RIGHT)
     }
 
-    /// Paints `<c:serAx>` depth-axis labels along the projected right floor edge `(width, 0, z)`,
-    /// clamping against `right_edge` (the pre-`<c:serAx>` plot right edge so labels stop cleanly
-    /// inside the frame or before a right-side legend).
+    /// Paints `<c:serAx>` depth-axis labels beside the points of the projected right floor edge
+    /// `(width, 0, z)` at the `depths`, on a floor that is `floor` deep. Word goes half a line up
+    /// the edge from the point, or to the corner where the edge ends before that, and then
+    /// [`CHART_SERIES_NAME_BACK`] of a line down again. The name starts
+    /// [`CHART_SERIES_NAME_START`] right of there, its baseline as far below the point as a value
+    /// label's.
     pub(super) fn paint_series_axis_labels(
         &mut self,
         chart: &Columns,
-        (width, depths): (Length, &[Length]),
-        (picture, right_edge): (&ColumnPicture, Length),
+        (width, floor, depths): (Length, Length, &[Length]),
+        picture: &ColumnPicture,
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let Some(axis) = chart.series_axis.as_deref() else {
@@ -201,24 +218,17 @@ impl Layout<'_> {
         let props = styled_props(&axis.font, axis.label_size, axis.style);
         let lines = self.lines_of(&props)?;
         let down = lines.value_baseline_with(CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS)?;
-        let p_front = picture.page_point_3d(width, Length::ZERO, Length::ZERO)?;
-        let p_back = picture.page_point_3d(width, Length::ZERO, *depths.last()?)?;
-        let edge_run = (p_back.0 - p_front.0).units().abs();
-        let edge_rise = (p_front.1 - p_back.1).units().abs();
-        let slope_dx = if edge_rise > 0 && edge_run > 0 {
-            let num = i128::from(down.units()).checked_mul(i128::from(edge_run))?;
-            Length::from_units(
-                i64::try_from((num + i128::from(edge_rise) / 2) / i128::from(edge_rise)).ok()?,
-            )
-        } else {
-            Length::ZERO
-        };
+        let start = lines.of_line(CHART_SERIES_NAME_START)?;
+        let back = lines.of_line(CHART_SERIES_NAME_BACK)?;
+        let half_line = lines.line.div_toward_zero(2);
+        let front = picture.page_point_3d(width, Length::ZERO, Length::ZERO)?;
+        let corner = picture.page_point_3d(width, Length::ZERO, floor)?;
         let color = self.label_color(axis.label_fill.as_ref());
-        let max_right = right_edge - CHART_LINES_OUTER_GAP.div_toward_zero(2);
         for (name, &z) in series_axis_names(chart).into_iter().zip(depths) {
             let text = self.chart_text(&props, &name)?;
             let (px, py) = picture.page_point_3d(width, Length::ZERO, z)?;
-            let x = (px + CHART_VALUE_LABEL_LEFT + slope_dx).min(max_right - text.width());
+            let up = half_line.min(py - corner.1) - back;
+            let x = px + start + run_beside(front, corner, up)?;
             text.push_items(x, py + down, color, items)?;
         }
         Some(())
@@ -451,8 +461,8 @@ impl Layout<'_> {
                 .and_then(|depths| {
                     self.paint_series_axis_labels(
                         chart,
-                        (width, &depths),
-                        (picture, resolved.legend_twin.right),
+                        (width, floor_depth, &depths),
+                        picture,
                         items,
                     )
                 })

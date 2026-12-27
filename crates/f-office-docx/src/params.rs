@@ -1125,6 +1125,18 @@ pub const CHART_AXIS_STEP_LIMIT: i64 = 1_000;
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_LINES_LABEL_START: Length = point_parts(650, PERCENT);
+/// The part of its line by which a name of a series axis starts right of the point of the
+/// floor's edge that it names.
+///
+/// - unit: thousandths of the names' line
+/// - status: measured
+pub const CHART_SERIES_NAME_START: i64 = 546;
+/// The part of its line by which a name of a series axis lies further down the floor's edge than
+/// the point of the edge half a line above the one that it names.
+///
+/// - unit: thousandths of the names' line
+/// - status: measured
+pub const CHART_SERIES_NAME_BACK: i64 = 178;
 /// The part of the value labels' line in the gap from the end of the widest value label to
 /// the plot area.
 ///

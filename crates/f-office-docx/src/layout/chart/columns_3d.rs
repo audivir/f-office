@@ -196,17 +196,11 @@ impl Layout<'_> {
             let ser_ok = Clusters::of(chart, (shape.gap, PERCENT), width)
                 .and_then(|c| {
                     let (_, row_depth, _) = shape_depths(chart, shape, (c.thickness, width))?;
-                    let depths = super::surface_3d::series_label_depths(
-                        chart.bar_series().len(),
-                        row_depth.checked_mul(i64::try_from(chart.bar_series().len()).ok()?)?,
-                        Some(row_depth),
-                    )?;
-                    self.paint_series_axis_labels(
-                        chart,
-                        (width, &depths),
-                        (picture, resolved.legend_twin.right),
-                        items,
-                    )
+                    let rows = chart.bar_series().len();
+                    let floor = row_depth.checked_mul(i64::try_from(rows).ok()?)?;
+                    let depths =
+                        super::surface_3d::series_label_depths(rows, floor, Some(row_depth))?;
+                    self.paint_series_axis_labels(chart, (width, floor, &depths), picture, items)
                 })
                 .is_some();
             all &= ser_ok;
