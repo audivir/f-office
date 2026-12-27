@@ -84,3 +84,23 @@ fn a_bold_runs_own_line_lies_under_its_interior_and_half_inside_the_bold_outline
     let interior = line(600, Rgb::BLACK, Join::Miter);
     assert_eq!(lines, [None, Some(both), Some(interior)]);
 }
+
+#[test]
+fn the_text_carrier_marks_effect_only_for_filled_runs_with_a_text_outline() {
+    let form = BoldOutline::of(Length::from_units(51_000));
+    let red = Rgb { r: 255, g: 0, b: 0 };
+
+    let plain_face = Face::for_tests(Length::from_units(51_000));
+    let plain = form.runs(run(None), &plain_face);
+    assert!(!plain[0].effect);
+
+    let mut outlined_face = Face::for_tests(Length::from_units(51_000));
+    outlined_face.outline = Some(line(400, red, Join::Round));
+    let outlined_filled = form.runs(run(outlined_face.outline), &outlined_face);
+    assert!(outlined_filled[0].effect);
+
+    let mut unfilled_run = run(outlined_face.outline);
+    unfilled_run.filled = false;
+    let outlined_unfilled = form.runs(unfilled_run, &outlined_face);
+    assert!(!outlined_unfilled[0].effect);
+}

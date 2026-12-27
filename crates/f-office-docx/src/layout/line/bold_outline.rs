@@ -77,6 +77,7 @@ impl BoldOutline {
         let text = GlyphRun {
             outline: None,
             filled: false,
+            effect: run.effect || (run.filled && own.is_some()),
             ..run
         };
         [Some(text), line, Some(filled)]
