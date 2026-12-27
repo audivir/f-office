@@ -502,6 +502,14 @@ impl Fonts for FakeScripts {
         })
     }
 
+    fn math_accent(&self, _font: FontId) -> Option<f_office_fonts::MathAccent> {
+        Some(f_office_fonts::MathAccent {
+            accent_base_height: 450,
+            flattened_accent_base_height: 600,
+            min_connector_overlap: 20,
+        })
+    }
+
     fn vertical_variant(&self, font: FontId, glyph: u32, least: i32) -> Option<(u32, bool)> {
         FakeMath.vertical_variant(font, glyph, least)
     }
