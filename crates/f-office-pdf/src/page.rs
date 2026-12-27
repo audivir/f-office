@@ -1226,7 +1226,8 @@ fn prepare_groups<'a, W: Write>(
         }
         // Multi-glyph clusters and empty-text groups (such as stacked COLR v0 color emoji layers
         // after layer 0) wrap in `/ActualText` so PDF text extraction yields the exact cluster
-        // string (or `""`) rather than U+FFFD or a reused CID's `/ToUnicode` text.
+        // string (or `""`) rather than U+FFFD, and so does a glyph whose code writes another
+        // text in `/ToUnicode` (a second text of a CFF font's glyph).
         let use_actual_text = any_actual || multi || group_text.is_empty();
         out.push(PreparedGroup {
             glyphs,

@@ -10714,6 +10714,87 @@ fn decomposed_arabic_cluster_marks_extra_glyphs_and_preserves_trailing_character
     );
 }
 
+/// Mock font whose Thai shaper draws a SARA AM (U+0E33) as a NIKHAHIT (U+0E4D) and a SARA AA
+/// (U+0E32), with a tone mark between them, in one cluster with the consonant before it.
+struct DecomposedThai;
+
+impl crate::Fonts for DecomposedThai {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Joining.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Joining.glyph(font, ch)
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if matches!(glyph, 0x0E48 | 0x0E4D) {
+            0
+        } else {
+            100
+        })
+    }
+
+    fn shape(
+        &self,
+        _font: f_office_fonts::FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, f_office_fonts::ShapeFailure> {
+        let g = |glyph, advance| f_office_fonts::ShapedGlyph {
+            glyph,
+            advance,
+            offset: (0, 0),
+            cluster: 0,
+        };
+        Ok(match request.text {
+            "\u{0E01}\u{0E33}" => vec![g(0x0E01, 100), g(0x0E4D, 0), g(0x0E32, 100)],
+            "\u{0E01}\u{0E48}\u{0E33}" => {
+                vec![g(0x0E01, 100), g(0x0E4D, 0), g(0x0E48, 0), g(0x0E32, 100)]
+            }
+            _ => Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn decomposed_thai_sara_am_writes_its_nikhahit_as_an_extra_glyph() {
+    let settings = super::ShaperSettings::base();
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let shape = |text: &str| {
+        let mut shaper = super::Shaper::new(&DecomposedThai, &theme, &table, &settings);
+        let mut glyphs = Vec::new();
+        shaper.measure(&RunProps::default(), text, &mut glyphs);
+        glyphs
+            .into_iter()
+            .map(|g| (g.ch, g.id, g.source))
+            .collect::<Vec<_>>()
+    };
+
+    // KO KAI and SARA AM: the NIKHAHIT is `Decomposed`, the SARA AA carries the SARA AM.
+    assert_eq!(
+        shape("\u{0E01}\u{0E33}"),
+        [
+            ('\u{0E01}', 0x0E01, super::GlyphSource::Text),
+            ('\u{0E01}', 0x0E4D, super::GlyphSource::Decomposed),
+            ('\u{0E33}', 0x0E32, super::GlyphSource::Text),
+        ]
+    );
+
+    // With MAI EK between them, the tone mark's glyph carries the tone mark.
+    assert_eq!(
+        shape("\u{0E01}\u{0E48}\u{0E33}"),
+        [
+            ('\u{0E01}', 0x0E01, super::GlyphSource::Text),
+            ('\u{0E01}', 0x0E4D, super::GlyphSource::Decomposed),
+            ('\u{0E48}', 0x0E48, super::GlyphSource::Text),
+            ('\u{0E33}', 0x0E32, super::GlyphSource::Text),
+        ]
+    );
+}
+
 #[test]
 fn proportional_punctuation_font_marks_punctuation_half_absent_and_skips_kerning() {
     struct PropPunctFonts;

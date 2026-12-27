@@ -1662,19 +1662,22 @@ fn retain_shaped_stretches(stretches: &mut Vec<Stretch>, chars: &[char], after: 
     });
 }
 
-/// Returns `(decomposed_extra, base_ligature_extra)` for an Arabic cluster of `group` shaped into
-/// `glyph_count` glyphs: extra detached mark glyphs after `g_0` when `glyph_count > group.len()`,
-/// or medial combining-mark characters absorbed into `g_0` when `1 < glyph_count < group.len()`
-/// and the cluster ends on a base letter.
-fn arabic_cluster_offsets(group: &[char], glyph_count: usize) -> (usize, usize) {
-    let is_arabic = group
-        .first()
-        .is_some_and(|&ch| ShapedScript::of(ch) == Some(ShapedScript::Arabic));
-    if !is_arabic {
+/// Returns `(decomposed_extra, base_ligature_extra)` for a cluster of `group` shaped into
+/// `glyph_count` glyphs. An Arabic or Thai cluster with more glyphs than characters has
+/// `glyph_count - group.len()` extra glyphs after `g_0`: the detached mark glyphs of an Arabic
+/// ligature, or the NIKHAHIT that a Thai SARA AM draws before its tone mark and its SARA AA. An
+/// Arabic cluster with `1 < glyph_count < group.len()` that ends on a base letter absorbs its
+/// medial combining-mark characters into `g_0`.
+fn decomposed_cluster_offsets(group: &[char], glyph_count: usize) -> (usize, usize) {
+    let script = group.first().and_then(|&ch| ShapedScript::of(ch));
+    if !matches!(script, Some(ShapedScript::Arabic | ShapedScript::Thai)) {
         return (0, 0);
     }
     if glyph_count > group.len() {
         return (glyph_count - group.len(), 0);
+    }
+    if script != Some(ShapedScript::Arabic) {
+        return (0, 0);
     }
     let ends_on_letter = group
         .last()
@@ -1690,13 +1693,13 @@ fn arabic_cluster_offsets(group: &[char], glyph_count: usize) -> (usize, usize) 
 fn cluster_char_at(
     group: &[char],
     index: usize,
-    (arabic_extra, base_ligature_extra): (usize, usize),
+    (decomposed_extra, base_ligature_extra): (usize, usize),
 ) -> (Option<char>, bool) {
-    if arabic_extra > 0 && index > 0 && index <= arabic_extra {
+    if decomposed_extra > 0 && index > 0 && index <= decomposed_extra {
         return (group.first().copied(), true);
     }
-    let ch = if arabic_extra > 0 && index > arabic_extra {
-        group.get(index - arabic_extra).copied()
+    let ch = if decomposed_extra > 0 && index > decomposed_extra {
+        group.get(index - decomposed_extra).copied()
     } else if base_ligature_extra > 0 && index > 0 {
         group.get(index + base_ligature_extra).copied()
     } else {
@@ -4879,11 +4882,11 @@ impl<'a> Shaper<'a> {
         (out, format_characters): (&mut Vec<Glyph>, &mut FormatCharacters),
     ) {
         let len = cluster_glyphs.len();
-        let (arabic_extra, base_ligature_extra) = arabic_cluster_offsets(group, len);
+        let (decomposed_extra, base_ligature_extra) = decomposed_cluster_offsets(group, len);
         let mut whole = false;
         for (index, shaped) in cluster_glyphs.iter().enumerate() {
             let (ch, decomposed) =
-                cluster_char_at(group, index, (arabic_extra, base_ligature_extra));
+                cluster_char_at(group, index, (decomposed_extra, base_ligature_extra));
             if !decomposed {
                 format_characters.note(ch, out.len());
             }

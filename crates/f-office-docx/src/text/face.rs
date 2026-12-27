@@ -1145,9 +1145,10 @@ pub(crate) enum GlyphSource {
     /// It is a tatweel (U+0640) of a kashida, which a justified line adds to lengthen a letter
     /// joint. Word writes its text in a PDF as a space.
     Kashida,
-    /// It is an extra glyph produced when Arabic OpenType shaping decomposes a cluster into more
-    /// glyphs than characters (such as a detached dot mark of a ligature). Word writes its text in
-    /// a PDF as a space while layout keeps its cluster character.
+    /// It is an extra glyph produced when the shaping of Arabic or Thai text decomposes a cluster
+    /// into more glyphs than characters, such as a detached dot mark of an Arabic ligature or the
+    /// NIKHAHIT of a Thai SARA AM. Word writes its text in a PDF as a space while layout keeps its
+    /// cluster character.
     Decomposed,
 }
 
