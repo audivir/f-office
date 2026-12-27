@@ -1305,14 +1305,18 @@ fn fills_the_window_over_the_held_size_in_whole_pixels() {
             (131 * 34_400, 1_763 * 2_560),
             (105 * 21_500, 1_411 * 1_600)
         )
-        .map(|share| (share, f_office_emf::ScreenGrid::new((131, 105), (0, 0), 16)))
+        .map(|share| super::WmfPlacement {
+            share: Some((share, f_office_emf::ScreenGrid::new((131, 105), (0, 0), 16))),
+            skip_wmfc: false,
+            vml_bbox_px: Some((132, 106)),
+        })
     );
     // 100 by 80 units at 96 an inch: 2,645 by 2,116 hundredths of a millimeter, rounded down,
     // which are 196.837 by 157.470 pixels; the window fills the nearest whole pixels, 197 across,
     // rounded up, by 157 down, rounded down.
     let bitmap = placeable_wmf((100, 80), 96, &[stretch_dib(0, 0, 100, 80)]);
     assert_eq!(
-        screen_form_share(screen, &bitmap).map(|(share, _)| share),
+        screen_form_share(screen, &bitmap).and_then(|p| p.share.map(|(share, _)| share)),
         f_office_emf::WindowShare::new(
             (197 * 34_400, 2_645 * 2_560),
             (157 * 21_500, 2_116 * 1_600)
@@ -1576,6 +1580,39 @@ fn detects_single_bitmap_wmf_within_one_logical_unit_of_window() {
     ] {
         assert!(!check(false, &records).1, "expected form for {records:?}");
     }
+}
+
+#[test]
+fn snaps_vml_wmf_form_image_edges_to_sixteenths_of_plus_one_bbox_pixel() {
+    let (profile, own) = crate::Target::all()
+        .find_map(|target| {
+            let profile = Profile::of(target).ok()?;
+            let own = profile.screen()?;
+            Some((profile, own))
+        })
+        .expect("a target with a screen");
+    let quirks = profile
+        .with_variant(WmfForm::ScreenForm)
+        .with_variant(WmfShapeEdges::ScreenSteps)
+        .quirks();
+    let frame = f_office_emf::Frame {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: Length::from_points(110).unwrap(),
+        height: Length::from_points(81).unwrap(),
+    };
+    // 596x434 @ 400 dpi with overflowing DIB (600x434): held P=(282, 205), Form /BBox=(283, 206).
+    // 206 * (205 / 205.023) = 205.977 -> rounds to 206.000/206 = exact frame.height (81.0000 pt),
+    // rather than 80.9908 pt.
+    let wmf = placeable_wmf((596, 434), 400, &[stretch_dib(0, 0, 600, 434)]);
+    let (played, direct) =
+        super::play_wmf_checked(&quirks, Some(own), (true, false), &wmf, frame).expect("played");
+    assert!(!direct);
+    let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] = played.value.as_slice()
+    else {
+        panic!("expected single image");
+    };
+    assert_eq!(image.height, frame.height);
 }
 
 /// For each target whose profile has a screen, what `play_wmf` draws of `file` in a frame of 50

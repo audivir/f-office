@@ -3693,6 +3693,53 @@ pub(in crate::layout) fn play_wmf(
 /// Like [`play_wmf`], also returning `true` when a VML WMF file's only drawing is one bitmap
 /// whose destination rectangle lies within one logical unit of its window on every edge, so the
 /// target draws it directly as an image over the frame without the VML metafile half-dot shift.
+#[derive(Debug, PartialEq)]
+struct WmfPlacement {
+    share: Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)>,
+    skip_wmfc: bool,
+    vml_bbox_px: Option<(u64, u64)>,
+}
+
+fn wmf_placement(
+    quirks: &Quirks,
+    screen: Option<crate::configuration::ScreenPixels>,
+    from_vml: bool,
+    has_color_effect: bool,
+    bytes: &[u8],
+) -> WmfPlacement {
+    match quirks.wmf_form {
+        WmfForm::WholeBox => WmfPlacement {
+            share: None,
+            skip_wmfc: false,
+            vml_bbox_px: None,
+        },
+        // quirk: WmfForm::ScreenForm (src/quirks.rs)
+        WmfForm::ScreenForm => {
+            if from_vml && has_color_effect {
+                WmfPlacement {
+                    share: vml_color_share(bytes),
+                    skip_wmfc: true,
+                    vml_bbox_px: None,
+                }
+            } else if from_vml {
+                screen
+                    .and_then(|screen| screen_form_share(screen, bytes))
+                    .unwrap_or(WmfPlacement {
+                        share: None,
+                        skip_wmfc: false,
+                        vml_bbox_px: None,
+                    })
+            } else {
+                WmfPlacement {
+                    share: screen.and_then(|screen| own_size_share(screen, bytes)),
+                    skip_wmfc: false,
+                    vml_bbox_px: None,
+                }
+            }
+        }
+    }
+}
+
 pub(in crate::layout) fn play_wmf_checked(
     quirks: &Quirks,
     screen: Option<crate::configuration::ScreenPixels>,
@@ -3702,27 +3749,15 @@ pub(in crate::layout) fn play_wmf_checked(
 ) -> Option<(f_office_emf::Warned<Vec<f_office_emf::Drawing>>, bool)> {
     let span = emf_span(quirks, from_vml);
     let whole = f_office_emf::WindowShare::WHOLE;
-    let (share, skip_wmfc) = match quirks.wmf_form {
-        WmfForm::WholeBox => (None, false),
-        // quirk: WmfForm::ScreenForm (src/quirks.rs)
-        WmfForm::ScreenForm => {
-            if from_vml && has_color_effect {
-                (vml_color_share(bytes), true)
-            } else {
-                (
-                    screen.and_then(|screen| {
-                        if from_vml {
-                            screen_form_share(screen, bytes)
-                        } else {
-                            own_size_share(screen, bytes)
-                        }
-                    }),
-                    false,
-                )
-            }
-        }
-    };
-    let share = share.map(|share| shape_edges(quirks, share));
+    let WmfPlacement {
+        share,
+        skip_wmfc,
+        vml_bbox_px,
+    } = wmf_placement(quirks, screen, from_vml, has_color_effect, bytes);
+    let (share, on_screen) = share.map_or((None, false), |share| {
+        let (share, on_screen) = shape_edges(quirks, share);
+        (Some(share), on_screen)
+    });
     let play = |window| {
         if skip_wmfc {
             crate::metafile::play_wmf_outer(bytes, frame, span, window)
@@ -3733,7 +3768,7 @@ pub(in crate::layout) fn play_wmf_checked(
     let Some(share) = share else {
         return play(whole).map(|played| (played, false));
     };
-    let played = play(share)?;
+    let mut played = play(share)?;
     if !from_vml {
         return Some((played, false));
     }
@@ -3770,19 +3805,22 @@ pub(in crate::layout) fn play_wmf_checked(
             return Some((over_frame, true));
         }
     }
+    if on_screen && let Some(bbox_px) = vml_bbox_px {
+        snap_vml_wmf_images(&mut played.value, frame, bbox_px);
+    }
     Some((played, false))
 }
 
 /// The share of a WMF file's window, under `WmfShapeEdges::ScreenSteps` drawn on the pixels of
-/// its screen grid.
+/// its screen grid, and whether it uses screen steps.
 fn shape_edges(
     quirks: &Quirks,
     (share, grid): (f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>),
-) -> f_office_emf::WindowShare {
+) -> (f_office_emf::WindowShare, bool) {
     match quirks.wmf_shape_edges {
-        WmfShapeEdges::Exact => share,
+        WmfShapeEdges::Exact => (share, false),
         // quirk: WmfShapeEdges::ScreenSteps (src/quirks.rs)
-        WmfShapeEdges::ScreenSteps => grid.map_or(share, |grid| share.on_screen(grid)),
+        WmfShapeEdges::ScreenSteps => (grid.map_or(share, |grid| share.on_screen(grid)), true),
     }
 }
 
@@ -3809,8 +3847,60 @@ fn vml_color_share(
     Some((share, screen_grid((w, h), (0, 0))))
 }
 
+/// Snaps each unturned, unclipped image edge in a VML WMF form's drawings to the nearest
+/// `1 / WMF_SCREEN_STEPS_PER_PIXEL` step of the form's `(P + 1)` screen-pixel `/BBox`.
+fn snap_vml_wmf_images(
+    drawings: &mut [f_office_emf::Drawing],
+    frame: f_office_emf::Frame,
+    (bbox_w, bbox_h): (u64, u64),
+) {
+    let snap_edge = |pos: Length, origin: Length, span: Length, bbox_px: u64| {
+        let steps = i128::from(bbox_px) * i128::from(params::WMF_SCREEN_STEPS_PER_PIXEL);
+        let span_u = i128::from(span.units());
+        if span_u <= 0 || steps <= 0 {
+            return pos;
+        }
+        let rel = i128::from(pos.units() - origin.units());
+        let scaled = rel * steps;
+        let rounded = if scaled >= 0 {
+            (2 * scaled + span_u) / (2 * span_u)
+        } else {
+            (2 * scaled - span_u) / (2 * span_u)
+        };
+        let snapped = if rounded >= 0 {
+            (rounded * span_u + steps / 2) / steps
+        } else {
+            (rounded * span_u - steps / 2) / steps
+        };
+        i64::try_from(snapped).map_or(pos, |u| origin + Length::from_units(u))
+    };
+    for drawing in drawings {
+        match drawing {
+            f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))
+                if image.turn.is_none() && image.clip.is_none() =>
+            {
+                let left = snap_edge(image.x, frame.x, frame.width, bbox_w);
+                let top = snap_edge(image.y, frame.y, frame.height, bbox_h);
+                let right = snap_edge(image.x + image.width, frame.x, frame.width, bbox_w);
+                let bottom = snap_edge(image.y + image.height, frame.y, frame.height, bbox_h);
+                if right > left && bottom > top {
+                    image.x = left;
+                    image.y = top;
+                    image.width = right - left;
+                    image.height = bottom - top;
+                }
+            }
+            f_office_emf::Drawing::Clipped(clipped) => {
+                snap_vml_wmf_images(&mut clipped.drawings, frame, (bbox_w, bbox_h));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The share of a picture's box, across and down, that the window of a WMF file with a
-/// placeable header fills on `screen` under `WmfForm::ScreenForm`. On each side, the file's
+/// placeable header fills on `screen` under `WmfForm::ScreenForm`, and the `(P + 1)` screen-pixel
+/// form `/BBox` when its grid fits. On each side, the file's
 /// own size is held in whole steps of `WMF_SIZE_STEPS_PER_MILLIMETER`, rounded down; that size
 /// in pixels of the screen, rounded to the nearest whole pixel, is what the window fills, and
 /// the size itself fills the box. A file without a placeable header, or a side of less than half
@@ -3818,7 +3908,7 @@ fn vml_color_share(
 fn screen_form_share(
     screen: crate::configuration::ScreenPixels,
     file: &[u8],
-) -> Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)> {
+) -> Option<WmfPlacement> {
     use f_office_units::scale::{TENTHS_OF_MM_PER_INCH, TENTHS_OF_MM_PER_MM};
     let size = f_office_emf::placeable_size(file)?;
     let steps_per_inch = u64::try_from(TENTHS_OF_MM_PER_INCH).ok()?
@@ -3838,7 +3928,16 @@ fn screen_form_share(
     let (pixels_across, extent_across) = share_of(size.across, across);
     let (pixels_down, extent_down) = share_of(size.down, down);
     let share = f_office_emf::WindowShare::new(extent_across, extent_down)?;
-    Some((share, screen_grid((pixels_across, pixels_down), (0, 0))))
+    let grid = screen_grid((pixels_across, pixels_down), (0, 0));
+    let vml_bbox_px = grid
+        .is_some()
+        .then(|| pixels_across.checked_add(1).zip(pixels_down.checked_add(1)))
+        .flatten();
+    Some(WmfPlacement {
+        share: Some((share, grid)),
+        skip_wmfc: false,
+        vml_bbox_px,
+    })
 }
 
 /// The share of a picture's box, across and down, that the window of the WMF file of a DrawingML
