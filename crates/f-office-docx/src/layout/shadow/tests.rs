@@ -724,13 +724,11 @@ fn trimmable_effect_header_matches_encoded_scene_tags() {
     assert_eq!(trimmable_effect_pixels(&pixels_bytes), None);
 }
 
-#[test]
-fn iso_projection_maps_rects_paths_groups_and_rejects_unprojectable_items() {
+fn sample_iso_projection() -> (
+    super::IsoProjection,
+    f_office_units::Edges<f_office_units::Length>,
+) {
     use f_office_drawingml::effect::ShapeThreeD;
-    use f_office_paint::{
-        GradientItem, GradientStop, Group, GroupClip, Image, ImageColor, ImageFormat, ImageItem,
-        InkConversion, Rect,
-    };
     use f_office_units::{Edges, Length};
     use f_office_warnings::Warnings;
     use f_office_xml::{Document, Limits};
@@ -748,28 +746,37 @@ fn iso_projection_maps_rects_paths_groups_and_rejects_unprojectable_items() {
         right: Length::from_points(100).unwrap(),
         bottom: Length::from_points(50).unwrap(),
     };
-    let proj = super::IsoProjection::of(&three_d, frame);
-    let fonts = crate::layout::testing::Fake;
+    (super::IsoProjection::of(&three_d, frame), frame)
+}
 
+#[test]
+fn iso_projection_maps_rects_and_groups_preserving_clip_and_opacity() {
+    use f_office_paint::{Group, GroupClip, Rect};
+    use f_office_units::Length;
+
+    let (proj, _) = sample_iso_projection();
+    let fonts = crate::layout::testing::Fake;
+    let yellow = Rgb {
+        r: 255,
+        g: 255,
+        b: 0,
+    };
     let rect = Item::Rect(Rect {
         x: Length::from_points(10).unwrap(),
         y: Length::from_points(20).unwrap(),
         width: Length::from_points(30).unwrap(),
         height: Length::from_points(4).unwrap(),
-        color: Rgb {
-            r: 255,
-            g: 255,
-            b: 0,
-        },
+        color: yellow,
     });
     let clip = GroupClip::rect(
-        Length::from_points(0).unwrap(),
-        Length::from_points(0).unwrap(),
+        Length::ZERO,
+        Length::ZERO,
         Length::from_points(100).unwrap(),
         Length::from_points(50).unwrap(),
     );
-    let group = Item::Group(Group::of_page(vec![rect], clip));
-    let out = proj.project_items(&fonts, &[group]).unwrap();
+    let out = proj
+        .project_items(&fonts, &[Item::Group(Group::of_page(vec![rect], clip))])
+        .unwrap();
     let [Item::Group(projected)] = out.as_slice() else {
         panic!("expected projected group");
     };
@@ -779,17 +786,19 @@ fn iso_projection_maps_rects_paths_groups_and_rejects_unprojectable_items() {
         panic!("expected rect projected as path");
     };
     assert_eq!(path.commands.len(), 5);
-    assert_eq!(
-        path.color,
-        Rgb {
-            r: 255,
-            g: 255,
-            b: 0
-        }
-    );
+    assert_eq!(path.color, yellow);
+}
 
-    // An image inside a text-box group must decline projection so the caller keeps the whole
-    // shape flat with a warning.
+#[test]
+fn iso_projection_rejects_unprojectable_items() {
+    use f_office_paint::{
+        GradientItem, GradientStop, Group, GroupClip, Image, ImageColor, ImageFormat, ImageItem,
+        InkConversion,
+    };
+    use f_office_units::Length;
+
+    let (proj, frame) = sample_iso_projection();
+    let fonts = crate::layout::testing::Fake;
     let img = Item::Image(ImageItem {
         x: frame.left,
         y: frame.top,
