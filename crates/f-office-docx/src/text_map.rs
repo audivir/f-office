@@ -2133,6 +2133,91 @@ mod tests {
         }
     }
 
+    /// A body with a table whose cell holds a table with a row of two cells that breaks across
+    /// pages, after the paragraph `before`.
+    fn nested_breaking_row(before: &str) -> String {
+        use std::fmt::Write;
+
+        let mut cells = String::new();
+        for cell in ["A", "B"] {
+            cells.push_str(r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#);
+            for line in 0..60 {
+                let _ = write!(cells, "<w:p><w:r><w:t>{cell} {line:02}</w:t></w:r></w:p>");
+            }
+            cells.push_str("</w:tc>");
+        }
+        format!(
+            concat!(
+                "<w:p><w:r><w:t xml:space=\"preserve\">{before}</w:t></w:r></w:p>",
+                r#"<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/></w:tblPr>"#,
+                r#"<w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc>"#,
+                r#"<w:tcPr><w:tcW w:w="9000" w:type="dxa"/></w:tcPr>"#,
+                r#"<w:tbl><w:tblPr><w:tblW w:w="8000" w:type="dxa"/></w:tblPr>"#,
+                r#"<w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>"#,
+                "<w:tr>{cells}</w:tr></w:tbl><w:p/></w:tc></w:tr></w:tbl>",
+                "<w:p><w:r><w:t>After</w:t></w:r></w:p>"
+            ),
+            before = before,
+            cells = cells
+        )
+    }
+
+    /// The texts of the body's paragraphs that a cell of [`nested_breaking_row`] holds, in the
+    /// order of the body text.
+    fn nested_cell_texts(engine: &EditableLayoutEngine) -> Vec<String> {
+        engine
+            .text_map()
+            .story(TextStory::Body)
+            .iter()
+            .map(|paragraph| paragraph.text.clone())
+            .filter(|text| text.starts_with("A ") || text.starts_with("B "))
+            .collect()
+    }
+
+    /// The row of a table in a cell that breaks across pages keeps its cells' paragraphs in the
+    /// body text one cell after the other, as the source holds them and as a row of a table of
+    /// the body keeps them: on open, after an edit of the paragraph before the tables, and in a
+    /// fresh open of the edited body.
+    #[test]
+    fn the_cells_of_a_nested_row_that_breaks_across_pages_keep_their_order() {
+        let fonts = test_fonts();
+        let art = ArtPictures::default();
+        let expected: Vec<String> = ["A", "B"]
+            .iter()
+            .flat_map(|cell| (0..60).map(move |line| format!("{cell} {line:02}")))
+            .collect();
+        let mut engine = EditableLayoutEngine::open_bytes(
+            &build_docx(&nested_breaking_row("Before")),
+            Options::default(),
+            (&fonts, &art),
+            None,
+        )
+        .unwrap();
+        let cell_pages: Vec<usize> = engine
+            .text_map()
+            .lines
+            .iter()
+            .filter(|line| line.cell.is_some())
+            .map(|line| line.page)
+            .collect();
+        assert!(
+            cell_pages.iter().max() > cell_pages.iter().min(),
+            "the row breaks across pages"
+        );
+        assert_eq!(nested_cell_texts(&engine), expected, "on open");
+        let edited = "<w:p><w:r><w:t>Before and more</w:t></w:r></w:p>";
+        engine.update_paragraph(0, edited, (&fonts, &art)).unwrap();
+        assert_eq!(nested_cell_texts(&engine), expected, "after the edit");
+        let fresh = EditableLayoutEngine::open_bytes(
+            &build_docx(&nested_breaking_row("Before and more")),
+            Options::default(),
+            (&fonts, &art),
+            None,
+        )
+        .unwrap();
+        assert_eq!(nested_cell_texts(&fresh), expected, "on a fresh open");
+    }
+
     fn assert_story_lookups_parity(
         tm: &super::TextMap,
         full: &super::Read<'_>,

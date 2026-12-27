@@ -5,8 +5,9 @@
 //! and at the limits of the row that ends the region where that row splits. The layout lays the
 //! content out again from its start each time its cut on a page changes, with its parts on the
 //! pages before as they stand there, so that the lines stay as they are laid out once. A table
-//! in a cell of a row that splits does the same over the parts of the cell; there the records of
-//! a part's lines stand together, so a part's records come with its layout when it is placed.
+//! in a cell of a row that splits does the same over the parts of the cell; there each part takes
+//! the records placed while the layout fills it, so a part's records come with its layout when it
+//! is placed.
 
 use std::ops::Range;
 
@@ -14,6 +15,7 @@ use f_office_paint::Item;
 use f_office_units::Length;
 
 use super::merges::{Carried, LaterPart, Merges, RegionStart};
+use super::part_records::PartRecords;
 use super::split::{NO_LIMIT, Part, PartLimits, PlacedPart, SplitCell, carried_cell};
 use super::{Shape, Slot, move_items_by};
 use crate::layout::notes::PageNotes;
@@ -130,8 +132,7 @@ impl Layout<'_> {
         let last = parts.len();
         let laid = (parts.into_iter().enumerate().skip(from.saturating_sub(1)))
             .map(|(index, part)| LaidPart {
-                records: (self.output.placed.get(part.records))
-                    .map_or_else(Vec::new, <[_]>::to_vec),
+                records: part.records.lines(&self.output.placed),
                 items: part.items,
                 // A part before the last ends with the cell's bottom margin.
                 bottom: if index + 1 < last {
@@ -187,7 +188,7 @@ impl Layout<'_> {
                 from += length;
                 Part {
                     items,
-                    records: from - length..from,
+                    records: PartRecords::from(from - length..from),
                     bottom,
                     notes: PageNotes::default(),
                     rests: None,
@@ -222,7 +223,7 @@ impl Layout<'_> {
             limit,
             moved,
         });
-        start.records = carried.records.clone();
+        start.records = carried.records.span();
         // In a cell's part, the part's records come with its layout again, after the records
         // so far there.
         let tail = self.output.placed.len();
@@ -232,7 +233,7 @@ impl Layout<'_> {
                 set_start(merges, at, start);
                 return (carried, None);
             }
-            None => carried.records.clone(),
+            None => carried.records.span(),
         };
         let step = start.later.len();
         let next = self.next_area(merges);
@@ -318,7 +319,7 @@ impl Layout<'_> {
         let mut items = part.items;
         move_items_by(&mut items, moved.0, moved.1);
         self.items.extend(items);
-        self.carried_records(part.records, moved);
+        self.carried_records(&part.records, moved);
         open.items = from..self.items.len();
         open.bottom = part.bottom + moved.1;
         open.align_bottom = open.bottom;
@@ -377,7 +378,7 @@ impl Layout<'_> {
         if parts.is_empty() {
             return;
         }
-        let old = (carried.records.clone(), usize::MAX);
+        let old = (carried.records.span(), usize::MAX);
         let (parts, records) = self.placed_parts(merges, old, parts);
         start.records = start.records.start..records.end;
         let mut parts = parts.into_iter();
@@ -488,9 +489,9 @@ pub(super) fn shift_records(merges: &mut Merges, from: usize, to: usize) {
             shift(&mut start.records);
         }
         if let Some(carried) = open.carried.as_mut() {
-            shift(&mut carried.records);
+            carried.records.shift(from, to);
             for part in &mut carried.later {
-                shift(&mut part.records);
+                part.records.shift(from, to);
             }
         }
     }

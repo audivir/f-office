@@ -11,6 +11,7 @@ mod keeps;
 mod merges;
 mod nested;
 mod overlap;
+mod part_records;
 mod row_breaks;
 mod row_flow;
 mod row_starts;

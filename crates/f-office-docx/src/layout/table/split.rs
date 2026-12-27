@@ -19,6 +19,7 @@ use f_office_units::Length;
 
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::merges::{Carried, Merges, Open, RegionCut};
+use super::part_records::PartRecords;
 use super::rows::{cell_fills, stays_here};
 use super::shape::{Above, PageEdges};
 use super::{Shape, Slot, align, move_items, move_items_by};
@@ -167,8 +168,14 @@ pub(in crate::layout) struct Fragment {
     page_notes: PageNotes,
     /// The parts that are full.
     parts: Vec<Part>,
-    /// The number of line records when the part being filled started.
+    /// The number of line records when the part being filled started, or when the last row of
+    /// a table in the cell that split over the cell's parts ended: the records from it on are
+    /// those of the part being filled.
     part_start: usize,
+    /// The records before `part_start` that rows of a table in the cell that split over the
+    /// cell's parts gave the parts: the first for the part being filled, and one for each part
+    /// after it in turn.
+    given: Vec<PartRecords>,
     /// Whether a floating table in the cell holds the later parts back.
     held: bool,
     /// Whether a line in this cell split a footnote on the part currently being filled, so
@@ -195,6 +202,7 @@ impl Fragment {
             page_notes: PageNotes::default(),
             parts: Vec::new(),
             part_start: 0,
+            given: Vec::new(),
             held: false,
             note_split: false,
             fn_overflow: None,
@@ -260,7 +268,8 @@ impl Fragment {
     /// Stops the cell on this page at `y`, where its content ends there with the cursor's
     /// `rests`: the page's items, which `items` hold with their border lines and cell clips,
     /// and its `notes` go aside, and `items`, empty again, fill the part for the next page,
-    /// whose lines start at line record `records`.
+    /// whose lines start at line record `records`. The records of the part on this page stay
+    /// where they stand.
     fn stop_here(
         &mut self,
         (y, rests): (Length, (Option<i64>, i64)),
@@ -275,7 +284,7 @@ impl Fragment {
         });
         std::mem::swap(items, &mut self.page_items);
         self.page_notes = notes;
-        self.part_start = records;
+        self.take_part_records(records);
         self.note_split = false;
     }
 
@@ -289,9 +298,10 @@ impl Fragment {
         notes: PageNotes,
         records: usize,
     ) {
+        let records = self.take_part_records(records);
         self.parts.push(Part {
             items: std::mem::take(items).into_items(),
-            records: self.part_start..records,
+            records,
             bottom: y,
             notes,
             rests: twips.map(|twips| RowRests {
@@ -300,8 +310,45 @@ impl Fragment {
                 height,
             }),
         });
-        self.part_start = records;
         self.note_split = false;
+    }
+
+    /// The records of the part being filled, which ends before line record `records`: those
+    /// that rows of a table in the cell gave it and those from `part_start` on. The part after
+    /// it starts at `records`, with the records given to it.
+    fn take_part_records(&mut self, records: usize) -> PartRecords {
+        let mut taken = if self.given.is_empty() {
+            PartRecords::from(self.part_start..self.part_start)
+        } else {
+            self.given.remove(0)
+        };
+        taken.add(self.part_start..records);
+        self.part_start = records;
+        taken
+    }
+
+    /// Gives the parts of the cell the records of a row of a table in the cell that split over
+    /// them, from `from` to `to`, the end of the records: `parts`, the records of the part
+    /// being filled first and then those of each part after it in turn. The records before
+    /// `from` belong to the part being filled, and those from `to` on to the part being filled
+    /// when they are placed.
+    pub(super) fn give_row_records(&mut self, (from, to): (usize, usize), parts: Vec<PartRecords>) {
+        let place = PartRecords::from(self.part_start..self.part_start);
+        if self.given.is_empty() {
+            self.given.push(place.clone());
+        }
+        if let Some(first) = self.given.first_mut() {
+            first.add(self.part_start..from);
+        }
+        for (index, records) in parts.into_iter().enumerate() {
+            if self.given.len() <= index {
+                self.given.push(place.clone());
+            }
+            if let Some(given) = self.given.get_mut(index) {
+                given.append(records);
+            }
+        }
+        self.part_start = to;
     }
 }
 
@@ -319,7 +366,7 @@ enum PartEnd {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Part {
     pub(super) items: Vec<Item>,
-    pub(super) records: Range<usize>,
+    pub(super) records: PartRecords,
     pub(super) bottom: Length,
     pub(super) notes: PageNotes,
     pub(super) rests: Option<RowRests>,
@@ -347,9 +394,8 @@ pub(super) struct SplitCell {
     /// The parts of the cell for the pages after the next one, when the cell needs more than
     /// two pages, each with its own bottom.
     pub(super) later: Vec<Part>,
-    /// For a cell that goes on: the index of the first line record of its part for the next
-    /// page.
-    pub(super) carried_from: usize,
+    /// For a cell that goes on: the line records of its part for the next page.
+    pub(super) next_records: PartRecords,
     /// Earliest `(step, row_y)` legacy footnote overflow in row coordinates, if any.
     fn_overflow: Option<(usize, Length)>,
     /// Earliest `(step, row_bottom)` where a footnote split or deferred, in row coordinates.
@@ -776,7 +822,7 @@ impl Layout<'_> {
             let pos = rows.start + idx;
             let in_later = cells
                 .iter()
-                .any(|c| c.later.iter().any(|p| p.records.contains(&pos)));
+                .any(|c| c.later.iter().any(|p| p.records.contains(pos)));
             if !in_later {
                 line.move_right(dx);
             }
@@ -1169,7 +1215,7 @@ impl Layout<'_> {
                 // The records of the parts not yet placed keep the page of the part before.
                 let placed = |record: usize, _: &PlacedLine| {
                     !cells.iter().any(|cell| {
-                        (cell.later.iter().skip(part)).any(|later| later.records.contains(&record))
+                        (cell.later.iter().skip(part)).any(|later| later.records.contains(record))
                     })
                 };
                 self.fill_part(&slots, (&fills, &[]), (top, end, true), (from, placed));
@@ -1243,16 +1289,12 @@ impl Layout<'_> {
         move_items_by(items, dx, Length::ZERO);
         self.items.append(items);
         let page = self.output.pages.len();
-        for line in self
-            .output
-            .placed
-            .get_mut(records.clone())
-            .into_iter()
-            .flatten()
-        {
-            if line.item == FirstItem::Carried {
-                line.page = page;
-                line.move_right(dx);
+        for range in records.ranges() {
+            for line in self.output.placed.get_mut(range).into_iter().flatten() {
+                if line.item == FirstItem::Carried {
+                    line.page = page;
+                    line.move_right(dx);
+                }
             }
         }
         let bottom = *bottom;
@@ -1314,7 +1356,7 @@ impl Layout<'_> {
                 .iter()
                 .any(|slot| slot.merged_above() && slot.first == open.first);
             if let Some(part) = open.carried.as_ref().filter(|_| continues) {
-                self.carried_records(part.records.clone(), (dx, next - part.base));
+                self.carried_records(&part.records, (dx, next - part.base));
             }
         }
     }
@@ -1388,7 +1430,7 @@ impl Layout<'_> {
                     page_part: Some((first..self.items.len(), end)),
                     next_notes: next_part.notes,
                     later: parts.collect(),
-                    carried_from: next_part.records.start,
+                    next_records: next_part.records,
                     fn_overflow,
                     fn_split_bottom,
                     fn_note_floors,
@@ -1404,7 +1446,7 @@ impl Layout<'_> {
                 page_part: Some((first..self.items.len(), bottom)),
                 next_notes: PageNotes::default(),
                 later: Vec::new(),
-                carried_from: 0,
+                next_records: PartRecords::default(),
                 fn_overflow,
                 fn_split_bottom,
                 fn_note_floors,
@@ -1463,13 +1505,16 @@ impl Layout<'_> {
             return (bottom, None);
         };
         // The region's content has no later limit, so the part that goes on is its last, and
-        // the records of its lines are the last of the cell's.
+        // the records of its lines are the last of the cell's: those of a table's row in it
+        // that split there come after the records of the part on this page.
         let mut last_part = fragment.parts.pop().unwrap_or_default();
+        last_part.records = self.records_to_end(&last_part.records);
         // In a cell's part, the records of the lines that go on leave until their part is
         // placed, which lays them out again.
-        if cut.in_cell && last_part.records.end == self.output.placed.len() {
-            self.output.placed.truncate(last_part.records.start);
-            last_part.records = last_part.records.start..last_part.records.start;
+        let span = last_part.records.span();
+        if cut.in_cell && span.end == self.output.placed.len() {
+            self.output.placed.truncate(span.start);
+            last_part.records = PartRecords::from(span.start..span.start);
         }
         let part = Carried {
             items: last_part.items,
@@ -1491,6 +1536,26 @@ impl Layout<'_> {
             },
             Some(part),
         )
+    }
+
+    /// Moves the line records `records`, which end at the end of the records, there in their
+    /// order, after every other record, and gives their place there. Records that stand
+    /// together, or that do not end there, stay where they stand.
+    fn records_to_end(&mut self, records: &PartRecords) -> PartRecords {
+        let count = self.output.placed.len();
+        let ranges: Vec<Range<usize>> = records.ranges().collect();
+        if ranges.len() < 2 || records.span().end != count {
+            return records.clone();
+        }
+        let mut pieces = Vec::with_capacity(ranges.len());
+        for range in ranges.into_iter().rev() {
+            pieces.push(self.output.placed.drain(range).collect::<Vec<_>>());
+        }
+        let start = self.output.placed.len();
+        self.output
+            .placed
+            .extend(pieces.into_iter().rev().flatten());
+        PartRecords::from(start..self.output.placed.len())
     }
 
     /// Lays out the content of a cell below `top`, as [`Self::content`] does, as a cell of a
@@ -1529,9 +1594,10 @@ impl Layout<'_> {
                 &mut self.page_notes,
                 std::mem::take(&mut fragment.page_notes),
             );
+            let records = fragment.take_part_records(self.output.placed.len());
             fragment.parts.push(Part {
                 items: items.into_items(),
-                records: fragment.part_start..self.output.placed.len(),
+                records,
                 bottom: bottom.row,
                 notes,
                 rests: self.cell_end_rests(bottom.row),
@@ -1673,11 +1739,12 @@ impl Layout<'_> {
         self.items.is_empty() && holder.stop.is_some()
     }
 
-    /// Closes the active part of `fragment` at `records`, saves its footnotes alongside its
-    /// items, and initializes `self.page_notes` for the next part (carrying a split footnote's
-    /// rest when one split on the ended part, or carrying part 0's deferred footnotes onto
-    /// part 1 when `defer_first_notes` is set).
-    fn finish_fragment_part(&mut self, fragment: &mut Fragment, records: usize) {
+    /// Closes the active part of `fragment` at the end of the line records, saves its footnotes
+    /// alongside its items, and initializes `self.page_notes` for the next part (carrying a split
+    /// footnote's rest when one split on the ended part, or carrying part 0's deferred footnotes
+    /// onto part 1 when `defer_first_notes` is set).
+    fn finish_fragment_part(&mut self, fragment: &mut Fragment) {
+        let records = self.output.placed.len();
         let here = (self.y, (self.twips_here(), self.y_rest));
         if fragment.stop.is_none() && fragment.limits.defer_first_notes {
             fragment.stop_here(here, &mut self.items, PageNotes::default(), records);
@@ -1699,24 +1766,24 @@ impl Layout<'_> {
     /// Advances the active `self.fragment` from part `step` to `step + 1`, keeping the line's
     /// own space before at the top of the new part.
     fn advance_fragment_part(&mut self, limits: &PartLimits, step: usize) {
-        let records = self.output.placed.len();
         let before = self.own_space_before;
         let next_top = self.fragment_top_at(limits, step + 1);
         if let Some(mut fragment) = self.fragment.take() {
-            self.finish_fragment_part(&mut fragment, records);
+            self.finish_fragment_part(&mut fragment);
             self.fragment = Some(fragment);
         }
         self.move_to_part(next_top, before, limits, step + 1);
     }
 
     /// Ends the part of the cell `holder` that is being filled, between two rows of a table in
-    /// the cell or inside one, as [`Self::carry_line_with_notes`] ends it at a line. `records` is
-    /// the number of line records that belong to the parts so far.
-    pub(super) fn end_part(&mut self, holder: &mut Fragment, records: usize) {
+    /// the cell or inside one, as [`Self::carry_line_with_notes`] ends it at a line. The part
+    /// takes the records that the rows of the table gave it ([`Fragment::give_row_records`]) and
+    /// the records placed since.
+    pub(super) fn end_part(&mut self, holder: &mut Fragment) {
         let limits = holder.limits.clone();
         let next_step = holder.step() + 1;
         let next_top = self.fragment_top_at(&limits, next_step);
-        self.finish_fragment_part(holder, records);
+        self.finish_fragment_part(holder);
         self.move_to_part(next_top, Length::ZERO, &limits, next_step);
     }
 
@@ -2049,7 +2116,7 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
             page_part: None,
             next_notes: PageNotes::default(),
             later: Vec::new(),
-            carried_from: 0,
+            next_records: PartRecords::default(),
             fn_overflow: None,
             fn_split_bottom: None,
             fn_note_floors: Vec::new(),
@@ -2089,7 +2156,7 @@ pub(super) fn carried_cell(
         page_part: None,
         next_notes: part.notes.clone(),
         later,
-        carried_from: part.records.start,
+        next_records: part.records.clone(),
         fn_overflow: None,
         fn_split_bottom: None,
         fn_note_floors: Vec::new(),

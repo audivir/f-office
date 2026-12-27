@@ -6,6 +6,7 @@ use f_office_paint::{Item, Point};
 use f_office_units::Length;
 
 use super::clips::RegionClip;
+use super::part_records::PartRecords;
 use super::shape::Above;
 use super::split::Part;
 use super::{Diagonals, Shape, Slot, move_items_by};
@@ -116,8 +117,8 @@ pub(super) struct LaterPart {
 
 /// Where the content of a merged region breaks as the region's first row lays it out: the
 /// lowest bottom of a line of its part there, and the top that the part after it is laid out
-/// below. In a table in a cell of a row that splits (`in_cell`), the records of the lines of
-/// each part of the cell stand together, so the records of the lines that go on leave the
+/// below. In a table in a cell of a row that splits (`in_cell`), each part of the cell takes the
+/// records placed while the layout fills it, so the records of the lines that go on leave the
 /// records until their part is placed, which lays them out again; on the pages of the body,
 /// they wait in their place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,8 +149,9 @@ pub(super) struct Carried {
     /// The bottom of the content below `base`, with the bottom margin of the cell.
     pub(super) bottom: Length,
     /// The records of the lines that the first cell placed, of which those of the carried
-    /// lines wait for their page.
-    pub(super) records: Range<usize>,
+    /// lines wait for their page. They stand together after the records of the region's part
+    /// on the page before.
+    pub(super) records: PartRecords,
     /// Footnotes referenced by the carried part of the region.
     pub(super) notes: crate::layout::notes::PageNotes,
     /// The parts of the content for the pages after the next one, each at its place there with
@@ -372,7 +374,7 @@ impl Layout<'_> {
             let mut items = here.items;
             move_items_by(&mut items, dx, dy);
             self.items.extend(items);
-            self.carried_records(here.records, (dx, dy));
+            self.carried_records(&here.records, (dx, dy));
             self.merge_page_notes(here.notes);
             if let Some(open) = merges.open.get_mut(at) {
                 open.bottom = here.bottom + exact;
@@ -389,13 +391,15 @@ impl Layout<'_> {
 
     /// Gives the records of `records` whose lines a region carried on their place on this
     /// page, `dx` right and `dy` below the place where they were laid out.
-    pub(super) fn carried_records(&mut self, records: Range<usize>, (dx, dy): (Length, Length)) {
+    pub(super) fn carried_records(&mut self, records: &PartRecords, (dx, dy): (Length, Length)) {
         let page = self.output.pages.len();
-        for line in self.output.placed.get_mut(records).into_iter().flatten() {
-            if line.item == FirstItem::Carried {
-                line.page = page;
-                line.move_right(dx);
-                line.move_down(dy);
+        for range in records.ranges() {
+            for line in self.output.placed.get_mut(range).into_iter().flatten() {
+                if line.item == FirstItem::Carried {
+                    line.page = page;
+                    line.move_right(dx);
+                    line.move_down(dy);
+                }
             }
         }
     }

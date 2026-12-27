@@ -9,10 +9,11 @@ use f_office_units::Length;
 
 use super::borders::RowTop;
 use super::merges::{HolderPart, Merges};
+use super::part_records::PartRecords;
 use super::shape::Above;
 use super::split::{Fragment, Part, SplitCell, keeps_lines};
 use super::{Shape, Slot, align};
-use crate::layout::{Layout, PlacedLine, decisions};
+use crate::layout::{Layout, decisions};
 
 impl Layout<'_> {
     /// Lays out row `index` of a table in a cell of a row that splits, whose fragment is
@@ -129,7 +130,7 @@ impl Layout<'_> {
         }
         self.end_turned_regions(shape, merges, top);
         self.move_to(foot);
-        self.end_part(holder, self.output.placed.len());
+        self.end_part(holder);
         merges.holder = Some(self.holder_part(holder));
         // The part after it fills page items of its own: each region that goes on resets its
         // bounds to this part's top (so its closing row measures from this part rather than the
@@ -200,10 +201,8 @@ impl Layout<'_> {
         let had_note_split = self.page_notes.part.is_some();
         let mut carried = Vec::new();
         let mut cells = Vec::new();
-        let mut spans = Vec::new();
         let moved_on = holder.moved_on();
         for slot in slots {
-            let from = self.output.placed.len();
             let bounds = (top + border, &row_limits);
             let region = (shape, slot);
             let cell = match self.carried_region_cell(region, merges, &row_limits, &mut carried) {
@@ -211,7 +210,6 @@ impl Layout<'_> {
                 None => self.split_cell(slot, bounds, &mut carried, moved_on),
             };
             cells.push(cell);
-            spans.push(from..self.output.placed.len());
         }
         let min_end = (top + Self::minimum(shape, index)).min(row_limits.limit);
         if !keeps_lines(&cells) {
@@ -232,8 +230,11 @@ impl Layout<'_> {
         // each part of the cell ends below the row's bottom line.
         let foot = decisions::nested_part_foot(&self.context.quirks, below).unwrap_or(Length::ZERO);
         self.move_to(end + foot);
-        let mut bounds = self.order_records(records, &cells, &spans).into_iter();
-        self.end_part(holder, bounds.next().unwrap_or(records));
+        // The cells keep their records one cell after the other, and each part of the outer
+        // cell takes those of its own.
+        let parts = row_part_records(records..self.output.placed.len(), &cells);
+        holder.give_row_records((records, self.output.placed.len()), parts);
+        self.end_part(holder);
         let mut top = self.y;
         self.items.append(&mut carried);
         self.merge_split_next_notes(&mut cells);
@@ -245,7 +246,7 @@ impl Layout<'_> {
             }
             self.part_diagonals(&later_slots, (RowTop::without_rest(top), end), true);
             self.move_to(end + foot);
-            self.end_part(holder, bounds.next().unwrap_or(records));
+            self.end_part(holder);
             top = self.y;
             end = self.later_part_of(&mut cells, part, top);
         }
@@ -312,43 +313,33 @@ impl Layout<'_> {
         }
         end
     }
+}
 
-    /// Puts the line records from `first` on, those of the cells of a row that split, in the
-    /// order of the parts that they belong to: the cells lay out their lines one cell after
-    /// the other, and the cell of the outer row keeps the records of each part together.
-    /// `spans` are the records of each cell. Gives the number of records at the end of each
-    /// part but the last.
-    fn order_records(
-        &mut self,
-        first: usize,
-        cells: &[SplitCell],
-        spans: &[Range<usize>],
-    ) -> Vec<usize> {
-        let lines = self.output.placed.split_off(first);
-        let mut parts = vec![0_usize; lines.len()];
-        for (cell, span) in cells.iter().zip(spans).filter(|(cell, _)| cell.continues) {
-            let later = cell.later.iter().map(|part| part.records.start);
-            let starts: Vec<usize> = std::iter::once(cell.carried_from).chain(later).collect();
-            for (part, start) in starts.iter().enumerate() {
-                let stop = starts.get(part + 1).copied().unwrap_or(span.end);
-                for record in *start..stop {
-                    if let Some(slot) = record.checked_sub(first).and_then(|i| parts.get_mut(i)) {
-                        *slot = part + 1;
-                    }
+/// The line records `records` of the cells of a row that split, by the part of the outer cell
+/// that they belong to: the part being filled first, then the part after it, and then each
+/// later part in turn. The cells lay out their lines one cell after the other and keep them in
+/// that order, as the cells of a row of the body do, so the records of a part lie in a range
+/// for each cell.
+fn row_part_records(records: Range<usize>, cells: &[SplitCell]) -> Vec<PartRecords> {
+    let later = cells.iter().map(|cell| cell.later.len()).max().unwrap_or(0);
+    let first = records.start;
+    let mut parts = vec![PartRecords::from(first..first); later + 2];
+    let mut of = vec![0_usize; records.len()];
+    for cell in cells.iter().filter(|cell| cell.continues) {
+        let going =
+            std::iter::once(&cell.next_records).chain(cell.later.iter().map(|p| &p.records));
+        for (part, going) in going.enumerate() {
+            for record in going.ranges().flatten() {
+                if let Some(at) = record.checked_sub(first).and_then(|i| of.get_mut(i)) {
+                    *at = part + 1;
                 }
             }
         }
-        let count = parts.iter().copied().max().unwrap_or(0);
-        let mut tagged: Vec<(usize, PlacedLine)> = parts.into_iter().zip(lines).collect();
-        tagged.sort_by_key(|(part, _)| *part);
-        let mut bounds = Vec::new();
-        for part in 0..count {
-            let size = tagged.iter().filter(|(of, _)| *of <= part).count();
-            bounds.push(first + size);
-        }
-        self.output
-            .placed
-            .extend(tagged.into_iter().map(|(_, line)| line));
-        bounds
     }
+    for (record, part) in records.zip(of) {
+        if let Some(part) = parts.get_mut(part) {
+            part.add(record..record + 1);
+        }
+    }
+    parts
 }

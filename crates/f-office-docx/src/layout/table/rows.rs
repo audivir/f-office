@@ -1182,16 +1182,11 @@ impl Layout<'_> {
         let old_end = old_records.end.min(count);
         let new_records = old_start..old_start + new_placed.len();
         self.output.placed.splice(old_start..old_end, new_placed);
+        // The records of the content laid out again all stand from `new_records_start` on.
         if let Some(carried) = new_carried.as_mut() {
-            let remap = |range: &mut Range<usize>| {
-                if range.start >= new_records_start && range.end >= range.start {
-                    range.start = range.start - new_records_start + old_start;
-                    range.end = range.end - new_records_start + old_start;
-                }
-            };
-            remap(&mut carried.records);
+            carried.records.shift(new_records_start, old_start);
             for part in &mut carried.later {
-                remap(&mut part.records);
+                part.records.shift(new_records_start, old_start);
             }
         }
         if new_records.end != old_end {
