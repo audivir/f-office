@@ -5421,6 +5421,7 @@ impl<'a> Shaper<'a> {
         if self.fonts.italic_correction(r.font, right.id).is_none() {
             self.kern_glyph(left, correction);
             left.math_italic += correction;
+            left.math_marks.set_trailing_applied();
         }
     }
 
@@ -5442,6 +5443,7 @@ impl<'a> Shaper<'a> {
         if let Some(correction) = self.trailing_italic_correction(left) {
             self.kern_glyph(left, correction);
             left.math_italic += correction;
+            left.math_marks.set_trailing_applied();
         }
     }
 
@@ -5493,7 +5495,7 @@ impl<'a> Shaper<'a> {
     /// glyphs belong to the same equation at the same size, [`Self::correct_italic`] leaves out
     /// the correction before an ordinary glyph as well.
     pub fn correct_italic_at_join(&self, left: &mut Glyph, right: &Glyph) {
-        if crate::math::ordinary(right.ch) {
+        if crate::math::drops_italic_correction(right.ch) {
             self.correct_italic(left, right);
         }
     }

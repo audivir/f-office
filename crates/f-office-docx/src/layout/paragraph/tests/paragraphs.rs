@@ -6390,10 +6390,13 @@ fn keeps_the_italic_correction_before_ascii_tilde_caret_and_underscore() {
     };
     let plain = step(&math_run("x2"), '2');
     for (sym, ch) in [("~", '~'), ("^", '^'), ("_", '_')] {
-        let same = math_run(&format!("x{sym}"));
-        let split = format!("{}{}", math_run("x"), math_run(sym));
-        assert!(step(&same, ch) - plain > DOT, "same-run {sym}");
-        assert!(step(&split, ch) - plain > DOT, "split-run {sym}");
+        let same = step(&math_run(&format!("x{sym}")), ch);
+        let split = step(&format!("{}{}", math_run("x"), math_run(sym)), ch);
+        assert!(same - plain > DOT, "same-run {sym}");
+        assert_eq!(
+            split, same,
+            "split-run {sym} must not double-apply italic correction"
+        );
     }
 }
 
