@@ -2616,7 +2616,7 @@ impl SpreadWidths {
             .get(sc.first..sc.end)?
             .iter()
             .zip(least_now)
-            .map(|(spec, &now)| spec.own_max > Length::ZERO || now > floor_t)
+            .map(|(spec, &now)| spec.own_max > Length::ZERO || now != floor_t)
             .collect();
         let takes = if width >= largest_now.iter().sum::<i64>() {
             first_takes(shares.leftover, &takers)
