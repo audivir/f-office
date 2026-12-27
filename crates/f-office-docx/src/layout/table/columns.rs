@@ -1888,12 +1888,17 @@ fn propagate_span_bounds(
 
 /// Whether the target's `rules` count the least width of the cell `sc` only after the fit
 /// (`PercentLeast::AfterTheFit`, `widen_to_shares`): where its columns of `specs` all ask for a
-/// percent and its least width does not pass what they ask for together.
+/// percent and its least width does not pass their percents together, whatever least widths
+/// other cells gave them.
 fn holds_until_fit(specs: &[ColumnSpec], sc: SpanConstraint, rules: &TableRules) -> bool {
     rules.percent_least() == PercentLeast::AfterTheFit
         && specs.get(sc.first..sc.end).is_some_and(|slice| {
             slice.iter().all(|s| s.asked.is_pct())
-                && sc.min <= slice.iter().map(ColumnSpec::span_asked).sum::<Length>()
+                && sc.min
+                    <= slice
+                        .iter()
+                        .filter_map(|s| s.asked.explicit())
+                        .sum::<Length>()
         })
 }
 
