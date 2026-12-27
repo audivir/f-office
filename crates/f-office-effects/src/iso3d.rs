@@ -354,7 +354,10 @@ impl EdgeRows {
     }
 }
 
-fn edge_bucket_range((ay, by): (f64, f64), (margin, y_min, inv_span): (f64, f64, f64)) -> (usize, usize) {
+fn edge_bucket_range(
+    (ay, by): (f64, f64),
+    (margin, y_min, inv_span): (f64, f64, f64),
+) -> (usize, usize) {
     let last = EDGE_BUCKETS_F64 - 1.0;
     #[expect(
         clippy::cast_possible_truncation,
