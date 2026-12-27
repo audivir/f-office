@@ -81,6 +81,16 @@ impl LinearGradient {
         })
     }
 
+    /// The gradient run the other way: its colors from the axis' end to its start.
+    #[must_use]
+    pub fn reversed(mut self) -> Self {
+        self.stops.reverse();
+        for (place, _) in &mut self.stops {
+            *place = DRAWING_WHOLE - *place;
+        }
+        self
+    }
+
     /// Reads a Word 2010 text gradient fill (`w14:gradFill`, [MS-DOCX] 2.6.1), where elements
     /// and attributes carry the `w14` namespace (`w14:gsLst`, `w14:gs`, `w14:pos`, `w14:lin`,
     /// `w14:ang`, `w14:scaled`). Returns `None` for path shades (`w14:path`), translucent stops,

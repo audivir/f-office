@@ -1117,7 +1117,7 @@ enum BarPaint<'a> {
     /// The gradient of a series of a gradient fill.
     Gradient(Cow<'a, LinearGradient>),
     /// A preset 8x8 pattern fill (`<a:pattFill>`).
-    Pattern(&'a PatternFill),
+    Pattern(Cow<'a, PatternFill>),
 }
 
 /// Resolves `fill` for `category` into a [`BarPaint`] against `theme`, a solid color as the
@@ -1141,13 +1141,15 @@ fn bar_paint_styled<'a>(
     let color = match fill {
         SeriesFill::Color(color) => color,
         SeriesFill::Gradient(gradient) => return Some(BarPaint::Gradient(Cow::Borrowed(gradient))),
-        SeriesFill::Pattern(pattern) => return Some(BarPaint::Pattern(pattern)),
+        SeriesFill::Pattern(pattern) => return Some(BarPaint::Pattern(Cow::Borrowed(pattern))),
         SeriesFill::None => return None,
         SeriesFill::Points(colors) => colors.get(usize::try_from(category).ok()?)?,
         SeriesFill::BarPoints { points, .. } => {
             match points.get(usize::try_from(category).ok()?)? {
                 BarPointFill::Color(color) => color,
-                BarPointFill::Pattern(pattern) => return Some(BarPaint::Pattern(pattern)),
+                BarPointFill::Pattern(pattern) => {
+                    return Some(BarPaint::Pattern(Cow::Borrowed(pattern)));
+                }
                 BarPointFill::None => return None,
             }
         }
@@ -1206,7 +1208,7 @@ fn bar_paint_item(
             .map(Item::Gradient),
         BarPaint::Pattern(pattern) => pattern_item(
             rect_commands(&direction.rect(run, values, Rgb::WHITE))?,
-            pattern,
+            &pattern,
             theme,
         ),
     }
@@ -4656,10 +4658,16 @@ impl Layout<'_> {
                 category,
                 (theme, &self.context.quirks),
             );
+            let inversion = (slot.zip(usize::try_from(category).ok()))
+                .and_then(|place| inverted::of_bar(chart, place, value));
+            let (paint, outline) = match inversion {
+                Some(inversion) => inverted::paint_and_line(inversion, (paint, outline), theme),
+                None => (paint, outline),
+            };
             if paint.is_none() && outline.is_none() {
                 continue;
             }
-            let exact = matches!(paint, Some(BarPaint::Gradient(_)));
+            let exact = inversion.is_some() || matches!(paint, Some(BarPaint::Gradient(_)));
             let Some((run, values)) = self.bar_bounds(
                 (clusters, spans),
                 (axis, direction, plot, crossing),
@@ -4694,7 +4702,8 @@ impl Layout<'_> {
     }
 
     /// The `(run, values)` bounds of one bar of series `index` at `category`, or `None` when empty
-    /// or out of bounds. When `exact` is true (gradient fill), coordinates stay unsnapped.
+    /// or out of bounds. When `exact` is true (a gradient fill or an inverted bar), coordinates stay
+    /// unsnapped, also at the category axis.
     fn bar_bounds(
         &self,
         (clusters, spans): (&Clusters, &bars::BarSpans),
@@ -4709,7 +4718,7 @@ impl Layout<'_> {
         }
         let span = direction.values(plot);
         let snap = |at: Length| if exact { at } else { self.device.snap(at) };
-        let from_px = if from_val == axis.crossing {
+        let from_px = if from_val == axis.crossing && !exact {
             crossing
         } else {
             snap(axis.along(span, from_val)?)
@@ -6507,6 +6516,7 @@ mod columns_3d;
 mod data_table;
 mod downward;
 mod error_bars;
+mod inverted;
 mod labels;
 mod leaders;
 mod legend;

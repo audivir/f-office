@@ -23,8 +23,8 @@ use crate::chart::{
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
-    CHART_AXIS_STEPS, CHART_BUBBLE_NEG_OUTLINE_WIDTH, CHART_COLUMN_3D_LINE_TONE,
-    CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_LABEL_START, CHART_PLOT_RIGHT,
+    CHART_AXIS_STEPS, CHART_COLUMN_3D_LINE_TONE, CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS,
+    CHART_LINES_LABEL_START, CHART_NEGATIVE_OUTLINE_WIDTH, CHART_PLOT_RIGHT,
     CHART_SERIES_NAME_BACK, CHART_SERIES_NAME_START,
 };
 
@@ -807,7 +807,7 @@ fn surface_stroke_width(chart: &Columns, theme: &ShapeTheme) -> Option<PixelLeng
         .gridlines
         .as_ref()
         .and_then(|look| look.line(theme))
-        .map_or(CHART_BUBBLE_NEG_OUTLINE_WIDTH, |(_, _, w)| w);
+        .map_or(CHART_NEGATIVE_OUTLINE_WIDTH, |(_, _, w)| w);
     line_pixels(base)
 }
 

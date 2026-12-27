@@ -26,10 +26,12 @@ use super::bars::{legend_order, reverses_stacked_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
-    Across, LabelLines, ValueAxis, clamp_span, commands_bounds, layout_edges, legend_entry_props,
-    line_commands, line_width, marker_items, marker_size, path, pattern_item, push_box_border,
-    push_box_fill, rect_commands, resolve_layout_box,
+    Across, BarDirection, BarPaint, LabelLines, ValueAxis, bar_paint_item, clamp_span,
+    commands_bounds, inverted, layout_edges, legend_entry_props, line_commands, line_width,
+    marker_items, marker_size, path, pattern_item, push_box_border, push_box_fill,
+    push_rect_outline, rect_commands, resolve_layout_box,
 };
+use crate::chart::inversions::Inversion;
 use crate::chart::{
     BarPointFill, BarStacking, ChartGroup, Columns, LayoutBox, LegendBox, LegendEntryStyle,
     LegendPlace, LineLook, Marker, SeriesFill, SliceFill, all_digits,
@@ -805,6 +807,13 @@ impl Layout<'_> {
         items: &mut Vec<Item>,
     ) -> Option<()> {
         match kind {
+            Keys::Squares if let Some(inversion) = inverted_key(chart, index) => {
+                let theme = &self.shaper.theme().shapes;
+                let outline = legend_series_outline(chart, index).and_then(|look| look.line(theme));
+                let top = middle - side.div_toward_zero(2);
+                self.push_inverted_key(inversion, (fill, outline), (left, top, side), items);
+                Some(())
+            }
             Keys::Squares => self.push_square_key(
                 chart,
                 (index, fill),
@@ -879,6 +888,35 @@ impl Layout<'_> {
             push_box_border(outline, rect, (theme, &self.context.quirks), items);
         }
         Some(())
+    }
+
+    /// Appends the square key of an inverted bar, whose own fill and line are `fill` and `outline`,
+    /// with its top left corner at `left` and `top`.
+    fn push_inverted_key(
+        &self,
+        inversion: &Inversion,
+        (fill, outline): (KeyFill<'_>, Option<inverted::BarLine>),
+        (left, top, side): (Length, Length, Length),
+        items: &mut Vec<Item>,
+    ) {
+        let theme = &self.shaper.theme().shapes;
+        let quirks = &self.context.quirks;
+        let own = (fill.bar_paint((theme, quirks)), outline);
+        let (paint, line) = inverted::paint_and_line(inversion, own, theme);
+        let (across, down) = ((left, left + side), (top, top + side));
+        items.extend(
+            paint.and_then(|paint| bar_paint_item(BarDirection::Up, across, down, (paint, theme))),
+        );
+        if let Some((color, opacity, width)) = line {
+            let edges = Edges {
+                left,
+                top,
+                right: across.1,
+                bottom: down.1,
+            };
+            let paint = decisions::translucent_paint(quirks, (color, opacity));
+            push_rect_outline(edges, paint, width, items);
+        }
     }
 
     /// Appends a line-area key (line+marker or wide bar swatch) for legend entry `index`.
@@ -1125,6 +1163,17 @@ impl Layout<'_> {
         }
         Some(items)
     }
+}
+
+/// The inversion of the bar that legend entry `index` names, for a legend that names the points
+/// of the chart's one bar series.
+fn inverted_key(chart: &Columns, index: usize) -> Option<&Inversion> {
+    let [one] = chart.series.as_slice() else {
+        return None;
+    };
+    let value = one.values.get(index).copied().flatten()?;
+    let inversion = inverted::of_bar(chart, (0, index), value)?;
+    category_legend_fills(chart).map(|_| inversion)
 }
 
 /// Explicit or style-row outline (`<c:ser><c:spPr><a:ln>`, slice outline, or chart style rows 1/4)
@@ -1527,6 +1576,17 @@ impl<'a> KeyFill<'a> {
             BarPointFill::Color(color) => Self::Color(color),
             BarPointFill::Pattern(pattern) => Self::Pattern(pattern),
             BarPointFill::None => Self::None,
+        }
+    }
+
+    /// The paint of a bar of this key's fill, or `None` for a key without one.
+    fn bar_paint(self, (theme, quirks): (&ShapeTheme, &Quirks)) -> Option<BarPaint<'a>> {
+        match self {
+            Self::Color(color) => (color.resolve(&theme.colors))
+                .map(|color| BarPaint::Color(decisions::translucent_paint(quirks, color))),
+            Self::Gradient(gradient) => Some(BarPaint::Gradient(Cow::Borrowed(gradient))),
+            Self::Pattern(pattern) => Some(BarPaint::Pattern(Cow::Borrowed(pattern))),
+            Self::Outline(_) | Self::None => None,
         }
     }
 

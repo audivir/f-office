@@ -1529,12 +1529,13 @@ pub const CHART_BUBBLE_FRAME_INSET: Length = points(10);
 /// - unit: percent
 /// - status: specified
 pub const CHART_BUBBLE_DEFAULT_SCALE: u32 = 100;
-/// The stroke width of a negative bubble's black outline when `<c:showNegBubbles val="1"/>`
-/// draws it hollow white-filled: 0.75 pt.
+/// The width of the line around a white shape of a negative value that has no line of its own: a
+/// bubble (`<c:showNegBubbles val="1"/>`), and a bar that its series inverts
+/// (`c:invertIfNegative`): 0.75 pt.
 ///
 /// - unit: points
 /// - status: measured
-pub const CHART_BUBBLE_NEG_OUTLINE_WIDTH: Length = point_parts(75, PERCENT);
+pub const CHART_NEGATIVE_OUTLINE_WIDTH: Length = point_parts(75, PERCENT);
 /// The parts of the difference of an inner point's two neighbors that a smooth chart line's
 /// tangent at the point takes: a sixth.
 ///

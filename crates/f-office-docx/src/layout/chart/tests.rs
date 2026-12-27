@@ -16295,3 +16295,87 @@ fn steps_a_title_by_whole_dots_and_starts_its_words_at_their_places() {
     // to the exact 13.8 dots of both runs.
     assert_eq!(dots(make()), [1, 1, 1, 4, 1]);
 }
+
+/// A chart of one blue series of the values 10, -20 and 40, without a legend.
+fn columns_above_and_below_zero(color: Rgb) -> Columns {
+    let mut chart = named_columns();
+    chart.legend = None;
+    chart.categories = 3;
+    chart.category_names = Some(vec!["A".into(), "B".into(), "C".into()]);
+    chart.series = vec![Series {
+        fill: SeriesFill::Color(DrawColor::rgb(color)),
+        values: ["10", "-20", "40"].map(|value| Some(decimal(value))).into(),
+        name: Some("S1".into()),
+        labels: SeriesLabels::Hidden,
+    }];
+    chart
+}
+
+/// How many rectangles of each of `colors` the chart draws.
+fn rectangles_of<const N: usize>(chart: &Columns, colors: [Rgb; N]) -> [usize; N] {
+    let mut items = Vec::new();
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(360),
+                bottom: points(252),
+            };
+            items = layout.columns(chart, frame).unwrap().0;
+        },
+    );
+    let drawn = |item: &Item, color: Rgb| match item {
+        Item::Group(group) => (group.items.iter())
+            .filter(|item| matches!(item, Item::Rect(rect) if rect.color == color))
+            .count(),
+        item => usize::from(matches!(item, Item::Rect(rect) if rect.color == color)),
+    };
+    colors.map(|color| items.iter().map(|item| drawn(item, color)).sum())
+}
+
+#[test]
+fn draws_an_inverted_bar_white_with_a_line_or_in_the_files_color() {
+    use crate::chart::inversions::Inversions;
+
+    let [blue, green] = ["4472C4", "70AD47"].map(|hex| Rgb::from_hex(hex).unwrap());
+    let colors = [blue, green, Rgb::WHITE, Rgb::BLACK];
+    let mut chart = columns_above_and_below_zero(blue);
+    let [bars, _, white, black] = rectangles_of(&chart, colors);
+    assert_eq!(bars, 3);
+    chart.series_inversions = vec![Some(Inversions::plain(None, None))];
+    // The four sides of the line are black.
+    assert_eq!(rectangles_of(&chart, colors), [2, 0, white + 1, black + 4]);
+    chart.series_inversions = vec![Some(Inversions::plain(Some(DrawColor::rgb(green)), None))];
+    assert_eq!(rectangles_of(&chart, colors), [2, 1, white, black]);
+}
+
+#[test]
+fn inverts_the_bars_that_run_down_from_the_category_axis() {
+    use crate::chart::CategoryCrossing;
+    use crate::chart::inversions::Inversions;
+
+    let mut chart = columns_above_and_below_zero(Rgb::BLACK);
+    chart.series_inversions = vec![Some(Inversions::plain(None, None))];
+    let inverted = [
+        CategoryCrossing::AutoZero,
+        CategoryCrossing::At(decimal("30")),
+        CategoryCrossing::Max,
+        CategoryCrossing::Min,
+    ]
+    .map(|crossing| {
+        chart.category_crossing = Some(crossing);
+        ["10", "-20", "40"]
+            .map(|value| super::inverted::of_bar(&chart, (0, 0), decimal(value)).is_some())
+    });
+    assert_eq!(
+        inverted,
+        [
+            [false, true, false],
+            [true, true, false],
+            [true; 3],
+            [false; 3],
+        ]
+    );
+}

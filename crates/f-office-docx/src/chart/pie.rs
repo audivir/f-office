@@ -1135,6 +1135,7 @@ pub(super) fn radial_part(
                 .flatten()
                 .map(Box::new),
             series_outlines,
+            series_inversions: Vec::new(),
             series_shadows,
             series_bevels,
             series_auto_fills,

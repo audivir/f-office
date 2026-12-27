@@ -33,6 +33,7 @@ use crate::reader::PartReader;
 use crate::reader::settings::PlotRules;
 use crate::smartart::Parts;
 use crate::warnings::{ChartReason, DrawingMlFeature, DrawingMlWarning};
+use inversions::Inversions;
 
 /// Multi-level category labels from `<c:multiLvlStrRef>` when a chart has 2 or more levels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,6 +321,9 @@ pub struct Columns {
     /// Optional explicit `<c:ser><c:spPr><a:ln>` outline for each bar/column series, in series
     /// order, drawn under `ChartStyleLook::StyleTwo`.
     pub series_outlines: Vec<Option<ShapeLook>>,
+    /// How each bar series inverts its bars, in series order, on a target that draws the series'
+    /// outlines; empty for a chart whose series invert none.
+    pub(crate) series_inversions: Vec<Option<Inversions>>,
     /// The outer shadows that each series and its points write ([`SeriesShadows`]), in series
     /// order; empty for a chart whose series write none.
     pub series_shadows: Vec<SeriesShadows>,
@@ -5684,6 +5688,8 @@ struct ChartSeries {
     sppr: Option<NodeId>,
     /// Optional explicit `<c:spPr><a:ln>` outline for bar/column series.
     outline: Option<ShapeLook>,
+    /// How it inverts its bars, for a bar series that does.
+    inversions: Option<Inversions>,
     /// Outer shadow override from `<c:ser><c:spPr><a:effectLst>`.
     shadow: PointEffect<OuterShadow>,
     /// 2-D shape bevel override from `<c:ser><c:spPr><a:sp3d>`.
@@ -6724,6 +6730,7 @@ impl Group {
                 let mut s =
                     ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val");
                 s.point_fills = pie::point_fills_of(reader, ser);
+                s.inversions = Inversions::read(reader, ser);
                 s
             })
             .collect();
@@ -7077,6 +7084,7 @@ impl ChartSeries {
             point_fills: Vec::new(),
             sppr,
             outline,
+            inversions: None,
             shadow,
             bevel,
             error_bars: error_bars::ErrorBarsMarkup::read_all(reader, ser),
@@ -8113,6 +8121,7 @@ impl Part {
                 area_picture: None,
                 legend_box_look: box_look_when(axis_lines, legend.box_look),
                 series_outlines: resolved.series_outlines,
+                series_inversions: resolved.series_inversions,
                 series_shadows: resolved.series_shadows,
                 series_bevels: resolved.series_bevels,
                 series_auto_fills: resolved.series_auto_fills,
@@ -8196,6 +8205,7 @@ struct ResolvedSeries {
     series: Vec<Series>,
     other_labels: bool,
     series_outlines: Vec<Option<ShapeLook>>,
+    series_inversions: Vec<Option<Inversions>>,
     series_shadows: Vec<SeriesShadows>,
     series_bevels: Vec<SeriesBevels>,
     series_auto_fills: Vec<SeriesAutoFills>,
@@ -8289,6 +8299,7 @@ fn resolve_series_table(
         &mut drawn_series,
         (style_row, style_palette, rules),
     );
+    let series_inversions = inversions::of_series(&mut drawn_series, rules);
     let (series_shadows, series_bevels, series_auto_fills) = series_effects_of(&drawn_series);
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
@@ -8349,6 +8360,7 @@ fn resolve_series_table(
         series,
         other_labels,
         series_outlines,
+        series_inversions,
         series_shadows,
         series_bevels,
         series_auto_fills,
@@ -8392,6 +8404,9 @@ impl ResolvedSeries {
                 &mut self.series_auto_fills,
                 &mut self.series_error_bars,
             );
+            for inversions in self.series_inversions.iter_mut().flatten() {
+                inversions.shift(leading);
+            }
             self.shift_category_metadata(leading);
         }
         if leading > 0 || trailing > 0 {
@@ -11478,6 +11493,7 @@ impl Columns {
             area_picture: None,
             legend_box_look: None,
             series_outlines: Vec::new(),
+            series_inversions: Vec::new(),
             series_shadows: Vec::new(),
             series_bevels: Vec::new(),
             series_auto_fills: Vec::new(),
@@ -11500,6 +11516,7 @@ mod bubble;
 mod columns_3d;
 mod date_axis;
 mod error_bars;
+pub(crate) mod inversions;
 mod label_format;
 mod of_pie;
 pub(crate) mod picture_fill;

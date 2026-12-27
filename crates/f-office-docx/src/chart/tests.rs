@@ -10561,3 +10561,71 @@ fn gives_round_chart_corners_a_fixed_radius() {
     assert_eq!(Corners::Round.geometry(frame(0, 600)), Geometry::Rect);
     assert_eq!(Corners::Square.geometry(frame(432, 288)), Geometry::Rect);
 }
+
+/// How the series of the default chart invert their bars, with `content` after the first series'
+/// fill and `end` at its end, under the chart style look `look`.
+fn inversions_of(
+    (content, end): (&str, &str),
+    look: crate::quirks::ChartStyleLook,
+) -> Vec<Option<super::inversions::Inversions>> {
+    use crate::reader::settings::PlotRules;
+
+    let xml = default_chart("b", TITLE)
+        .replacen(FIRST_FILL, &format!("{FIRST_FILL}{content}"), 1)
+        .replacen("</c:ser>", &format!("{end}</c:ser>"), 1);
+    let doc = parse(&xml);
+    let rules = PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(look);
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+        .series_inversions
+}
+
+const INVERTS: &str = r#"<c:invertIfNegative val="1"/>"#;
+
+const KEEPS: &str = r#"<c:invertIfNegative val="0"/>"#;
+
+/// A point that keeps its look, and one that inverts a look of its own.
+const INVERTED_POINTS: &str = r#"<c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/></c:dPt><c:dPt><c:idx val="2"/><c:invertIfNegative val="1"/><c:spPr><a:ln w="28575"><a:noFill/></a:ln></c:spPr></c:dPt>"#;
+
+#[test]
+fn reads_which_bars_a_series_inverts() {
+    use crate::quirks::ChartStyleLook::{StyleTwo, Unknown};
+
+    let on = [0, 1, 2].map(|point| {
+        [INVERTS, KEEPS].map(|flag| {
+            let content = format!("{flag}{INVERTED_POINTS}");
+            let read = inversions_of((&content, ""), StyleTwo);
+            assert_eq!(read[1], None);
+            read[0].as_ref().unwrap().of_point(point).is_some()
+        })
+    });
+    // The point's own flag decides, in a series with the flag and in one without it.
+    assert_eq!(on, [[true, false], [false, false], [true, true]]);
+    assert_eq!(inversions_of((KEEPS, ""), StyleTwo), []);
+    assert_eq!(inversions_of((INVERTS, ""), Unknown), []);
+}
+
+#[test]
+fn reads_the_look_of_inverted_bars() {
+    use crate::quirks::ChartStyleLook::StyleTwo;
+    use f_office_drawingml::theme::ShapeTheme;
+    use f_office_paint::Rgb;
+
+    let end = r#"<c:extLst><c:ext xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:invertSolidFillFmt><c14:spPr><a:solidFill><a:srgbClr val="70AD47"/></a:solidFill></c14:spPr></c14:invertSolidFillFmt></c:ext></c:extLst>"#;
+    let content = format!("{INVERTS}{INVERTED_POINTS}");
+    let read = inversions_of((&content, end), StyleTwo);
+    let theme = ShapeTheme::default();
+    let look = |point: usize| {
+        let look = read[0].as_ref().unwrap().of_point(point).unwrap();
+        let color = look
+            .color
+            .as_ref()
+            .and_then(|color| color.resolve(&theme.colors));
+        (look.own, color.map(|(rgb, _)| rgb), look.width)
+    };
+    assert_eq!(look(0), (false, Rgb::from_hex("70AD47"), None));
+    // A point with properties of its own takes neither the color nor the line of its series.
+    let width = f_office_units::Length::from_emus(28_575);
+    assert_eq!(look(2), (true, None, width));
+}

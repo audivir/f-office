@@ -139,7 +139,7 @@ fn paint_area_fill(
             }
         }
         BarPaint::Pattern(pattern) => {
-            items.extend(pattern_item(commands.to_vec(), pattern, theme));
+            items.extend(pattern_item(commands.to_vec(), &pattern, theme));
         }
     }
 }
