@@ -3,7 +3,7 @@
 //! front, and shades the projected top face (with optional top bevel) using a shape-local
 //! three-point Phong lighting rig (and the shared rigs from [`crate::bevel`] for other presets).
 
-use crate::bevel::{BoundedEdge, RigLights, lit_pixel, normalize, profile_slope};
+use crate::bevel::{BevelProfile, BoundedEdge, RigLights, lit_pixel, normalize};
 use crate::columns::dot;
 use crate::gradient::pixel_center;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels};
@@ -664,18 +664,6 @@ fn paint_top(
     }
 }
 
-/// Normalized bevel height `z / h` in `0.0..=1.0` at normalized inward distance `u` in `0.0..=1.0`.
-fn profile_height(preset: BevelPreset, u: f64) -> f64 {
-    let u = u.clamp(0.0, 1.0);
-    match preset {
-        BevelPreset::Circle | BevelPreset::SoftRound => {
-            let one_minus = 1.0 - u;
-            (1.0 - one_minus * one_minus).max(0.0).sqrt()
-        }
-        BevelPreset::Slope | BevelPreset::RelaxedInset => u,
-    }
-}
-
 /// Intersects the orthographic camera ray passing through `(lx0, ly0, 0)` with the 3-D top
 /// surface: flat at `z = 0` for `d >= w_px`, and curving down to `z = -h_px` at the outer rim
 /// (`d = 0`). Moving along local `z` shifts `(lx, ly)` by `(ray_x, ray_y) * z`.
@@ -696,7 +684,7 @@ fn trace_bevel(
             return None;
         }
         let surface_z = match nearest_edge_rows((lx, ly), bounded, edge_rows, w_px) {
-            Some((dist, _, _)) => -h_px * (1.0 - profile_height(preset, dist / w_px)),
+            Some((dist, _, _)) => -h_px * (1.0 - BevelProfile::of(preset).height(dist / w_px)),
             None => 0.0,
         };
         Some((z - surface_z, lx, ly))
@@ -759,7 +747,7 @@ fn shade_top(
         return flat_shade;
     };
     let u = (dist / w_px).clamp(0.0, 1.0);
-    let slope = profile_slope(preset, u, h_px / w_px);
+    let slope = BevelProfile::of(preset).slope(u, h_px / w_px);
     if slope.abs() <= 1e-6 {
         return flat_shade;
     }

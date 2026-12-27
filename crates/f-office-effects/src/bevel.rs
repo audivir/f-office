@@ -7,7 +7,7 @@ use crate::columns::dot;
 use crate::gradient::{parameter, pixel_center, sample_stops};
 use crate::math::pow_unit;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels, rasterize_outline};
-use crate::trig::{sin_cos, sin_half_turn};
+use crate::trig::{cos_half_turn, sin_cos, sin_half_turn};
 use crate::{Angle, Bevel, BevelFill, BevelPreset, DrawError, LightRig};
 
 /// Unrotated specification for one directional light in `+x right, +y up, +z viewer` coordinates.
@@ -274,7 +274,7 @@ fn shade_pixel(
         return flat_shade;
     };
     let u = (dist / w_px).clamp(0.0, 1.0);
-    let slope = profile_slope(preset, u, h_px / w_px);
+    let slope = BevelProfile::of(preset).slope(u, h_px / w_px);
     if slope.abs() <= FLAT_SLOPE_EPSILON {
         return flat_shade;
     }
@@ -310,40 +310,79 @@ pub(crate) fn nearest_edge(
     best.map(|(cx, cy)| (best_d2.sqrt(), cx, cy))
 }
 
-/// Bevel height-profile slope `dz/dd` at normalized inward distance `u` in `0.0..=1.0`.
-pub(crate) fn profile_slope(preset: BevelPreset, u: f64, ratio: f64) -> f64 {
-    if u >= 1.0 {
-        return 0.0;
+/// Normalized cross-section profile of a [`BevelPreset`], keeping `height(u)` and `slope(u)`
+/// derived from the same formula so the slope is the exact derivative of the height.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BevelProfile(BevelPreset);
+
+impl BevelProfile {
+    pub(crate) const fn of(preset: BevelPreset) -> Self {
+        Self(preset)
     }
-    match preset {
-        BevelPreset::Circle => {
-            let one_minus = 1.0 - u;
-            let rad = (1.0 - one_minus * one_minus)
-                .max(CIRCLE_RADICAND_FLOOR)
-                .sqrt();
-            ratio * one_minus / rad
-        }
-        BevelPreset::Slope => ratio,
-        BevelPreset::RelaxedInset => {
-            if u < RELAXED_INSET_OUTER_END {
-                let s = (u / RELAXED_INSET_OUTER_END).clamp(0.0, 1.0);
-                ratio * (1.0 - s) * RELAXED_INSET_OUTER_SLOPE
-            } else if u < RELAXED_INSET_SHELF_END {
-                0.0
-            } else {
-                let s = ((u - RELAXED_INSET_SHELF_END) / (1.0 - RELAXED_INSET_SHELF_END))
-                    .clamp(0.0, 1.0);
-                -ratio * RELAXED_INSET_GROOVE_SLOPE * sin_half_turn(s)
+
+    /// Normalized bevel height `z / h` in `0.0..=1.0` at normalized inward distance `u` in
+    /// `0.0..=1.0`. `Circle`, `Slope`, and `SoftRound` meet the interior top at `height(1.0) = 1.0`;
+    /// `RelaxedInset` places its raised shelf peak at `height = 1.0`.
+    pub(crate) fn height(self, u: f64) -> f64 {
+        let u = u.clamp(0.0, 1.0);
+        match self.0 {
+            BevelPreset::Circle => circle_height(u),
+            BevelPreset::Slope => u,
+            BevelPreset::SoftRound => 1.0 - SOFT_ROUND_SLOPE_SCALE * (1.0 - circle_height(u)),
+            BevelPreset::RelaxedInset => {
+                const OUTER_RISE: f64 = 0.5 * RELAXED_INSET_OUTER_END * RELAXED_INSET_OUTER_SLOPE;
+                if u < RELAXED_INSET_OUTER_END {
+                    let rem = 1.0 - u / RELAXED_INSET_OUTER_END;
+                    1.0 - OUTER_RISE * rem * rem
+                } else if u < RELAXED_INSET_SHELF_END {
+                    1.0
+                } else {
+                    let groove_span = 1.0 - RELAXED_INSET_SHELF_END;
+                    let s = ((u - RELAXED_INSET_SHELF_END) / groove_span).clamp(0.0, 1.0);
+                    1.0 - (RELAXED_INSET_GROOVE_SLOPE * groove_span / std::f64::consts::PI)
+                        * (1.0 - cos_half_turn(s))
+                }
             }
         }
-        BevelPreset::SoftRound => {
-            let one_minus = 1.0 - u;
-            let rad = (1.0 - one_minus * one_minus)
-                .max(SOFT_ROUND_RADICAND_FLOOR)
-                .sqrt();
-            ratio * SOFT_ROUND_SLOPE_SCALE * one_minus / rad
+    }
+
+    /// Bevel height-profile slope `dz/dd` at normalized inward distance `u` in `0.0..=1.0`, the
+    /// exact derivative of [`Self::height`] scaled by `ratio = h / w`.
+    pub(crate) fn slope(self, u: f64, ratio: f64) -> f64 {
+        if u >= 1.0 {
+            return 0.0;
+        }
+        match self.0 {
+            BevelPreset::Circle => ratio * circle_slope(u, CIRCLE_RADICAND_FLOOR),
+            BevelPreset::Slope => ratio,
+            BevelPreset::SoftRound => {
+                ratio * SOFT_ROUND_SLOPE_SCALE * circle_slope(u, SOFT_ROUND_RADICAND_FLOOR)
+            }
+            BevelPreset::RelaxedInset => {
+                if u < RELAXED_INSET_OUTER_END {
+                    let s = (u / RELAXED_INSET_OUTER_END).clamp(0.0, 1.0);
+                    ratio * (1.0 - s) * RELAXED_INSET_OUTER_SLOPE
+                } else if u < RELAXED_INSET_SHELF_END {
+                    0.0
+                } else {
+                    let s = ((u - RELAXED_INSET_SHELF_END) / (1.0 - RELAXED_INSET_SHELF_END))
+                        .clamp(0.0, 1.0);
+                    -ratio * RELAXED_INSET_GROOVE_SLOPE * sin_half_turn(s)
+                }
+            }
         }
     }
+}
+
+fn circle_height(u: f64) -> f64 {
+    let one_minus = 1.0 - u;
+    (1.0 - one_minus * one_minus).max(0.0).sqrt()
+}
+
+fn circle_slope(u: f64, radicand_floor: f64) -> f64 {
+    let one_minus = 1.0 - u;
+    let rad = (1.0 - one_minus * one_minus).max(radicand_floor).sqrt();
+    one_minus / rad
 }
 
 /// Evaluates base RGBA of `fill` at picture pixel coordinate `(px, py)`.
@@ -452,7 +491,7 @@ mod tests {
     fn relaxed_inset_profile_matches_platform_sin() {
         for step in 0..=20 {
             let u = 0.50 + 0.50 * f64::from(step) / 20.0;
-            let got = profile_slope(BevelPreset::RelaxedInset, u, 1.0);
+            let got = BevelProfile::of(BevelPreset::RelaxedInset).slope(u, 1.0);
             let s = ((u - 0.50) / 0.50).clamp(0.0, 1.0);
             let expected = if u >= 1.0 {
                 0.0
@@ -463,6 +502,43 @@ mod tests {
                 (got - expected).abs() <= 1e-14,
                 "u={u}: got {got}, expected {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn bevel_profile_slope_matches_numerical_derivative_for_every_preset() {
+        let eps = 1e-7;
+        let presets = [
+            BevelPreset::Circle,
+            BevelPreset::Slope,
+            BevelPreset::RelaxedInset,
+            BevelPreset::SoftRound,
+        ];
+        for preset in presets {
+            let profile = BevelProfile::of(preset);
+            for step in 0..=100 {
+                let u = f64::from(step) / 100.0;
+                let h = profile.height(u);
+                assert!(
+                    (0.0..=1.0).contains(&h),
+                    "{preset:?} u={u}: height {h} out of 0..=1"
+                );
+            }
+            for step in 2..99 {
+                let u = f64::from(step) / 100.0;
+                let num = (profile.height(u + eps) - profile.height(u - eps)) / (2.0 * eps);
+                let exact = profile.slope(u, 1.0);
+                assert!(
+                    (num - exact).abs() <= 1e-6,
+                    "{preset:?} u={u}: numerical {num} vs slope {exact}"
+                );
+                for ratio in [0.5, 2.0] {
+                    assert!(
+                        (profile.slope(u, ratio) - ratio * exact).abs() <= 1e-14,
+                        "{preset:?} u={u} ratio={ratio}"
+                    );
+                }
+            }
         }
     }
 }
