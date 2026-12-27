@@ -25,6 +25,7 @@ pub use commands::{
     MeasurementUnit, NumberingChoice, PaginationFlag, TableEdit, ThemeMode, UiDialog, ZoomLevel,
 };
 pub use document::{DocumentEditor, SaveError};
+pub use f_office::transaction::TriState;
 pub use host::{DocHost, HostAction, HostActionKind, HostCapabilities, NullHost, SyncStatus};
 pub use layout_host::LayoutHost;
 pub use ranges::{RangeError, RangeId, UnsupportedRange, Utf16Range};

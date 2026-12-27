@@ -14,6 +14,7 @@
 
 mod engine;
 mod error;
+mod handles;
 mod host;
 mod inspection;
 mod instance;
@@ -27,6 +28,7 @@ pub mod wire;
 
 pub use engine::{ENGINE_COMMIT, ENGINE_INTERFACE, ENGINE_SHA256, Engine, TypeLibraries};
 pub use error::MacroError;
+pub use handles::HandleTable;
 pub use host::Host;
 pub use inspection::{Capability, Handler, Inspection, Macro, Module, ProgramInfo};
 pub use limits::{CancelToken, Limits, MAX_INPUT_BYTES};

@@ -1,0 +1,173 @@
+//! The members of Word's objects that the host knows, and what each reaches.
+
+use f_office_macros::{Effect, HostError, InvokeKind};
+
+/// A kind of object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Class {
+    Application,
+    Document,
+    Selection,
+    Range,
+    Font,
+}
+
+impl Class {
+    /// Its name in Word's object model.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Application => "Application",
+            Self::Document => "Document",
+            Self::Selection => "Selection",
+            Self::Range => "Range",
+            Self::Font => "Font",
+        }
+    }
+}
+
+/// What the host does for a use of a member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    ActiveDocument,
+    Selection,
+    DocumentRange,
+    Content,
+    IsReadOnly,
+    Close,
+    Start,
+    End,
+    Text,
+    SetText,
+    Font,
+    Bold,
+    SetBold,
+    SelectionRange,
+    Select,
+}
+
+/// How a macro uses a member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    /// It takes the member's value. VBA writes a property and a method with a result alike.
+    Get,
+    /// It assigns a value.
+    Let,
+    /// It calls the member for what it does.
+    Call,
+}
+
+impl Access {
+    const fn takes(self, kind: InvokeKind) -> bool {
+        match self {
+            Self::Get => matches!(kind, InvokeKind::PropertyGet | InvokeKind::Method),
+            Self::Let => matches!(kind, InvokeKind::PropertyLet),
+            Self::Call => matches!(kind, InvokeKind::Method),
+        }
+    }
+}
+
+/// One use of a member that the host knows.
+#[derive(Debug)]
+pub(crate) struct Member {
+    class: Class,
+    name: &'static str,
+    access: Access,
+    pub(crate) action: Action,
+    pub(crate) effect: Effect,
+    /// The names of its arguments, in order.
+    pub(crate) parameters: &'static [&'static str],
+}
+
+const fn member(class: Class, name: &'static str, access: Access, action: Action) -> Member {
+    Member {
+        class,
+        name,
+        access,
+        action,
+        effect: match access {
+            Access::Get => Effect::Read,
+            Access::Let | Access::Call => Effect::EditDocument,
+        },
+        parameters: match access {
+            Access::Let => &["Value"],
+            Access::Get | Access::Call => &[],
+        },
+    }
+}
+
+const PLACES: &[&str] = &["Start", "End"];
+
+/// Every use of a member that the host knows.
+const MEMBERS: [Member; 17] = [
+    member(
+        Class::Application,
+        "ActiveDocument",
+        Access::Get,
+        Action::ActiveDocument,
+    ),
+    member(
+        Class::Application,
+        "Selection",
+        Access::Get,
+        Action::Selection,
+    ),
+    Member {
+        parameters: PLACES,
+        ..member(Class::Document, "Range", Access::Get, Action::DocumentRange)
+    },
+    member(Class::Document, "Content", Access::Get, Action::Content),
+    member(Class::Document, "ReadOnly", Access::Get, Action::IsReadOnly),
+    // The document leaves the application, with every edit that no save kept.
+    Member {
+        effect: Effect::Outside,
+        parameters: &["SaveChanges", "OriginalFormat", "RouteDocument"],
+        ..member(Class::Document, "Close", Access::Call, Action::Close)
+    },
+    member(Class::Selection, "Start", Access::Get, Action::Start),
+    member(Class::Selection, "End", Access::Get, Action::End),
+    member(
+        Class::Selection,
+        "Range",
+        Access::Get,
+        Action::SelectionRange,
+    ),
+    Member {
+        parameters: PLACES,
+        ..member(Class::Selection, "SetRange", Access::Call, Action::Select)
+    },
+    member(Class::Range, "Start", Access::Get, Action::Start),
+    member(Class::Range, "End", Access::Get, Action::End),
+    member(Class::Range, "Text", Access::Get, Action::Text),
+    member(Class::Range, "Text", Access::Let, Action::SetText),
+    member(Class::Range, "Font", Access::Get, Action::Font),
+    member(Class::Font, "Bold", Access::Get, Action::Bold),
+    member(Class::Font, "Bold", Access::Let, Action::SetBold),
+];
+
+/// The use of the member `name` of a `class` object as `kind`, whatever the case of its letters.
+/// A range without a member stands for its text.
+///
+/// # Errors
+///
+/// Returns [`HostError::UnknownMember`] with the full name for a use that the host does not know.
+pub(crate) fn find(
+    class: Class,
+    name: &str,
+    kind: InvokeKind,
+) -> Result<&'static Member, HostError> {
+    let name = if name.is_empty() && class == Class::Range {
+        "Text"
+    } else {
+        name
+    };
+    let uses = |member: &&Member| {
+        member.class == class && member.name.eq_ignore_ascii_case(name) && member.access.takes(kind)
+    };
+    MEMBERS.iter().find(uses).ok_or_else(|| {
+        let verb = match kind {
+            InvokeKind::PropertyLet | InvokeKind::PropertySet => "assigning ",
+            InvokeKind::Method | InvokeKind::PropertyGet => "",
+        };
+        HostError::UnknownMember(format!("{verb}{}.{name}", class.name()))
+    })
+}
