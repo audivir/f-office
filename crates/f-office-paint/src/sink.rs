@@ -163,11 +163,7 @@ impl Page {
     /// them here.
     #[must_use]
     pub fn painted(&self) -> Vec<Painted<'_>> {
-        let mut painted = Vec::new();
-        for item in &self.items {
-            item.paint_into(&mut painted);
-        }
-        painted
+        painted_of(&self.items)
     }
 
     /// Sends each item of [`Page::painted`] to `sink`, in order.
@@ -178,6 +174,15 @@ impl Page {
     pub fn replay<S: PageSink>(&self, sink: &mut S) -> Result<(), S::Error> {
         replay(self.painted(), sink)
     }
+}
+
+/// The items that output paints for each of `items`, one item after another, in painting order.
+fn painted_of(items: &[Item]) -> Vec<Painted<'_>> {
+    let mut painted = Vec::new();
+    for item in items {
+        item.paint_into(&mut painted);
+    }
+    painted
 }
 
 /// Sends each of `painted` to `sink`, in order, and stops at the sink's first error.
@@ -201,11 +206,7 @@ impl SoftMask {
     /// a page's.
     #[must_use]
     pub fn painted(&self) -> Vec<Painted<'_>> {
-        let mut painted = Vec::new();
-        for item in &self.items {
-            item.paint_into(&mut painted);
-        }
-        painted
+        painted_of(&self.items)
     }
 
     /// Sends each item of [`SoftMask::painted`] to `sink`, in order, as [`Page::replay`] sends a
