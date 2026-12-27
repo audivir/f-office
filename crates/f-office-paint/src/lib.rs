@@ -676,19 +676,25 @@ impl Item {
                     clip.map_places_with(place, length);
                 }
             }
-            Self::Group(group) => {
-                for item in &mut group.items {
-                    item.map_places_with(place, length);
-                }
-                if let Some(clip) = &mut group.clip {
-                    map_points(&mut clip.commands, place);
-                }
-                if let Some(mask) = &mut group.mask {
-                    for item in &mut mask.items {
-                        item.map_places_with(place, length);
-                    }
-                }
-            }
+            Self::Group(group) => group.map_places_with(place, length),
+        }
+    }
+}
+
+impl Group {
+    /// Maps the places of the group's items, of its soft mask's items and of
+    /// its clip.
+    fn map_places_with(
+        &mut self,
+        place: &mut dyn FnMut(Point) -> Point,
+        length: &mut dyn FnMut(Length) -> Length,
+    ) {
+        let mask_items = self.mask.iter_mut().flat_map(|mask| mask.items.iter_mut());
+        for item in self.items.iter_mut().chain(mask_items) {
+            item.map_places_with(place, length);
+        }
+        if let Some(clip) = &mut self.clip {
+            map_points(&mut clip.commands, place);
         }
     }
 }
