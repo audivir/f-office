@@ -1,18 +1,19 @@
 //! The layout's target decisions on the variants of their quirks.
 
 use super::{
-    AskedCell, ChartUnits, ColumnAsk, GridTies, PercentLeast, SingleUnderline, SliceStroke,
-    SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, aligned_object_end,
-    aligned_picture_shift, area_share, box_top_inset, chart_unit_label, chart_units,
-    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
-    end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
-    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark,
-    lone_mark_start, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
-    own_size_share, play_emf, play_wmf, property_date, run_marks_follow_steps, screen_form_share,
-    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
-    unhung_mark_lead, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
-    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
+    AskedCell, ChartUnits, ColumnAsk, GridTies, PercentLeast, ShortfallPayers, SingleUnderline,
+    SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end,
+    aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
+    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
+    compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
+    grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
+    kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
+    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
+    property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
+    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
+    top_band_rows, translucent_paint, unhung_mark_lead, unnamed_east_asian_breaks, upright_across,
+    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step,
+    wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -1812,7 +1813,23 @@ fn counts_the_least_width_over_columns_in_percents_as_each_variant_says() {
         PercentLeast::WhatTheyLack
     );
     assert_eq!(
-        least(PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds),
-        PercentLeast::RoundedShares
+        least(PercentSpanLeast::SharesPaidRightThenLeft),
+        PercentLeast::RoundedSharesOrAfterTheFit
+    );
+}
+
+#[test]
+fn names_the_columns_that_pay_for_a_column_under_a_cell_across_percent_columns() {
+    // The third of six columns.
+    let payers = |variant: PercentSpanLeast| {
+        TableRules::of(&Profile::base().with_variant(variant).quirks()).percent_span_payers(2, 6)
+    };
+    assert_eq!(payers(PercentSpanLeast::WhatTheyLack), None);
+    assert_eq!(
+        payers(PercentSpanLeast::SharesPaidRightThenLeft),
+        Some(ShortfallPayers {
+            in_order: 3..6,
+            equally: 0..2
+        })
     );
 }

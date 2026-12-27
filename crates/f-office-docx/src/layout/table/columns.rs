@@ -1893,11 +1893,12 @@ fn propagate_span_bounds(
 }
 
 /// Whether the target's `rules` count the least width of the cell `sc` only after the fit
-/// (`PercentLeast::AfterTheFit`, `widen_to_shares`): where its columns of `specs` all ask for a
-/// percent and its least width does not pass what they hold together: each column its percent or
-/// the least width of its own cells (`own_mins`) where that is wider, whatever least widths other
-/// cells over several columns gave it; or where its least width passes the room that caps the
-/// least width of a cell over several columns (`span_min_cap`, where that is above zero).
+/// (`PercentLeast::RoundedSharesOrAfterTheFit`, `widen_to_shares`): where its columns of `specs`
+/// all ask for a percent and its least width does not pass what they hold together: each column
+/// its percent or the least width of its own cells (`own_mins`) where that is wider, whatever
+/// least widths other cells over several columns gave it; or where its least width passes the
+/// room that caps the least width of a cell over several columns (`span_min_cap`, where that is
+/// above zero).
 fn holds_until_fit(
     specs: &[ColumnSpec],
     own_mins: &[Length],
@@ -1905,7 +1906,7 @@ fn holds_until_fit(
     span_min_cap: Length,
     rules: &TableRules,
 ) -> bool {
-    rules.percent_least() == PercentLeast::AfterTheFit
+    rules.percent_least() == PercentLeast::RoundedSharesOrAfterTheFit
         && specs.get(sc.first..sc.end).is_some_and(|slice| {
             let own = own_mins.get(sc.first..sc.end).unwrap_or(&[]);
             let held_together: Length = slice
@@ -2155,7 +2156,7 @@ fn propagate_one_span_min(
             .map(|spec| spec.asked.percent_fiftieths().unwrap_or(0).max(0))
             .collect();
         match rules.percent_least() {
-            PercentLeast::RoundedShares | PercentLeast::AfterTheFit => {
+            PercentLeast::RoundedSharesOrAfterTheFit => {
                 apply_rounded_percent_shares(mut_slice, eff_min, &weights, raw_slice);
                 return;
             }
@@ -4955,8 +4956,9 @@ mod tests {
         assert_eq!(scanned.specs[2].asked.explicit(), Some(tw(1000)));
     }
 
-    /// The least widths of three columns that each ask for 700 fiftieths of a percent (1,310
-    /// twips) and whose cells of one column are 650 twips wide, after a cell over the first two
+    /// The least widths of three columns that each ask for 700 fiftieths of a percent (1,100
+    /// twips, so that two of them hold neither cell below and both cells raise them before the
+    /// fit) and whose cells of one column are 650 twips wide, after a cell over the first two
     /// whose least width is 3,064 twips and one over the last two whose least width is `second`
     /// twips, in the order of the rows, the first cell above where `first_above` says, for the
     /// target whose least widths over columns in percents count as `variant` says. The widest
@@ -4972,7 +4974,7 @@ mod tests {
             max: tw(650),
             asked: AskedWidth::Percent {
                 fiftieths: 700,
-                width: tw(1_310),
+                width: tw(1_100),
             },
             ..ColumnSpec::default()
         };
@@ -5005,7 +5007,7 @@ mod tests {
     fn cells_over_columns_in_percents_take_their_shares_where_the_target_says() {
         // With the shares, the second cell gives the third column its half of 2,410 twips in
         // either order, whatever the first cell gave the second column.
-        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
+        let shares = PercentSpanLeast::SharesPaidRightThenLeft;
         assert_eq!(
             percent_least_widths(shares, 2_410, true, 650),
             [1_532, 1_532, 1_205]
@@ -5034,7 +5036,7 @@ mod tests {
         // its 1,532 twips, more than its share: it grows from its share of 1,206 by 1,532 less
         // 1,205.5, rounded up, to 1,533. Above it, no column keeps more than its share. The third
         // column is only 650 twips wide at its widest, so the twip is taken back in either order.
-        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
+        let shares = PercentSpanLeast::SharesPaidRightThenLeft;
         assert_eq!(
             percent_least_widths(shares, 2_411, true, 650),
             [1_532, 1_533, 1_205]
@@ -5047,7 +5049,7 @@ mod tests {
 
     #[test]
     fn shares_rounded_up_keep_their_twips_where_each_column_is_as_wide_at_its_widest() {
-        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
+        let shares = PercentSpanLeast::SharesPaidRightThenLeft;
         // Below the first cell, the second column is 1,532 twips wide at its widest. Where the
         // third is 1,206 wide, each column holds its share of 1,206, and the third keeps its
         // twip; where it is 1,205 wide, the third gives it back.
@@ -5091,7 +5093,7 @@ mod tests {
             min: tw(1_644),
             max: tw(1_644),
         };
-        let shares = PercentSpanLeast::PercentSharesKeptWhereEachWidestHolds;
+        let shares = PercentSpanLeast::SharesPaidRightThenLeft;
         let rules = TableRules::of(&Profile::base().with_variant(shares).quirks());
         propagate_one_span_min(&mut specs, &raw_mins, span, Length::ZERO, &rules);
         specs.iter().map(|s| round_twip(s.min)).collect()
@@ -5343,5 +5345,386 @@ mod tests {
         // the two columns that ask for 1,300 twips get shares a twip apart.
         let largest = twips_shared_over_alike_columns(SpanShare::Nearest);
         assert_eq!(largest, [2_128, 2_127, 1_473, 1_473]);
+    }
+
+    /// The table rules of the base profile with each cell over several columns counted in the
+    /// order of the rows and the cells over percent columns as `variant`.
+    fn in_rows(variant: PercentSpanLeast) -> TableRules {
+        TableRules::of(
+            &Profile::base()
+                .with_variant(SpanBoundsOrder::InRowOrder)
+                .with_variant(variant)
+                .quirks(),
+        )
+    }
+
+    /// Two columns that ask for 50 % each of a table of 4,000 twips, whose own cells are 2,400
+    /// and 100 twips at the least and at the widest.
+    fn halves() -> Vec<ColumnSpec> {
+        [2_400, 100]
+            .into_iter()
+            .map(|own| ColumnSpec {
+                min: tw(own),
+                max: tw(own),
+                asked: AskedWidth::Percent {
+                    fiftieths: 2_500,
+                    width: tw(2_000),
+                },
+                ..ColumnSpec::default()
+            })
+            .collect()
+    }
+
+    /// A cell over both columns of `halves` whose least width and widest width are `least`
+    /// twips.
+    fn across_halves(least: i64) -> SpanConstraint {
+        SpanConstraint {
+            first: 0,
+            end: 2,
+            dxa: None,
+            pct: Some(5_000),
+            min: tw(least),
+            max: tw(least),
+        }
+    }
+
+    #[test]
+    fn a_cell_across_percent_columns_waits_where_they_hold_it_or_where_it_passes_the_cap() {
+        let rules = in_rows(PercentSpanLeast::SharesPaidRightThenLeft);
+        let specs = halves();
+        let own: Vec<Length> = specs.iter().map(|spec| spec.min).collect();
+        // The columns hold 2,400 and 2,000 twips: their own least width where it passes their
+        // percent width.
+        assert!(holds_until_fit(
+            &specs,
+            &own,
+            across_halves(4_400),
+            tw(9_000),
+            &rules
+        ));
+        assert!(!holds_until_fit(
+            &specs,
+            &own,
+            across_halves(4_401),
+            tw(9_000),
+            &rules
+        ));
+        // A cell wider than the room's cap waits, and no cap is no wait.
+        assert!(holds_until_fit(
+            &specs,
+            &own,
+            across_halves(4_401),
+            tw(4_000),
+            &rules
+        ));
+        assert!(!holds_until_fit(
+            &specs,
+            &own,
+            across_halves(4_401),
+            Length::ZERO,
+            &rules
+        ));
+        // A least width that another cell gave a column does not count in what it holds.
+        let mut raised = halves();
+        raised[1].min = tw(3_000);
+        assert!(!holds_until_fit(
+            &raised,
+            &own,
+            across_halves(4_401),
+            tw(9_000),
+            &rules
+        ));
+        // A column that asks for twips, or a target that raises every cell, never waits.
+        let mut twips = halves();
+        twips[1].asked = AskedWidth::Fixed {
+            width: tw(2_000),
+            from_span: false,
+        };
+        assert!(!holds_until_fit(
+            &twips,
+            &own,
+            across_halves(1_000),
+            tw(9_000),
+            &rules
+        ));
+        let raises = in_rows(PercentSpanLeast::WhatTheyLack);
+        assert!(!holds_until_fit(
+            &specs,
+            &own,
+            across_halves(1_000),
+            tw(9_000),
+            &raises
+        ));
+    }
+
+    /// The least widths of `halves` and the floors after the fit, after a cell over both that
+    /// waits (2,601 twips) and a cell over both that raises them (4,601 twips), in the rows in
+    /// the order of `rows` (0 the cell that waits, 1 the cell that raises).
+    fn waiting_and_raising(rows: [usize; 2]) -> (Vec<i64>, Vec<SpreadCell>) {
+        let mut specs = halves();
+        let spans = [across_halves(2_601), across_halves(4_601)];
+        let rules = in_rows(PercentSpanLeast::SharesPaidRightThenLeft);
+        let spread = propagate_span_bounds(&mut specs, &spans, &rows, &[], None, tw(9_000), &rules);
+        (
+            specs.iter().map(|spec| round_twip(spec.min)).collect(),
+            spread,
+        )
+    }
+
+    #[test]
+    fn a_cell_across_percent_columns_that_waits_spreads_at_its_turn_in_the_rows() {
+        // The cell that waits comes first: its shares are 1,300 twips each, and the twip that
+        // the rounding leaves goes to the first column at once, 2,401 twips. The cell that
+        // raises then grows that column from 2,401: its share rounded up, 2,301, by 2,401 less
+        // its exact share of 2,300.5, rounded up, 2,402.
+        let (mins, spread) = waiting_and_raising([0, 1]);
+        assert_eq!(mins, [2_402, 2_300]);
+        assert_eq!(
+            spread,
+            [SpreadCell {
+                first: 0,
+                floors: vec![1_301, 1_300],
+            }]
+        );
+        // The cell that raises comes first and grows the first column from 2,400 to 2,401; the
+        // cell that waits is then no wider than its columns and spreads nothing.
+        let (mins, spread) = waiting_and_raising([1, 0]);
+        assert_eq!(mins, [2_401, 2_300]);
+        assert!(spread.is_empty());
+    }
+
+    /// Five columns that ask for 10, 20, 20, 20 and 30 % with least widths of `mins` twips,
+    /// under a cell across all whose least width is `least` twips.
+    fn fifths(mins: [i64; 5], least: i64) -> (Vec<ColumnSpec>, SpanConstraint) {
+        let specs = [500, 1_000, 1_000, 1_000, 1_500]
+            .into_iter()
+            .zip(mins)
+            .map(|(fiftieths, min)| ColumnSpec {
+                min: tw(min),
+                max: tw(min),
+                asked: AskedWidth::Percent {
+                    fiftieths,
+                    width: tw(fiftieths * 2),
+                },
+                ..ColumnSpec::default()
+            })
+            .collect();
+        let sc = SpanConstraint {
+            first: 0,
+            end: 5,
+            dxa: None,
+            pct: Some(5_000),
+            min: tw(least),
+            max: tw(least),
+        };
+        (specs, sc)
+    }
+
+    /// The floors of the cells of `cells` that spread over `specs` in turn, as the pass over the
+    /// rows spreads the cells that wait.
+    fn spread_in_rows(specs: &mut [ColumnSpec], cells: &[SpanConstraint]) -> Vec<SpreadCell> {
+        let mut widths = SpreadWidths::new(specs);
+        cells
+            .iter()
+            .filter_map(|&sc| widths.spread_in_turn(specs, sc))
+            .collect()
+    }
+
+    /// The least widths of `specs` in twips.
+    fn least_twips(specs: &[ColumnSpec]) -> Vec<i64> {
+        specs.iter().map(|spec| round_twip(spec.min)).collect()
+    }
+
+    #[test]
+    fn the_least_width_of_a_cell_across_percent_columns_shares_rounded_down_with_their_leftover() {
+        let (specs, sc) = fifths([100; 5], 5_599);
+        let shares = least_shares(&specs, sc).unwrap();
+        assert_eq!(shares.down, [559, 1_119, 1_119, 1_119, 1_679]);
+        assert_eq!(shares.leftover, 4);
+        let (specs, sc) = fifths([100; 5], 11_620);
+        assert_eq!(least_shares(&specs, sc).unwrap().leftover, 0);
+    }
+
+    #[test]
+    fn a_cell_wider_than_its_columns_largest_widths_gives_its_leftover_twips_from_its_first_column()
+    {
+        let (mut specs, sc) = fifths([1_546, 587, 587, 587, 587], 5_599);
+        let spread = spread_in_rows(&mut specs, &[sc]);
+        assert_eq!(least_twips(&specs), [1_547, 588, 588, 588, 587]);
+        assert_eq!(
+            spread,
+            [SpreadCell {
+                first: 0,
+                floors: vec![560, 1_120, 1_120, 1_120, 1_679],
+            }]
+        );
+        let (mut specs, sc) = fifths([1_546, 587, 587, 587, 587], 11_620);
+        spread_in_rows(&mut specs, &[sc]);
+        assert_eq!(round_twip(specs[0].min), 1_546);
+    }
+
+    #[test]
+    fn a_cell_narrower_than_its_columns_largest_widths_gives_its_leftover_twips_to_the_growing_column()
+     {
+        // The first column's own cells are 1,939 twips wide without a break, so the columns'
+        // largest widths come to 4,287 twips, wider than the cell's 3,957; the two twips that
+        // the rounding leaves go to the first column, the only one that can grow.
+        let (mut specs, sc) = fifths([1_546, 587, 587, 587, 587], 3_957);
+        specs[0].own_max = tw(1_939);
+        let spread = spread_in_rows(&mut specs, &[sc]);
+        assert_eq!(least_twips(&specs), [1_548, 587, 587, 587, 587]);
+        assert_eq!(
+            spread,
+            [SpreadCell {
+                first: 0,
+                floors: vec![397, 791, 791, 791, 1_187],
+            }]
+        );
+        // A largest width that a cell across columns gave the column does not count.
+        let (mut specs, sc) = fifths([1_546, 587, 587, 587, 587], 3_957);
+        specs[0].max = tw(1_939);
+        spread_in_rows(&mut specs, &[sc]);
+        assert_eq!(round_twip(specs[0].min), 1_547);
+    }
+
+    #[test]
+    fn the_growing_columns_take_the_leftover_twips_in_equal_parts_rounded_up() {
+        let all = [true; 3];
+        // Two columns that can grow take two of three twips each, whatever their room.
+        assert_eq!(
+            growth_takes(3, &[1_000, 500, 800], &[1_100, 500, 1_900], &all),
+            [2, 0, 2]
+        );
+        assert_eq!(
+            growth_takes(1, &[1_546, 1_149], &[1_939, 2_298], &all[..2]),
+            [1, 1]
+        );
+        assert_eq!(
+            growth_takes(4, &[1_546, 1_546], &[1_939, 1_939], &all[..2]),
+            [2, 2]
+        );
+        // No column can grow: one each from the first.
+        assert_eq!(
+            growth_takes(2, &[1_000, 500, 800], &[1_000, 500, 800], &all),
+            [1, 1, 0]
+        );
+        // A column that may take no twip does not grow, and the twips go one each from the
+        // first column that may take them.
+        let second_only = [false, true, true];
+        assert_eq!(
+            growth_takes(2, &[1_000, 500, 800], &[1_100, 500, 800], &second_only),
+            [0, 1, 1]
+        );
+        // Where no column may take one, they go one each from the first.
+        assert_eq!(first_takes(2, &[false; 3]), [1, 1, 0]);
+    }
+
+    #[test]
+    fn cells_across_percent_columns_spread_only_when_wider_than_their_columns() {
+        let (mut specs, sc) = fifths([1_546, 587, 587, 587, 587], 5_599);
+        let short = SpanConstraint {
+            min: tw(3_000),
+            max: tw(3_000),
+            ..sc
+        };
+        let asks_nothing = SpanConstraint { pct: None, ..sc };
+        // The short cell fits its columns; after the first cell's shares the columns hold the
+        // second cell, and the cell that asks for no width too.
+        let spread = spread_in_rows(&mut specs, &[short, sc, sc, asks_nothing]);
+        assert_eq!(spread.len(), 1);
+        assert_eq!(least_twips(&specs), [1_547, 588, 588, 588, 587]);
+    }
+
+    #[test]
+    fn a_cell_that_waits_spreads_from_the_least_widths_that_a_raise_before_it_left() {
+        let (mut specs, sc) = fifths([1_546, 587, 587, 587, 587], 5_599);
+        let mut widths = SpreadWidths::new(&specs);
+        // A cell in an earlier row raised the columns to 1,600 twips each, wider together
+        // than the cell that waits: it spreads nothing.
+        for spec in &mut specs {
+            spec.min = tw(1_600);
+        }
+        assert_eq!(widths.spread_in_turn(&mut specs, sc), None);
+        assert_eq!(least_twips(&specs), [1_600; 5]);
+    }
+
+    #[test]
+    fn the_floors_of_a_cell_that_waits_lose_each_column_s_part_of_the_cell_spacing() {
+        let cell = SpreadCell {
+            first: 1,
+            floors: vec![500, 30],
+        };
+        assert_eq!(
+            cell.without_spacing(&[tw(10), tw(40), tw(45)]),
+            SpreadCell {
+                first: 1,
+                floors: vec![460, 0],
+            }
+        );
+    }
+
+    /// The widths of four columns that each ask for 20 % with least widths of 100 twips after
+    /// the fit gave them `fitted`, under a cell across the first three that waited and spread
+    /// a floor of 1,000 twips on each, in a room of `room` twips that the table shrinks to where
+    /// `shrinks`.
+    fn shared_widths(fitted: [i64; 4], room: i64, shrinks: bool) -> Vec<i64> {
+        let specs: Vec<ColumnSpec> = (0..4)
+            .map(|_| ColumnSpec {
+                min: tw(100),
+                max: tw(100),
+                asked: AskedWidth::Percent {
+                    fiftieths: 1_000,
+                    width: tw(1_000),
+                },
+                ..ColumnSpec::default()
+            })
+            .collect();
+        let spread = [SpreadCell {
+            first: 0,
+            floors: vec![1_000, 1_000, 1_000],
+        }];
+        let rules = in_rows(PercentSpanLeast::SharesPaidRightThenLeft);
+        let widths = fitted.iter().map(|&w| tw(w)).collect();
+        widen_to_shares(widths, &specs, &spread, (tw(room), shrinks), &rules)
+            .into_iter()
+            .map(round_twip)
+            .collect()
+    }
+
+    #[test]
+    fn a_column_under_its_share_of_a_cell_across_percent_columns_takes_it_from_after_then_before() {
+        // The third column lies 200 twips under its share: the column after it pays.
+        assert_eq!(
+            shared_widths([1_300, 1_000, 800, 1_500], 9_000, true),
+            [1_300, 1_000, 1_000, 1_300]
+        );
+        // The column after it pays 150 twips of 300 down to its own least width, and the columns
+        // before it pay the rest in equal parts, each down to its share.
+        assert_eq!(
+            shared_widths([1_300, 1_000, 700, 250], 9_000, true),
+            [1_150, 1_000, 1_000, 100]
+        );
+        assert_eq!(
+            shared_widths([1_300, 1_100, 700, 100], 9_000, true),
+            [1_100, 1_000, 1_000, 100]
+        );
+        // No column can pay: the table widens, or shrinks the widths to its room.
+        let fitted = [1_000, 1_000, 800, 100];
+        assert_eq!(
+            shared_widths(fitted, 3_000, false),
+            [1_000, 1_000, 1_000, 100]
+        );
+        assert_eq!(
+            shared_widths(fitted, 3_100, true),
+            [1_000, 1_000, 1_000, 100]
+        );
+        assert_eq!(shared_widths(fitted, 1_550, true), [500, 500, 500, 50]);
+        // Without a cell that waited, the fitted widths stay.
+        let rules = in_rows(PercentSpanLeast::SharesPaidRightThenLeft);
+        let widths: Vec<Length> = fitted.iter().map(|&w| tw(w)).collect();
+        assert_eq!(
+            widen_to_shares(widths.clone(), &halves(), &[], (tw(9_000), true), &rules),
+            widths
+        );
     }
 }

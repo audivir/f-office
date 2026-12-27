@@ -7675,44 +7675,48 @@ pub enum PercentSpanLeast {
     /// - status: derived
     #[default]
     WhatTheyLack,
-    /// Where the cell's least width passes the columns' least widths together, each column takes
-    /// its share of it in proportion to its percent, rounded up to a whole twip. Where each
-    /// column, at its widest as the cells of the rows before leave it, is at least as wide as its
-    /// share, the shares keep those twips; else the twips by which they pass the cell's least
-    /// width, rounded up, are taken back, one from each column in turn, from the last. A column
-    /// whose own least width passes its share grows from that share by its least width less its
-    /// exact share, rounded up: one twip wider than its least width where its share kept all its
-    /// twips. A column with no cell over it alone, whose least width is only the least content
-    /// width that every column keeps, does not grow so: it takes its share as a column of no least
-    /// width does, and keeps that floor where its share is narrower.
+    /// The cells over the columns are taken in the order of their rows, whatever width they ask
+    /// for. A cell waits for the fit where its least width is not wider than what its columns
+    /// hold together, each column its percent width or the least width of its own cells where
+    /// that is wider, or where its least width passes the room that caps the least width of a
+    /// cell over several columns.
     ///
-    /// - class: undocumented
-    /// - status: measured
-    PercentSharesKeptWhereEachWidestHolds,
-    /// The cells over the columns, in the order of their rows and whatever width they ask for,
-    /// raise no least width before the fit; a cell spreads its least width over the columns only
-    /// where it passes their least widths together as the earlier cells that spread left them.
-    /// For a cell that spreads, each column's share of its whole least width by its percent is
-    /// rounded down to whole twips. Where the cell is not narrower than the columns' largest
-    /// widths together (each the larger of the width of its own cells without a break and its
-    /// least width so far), the twips that the rounding leaves go one each to the columns under
-    /// the cell from its first; where it is narrower, each column whose largest width is above
-    /// its least width takes them divided by the number of such columns, rounded up, so that
-    /// together they can take more than are left. Each such twip raises the least width of the
-    /// column that takes it by one twip before the fit. The columns are then fit without the
-    /// cells, and each column under a cell that spreads is at least the larger of its own least
-    /// width and its share with its leftover twips. A column below that widens: the columns after
-    /// it pay, from the next on to the table's end, each down to its own such floor in turn; what
-    /// they cannot pay, the columns before it pay in equal parts, each down to its own such
-    /// floor; and what none pays widens the table. A table that then overflows its room where its
-    /// columns' least widths would shrinks each column's width without its cell margins in
-    /// proportion.
+    /// Every other cell raises its columns' least widths at its turn before the fit, where its
+    /// least width passes them together: each column takes its share of it in proportion to its
+    /// percent, rounded up to a whole twip. Where each column, at its widest as the cells of the
+    /// rows before leave it, is at least as wide as its share, the shares keep those twips; else
+    /// the twips by which they pass the cell's least width, rounded up, are taken back, one from
+    /// each column in turn, from the last. A column whose own least width passes its share grows
+    /// from that share by its least width less its exact share, rounded up: one twip wider than
+    /// its least width where its share kept all its twips. A column with no cell over it alone,
+    /// whose least width is only the least content width that every column keeps, does not grow
+    /// so: it takes its share as a column of no least width does, and keeps that floor where its
+    /// share is narrower.
+    ///
+    /// A cell that waits raises no least width before the fit; at its turn it spreads its least
+    /// width over the columns only where it passes their least widths together as the earlier
+    /// cells left them, those that raised them and those that spread, and a cell after it that
+    /// raises the columns raises them from there. For a cell that spreads, each column's share of
+    /// its whole least width by its percent is rounded down to whole twips. Where the cell is not
+    /// narrower than the columns' largest widths together (each the larger of the width of its
+    /// own cells without a break and its least width so far), the twips that the rounding leaves
+    /// go one each to the columns under the cell from its first; where it is narrower, each
+    /// column whose largest width is above its least width takes them divided by the number of
+    /// such columns, rounded up, so that together they can take more than are left. Each such
+    /// twip raises the least width of the column that takes it by one twip before the fit. The
+    /// columns are then fit without the cells that wait, and each column under a cell that
+    /// spreads is at least the larger of its own least width and its share with its leftover
+    /// twips. A column below that widens: the columns after it pay, from the next on to the
+    /// table's end, each down to its own such floor in turn; what they cannot pay, the columns
+    /// before it pay in equal parts, each down to its own such floor; and what none pays widens
+    /// the table. A table that then overflows its room where its columns' least widths would
+    /// shrinks each column's width without its cell margins in proportion.
     ///
     /// - class: undocumented
     /// - status: measured
     SharesPaidRightThenLeft,
 }
-quirk!(PercentSpanLeast: WhatTheyLack, PercentSharesKeptWhereEachWidestHolds, SharesPaidRightThenLeft);
+quirk!(PercentSpanLeast: WhatTheyLack, SharesPaidRightThenLeft);
 
 /// How the text of a cell over several columns of a table of automatic layout counts toward the
 /// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).
