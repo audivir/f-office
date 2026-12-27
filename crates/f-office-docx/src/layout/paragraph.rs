@@ -2366,7 +2366,7 @@ impl Layout<'_> {
             filter,
         );
         let mut from = self.open_paragraph_box(
-            (top, between),
+            (top, between, above.as_ref()),
             (&props, opening, group),
             (&lines, &frame, mark_face),
             (fills, start, paragraph, anchors, later),
@@ -2774,7 +2774,7 @@ impl Layout<'_> {
     /// page-break line when the box starts after it).
     fn open_paragraph_box(
         &mut self,
-        (top, between): (Option<Border>, Option<Border>),
+        (top, between, above): (Option<Border>, Option<Border>, Option<&FillMeet>),
         (props, opening, group): (&ParaProps, &ParaProps, &Group),
         (lines, frame, mark_face): (&[Line], &Frame, Option<FaceIndex>),
         (fills, start, paragraph, anchors, later): (
@@ -2821,6 +2821,9 @@ impl Layout<'_> {
             }
         }
         self.draw_top_line(top, props, (lines, mark_face), (&mut sides, &mut fill));
+        if top.is_none() && between.is_none() {
+            fill.2 += self.room_above_fill(opening, (lines, mark_face), above);
+        }
         let framed = self.open_part_frame(opening, (sides, fill));
         BoxFrom {
             sides,
@@ -2888,6 +2891,9 @@ impl Layout<'_> {
         let mut fill = (self.open_paragraph_fill(props), page, self.y);
         let rest = lines.get(index + 1..).unwrap_or_default();
         self.draw_top_line(top, props, (rest, mark_face), (&mut sides, &mut fill));
+        if top.is_none() {
+            fill.2 += self.room_above_fill(props, (rest, mark_face), None);
+        }
         let framed = self.open_part_frame(props, (sides, fill));
         *from = BoxFrom {
             sides,
@@ -4774,6 +4780,28 @@ impl Layout<'_> {
                 self.story.as_ref().map(|story| &story.kind),
                 Some(super::StoryKind::Frame { .. } | super::StoryKind::TextBox { .. })
             )
+    }
+
+    /// How far below its start the fill of a paragraph with `props` and no top or between border
+    /// starts: the room that at-least spacing puts above the single line of the first of `lines`,
+    /// which Word leaves unfilled. A paragraph that continues the fill `above` of the preceding
+    /// paragraph in the same border group on the same page and column fills that room.
+    fn room_above_fill(
+        &self,
+        props: &ParaProps,
+        (lines, mark_face): (&[Line], Option<FaceIndex>),
+        above: Option<&FillMeet>,
+    ) -> Length {
+        let at = (self.output.pages.len(), self.column_index);
+        let goes_on = above
+            .is_some_and(|meet| meet.above.group == border_group(props) && meet.above.at == at);
+        if goes_on || paragraph_fill(props).is_none() {
+            return Length::ZERO;
+        }
+        lines.first().map_or(Length::ZERO, |line| {
+            self.line_box_of(line, (mark_face, lines.len() == 1), props)
+                .least_extra()
+        })
     }
 
     /// Opens the fills entry of a shaded paragraph, before its items. In a table cell, a

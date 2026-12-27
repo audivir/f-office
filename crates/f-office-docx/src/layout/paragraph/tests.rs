@@ -14,6 +14,7 @@ mod frame_pieces;
 mod frame_tops;
 mod frame_twips;
 mod header_twips;
+mod least_shading;
 mod lines;
 mod own_shading;
 mod paragraphs;
