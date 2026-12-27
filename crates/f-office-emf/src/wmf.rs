@@ -296,7 +296,31 @@ pub fn play_wmf_with_span(
     emf_span: FrameSpan,
     window: WindowShare,
 ) -> Option<Warned<Vec<Drawing>>> {
-    // The file read as one record, for the fields of its headers.
+    let (whole, placeable, wmf_stream, body) = validate_wmf_header(file)?;
+    if let Some(embedded) = extract_wmfc_emf(wmf_stream, body)
+        && let Some(played) = emf::play_with_span(&embedded, frame, emf_span)
+    {
+        return Some(played);
+    }
+    play_wmf_body(&whole, placeable, body, frame, emf_span, window)
+}
+
+/// Plays a WMF file's outer records directly into `frame`, ignoring any embedded `WMFC` EMF
+/// stream, with `span` and the viewport over `window` of the frame.
+#[must_use]
+pub fn play_wmf_without_embedded(
+    file: &[u8],
+    frame: Frame,
+    span: FrameSpan,
+    window: WindowShare,
+) -> Option<Warned<Vec<Drawing>>> {
+    let (whole, placeable, _wmf_stream, body) = validate_wmf_header(file)?;
+    play_wmf_body(&whole, placeable, body, frame, span, window)
+}
+
+/// Validates the optional Aldus placeable header and `META_HEADER`, returning
+/// `(whole_record, is_placeable, wmf_stream_from_meta_header, record_body)`.
+fn validate_wmf_header(file: &[u8]) -> Option<(Record<'_>, bool, &[u8], &[u8])> {
     let whole = Record {
         record_type: RecordType::Wmf(0),
         bytes: file,
@@ -309,12 +333,7 @@ pub fn play_wmf_with_span(
     }
     let wmf_stream = file.get(start..)?;
     let body = file.get(start + 18..)?;
-    if let Some(embedded) = extract_wmfc_emf(wmf_stream, body)
-        && let Some(played) = emf::play_with_span(&embedded, frame, emf_span)
-    {
-        return Some(played);
-    }
-    play_wmf_body(&whole, placeable, body, frame, emf_span, window)
+    Some((whole, placeable, wmf_stream, body))
 }
 
 /// Plays the native WMF records in `body` into `frame` after `META_HEADER` validation, with the

@@ -3658,14 +3658,14 @@ pub(in crate::layout) fn play_emf(
 
 /// Plays a WMF picture into `frame`, passing the target's `EmfFrameSpan` rule for any embedded
 /// `WMFC` EMF stream carried in `META_ESCAPE_ENHANCED_METAFILE`. Under
-/// `WmfForm::ScreenForm`, a VML picture carrying a color effect draws onto a form whose pixel
-/// size equals the placeable bounding box's logical units `(w, h)`, spanning `(w + 1, h + 1)`
-/// units from the top-left corner ([`vml_color_share`]); otherwise the window of a VML
-/// picture's file fills its share of the frame on `screen` ([`screen_form_share`]), unless the
-/// file's only drawing is one bitmap over its whole window, which fills the frame; the window of
-/// a DrawingML picture's file fills its own share ([`own_size_share`]), also when its only
-/// drawing is one bitmap. The file's boxes put their edges as `WmfShapeEdges` says
-/// ([`shape_edges`]).
+/// `WmfForm::ScreenForm`, a VML picture carrying a color effect ignores any embedded `WMFC` EMF
+/// stream and draws its outer WMF records onto a form whose pixel size equals the placeable
+/// bounding box's logical units `(w, h)`, spanning `(w + 1, h + 1)` units from the top-left
+/// corner ([`vml_color_share`]); otherwise the window of a VML picture's file fills its share
+/// of the frame on `screen` ([`screen_form_share`]), unless the file's only drawing is one
+/// bitmap over its whole window, which fills the frame; the window of a DrawingML picture's file
+/// fills its own share ([`own_size_share`]), also when its only drawing is one bitmap. The
+/// file's boxes put their edges as `WmfShapeEdges` says ([`shape_edges`]).
 pub(in crate::layout) fn play_wmf(
     quirks: &Quirks,
     screen: Option<crate::configuration::ScreenPixels>,
@@ -3675,35 +3675,45 @@ pub(in crate::layout) fn play_wmf(
 ) -> Option<f_office_emf::Warned<Vec<f_office_emf::Drawing>>> {
     let span = emf_span(quirks, from_vml);
     let whole = f_office_emf::WindowShare::WHOLE;
-    let share = match quirks.wmf_form {
-        WmfForm::WholeBox => None,
+    let (share, skip_wmfc) = match quirks.wmf_form {
+        WmfForm::WholeBox => (None, false),
         // quirk: WmfForm::ScreenForm (src/quirks.rs)
         WmfForm::ScreenForm => {
             if from_vml && has_color_effect {
-                vml_color_share(bytes)
+                (vml_color_share(bytes), true)
             } else {
-                screen.and_then(|screen| {
-                    if from_vml {
-                        screen_form_share(screen, bytes)
-                    } else {
-                        own_size_share(screen, bytes)
-                    }
-                })
+                (
+                    screen.and_then(|screen| {
+                        if from_vml {
+                            screen_form_share(screen, bytes)
+                        } else {
+                            own_size_share(screen, bytes)
+                        }
+                    }),
+                    false,
+                )
             }
         }
-    }
-    .map(|share| shape_edges(quirks, share));
-    let Some(share) = share else {
-        return crate::metafile::play_wmf(bytes, frame, span, whole);
     };
-    let played = crate::metafile::play_wmf(bytes, frame, span, share)?;
+    let share = share.map(|share| shape_edges(quirks, share));
+    let play = |window| {
+        if skip_wmfc {
+            crate::metafile::play_wmf_outer(bytes, frame, span, window)
+        } else {
+            crate::metafile::play_wmf(bytes, frame, span, window)
+        }
+    };
+    let Some(share) = share else {
+        return play(whole);
+    };
+    let played = play(share)?;
     if !from_vml {
         return Some(played);
     }
     if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(_))] = played.value.as_slice() {
         // One bitmap over the whole window: the target draws it as an image over the whole frame,
         // which the file played over the whole frame shows.
-        let over_frame = crate::metafile::play_wmf(bytes, frame, span, whole)?;
+        let over_frame = play(whole)?;
         let near = |first: Length, second: Length| {
             first - second <= Length::from_units(1) && second - first <= Length::from_units(1)
         };

@@ -44,7 +44,7 @@ pub use emf::{FrameSpan, frame_size, play, play_with_span};
 pub use warning::{RecordType, Warned, Warning, Warnings};
 pub use wmf::{
     PlaceableSize, ScreenGrid, WindowShare, creates_palette, placeable_size, play_wmf,
-    play_wmf_with_span,
+    play_wmf_with_span, play_wmf_without_embedded,
 };
 
 /// The place of a picture on the page.

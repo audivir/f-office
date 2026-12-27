@@ -505,6 +505,16 @@ fn wmfc_plays_embedded_emf_across_chunks_and_honors_checksum() {
     assert_eq!(first_fill_rgb(&multi_frame), green);
     assert_eq!(first_fill_rgb(&bad_frame), red);
     assert_ne!(single_frame, single_inc);
+
+    let outer = crate::play_wmf_without_embedded(
+        &single,
+        frame(),
+        crate::FrameSpan::Frame,
+        crate::WindowShare::WHOLE,
+    )
+    .unwrap()
+    .value;
+    assert_eq!(first_fill_rgb(&outer), red);
 }
 
 /// A window share draws the window over that share of the box from its top left corner, and
