@@ -6379,10 +6379,18 @@ fn drops_the_italic_correction_before_an_ordinary_run_and_keeps_it_at_structure_
         math_run("1")
     );
     assert!(step(&before_lim, MATH_Y) - plain > DOT);
-    // ASCII `~`, `^`, and `_` keep the preceding slanted glyph's italic correction.
-    for sym in ["~", "^", "_"] {
+}
+
+#[test]
+fn keeps_the_italic_correction_before_ascii_tilde_caret_and_underscore() {
+    use testing::{FakeScripts, MATH_X};
+    let step = |equation: &str, ch: char| {
+        let list = equation_list(equation, &FakeScripts);
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
+    };
+    let plain = step(&math_run("x2"), '2');
+    for (sym, ch) in [("~", '~'), ("^", '^'), ("_", '_')] {
         let eq = format!("{}{}", math_run("x"), math_run(sym));
-        let ch = sym.chars().next().unwrap_or(' ');
         assert!(step(&eq, ch) - plain > DOT, "{sym}");
     }
 }
