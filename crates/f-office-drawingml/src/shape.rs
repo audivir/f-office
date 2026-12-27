@@ -2266,11 +2266,12 @@ fn shown_box(frame: Edges<Length>, quarters: i64) -> Edges<Length> {
     }
 }
 
-/// Center point of `edges`.
+/// Opposite top-left and bottom-right corners of `box_`.
 fn box_corners(box_: Edges<Length>) -> (Point, Point) {
     (point(box_.left, box_.top), point(box_.right, box_.bottom))
 }
 
+/// Center point of `edges`.
 fn box_center(edges: Edges<Length>) -> Point {
     point(
         edges.left + edges.width().div_toward_zero(2),

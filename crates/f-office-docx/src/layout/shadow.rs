@@ -671,7 +671,6 @@ fn effect_iso_camera(camera: CameraPreset) -> EffectIsoCamera {
 pub(super) struct IsoProjection {
     camera: CameraPreset,
     center: (i128, i128),
-    top_shift_y: i128,
 }
 
 impl IsoProjection {
@@ -690,7 +689,6 @@ impl IsoProjection {
         Self {
             camera: three_d.camera,
             center: (cx, cy),
-            top_shift_y: 0,
         }
     }
 
@@ -700,7 +698,7 @@ impl IsoProjection {
         let uy = self.center.1 - i128::from(p.y.units());
         let (cam_x, cam_y) = effect_iso_camera(self.camera).project_plane(ux, uy);
         let px = i64::try_from(self.center.0 + cam_x).unwrap_or(i64::MAX);
-        let py = i64::try_from(self.center.1 - self.top_shift_y - cam_y).unwrap_or(i64::MAX);
+        let py = i64::try_from(self.center.1 - cam_y).unwrap_or(i64::MAX);
         Point {
             x: Length::from_units(px),
             y: Length::from_units(py),

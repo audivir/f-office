@@ -3,7 +3,7 @@
 //! front, and shades the projected top face (with optional top bevel) using a shape-local
 //! three-point Phong lighting rig (and the shared rigs from [`crate::bevel`] for other presets).
 
-use crate::bevel::{BoundedEdge, RigLights, lit_pixel, nearest_edge, normalize, profile_slope};
+use crate::bevel::{BoundedEdge, RigLights, lit_pixel, normalize, profile_slope};
 use crate::columns::dot;
 use crate::gradient::pixel_center;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels};
@@ -106,8 +106,7 @@ impl IsoRig {
     }
 }
 
-/// Exact orthonormal basis `(e_x, e_y, e_z)` in camera coordinates (`+x` right, `+y` up, `+z`
-/// toward the viewer) for an isometric orthographic camera.
+/// Fixed-point denominator for integer isometric projection factors.
 const ISO_SCALE: i128 = 1_000_000_000;
 const ISO_INV_SQRT_2: i128 = 707_106_781;
 const ISO_INV_SQRT_6: i128 = 408_248_290;
@@ -147,14 +146,16 @@ pub(crate) fn projected_size(fw: i128, fh: i128, ext: i128) -> (i128, i128) {
     )
 }
 
-struct Basis {
-    ex: [f64; 3],
-    ey: [f64; 3],
-    ez: [f64; 3],
+/// Exact orthonormal basis `(e_x, e_y, e_z)` in camera coordinates (`+x` right, `+y` up, `+z`
+/// toward the viewer) for an isometric orthographic camera.
+pub(crate) struct Basis {
+    pub(crate) ex: [f64; 3],
+    pub(crate) ey: [f64; 3],
+    pub(crate) ez: [f64; 3],
 }
 
 impl Basis {
-    fn of(camera: IsoCamera) -> Self {
+    pub(crate) fn of(camera: IsoCamera) -> Self {
         let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
         let inv_s3 = (1.0_f64 / 3.0).sqrt();
         let inv_s6 = (1.0_f64 / 6.0).sqrt();
@@ -244,11 +245,14 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
         .collect();
     let flat_shade = rig.shade_local([0.0, 0.0, 1.0], &basis);
     let mut out = vec![0_u8; columns.saturating_mul(rows).saturating_mul(4)];
+    let edge_rows = EdgeRows::build(&local_edges, bevel_px.map_or(0.0, |(w, _, _)| w))
+        .ok_or(DrawError::Limit)?;
+    check_work_budget((columns, rows), &walls, &edge_rows, bevel_px.is_some())?;
     paint_walls(&mut out, (columns, rows), &walls, iso.fill, &rig, &basis);
     paint_top(
         &mut out,
         (columns, rows),
-        (&local_edges, &bounded),
+        (&local_edges, &bounded, &edge_rows),
         (&basis, top_z, (tx, ty)),
         TopSurface {
             fill: iso.fill,
@@ -259,6 +263,184 @@ pub(crate) fn draw((width, height): (u32, u32), iso: &Iso3D) -> Result<Vec<u8>, 
         },
     );
     Ok(out)
+}
+
+/// Number of horizontal `y`-buckets used to bound per-pixel edge queries.
+const EDGE_BUCKETS: usize = 256;
+const EDGE_BUCKETS_F64: f64 = 256.0;
+
+/// Maximum total edge references across all `y`-buckets.
+const MAX_BUCKET_ENTRIES: usize = 1 << 20;
+
+/// Maximum estimated `(pixels * edge_checks)` work for a single isometric picture.
+const MAX_ISO_WORK: usize = 512_000_000;
+
+/// Horizontal `y`-bucket index over shape-local edges and expanded bevel bounds so point-in-polygon
+/// and nearest-edge queries walk only edges touching the query row.
+struct EdgeRows {
+    y_min: f64,
+    inv_span: f64,
+    /// CSR offsets into `poly_indices` and `bevel_indices` (length `EDGE_BUCKETS + 1`).
+    poly_offsets: Vec<usize>,
+    poly_indices: Vec<usize>,
+    bevel_offsets: Vec<usize>,
+    bevel_indices: Vec<usize>,
+}
+
+impl EdgeRows {
+    fn build(edges: &[Edge], margin: f64) -> Option<Self> {
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for &((_, ay), (_, by)) in edges {
+            min_y = min_y.min(ay).min(by);
+            max_y = max_y.max(ay).max(by);
+        }
+        let y_min = min_y - margin;
+        let span = (max_y + margin) - y_min;
+        if !y_min.is_finite() || span <= 0.0 {
+            return None;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "EDGE_BUCKETS is 256")]
+        let inv_span = EDGE_BUCKETS as f64 / span;
+        let (poly_offsets, poly_indices) = bucket_edges(edges, 0.0, y_min, inv_span)?;
+        let (bevel_offsets, bevel_indices) = if margin > 0.0 {
+            bucket_edges(edges, margin, y_min, inv_span)?
+        } else {
+            (vec![0; EDGE_BUCKETS + 1], Vec::new())
+        };
+        Some(Self {
+            y_min,
+            inv_span,
+            poly_offsets,
+            poly_indices,
+            bevel_offsets,
+            bevel_indices,
+        })
+    }
+
+    fn bucket(&self, y: f64) -> Option<usize> {
+        let raw = ((y - self.y_min) * self.inv_span).floor();
+        if !raw.is_finite() || raw < 0.0 || raw >= EDGE_BUCKETS_F64 {
+            return None;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "raw is finite in 0..EDGE_BUCKETS"
+        )]
+        Some(raw as usize)
+    }
+
+    fn poly_row(&self, y: f64) -> &[usize] {
+        let Some(b) = self.bucket(y) else {
+            return &[];
+        };
+        let (Some(&start), Some(&end)) = (self.poly_offsets.get(b), self.poly_offsets.get(b + 1))
+        else {
+            return &[];
+        };
+        self.poly_indices.get(start..end).unwrap_or_default()
+    }
+
+    fn bevel_row(&self, y: f64) -> &[usize] {
+        let Some(b) = self.bucket(y) else {
+            return &[];
+        };
+        let (Some(&start), Some(&end)) = (self.bevel_offsets.get(b), self.bevel_offsets.get(b + 1))
+        else {
+            return &[];
+        };
+        self.bevel_indices.get(start..end).unwrap_or_default()
+    }
+}
+
+fn edge_bucket_range((ay, by): (f64, f64), (margin, y_min, inv_span): (f64, f64, f64)) -> (usize, usize) {
+    let last = EDGE_BUCKETS_F64 - 1.0;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0..EDGE_BUCKETS"
+    )]
+    let lo = (((ay.min(by) - margin - y_min) * inv_span).floor() - 1.0).clamp(0.0, last) as usize;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0..EDGE_BUCKETS"
+    )]
+    let hi = (((ay.max(by) + margin - y_min) * inv_span).floor() + 1.0).clamp(0.0, last) as usize;
+    (lo, hi)
+}
+
+fn count_bucket_edges(edges: &[Edge], params: (f64, f64, f64)) -> Option<(Vec<usize>, usize)> {
+    let mut counts = vec![0_usize; EDGE_BUCKETS];
+    let mut total = 0_usize;
+    for &((_, ay), (_, by)) in edges {
+        let (lo, hi) = edge_bucket_range((ay, by), params);
+        total = total.checked_add(hi - lo + 1)?;
+        if total > MAX_BUCKET_ENTRIES {
+            return None;
+        }
+        for c in counts.get_mut(lo..=hi).unwrap_or_default() {
+            *c += 1;
+        }
+    }
+    Some((counts, total))
+}
+
+fn bucket_edges(
+    edges: &[Edge],
+    margin: f64,
+    y_min: f64,
+    inv_span: f64,
+) -> Option<(Vec<usize>, Vec<usize>)> {
+    let params = (margin, y_min, inv_span);
+    let (counts, total) = count_bucket_edges(edges, params)?;
+    let mut offsets = Vec::with_capacity(EDGE_BUCKETS + 1);
+    offsets.push(0);
+    let mut acc = 0_usize;
+    for c in counts {
+        acc += c;
+        offsets.push(acc);
+    }
+    let mut cursor = offsets.get(..EDGE_BUCKETS)?.to_vec();
+    let mut indices = vec![0_usize; total];
+    for (idx, &((_, ay), (_, by))) in edges.iter().enumerate() {
+        let (lo, hi) = edge_bucket_range((ay, by), params);
+        for c in cursor.get_mut(lo..=hi).unwrap_or_default() {
+            if let Some(slot) = indices.get_mut(*c) {
+                *slot = idx;
+            }
+            *c += 1;
+        }
+    }
+    Some((offsets, indices))
+}
+
+fn check_work_budget(
+    (columns, rows): (usize, usize),
+    walls: &[WallQuad],
+    edge_rows: &EdgeRows,
+    has_bevel: bool,
+) -> Result<(), DrawError> {
+    let mut wall_work = 0_usize;
+    for wall in walls {
+        let w = ceil_clamp(wall.max_x, columns).saturating_sub(floor_clamp(wall.min_x, columns));
+        let h = ceil_clamp(wall.max_y, rows).saturating_sub(floor_clamp(wall.min_y, rows));
+        wall_work = wall_work.saturating_add(w.saturating_mul(h));
+    }
+    let avg_poly = (edge_rows.poly_indices.len() / EDGE_BUCKETS).max(1);
+    let avg_bevel = (edge_rows.bevel_indices.len() / EDGE_BUCKETS).max(1);
+    let evals = if has_bevel { 30_usize } else { 1_usize };
+    let per_pixel = if has_bevel {
+        avg_poly.saturating_add(avg_bevel).saturating_mul(evals)
+    } else {
+        avg_poly
+    };
+    let top_work = columns.saturating_mul(rows).saturating_mul(per_pixel);
+    if wall_work.saturating_add(top_work) > MAX_ISO_WORK {
+        return Err(DrawError::Limit);
+    }
+    Ok(())
 }
 
 /// Converts outline edges (y-down pixel space) into shape-local y-up coordinates centered at the
@@ -422,18 +604,23 @@ struct TopSurface<'a> {
     flat_shade: (f64, f64),
 }
 
-fn paint_top(
-    out: &mut [u8],
-    (columns, rows): (usize, usize),
-    (local_edges, bounded): (&[Edge], &[BoundedEdge]),
-    (basis, top_z, (tx, ty)): (&Basis, f64, (f64, f64)),
-    surface: TopSurface<'_>,
-) {
-    let ray_x = match surface.camera {
+/// `(dlx/dz, dly/dz)` local shift of an orthographic camera ray per unit local `+z`.
+pub(crate) fn top_ray_dir(camera: IsoCamera) -> (f64, f64) {
+    let ray_x = match camera {
         IsoCamera::TopUp => -1.0,
         IsoCamera::TopDown => 1.0,
     };
-    let ray_y = -1.0;
+    (ray_x, -1.0)
+}
+
+fn paint_top(
+    out: &mut [u8],
+    (columns, rows): (usize, usize),
+    (local_edges, bounded, edge_rows): (&[Edge], &[BoundedEdge], &EdgeRows),
+    (basis, top_z, (tx, ty)): (&Basis, f64, (f64, f64)),
+    surface: TopSurface<'_>,
+) {
+    let (ray_x, ray_y) = top_ray_dir(surface.camera);
     for row in 0..rows {
         let py = pixel_center(row);
         let cy_up = ty - py;
@@ -448,7 +635,7 @@ fn paint_top(
                     let Some(s) = trace_bevel(
                         (lx0, ly0),
                         (ray_x, ray_y),
-                        (local_edges, bounded),
+                        (local_edges, bounded, edge_rows),
                         (w_px, h_px, preset),
                         basis,
                         surface.rig,
@@ -459,7 +646,7 @@ fn paint_top(
                     s
                 }
                 _ => {
-                    if !inside_polygon(lx0, ly0, local_edges) {
+                    if !inside_polygon_rows(lx0, ly0, local_edges, edge_rows) {
                         continue;
                     }
                     surface.flat_shade
@@ -492,7 +679,7 @@ fn profile_height(preset: BevelPreset, u: f64) -> f64 {
 fn trace_bevel(
     (lx0, ly0): (f64, f64),
     (ray_x, ray_y): (f64, f64),
-    (local_edges, bounded): (&[Edge], &[BoundedEdge]),
+    (local_edges, bounded, edge_rows): (&[Edge], &[BoundedEdge], &EdgeRows),
     (w_px, h_px, preset): (f64, f64, BevelPreset),
     basis: &Basis,
     rig: &IsoRig,
@@ -502,10 +689,10 @@ fn trace_bevel(
     // Signed clearance above surface along the camera ray: negative means ray is below surface.
     let eval = |z: f64| -> Option<(f64, f64, f64)> {
         let (lx, ly) = (lx0 + ray_x * z, ly0 + ray_y * z);
-        if !inside_polygon(lx, ly, local_edges) {
+        if !inside_polygon_rows(lx, ly, local_edges, edge_rows) {
             return None;
         }
-        let surface_z = match nearest_edge((lx, ly), bounded, w_px) {
+        let surface_z = match nearest_edge_rows((lx, ly), bounded, edge_rows, w_px) {
             Some((dist, _, _)) => -h_px * (1.0 - profile_height(preset, dist / w_px)),
             None => 0.0,
         };
@@ -541,7 +728,7 @@ fn trace_bevel(
             let (_, lx, ly) = eval(lo)?;
             return Some(shade_top(
                 (lx, ly),
-                bounded,
+                (bounded, edge_rows),
                 (w_px, h_px, preset),
                 basis,
                 rig,
@@ -556,7 +743,7 @@ fn trace_bevel(
 
 fn shade_top(
     (lx, ly): (f64, f64),
-    bounded: &[BoundedEdge],
+    (bounded, edge_rows): (&[BoundedEdge], &EdgeRows),
     (w_px, h_px, preset): (f64, f64, BevelPreset),
     basis: &Basis,
     rig: &IsoRig,
@@ -565,7 +752,7 @@ fn shade_top(
     if w_px <= 0.0 || h_px <= 0.0 {
         return flat_shade;
     }
-    let Some((dist, cx, cy)) = nearest_edge((lx, ly), bounded, w_px) else {
+    let Some((dist, cx, cy)) = nearest_edge_rows((lx, ly), bounded, edge_rows, w_px) else {
         return flat_shade;
     };
     let u = (dist / w_px).clamp(0.0, 1.0);
@@ -599,9 +786,12 @@ fn inside_quad(px: f64, py: f64, poly: &[(f64, f64); 4]) -> bool {
     !(pos && neg)
 }
 
-fn inside_polygon(px: f64, py: f64, edges: &[Edge]) -> bool {
+fn inside_polygon_rows(px: f64, py: f64, edges: &[Edge], edge_rows: &EdgeRows) -> bool {
     let mut inside = false;
-    for &((ax, ay), (bx, by)) in edges {
+    for &idx in edge_rows.poly_row(py) {
+        let Some(&((ax, ay), (bx, by))) = edges.get(idx) else {
+            continue;
+        };
         if (ay > py) != (by > py) {
             let x_cross = ax + (py - ay) * (bx - ax) / (by - ay);
             if px < x_cross {
@@ -610,6 +800,29 @@ fn inside_polygon(px: f64, py: f64, edges: &[Edge]) -> bool {
         }
     }
     inside
+}
+
+fn nearest_edge_rows(
+    (px, py): (f64, f64),
+    bounded: &[BoundedEdge],
+    edge_rows: &EdgeRows,
+    max_dist: f64,
+) -> Option<(f64, f64, f64)> {
+    let mut best_d2 = max_dist * max_dist;
+    let mut best = None;
+    for &idx in edge_rows.bevel_row(py) {
+        let Some(edge) = bounded.get(idx) else {
+            continue;
+        };
+        if edge.contains(px, py) {
+            let (d2, cx, cy) = edge.closest(px, py);
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best = Some((cx, cy));
+            }
+        }
+    }
+    best.map(|(cx, cy)| (best_d2.sqrt(), cx, cy))
 }
 
 fn write_pixel(out: &mut [u8], idx: usize, px: [u8; 4]) {

@@ -1911,6 +1911,108 @@ fn iso3d_three_pt_local_lighting_symmetry_and_colors() {
 }
 
 #[test]
+fn iso3d_camera_forms_agree_for_both_cameras() {
+    for camera in [IsoCamera::TopUp, IsoCamera::TopDown] {
+        let basis = crate::iso3d::Basis::of(camera);
+        // 1. project_plane matches Basis::of on integer basis vectors.
+        for (ux, uy) in [(1_000_000_i32, 0_i32), (0, 1_000_000), (600_000, -400_000)] {
+            let (ix, iy) = crate::iso3d::project_plane(camera, i128::from(ux), i128::from(uy));
+            let fx = basis.ex[0] * f64::from(ux) + basis.ey[0] * f64::from(uy);
+            let fy = basis.ex[1] * f64::from(ux) + basis.ey[1] * f64::from(uy);
+            let proj_x = f64::from(i32::try_from(ix).unwrap());
+            let proj_y = f64::from(i32::try_from(iy).unwrap());
+            assert!((proj_x - fx).abs() <= 1.0, "camera={camera:?}: x drift");
+            assert!((proj_y - fy).abs() <= 1.0, "camera={camera:?}: y drift");
+        }
+        // 2. top_ray_dir matches Basis::of: shifting (lx, ly) by ray * dz keeps camera (cx, cy)
+        // constant as z changes.
+        let (rx, ry) = crate::iso3d::top_ray_dir(camera);
+        let cx = basis.ex[0] * rx + basis.ey[0] * ry + basis.ez[0];
+        let cy = basis.ex[1] * rx + basis.ey[1] * ry + basis.ez[1];
+        assert!(cx.abs() < 1e-12, "camera={camera:?}: ray cx={cx}");
+        assert!(cy.abs() < 1e-12, "camera={camera:?}: ray cy={cy}");
+    }
+}
+
+#[test]
+fn iso3d_edge_limit_rejects_pathological_vertical_span_and_draws_fine_circle() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    // 1. A 6000-edge polygon whose every edge spans the full vertical height hits the bucket-entry
+    // budget cleanly and returns DrawError::Limit without stalling.
+    let mut segs = Vec::with_capacity(6002);
+    segs.push(Segment::MoveTo(Place {
+        x: px(10),
+        y: px(10),
+    }));
+    for i in 1..6000_i64 {
+        let x = 10 + (i % 80);
+        let y = if i % 2 == 1 { 190 } else { 10 };
+        segs.push(Segment::LineTo(Place { x: px(x), y: px(y) }));
+    }
+    segs.push(Segment::Close);
+    let pic = Picture {
+        width: 200,
+        height: 200,
+        scene: Scene::Iso3D(Iso3D::new(
+            Outline {
+                segments: segs,
+                rule: FillRule::EvenOdd,
+                stroke: PixelLength::ZERO,
+            },
+            [68, 114, 196, 255],
+            IsoCamera::TopUp,
+            px(8),
+            None,
+            LightRig::ThreePt,
+            Angle::from_sixty_thousandths(0),
+        )),
+    };
+    let encoded = pic.encode();
+    assert!(matches!(draw(&encoded, u64::MAX), Err(DrawError::Limit)));
+
+    // 2. A normal 4096-edge polygon draws quickly and produces opaque interior pixels.
+    let n = 4096_u32;
+    let mut circle = Vec::with_capacity(n as usize + 2);
+    for i in 0..n {
+        let theta = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+        #[expect(clippy::cast_possible_truncation, reason = "bounded in 3000..=9000")]
+        let x = ((60.0 + 30.0 * theta.cos()) * 100.0).round() as i64;
+        #[expect(clippy::cast_possible_truncation, reason = "bounded in 4000..=8000")]
+        let y = ((60.0 + 20.0 * theta.sin()) * 100.0).round() as i64;
+        let pt = Place {
+            x: PixelLength::ratio(x, 100).unwrap(),
+            y: PixelLength::ratio(y, 100).unwrap(),
+        };
+        circle.push(if i == 0 {
+            Segment::MoveTo(pt)
+        } else {
+            Segment::LineTo(pt)
+        });
+    }
+    circle.push(Segment::Close);
+    let ok_pic = Picture {
+        width: 120,
+        height: 120,
+        scene: Scene::Iso3D(Iso3D::new(
+            Outline {
+                segments: circle,
+                rule: FillRule::NonZero,
+                stroke: PixelLength::ZERO,
+            },
+            [68, 114, 196, 255],
+            IsoCamera::TopUp,
+            px(8),
+            Some((px(4), px(4), BevelPreset::Circle)),
+            LightRig::ThreePt,
+            Angle::from_sixty_thousandths(0),
+        )),
+    };
+    let ok_bytes = ok_pic.encode();
+    let rgba = draw(&ok_bytes, u64::MAX).expect("4096-edge circle should draw");
+    assert_eq!(rgba.pixels[(60 * 120 + 60) * 4 + 3], 255);
+}
+
+#[test]
 fn fits_a_pie_together_with_the_disc_under_it_as_word_does() {
     let mut picture = picture();
     // Word draws the pie of a chart of 432 by 360 pt at a tilt of 30 with 1,109 by 653 pixels

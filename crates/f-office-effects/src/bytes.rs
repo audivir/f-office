@@ -1288,7 +1288,7 @@ fn read_gradient(input: &mut Input) -> Option<Gradient> {
     })
 }
 
-/// The values of a 2-D [`Bevel`] picture from `input`.
+/// The values of an isometric 3-D [`crate::Iso3D`] picture from `input`.
 fn read_iso3d(input: &mut Input) -> Option<crate::Iso3D> {
     let outline = read_outline(input)?;
     let fill = input.take::<4>()?;
@@ -1329,6 +1329,7 @@ fn read_iso3d(input: &mut Input) -> Option<crate::Iso3D> {
     ))
 }
 
+/// The values of a 2-D [`Bevel`] picture from `input`.
 fn read_bevel(input: &mut Input) -> Option<Bevel> {
     let outline = read_outline(input)?;
     let fill = match input.take::<1>()? {

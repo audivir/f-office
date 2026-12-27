@@ -140,12 +140,12 @@ impl BoundedEdge {
         }
     }
 
-    fn contains(&self, px: f64, py: f64) -> bool {
+    pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
         px >= self.min_x && px <= self.max_x && py >= self.min_y && py <= self.max_y
     }
 
     /// Returns `(squared_distance, closest_x, closest_y)` from `(px, py)` to this segment.
-    fn closest(&self, px: f64, py: f64) -> (f64, f64, f64) {
+    pub(crate) fn closest(&self, px: f64, py: f64) -> (f64, f64, f64) {
         let (dx, dy) = (self.bx - self.ax, self.by - self.ay);
         let len2 = dx * dx + dy * dy;
         let t = if len2 <= 0.0 {
