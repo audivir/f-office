@@ -2,8 +2,8 @@
 //! mask's items.
 //!
 //! A luminosity mask's items paint over its opaque backdrop, and each pixel's share is the gray
-//! of its color by PDF's conversion of a color in DeviceRGB to DeviceGray: 0.30 of red, 0.59 of
-//! green and 0.11 of blue. An alpha mask's items paint over nothing, and each pixel's share is
+//! of its color by PDF's conversion of a color in `DeviceRGB` to `DeviceGray`: 0.30 of red, 0.59
+//! of green and 0.11 of blue. An alpha mask's items paint over nothing, and each pixel's share is
 //! how much of it they cover.
 
 use f_office_paint::{MaskKind, Rgb};
@@ -33,7 +33,7 @@ pub(crate) fn shares(picture: &vello_cpu::Pixmap, kind: MaskKind) -> Vec<u8> {
         .collect()
 }
 
-/// The gray of a color in DeviceRGB by PDF's conversion to DeviceGray, rounded to the nearest
+/// The gray of a color in `DeviceRGB` by PDF's conversion to `DeviceGray`, rounded to the nearest
 /// value.
 fn gray(r: u8, g: u8, b: u8) -> u8 {
     let weighted = 30 * u32::from(r) + 59 * u32::from(g) + 11 * u32::from(b);

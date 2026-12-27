@@ -371,7 +371,7 @@ fn draw_layer<W: Write>(
 
 /// Streams `content` with its resources as a form that is a transparency group, with `bounds`
 /// as its box, and returns the form's reference. The group of a soft mask, `in_rgb`, names
-/// DeviceRGB as its color space, in which a luminosity mask's backdrop and gray are given.
+/// `DeviceRGB` as its color space, in which a luminosity mask's backdrop and gray are given.
 fn group_form<W: Write>(
     content: Content,
     resources: &PageResources,
@@ -429,16 +429,13 @@ fn masked_gstate<W: Write>(
         .alpha_source(false);
     let mut soft_mask = gstate.soft_mask();
     soft_mask.group(form_ref);
-    match mask.kind {
-        paint::MaskKind::Alpha => {
-            soft_mask.subtype(MaskType::Alpha);
-        }
+    if mask.kind == paint::MaskKind::Alpha {
+        soft_mask.subtype(MaskType::Alpha);
+    } else {
         // A luminosity mask.
-        _ => {
-            let Rgb { r, g, b } = mask.backdrop;
-            let backdrop = [r, g, b].map(|channel| f32::from(channel) / 255.0);
-            soft_mask.subtype(MaskType::Luminosity).backdrop(backdrop);
-        }
+        let Rgb { r, g, b } = mask.backdrop;
+        let backdrop = [r, g, b].map(|channel| f32::from(channel) / 255.0);
+        soft_mask.subtype(MaskType::Luminosity).backdrop(backdrop);
     }
     soft_mask.finish();
     gstate.finish();
