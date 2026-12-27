@@ -1855,9 +1855,9 @@ fn propagate_span_bounds(
                 .iter()
                 .copied()
                 .filter(|&k| {
-                    multi_spans
-                        .get(k)
-                        .is_some_and(|&sc| holds_until_fit(specs, &own_mins, sc, rules))
+                    multi_spans.get(k).is_some_and(|&sc| {
+                        holds_until_fit(specs, &own_mins, sc, span_min_cap, rules)
+                    })
                 })
                 .collect();
             held = held_at
@@ -1875,7 +1875,7 @@ fn propagate_span_bounds(
                 if let Some(&(_, span_w)) = in_turn.iter().find(|&&(i, _)| i == k) {
                     distribute_span_unknowns_only(specs, sc, span_w, rules.span_share());
                 }
-                if holds_until_fit(specs, &own_mins, sc, rules) {
+                if holds_until_fit(specs, &own_mins, sc, span_min_cap, rules) {
                     held.push(sc);
                 } else {
                     propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
@@ -1891,23 +1891,26 @@ fn propagate_span_bounds(
 /// (`PercentLeast::AfterTheFit`, `widen_to_shares`): where its columns of `specs` all ask for a
 /// percent and its least width does not pass what they hold together: each column its percent or
 /// the least width of its own cells (`own_mins`) where that is wider, whatever least widths other
-/// cells over several columns gave it.
+/// cells over several columns gave it; or where its least width passes the room that caps the
+/// least width of a cell over several columns (`span_min_cap`, where that is above zero).
 fn holds_until_fit(
     specs: &[ColumnSpec],
     own_mins: &[Length],
     sc: SpanConstraint,
+    span_min_cap: Length,
     rules: &TableRules,
 ) -> bool {
     rules.percent_least() == PercentLeast::AfterTheFit
         && specs.get(sc.first..sc.end).is_some_and(|slice| {
             let own = own_mins.get(sc.first..sc.end).unwrap_or(&[]);
+            let held_together: Length = slice
+                .iter()
+                .zip(own)
+                .filter_map(|(s, &own_min)| s.asked.explicit().map(|w| w.max(own_min)))
+                .sum();
             slice.iter().all(|s| s.asked.is_pct())
-                && sc.min
-                    <= slice
-                        .iter()
-                        .zip(own)
-                        .filter_map(|(s, &own_min)| s.asked.explicit().map(|w| w.max(own_min)))
-                        .sum::<Length>()
+                && (sc.min <= held_together
+                    || (span_min_cap > Length::ZERO && sc.min > span_min_cap))
         })
 }
 
