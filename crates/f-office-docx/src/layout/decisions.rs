@@ -3666,15 +3666,18 @@ pub(in crate::layout) fn play_emf(
 
 /// Plays a WMF picture into `frame`, passing the target's `EmfFrameSpan` rule for any embedded
 /// `WMFC` EMF stream carried in `META_ESCAPE_ENHANCED_METAFILE`. Under
-/// `WmfForm::ScreenForm`, the window of a VML picture's file fills its share of the frame
-/// on `screen` ([`screen_form_share`]), unless the file's only drawing is one bitmap over its
-/// whole window, which fills the frame; the window of a DrawingML picture's file fills its
-/// own share ([`own_size_share`]), also when its only drawing is one bitmap. The file's boxes
-/// put their edges as `WmfShapeEdges` says ([`shape_edges`]).
+/// `WmfForm::ScreenForm`, a VML picture carrying a color effect draws onto a form whose pixel
+/// size equals the placeable bounding box's logical units `(w, h)`, spanning `(w + 1, h + 1)`
+/// units from the top-left corner ([`vml_color_share`]); otherwise the window of a VML
+/// picture's file fills its share of the frame on `screen` ([`screen_form_share`]), unless the
+/// file's only drawing is one bitmap over its whole window, which fills the frame; the window of
+/// a DrawingML picture's file fills its own share ([`own_size_share`]), also when its only
+/// drawing is one bitmap. The file's boxes put their edges as `WmfShapeEdges` says
+/// ([`shape_edges`]).
 pub(in crate::layout) fn play_wmf(
     quirks: &Quirks,
     screen: Option<crate::configuration::ScreenPixels>,
-    from_vml: bool,
+    (from_vml, has_color_effect): (bool, bool),
     bytes: &[u8],
     frame: f_office_emf::Frame,
 ) -> Option<f_office_emf::Warned<Vec<f_office_emf::Drawing>>> {
@@ -3683,13 +3686,19 @@ pub(in crate::layout) fn play_wmf(
     let share = match quirks.wmf_form {
         WmfForm::WholeBox => None,
         // quirk: WmfForm::ScreenForm (src/quirks.rs)
-        WmfForm::ScreenForm => screen.and_then(|screen| {
-            if from_vml {
-                screen_form_share(screen, bytes)
+        WmfForm::ScreenForm => {
+            if from_vml && has_color_effect {
+                vml_color_share(bytes)
             } else {
-                own_size_share(screen, bytes)
+                screen.and_then(|screen| {
+                    if from_vml {
+                        screen_form_share(screen, bytes)
+                    } else {
+                        own_size_share(screen, bytes)
+                    }
+                })
             }
-        }),
+        }
     }
     .map(|share| shape_edges(quirks, share));
     let Some(share) = share else {
@@ -3742,6 +3751,19 @@ fn screen_grid(pixels: (u64, u64), start: (i64, i64)) -> Option<f_office_emf::Sc
         start,
         params::WMF_SCREEN_STEPS_PER_PIXEL,
     )
+}
+
+/// The share of a picture's box, across and down, that the window of a VML WMF file carrying a
+/// color effect fills under `WmfForm::ScreenForm`: the form's pixel dimensions match the
+/// placeable bounding box's logical units `(w, h)`, and its viewport spans `(w + 1, h + 1)`
+/// units from the top-left corner.
+fn vml_color_share(
+    file: &[u8],
+) -> Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)> {
+    let size = f_office_emf::placeable_size(file)?;
+    let (w, h) = (u64::from(size.across), u64::from(size.down));
+    let share = f_office_emf::WindowShare::new((w.checked_add(1)?, w), (h.checked_add(1)?, h))?;
+    Some((share, screen_grid((w, h), (0, 0))))
 }
 
 /// The share of a picture's box, across and down, that the window of a WMF file with a

@@ -402,7 +402,10 @@ impl Layout<'_> {
                     decisions::play_wmf(
                         &self.context.quirks,
                         self.context.screen,
-                        picture.from_vml,
+                        (
+                            picture.from_vml,
+                            picture.color != f_office_paint::ImageColor::Original,
+                        ),
                         &bytes,
                         frame,
                     )

@@ -1384,7 +1384,7 @@ fn drawn_on_screens(
             let profile = Profile::of(target).unwrap();
             let own = profile.screen()?;
             let drawn = |quirks| {
-                play_wmf(&quirks, Some(own), from_vml, file, frame)
+                play_wmf(&quirks, Some(own), (from_vml, false), file, frame)
                     .unwrap()
                     .value
             };
@@ -1442,6 +1442,62 @@ fn plays_a_drawingml_picture_window_over_its_own_share_where_the_target_draws_on
     }
 }
 
+#[test]
+fn plays_a_vml_color_effect_wmf_over_its_logical_window_plus_one_unit() {
+    let (profile, own) = crate::Target::all()
+        .find_map(|target| {
+            let profile = Profile::of(target).ok()?;
+            let own = profile.screen()?;
+            Some((profile, own))
+        })
+        .expect("a target with a screen");
+    let quirks = profile.with_variant(WmfForm::ScreenForm).quirks();
+    let frame = f_office_emf::Frame {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: Length::from_points(91).unwrap(),
+        height: Length::from_points(67).unwrap(),
+    };
+    // Multi-record WMF (rectangle + DIB) with a color effect scales uniformly by (w+1)/w, (h+1)/h.
+    let multi = placeable_wmf(
+        (91, 67),
+        85,
+        &[rectangle_of_window(), stretch_dib(0, 0, 91, 67)],
+    );
+    let plain = play_wmf(&quirks, Some(own), (true, false), &multi, frame)
+        .unwrap()
+        .value;
+    let colored = play_wmf(&quirks, Some(own), (true, true), &multi, frame)
+        .unwrap()
+        .value;
+    assert_ne!(colored, plain);
+    let image = colored
+        .iter()
+        .find_map(|item| match item {
+            f_office_emf::Drawing::Item(f_office_paint::Item::Image(image)) => Some(image),
+            _ => None,
+        })
+        .expect("expected image item");
+    assert_eq!(image.width, Length::from_points(92).unwrap());
+    assert_eq!(image.height, Length::from_points(68).unwrap());
+
+    // Single bitmap covering the whole window still fills the exact frame without +1 expansion.
+    let single = placeable_wmf((91, 67), 85, &[stretch_dib(0, 0, 91, 67)]);
+    let single_colored = play_wmf(&quirks, Some(own), (true, true), &single, frame)
+        .unwrap()
+        .value;
+    let single_whole = play_wmf(
+        &profile.with_variant(WmfForm::WholeBox).quirks(),
+        Some(own),
+        (true, true),
+        &single,
+        frame,
+    )
+    .unwrap()
+    .value;
+    assert_eq!(single_colored, single_whole);
+}
+
 /// For each target whose profile has a screen, what `play_wmf` draws of `file` in a frame of 50
 /// by 40 pt under `WmfForm::ScreenForm`, with `WmfShapeEdges::ScreenSteps` and with
 /// `WmfShapeEdges::Exact`, for a VML picture when `from_vml` is set and for a DrawingML picture
@@ -1462,7 +1518,7 @@ fn edges_on_screens(
             let own = profile.screen()?;
             let form = profile.with_variant(WmfForm::ScreenForm);
             let drawn = |quirks| {
-                play_wmf(&quirks, Some(own), from_vml, file, frame)
+                play_wmf(&quirks, Some(own), (from_vml, false), file, frame)
                     .unwrap()
                     .value
             };
