@@ -2611,10 +2611,17 @@ impl SpreadWidths {
             .zip(&shares.down)
             .map(|(&now, &down)| now.max(down))
             .collect();
+        let floor_t = round_twip(MIN_TABLE_CELL_CONTENT);
+        let takers: Vec<bool> = specs
+            .get(sc.first..sc.end)?
+            .iter()
+            .zip(least_now)
+            .map(|(spec, &now)| spec.own_max > Length::ZERO || now > floor_t)
+            .collect();
         let takes = if width >= largest_now.iter().sum::<i64>() {
-            first_takes(shares.leftover, raised.len())
+            first_takes(shares.leftover, &takers)
         } else {
-            growth_takes(shares.leftover, &raised, largest_now)
+            growth_takes(shares.leftover, &raised, largest_now, &takers)
         };
         for (column, (&base, &take)) in (sc.first..).zip(raised.iter().zip(&takes)) {
             self.take(column, base, take);
@@ -2641,10 +2648,21 @@ impl SpreadWidths {
     }
 }
 
-/// The twips of `count` columns that take `leftover` twips one each from the first.
-fn first_takes(leftover: usize, count: usize) -> Vec<i64> {
-    (0..count)
-        .map(|column| i64::from(column < leftover))
+/// The twips of the columns that take `leftover` twips one each from the first, of those that
+/// may take them (`takers`); where none may, of all from the first.
+fn first_takes(leftover: usize, takers: &[bool]) -> Vec<i64> {
+    let any = takers.iter().any(|&takes| takes);
+    let mut left = leftover;
+    takers
+        .iter()
+        .map(|&takes| {
+            if (takes || !any) && left > 0 {
+                left -= 1;
+                1
+            } else {
+                0
+            }
+        })
         .collect()
 }
 
@@ -2654,15 +2672,16 @@ fn first_takes(leftover: usize, count: usize) -> Vec<i64> {
 /// divided by the number of such columns, rounded up, so that together they can take more
 /// twips than are left. Where no column's largest width is above its least width, the columns
 /// take them one each from the first.
-fn growth_takes(leftover: usize, raised: &[i64], largest: &[i64]) -> Vec<i64> {
+fn growth_takes(leftover: usize, raised: &[i64], largest: &[i64], takers: &[bool]) -> Vec<i64> {
     let grows: Vec<bool> = raised
         .iter()
         .zip(largest)
-        .map(|(&now, &most)| most > now)
+        .zip(takers)
+        .map(|((&now, &most), &takes)| most > now && takes)
         .collect();
     let count = grows.iter().filter(|&&grows| grows).count();
     if count == 0 {
-        return first_takes(leftover, raised.len());
+        return first_takes(leftover, takers);
     }
     let each = i64::try_from(leftover.div_ceil(count)).unwrap_or(0);
     grows
