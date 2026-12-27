@@ -472,12 +472,7 @@ impl<'a> Device<'a> for Reader {
         self.clips.pop();
     }
 
-    fn push_transparency_group(
-        &mut self,
-        opacity: f32,
-        mask: Option<SoftMask<'a>>,
-        _: BlendMode,
-    ) {
+    fn push_transparency_group(&mut self, opacity: f32, mask: Option<SoftMask<'a>>, _: BlendMode) {
         self.opacities.push(opacity);
         if let Some(mask) = mask {
             let mut group = Reader {
@@ -1102,12 +1097,23 @@ fn paints_a_layer_through_its_soft_mask_whose_items_fill_only_the_mask() {
         g: 51,
         b: 51,
     };
-    let luminosity = Mask::new(MaskKind::Luminosity, gray, vec![rect(2, 2, 3, 3, Rgb::WHITE)]);
-    let alpha = Mask::new(MaskKind::Alpha, Rgb::BLACK, vec![rect(6, 6, 1, 1, Rgb::BLACK)]);
+    let luminosity = Mask::new(
+        MaskKind::Luminosity,
+        gray,
+        vec![rect(2, 2, 3, 3, Rgb::WHITE)],
+    );
+    let alpha = Mask::new(
+        MaskKind::Alpha,
+        Rgb::BLACK,
+        vec![rect(6, 6, 1, 1, Rgb::BLACK)],
+    );
     let items = vec![
         Item::Group(
-            Group::at_opacity(vec![rect(1, 1, 4, 4, TEAL)], paint::Opacity::clamped(40_000))
-                .masked(luminosity),
+            Group::at_opacity(
+                vec![rect(1, 1, 4, 4, TEAL)],
+                paint::Opacity::clamped(40_000),
+            )
+            .masked(luminosity),
         ),
         Item::Group(Group::new(vec![rect(6, 6, 2, 2, TEAL)]).masked(alpha)),
     ];

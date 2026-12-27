@@ -406,10 +406,16 @@ fn shows_a_groups_items_at_each_pixel_at_the_share_that_its_soft_mask_gives() {
         Rgb::WHITE,
         vec![rect(0, 0, 4, 10, Rgb::BLACK)],
     );
-    for (mask, inside, outside) in [(alpha, [0, 0, 0, 255], WHITE), (over_white, WHITE, [0, 0, 0, 255])] {
+    for (mask, inside, outside) in [
+        (alpha, [0, 0, 0, 255], WHITE),
+        (over_white, WHITE, [0, 0, 0, 255]),
+    ] {
         let group = Item::Group(f_office_paint::Group::new(square()).masked(mask));
         let pixmap = render_page(&page(10, 10, vec![group]), &fonts, 72).unwrap();
-        assert_eq!([pixel(&pixmap, 1, 5), pixel(&pixmap, 8, 5)], [inside, outside]);
+        assert_eq!(
+            [pixel(&pixmap, 1, 5), pixel(&pixmap, 8, 5)],
+            [inside, outside]
+        );
     }
 }
 
