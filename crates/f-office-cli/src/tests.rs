@@ -52,7 +52,7 @@ fn two_pages() -> String {
 }
 
 /// Writes a DOCX file of the body `body` into `folder` as `name` and returns its path.
-fn write_docx(folder: &Path, name: &str, body: &str) -> PathBuf {
+pub(crate) fn write_docx(folder: &Path, name: &str, body: &str) -> PathBuf {
     let bytes = testing::docx(body).plain_styles().zip().unwrap();
     let path = folder.join(name);
     std::fs::write(&path, bytes).unwrap();
@@ -72,14 +72,14 @@ fn write_checked_docx(folder: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 /// What a run gave: the exit code, stdout and stderr.
-struct Ran {
-    code: u8,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Ran {
+    pub(crate) code: u8,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 /// Runs `foffice` with `args` in `environment`.
-fn run_with(environment: &Environment, args: &[&str]) -> Ran {
+pub(crate) fn run_with(environment: &Environment, args: &[&str]) -> Ran {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let all = std::iter::once("foffice").chain(args.iter().copied());
     let code = run(all, environment, &mut stdout, &mut stderr);
@@ -103,7 +103,7 @@ fn text(path: &Path) -> &str {
 
 /// Checks that `output` holds `part`, and shows `output` when it does not.
 #[track_caller]
-fn has(output: &str, part: &str) {
+pub(crate) fn has(output: &str, part: &str) {
     assert!(output.contains(part), "{part:?} is not in:\n{output}");
 }
 

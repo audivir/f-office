@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "tlv_version": 1,
+  "host_replies": [
+    {
+      "name": "ok_empty",
+      "reply": { "ok": { "kind": "empty" } },
+      "hex": "010000"
+    },
+    {
+      "name": "ok_null",
+      "reply": { "ok": { "kind": "null" } },
+      "hex": "010001"
+    },
+    {
+      "name": "ok_bool_true",
+      "reply": { "ok": { "kind": "bool", "value": true } },
+      "hex": "01000201"
+    },
+    {
+      "name": "ok_byte_255",
+      "reply": { "ok": { "kind": "byte", "value": 255 } },
+      "hex": "010003ff"
+    },
+    {
+      "name": "ok_integer_neg12345",
+      "reply": { "ok": { "kind": "integer", "value": -12345 } },
+      "hex": "010004c7cf"
+    },
+    {
+      "name": "ok_long_neg42",
+      "reply": { "ok": { "kind": "long", "value": -42 } },
+      "hex": "010005d6ffffff"
+    },
+    {
+      "name": "ok_currency_123450000",
+      "reply": { "ok": { "kind": "currency", "value": "123450000" } },
+      "hex": "01000690b25b0700000000"
+    },
+    {
+      "name": "ok_date_45293_5",
+      "reply": { "ok": { "kind": "date", "value": 45293.5 } },
+      "hex": "01000700000000b01de640"
+    },
+    {
+      "name": "ok_double_neg3_25",
+      "reply": { "ok": { "kind": "double", "value": -3.25 } },
+      "hex": "0100080000000000000ac0"
+    },
+    {
+      "name": "ok_str_embedded_nul_utf8",
+      "reply": { "ok": { "kind": "string", "value": "a\u0000血" } },
+      "hex": "010009050000006100e8a180"
+    },
+    {
+      "name": "ok_object_handle",
+      "reply": {
+        "ok": {
+          "kind": "object",
+          "handle": { "sessionId": "777", "objectId": 2, "generation": 1 }
+        }
+      },
+      "hex": "01000a09030000000000000200000001000000"
+    },
+    {
+      "name": "ok_array_nested_nothing_missing",
+      "reply": {
+        "ok": {
+          "kind": "array",
+          "items": [
+            { "kind": "long", "value": 7 },
+            { "kind": "nothing" },
+            { "kind": "missing" },
+            { "kind": "array", "items": [{ "kind": "bool", "value": false }] }
+          ]
+        }
+      },
+      "hex": "01000b0400000005070000000c0d0b010000000200"
+    },
+    {
+      "name": "err_denied",
+      "reply": { "err": { "kind": "denied", "message": "no" } },
+      "hex": "010101020000006e6f"
+    },
+    {
+      "name": "err_stale_handle",
+      "reply": { "err": { "kind": "stale_handle" } },
+      "hex": "010102"
+    },
+    {
+      "name": "err_vba_4608",
+      "reply": { "err": { "kind": "vba", "number": 4608, "message": "range" } },
+      "hex": "010106001200000500000072616e6765"
+    }
+  ],
+  "event_args": [
+    {
+      "name": "before_save_doc_and_cancel_false",
+      "args": [
+        { "kind": "object", "handle": { "sessionId": "777", "objectId": 1, "generation": 1 } },
+        { "kind": "bool", "value": false },
+        { "kind": "bool", "value": false }
+      ],
+      "hex": "01030000000a0903000000000000010000000100000002000200"
+    }
+  ],
+  "step_messages": [
+    {
+      "name": "get_root_active_document",
+      "expected": {
+        "kind": "get_root",
+        "freed": [],
+        "name": "ActiveDocument"
+      },
+      "hex": "0101000000000e000000416374697665446f63756d656e74"
+    },
+    {
+      "name": "invoke_range_with_missing_arg",
+      "expected": {
+        "kind": "invoke",
+        "freed": [],
+        "receiver": { "sessionId": "777", "objectId": 1, "generation": 1 },
+        "member": "Range",
+        "invokeKind": 1,
+        "args": [{ "kind": "missing" }, { "kind": "long", "value": 5 }]
+      },
+      "hex": "010200000000090300000000000001000000010000000500000052616e676501020000000d0505000000"
+    },
+    {
+      "name": "closed_with_one_freed_handle",
+      "expected": {
+        "kind": "closed",
+        "freed": [{ "sessionId": "777", "objectId": 1, "generation": 1 }]
+      },
+      "hex": "01110100000009030000000000000100000001000000"
+    }
+  ]
+}

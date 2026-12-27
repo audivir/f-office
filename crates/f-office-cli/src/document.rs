@@ -219,7 +219,21 @@ pub(crate) fn source(file: &Path, context: &Context) -> Result<Arc<dyn RandomAcc
 ///
 /// When the file cannot be read or is a folder.
 pub(crate) fn read(file: &Path, context: &Context) -> Result<Vec<u8>, Failure> {
-    (context.files().read_capped(file, u64::MAX)).map_err(|error| unreadable(file, &error))
+    read_at_most(file, u64::MAX, context)
+}
+
+/// The bytes of `file` in the context's file store, but at most one byte more than
+/// `limit_bytes`, so that a caller can refuse a larger file.
+///
+/// # Errors
+///
+/// When the file cannot be read or is a folder.
+pub(crate) fn read_at_most(
+    file: &Path,
+    limit_bytes: u64,
+    context: &Context,
+) -> Result<Vec<u8>, Failure> {
+    (context.files().read_capped(file, limit_bytes)).map_err(|error| unreadable(file, &error))
 }
 
 /// The DOCX file of `source` laid out with `fonts`, the configuration `layered`, the host of

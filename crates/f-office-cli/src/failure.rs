@@ -77,6 +77,8 @@ pub enum ErrorKind {
     PathNotAllowed,
     /// A network request, remote service reply, or downloaded release check failed.
     Network,
+    /// The macro engine cannot be loaded, or it cannot read the macros of the file.
+    Macros,
 }
 
 impl ErrorKind {
@@ -98,6 +100,7 @@ impl ErrorKind {
         Self::LimitExceeded,
         Self::PathNotAllowed,
         Self::Network,
+        Self::Macros,
     ];
 
     /// The exit code, from 2: 1 is the answer of `foffice diff` that a page differs
@@ -122,6 +125,7 @@ impl ErrorKind {
             Self::LimitExceeded => 15,
             Self::PathNotAllowed => 16,
             Self::Network => 17,
+            Self::Macros => 18,
         }
     }
 
@@ -145,6 +149,7 @@ impl ErrorKind {
             Self::LimitExceeded => "limit-exceeded",
             Self::PathNotAllowed => "path-not-allowed",
             Self::Network => "network",
+            Self::Macros => "macros",
         }
     }
 }

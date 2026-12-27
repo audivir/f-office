@@ -25,7 +25,9 @@ pkg-fmt = "zip"
 workspace = true
 
 [features]
-default = ["open-fonts", "mcp", "serve", "extended-hyphenation", "sea-line-break"]
+default = ["open-fonts", "mcp", "serve", "macros", "extended-hyphenation", "sea-line-break"]
+# `foffice macros`: the macros of a Word or Excel file, read by the macro engine.
+macros = ["dep:f-office-macros"]
 # The MCP server, `foffice mcp`.
 mcp = ["dep:rmcp", "dep:tokio", "dep:schemars", "dep:base64"]
 # The local live server, `foffice serve` and `foffice open`.
@@ -63,6 +65,7 @@ base64 = { version = "0.23.1", optional = true }
 clap = { version = "4.6.7", default-features = false, features = ["color", "derive", "error-context", "help", "std", "string", "suggestions", "usage"] }
 f-office = { version = "0.15.0", path = "../f-office", default-features = false, features = ["json"] }
 f-office-fonts = { version = "0.15.0", path = "../f-office-fonts" }
+f-office-macros = { version = "0.15.0", path = "../f-office-macros", optional = true }
 f-office-raster = { version = "0.15.0", path = "../f-office-raster" }
 flate2 = "1.1.10"
 getrandom = { version = "0.4", optional = true }

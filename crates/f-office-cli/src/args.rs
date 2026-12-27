@@ -92,6 +92,7 @@ Exit codes:
   15  limit-exceeded: a call asks for more than a named limit, such as --dpi above 600
   16  path-not-allowed: a path lies outside the folders of --allow
   17  network: a network request, Fidelity Check reply, or release download failed
+  18  macros: the macro engine cannot be loaded, or it cannot read the macros of the file
 
 Configuration:
   The configuration is the setup of Word's machine that changes its pages: the target, the
@@ -253,6 +254,23 @@ stays byte-for-byte.
 Examples:
   foffice redline v1.docx v2.docx --author \"Alice\" --out redline.docx
   foffice redline v1.docx v2.docx --author \"Alice\" --enable-track-revisions --out redline.docx --overwrite";
+
+/// The text after the help of `foffice macros inspect`.
+#[cfg(feature = "macros")]
+const MACROS_INSPECT_AFTER_HELP: &str = "\
+inspect prints the modules of a file's macro project, its public macros, the procedures that an
+event such as Document_Open starts, and each place that asks for the computer, such as a file or
+another program. It compiles the macros to know this and runs none. With --json it prints the
+source of each module too, unless the author locked it with a password.
+
+The macros are read by Visual Blood, in a WebAssembly sandbox without files and network. foffice
+takes its engine from the file visualblood.wasm beside the foffice program, or from --engine, and
+only the one build that this version of foffice knows, by its SHA-256 checksum.
+
+Examples:
+  foffice macros inspect letter.docm
+  foffice macros inspect budget.xlsm --json
+  foffice macros inspect letter.docm --engine visualblood.wasm";
 
 /// The text after the help of `foffice check`.
 const CHECK_AFTER_HELP: &str = "\
@@ -549,6 +567,13 @@ impl Cli {
         if matches!(self.command, Command::Mcp(_)) {
             return Format::Human;
         }
+        #[cfg(feature = "macros")]
+        if let Command::Macros(MacrosArgs {
+            command: MacrosCommand::Inspect(MacrosInspectArgs { json: true, .. }),
+        }) = &self.command
+        {
+            return Format::Json;
+        }
         self.format.unwrap_or(if environment.agent {
             Format::Agent
         } else {
@@ -595,6 +620,11 @@ pub(crate) enum Command {
     /// of its element and its fix.
     #[command(after_help = CHECK_AFTER_HELP)]
     Check(CheckArgs),
+    /// Show the macros of a Word or Excel file without running them
+    ///
+    /// Reads the macro project of a Word or Excel file. No macro runs.
+    #[cfg(feature = "macros")]
+    Macros(MacrosArgs),
     /// Visually diff two DOCX files and render changed regions
     ///
     /// Prints the pages that differ between two DOCX files, and draws an image of each changed
@@ -875,6 +905,40 @@ pub(crate) struct UpdateHiddenArgs {
 pub(crate) struct CheckArgs {
     /// The DOCX file.
     pub(crate) file: PathBuf,
+}
+
+/// The arguments of `foffice macros`.
+#[cfg(feature = "macros")]
+#[derive(Debug, Args)]
+pub(crate) struct MacrosArgs {
+    /// What to do with the macros.
+    #[command(subcommand)]
+    pub(crate) command: MacrosCommand,
+}
+
+/// A command of `foffice macros`.
+#[cfg(feature = "macros")]
+#[derive(Debug, Subcommand)]
+pub(crate) enum MacrosCommand {
+    /// Print the modules, macros and events of a file
+    ///
+    /// Prints what the macros of a Word or Excel file are. It runs none.
+    #[command(after_help = MACROS_INSPECT_AFTER_HELP)]
+    Inspect(MacrosInspectArgs),
+}
+
+/// The arguments of `foffice macros inspect`.
+#[cfg(feature = "macros")]
+#[derive(Debug, Args)]
+pub(crate) struct MacrosInspectArgs {
+    /// The Word or Excel file (.docm, .dotm, .xlsm or .xlam), or its part vbaProject.bin.
+    pub(crate) file: PathBuf,
+    /// The macro engine's file, in place of visualblood.wasm beside foffice.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) engine: Option<PathBuf>,
+    /// Print JSON with the source of each module, as --format json does.
+    #[arg(long, conflicts_with = "format")]
+    pub(crate) json: bool,
 }
 
 /// The arguments of `foffice diff`.
