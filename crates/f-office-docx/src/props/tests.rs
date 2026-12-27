@@ -1686,6 +1686,33 @@ fn reads_a_list_level_as_written_or_by_its_octet() {
 }
 
 #[test]
+fn gives_a_paragraph_that_names_a_list_and_no_level_the_first_level_of_the_list() {
+    let place = |xml: &str| {
+        let doc = parse(xml);
+        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).list_place()
+    };
+    let list = |id| std::num::NonZeroU32::new(id);
+    assert_eq!(
+        place(r#"<w:numPr><w:numId w:val="3"/></w:numPr>"#),
+        list(3).zip(Some(0))
+    );
+    assert_eq!(
+        place(r#"<w:numPr><w:ilvl w:val="2"/><w:numId w:val="3"/></w:numPr>"#),
+        list(3).zip(Some(2))
+    );
+    // The list 0 removes the list, a level alone names none, and a level that reads as none
+    // gives no number.
+    assert_eq!(place(r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#), None);
+    assert_eq!(place(r#"<w:numPr><w:ilvl w:val="1"/></w:numPr>"#), None);
+    let unnumbered = ParaProps {
+        numbering: Some(ListRef::of(3)),
+        numbering_level: Some(ListLevel::Unnumbered),
+        ..ParaProps::default()
+    };
+    assert_eq!(unnumbered.list_place(), None);
+}
+
+#[test]
 fn takes_the_list_and_the_level_from_different_layers() {
     let doc = parse(r#"<w:numPr><w:numId w:val="4"/></w:numPr>"#);
     let mut props = ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap());

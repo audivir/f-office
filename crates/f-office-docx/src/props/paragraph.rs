@@ -788,6 +788,15 @@ pub enum MarkChange {
 }
 
 impl ParaProps {
+    /// The list place of the paragraph: the ID of its list (`w:numId`) and the index of its
+    /// level (`w:ilvl`), with the first level where it names a list and no level. `None` where
+    /// it names no list, removes its styles' list, or has a level that reads as none.
+    #[must_use]
+    pub(crate) fn list_place(&self) -> Option<(NonZeroU32, usize)> {
+        let level = self.numbering_level.unwrap_or(ListLevel::FIRST).index();
+        self.numbering.and_then(ListRef::id).zip(level)
+    }
+
     /// Whether the paragraph's lines are justified: its alignment justifies
     /// ([`Alignment::justified`]) and the paragraph is no display equation.
     #[must_use]

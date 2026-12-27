@@ -10,7 +10,7 @@ use super::{AnchorLine, BALLOON_SIZE, CommentMarkup, LineEdges, balloon_blocks, 
 use crate::body::{Block, Paragraph, ParagraphId, RunChange};
 use crate::layout::{Layout, Resolved};
 use crate::lines::{Line, Piece};
-use crate::props::{FontRef, ListLevel, ListRef, MarkChange, ParaProps, RunProps};
+use crate::props::{FontRef, MarkChange, ParaProps, RunProps};
 
 /// What a balloon of a change of formatting shows the change of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,11 +317,7 @@ impl Layout<'_> {
         if old_style != new_style {
             description.note(new_style.map(words::style_name));
         }
-        let list = |props: &ParaProps| {
-            let level = props.numbering_level.unwrap_or(ListLevel::FIRST).index();
-            props.numbering.and_then(ListRef::id).zip(level)
-        };
-        let (before, after) = (list(&old), list(&new));
+        let (before, after) = (old.list_place(), new.list_place());
         if before != after {
             description.note(after.and_then(|(id, level)| {
                 self.numbering

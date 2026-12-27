@@ -70,15 +70,10 @@ impl ShownParagraph {
         let outline_level = props
             .outline_level
             .filter(|level| *level < BODY_TEXT_OUTLINE_LEVEL);
-        let level = props
-            .numbering_level
-            .and_then(crate::props::ListLevel::index)
-            .and_then(|index| u8::try_from(index).ok());
-        let list = props
-            .numbering
-            .and_then(crate::props::ListRef::id)
-            .zip(level)
-            .map(|(list, level)| ListPlace { list, level });
+        let list = props.list_place().and_then(|(list, level)| {
+            let level = u8::try_from(level).ok()?;
+            Some(ListPlace { list, level })
+        });
         Self {
             paragraph,
             part: ParagraphPart::Text,

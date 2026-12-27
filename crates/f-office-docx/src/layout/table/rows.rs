@@ -1731,12 +1731,8 @@ impl Layout<'_> {
             self.column.cell.as_deref(),
         );
         props.apply(&paragraph.props);
-        let list = props.numbering.and_then(crate::props::ListRef::id);
-        let ilvl = props
-            .numbering_level
-            .unwrap_or(crate::props::ListLevel::FIRST)
-            .index();
-        list.zip(ilvl)
+        props
+            .list_place()
             .and_then(|(num_id, ilvl)| self.numbering.level(num_id, ilvl))
             .is_some()
     }

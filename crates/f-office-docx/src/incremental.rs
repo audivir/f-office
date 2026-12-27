@@ -19,7 +19,7 @@ use crate::layout::{
 use crate::numbering::{Numbering, Suffix};
 use crate::pass_loop::{PassDecision, PassLoop};
 use crate::picture::Picture;
-use crate::props::{ListLevel, ListRef, RunProps};
+use crate::props::RunProps;
 use crate::quirks::Quirks;
 use crate::revisions::RevisionKind;
 use crate::sources::SourceIndex;
@@ -360,11 +360,7 @@ fn collect_list_label_needs(
     shaper: &Shaper<'_>,
     out: &mut CollectedNeeds,
 ) {
-    let ilvl = para_props
-        .numbering_level
-        .unwrap_or(ListLevel::FIRST)
-        .index();
-    let list = para_props.numbering.and_then(ListRef::id).zip(ilvl);
+    let list = para_props.list_place();
     let (new, original) = crate::cascade::counted_lists(styles, paragraph, table_style, list);
     let Some(label) = numbering.next_label(new, original) else {
         return;

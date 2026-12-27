@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 
 use crate::body::{Paragraph, Run};
 use crate::numbering::Numbering;
-use crate::props::{Alignment, ListLevel, ListRef, MarkChange, ParaProps, RunProps};
+use crate::props::{Alignment, MarkChange, ParaProps, RunProps};
 use crate::quirks::Quirks;
 use crate::styles::{Settings, Styles, TableStyle, TableStyleOverride};
 
@@ -39,13 +39,10 @@ pub(crate) fn paragraph(
     let (style_props, run) = styles.paragraph(own.style.as_deref(), cell);
     let mut props = style_props.clone();
     props.apply(own);
-    // The list and the level may come from different layers of the cascade.
-    let list = props.numbering.and_then(ListRef::id);
-    // A paragraph whose level reads as none shows no number and takes no property of its
-    // list's levels.
+    // The list and the level may come from different layers of the cascade. A paragraph whose
+    // level reads as none shows no number and takes no property of its list's levels.
     // quirk: ListLevelReading::ByOctet (src/quirks.rs)
-    let ilvl = props.numbering_level.unwrap_or(ListLevel::FIRST).index();
-    let numbered = list.zip(ilvl);
+    let numbered = props.list_place();
     let level = numbered.and_then(|(num_id, ilvl)| numbering.level(num_id, ilvl).cloned());
     if let Some(level) = level {
         // A list that the paragraph names itself puts the level after its styles. A list
@@ -132,11 +129,9 @@ pub(crate) fn counted_lists(
     }
     let change = paragraph.props.mark_change;
     let original_list = match &paragraph.props.original {
-        Some(original) => {
-            let props = styles.paragraph_properties_without_list_level(original, cell);
-            let ilvl = props.numbering_level.unwrap_or(ListLevel::FIRST).index();
-            props.numbering.and_then(ListRef::id).zip(ilvl)
-        }
+        Some(original) => styles
+            .paragraph_properties_without_list_level(original, cell)
+            .list_place(),
         None => list,
     };
     let new = list.filter(|_| change != Some(MarkChange::Deleted));

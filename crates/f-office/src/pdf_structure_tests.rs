@@ -187,10 +187,11 @@ fn numbering() -> String {
 }
 
 /// The styles part of document defaults of the run properties `run`, a default paragraph
-/// style of the run properties `normal`, and a heading of the second outline level.
+/// style of the run properties `normal`, a heading of the second outline level, and a style
+/// `Listed` that puts its paragraphs in the list 2 and names no level.
 fn styles(run: &str, normal: &str) -> String {
     format!(
-        r#"<w:docDefaults><w:rPrDefault><w:rPr>{run}</w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>{normal}</w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style>"#
+        r#"<w:docDefaults><w:rPrDefault><w:rPr>{run}</w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>{normal}</w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Listed"><w:name w:val="Listed"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style>"#
     )
 }
 
@@ -277,6 +278,41 @@ fn tags_headings_paragraphs_and_lists_and_marks_the_header_and_footer_as_artifac
     );
     assert_eq!(read.tree, expected);
     assert_eq!(read.pages, [["Header", "Footer", "Span"]]);
+}
+
+/// The tree of the tagged PDF of the body `body`, after a check that it fills one page.
+fn tree_of(body: &str) -> String {
+    let document = open(&docx(body, ("", "")));
+    assert_eq!(document.page_count(), 1);
+    read(&tagged_pdf(&document)).tree
+}
+
+#[test]
+fn tags_a_paragraph_that_names_a_list_and_no_level_as_an_item_of_the_first_level() {
+    let no_level = |text: &str| paragraph(r#"<w:numPr><w:numId w:val="1"/></w:numPr>"#, text);
+    let body = [no_level("one"), item(1, 1, "nested"), no_level("two")].concat();
+    let list_item = "LI(Lbl@0 LBody@0)";
+    assert_eq!(
+        tree_of(&body),
+        format!("Document(L(LI(Lbl@0 LBody@0(L({list_item}))) {list_item}))")
+    );
+}
+
+#[test]
+fn tags_a_paragraph_whose_style_names_a_list_and_no_level_as_an_item_of_the_first_level() {
+    let styled = |text: &str| paragraph(r#"<w:pStyle w:val="Listed"/>"#, text);
+    let body = [
+        styled("one"),
+        item(2, 1, "nested"),
+        styled("two"),
+        paragraph("", "After the list"),
+    ]
+    .concat();
+    let list_item = "LI(Lbl@0 LBody@0)";
+    assert_eq!(
+        tree_of(&body),
+        format!("Document(L(LI(Lbl@0 LBody@0(L({list_item}))) {list_item}) P@0)")
+    );
 }
 
 #[test]
