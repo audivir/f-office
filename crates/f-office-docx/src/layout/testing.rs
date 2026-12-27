@@ -530,6 +530,10 @@ impl Fonts for FakeScripts {
     fn space_after_script(&self, _font: FontId) -> Option<i32> {
         Some(200)
     }
+
+    fn top_accent_attachment(&self, _font: FontId, glyph: u32) -> Option<i32> {
+        (glyph == u32::from(MATH_X)).then_some(100)
+    }
 }
 
 /// The math italic small x (U+1D465), which an equation draws for x.

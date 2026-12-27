@@ -123,3 +123,38 @@ fn end(
     pieces.push(Piece::Shift(correction));
     Some((pieces.len() - 1, BarSide::Bottom))
 }
+
+#[cfg(test)]
+mod tests {
+    use f_office_units::Length;
+
+    use crate::layout::testing::{FakeScripts, MATH_X};
+    use crate::lines::Piece;
+    use crate::ns::{M, W};
+
+    #[test]
+    fn an_accent_stands_over_the_middle_of_a_letter_of_another_size_than_its_equation() {
+        // where the accent attaches to the letter, and half the letter's advance.
+        let attachment = |size: &str| {
+            let xml = format!(
+                r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:acc><m:e><m:r>{size}<m:t>x</m:t></m:r></m:e></m:acc></m:oMath></w:p></w:hdr>"#
+            );
+            super::super::tests::measured(&xml, &FakeScripts, Clone::clone, |layout, pieces| {
+                pieces
+                    .iter()
+                    .find_map(|piece| match piece {
+                        Piece::Glyph(glyph) if glyph.ch == MATH_X => Some((
+                            layout.shaper.top_accent_attachment(glyph),
+                            glyph.advance.div_toward_zero(2),
+                        )),
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+        };
+        let (own, middle) = attachment("");
+        assert!(own > Length::ZERO && own != middle);
+        let (other, middle) = attachment(r#"<w:rPr><w:sz w:val="8"/></w:rPr>"#);
+        assert_eq!(other, middle);
+    }
+}
