@@ -210,6 +210,48 @@ fn holds_the_room_below_the_text_in_the_held_box_of_a_line_above_single_spacing(
 }
 
 #[test]
+fn scales_the_room_below_the_text_on_a_line_below_single_spacing() {
+    use crate::props::LineSpacing;
+    use crate::quirks::HeldBoxRoom;
+
+    let device = |variant: HeldBoxRoom| Device::per_inch_with(600, |p| p.with_variant(variant));
+    let units = Length::from_units;
+    // A line of 220/240 (11/12) lines whose equation rises 120 units above the text, with
+    // text ascent 960, descent 240, and 480 units of room below the text.
+    let (ascent, descent, rise, room) = (units(1080), units(240), units(120), units(480));
+    let baseline = |variant, spacing| {
+        let device = device(variant);
+        let held = device.held_box_room(room);
+        line_box(
+            &device,
+            (ascent, descent, rise),
+            LineSpacing::Auto(spacing),
+            (Length::ZERO, false, held),
+        )
+        .1
+    };
+    // Without HeldBoxRoom::RoomBelow, only the text ascent scales: 120 + 960 * 11/12 = 1000.
+    assert_eq!(baseline(HeldBoxRoom::Text, 220), units(1000));
+    // With it, room below the baseline scales too: 1000 + (480 - 480 * 11/12) = 1040.
+    assert_eq!(baseline(HeldBoxRoom::RoomBelow, 220), units(1040));
+    // At 180/240 (3/4), even when room (1200) exceeds text ascent (960), the formula does not
+    // clamp: 120 + 960 * 3/4 + (1200 - 1200 * 3/4) = 1140.
+    let big_room = units(1200);
+    let device_below = device(HeldBoxRoom::RoomBelow);
+    let held_big = device_below.held_box_room(big_room);
+    assert_eq!(
+        line_box(
+            &device_below,
+            (ascent, descent, rise),
+            LineSpacing::Auto(180),
+            (Length::ZERO, false, held_big),
+        )
+        .1,
+        units(1140),
+    );
+}
+
+#[test]
 fn gives_a_moved_limit_of_a_grown_operator_the_rest_that_its_variant_says() {
     use crate::quirks::GrownLimitRest;
 
