@@ -172,6 +172,10 @@ pub(super) struct Merges {
     /// that repeat there, with what stands above it, whose top border the content that open
     /// regions carry there stands below.
     pub(super) page_start: Option<(usize, Above)>,
+    /// The row that starts a page that the table goes on to, with that page and the row's top
+    /// there, when nothing stands above it on the page but the header rows that repeat there:
+    /// the row is the first thing on its page, as a row on a page with no line is.
+    pub(super) page_top_row: Option<(usize, usize, Length)>,
     /// The items of the content of each region that the last row laid out ended, with how far
     /// that content moved down for its alignment, so that the trial of a row that does not fit
     /// can move it back.

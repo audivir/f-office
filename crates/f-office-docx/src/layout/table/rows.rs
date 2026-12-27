@@ -236,7 +236,7 @@ impl Layout<'_> {
         let top = self.y;
         let rest = self.twips_here();
         // Whether the row is the first thing on its page, before its own lines stand there.
-        let first = self.page_has_no_line();
+        let first = self.row_starts_page(index, merges);
         let open = merges.open.clone();
         // The vertical lines of the row above, which the trial replaces with the row's own.
         let lines_above = merges.lines.clone();
@@ -425,12 +425,20 @@ impl Layout<'_> {
             merges.moved_whole = Some(((self.output.pages.len(), self.column_index), shifted));
         }
         // A row that is taller than the page splits at the top of the new page, also
-        // with `w:cantSplit`, and so does a row that ends a merged region whose content goes
-        // on from this page to the next.
-        if self.page_has_no_line() || merges.ends_carried(shape.slots(index)) {
+        // with `w:cantSplit` and below the header rows that repeat there, and so does a row
+        // that ends a merged region whose content goes on from this page to the next.
+        if self.row_starts_page(index, merges) || merges.ends_carried(shape.slots(index)) {
             return self.row(shape, index, paginate, merges);
         }
         self.row_here(shape, index, merges);
+    }
+
+    /// Whether row `index`, at the current place, is the first thing on its page: no line
+    /// stands on the page yet, or the row starts a page that its table goes on to, below
+    /// nothing but the header rows that repeat there. Such a row has no other page to go to.
+    fn row_starts_page(&self, index: usize, merges: &Merges) -> bool {
+        self.page_has_no_line()
+            || merges.page_top_row == Some((index, self.output.pages.len(), self.y))
     }
 
     /// Lays out row `index` at the current place, where it stays whole and first lies.
@@ -711,6 +719,7 @@ impl Layout<'_> {
             None => (index > 0 && at_page_top && self.page_is_empty())
                 .then_some((index, Above::Nothing)),
         };
+        merges.page_top_row = at_page_top.then_some((index, self.output.pages.len(), self.y));
         let base = self.y + Shape::top_part(&shape.slots_at(index, self.page_edges(index, merges)));
         self.place_carried((&*shape, index), merges, base, dx);
     }

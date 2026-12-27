@@ -2079,3 +2079,26 @@ fn goes_on_with_a_merged_cell_of_a_table_in_a_cell_over_the_parts_of_its_row() {
         assert_eq!(place(next, 'c').0, 0);
     });
 }
+
+#[test]
+fn splits_a_row_taller_than_the_page_that_moves_below_repeated_header_rows() {
+    // 64 lines of 200 twips fit on a page. The header row and the 63 lines of the first row
+    // leave 160 twips on the first page, too little for a line of the second row, which is
+    // taller than a page: it moves to the next page and splits there below the repeated header,
+    // and its last lines go on below the header on the page after it.
+    let first = filler(63);
+    let tall: String = (0..70).map(|_| p("z")).collect();
+    let rows: &[(&str, &[&str])] = &[
+        ("<w:tblHeader/>", &[&p("h")]),
+        ("", &[&first]),
+        ("", &[&tall]),
+    ];
+    let list = lay_out(&table("", &[4000], rows), NORMAL, None);
+    let pages: Vec<usize> = find_all(&list, 'h').iter().map(|h| h.0).collect();
+    assert_eq!(pages, [0, 1, 2]);
+    let tall_pages: Vec<usize> = find_all(&list, 'z').iter().map(|z| z.0).collect();
+    assert_eq!(tall_pages, [vec![1; 63], vec![2; 7]].concat());
+    // On each later page the row's part starts below the header row.
+    let z = find_all(&list, 'z');
+    assert_eq!((z[0].2, z[63].2), (base(1440 + 200), base(1440 + 200)));
+}
