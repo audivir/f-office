@@ -3,105 +3,39 @@
 //! front, and shades the projected top face (with optional top bevel) using a shape-local
 //! three-point Phong lighting rig (and the shared rigs from [`crate::bevel`] for other presets).
 
-use crate::bevel::{BevelProfile, BoundedEdge, RigLights, lit_pixel, normalize};
-use crate::columns::dot;
+use crate::bevel::{BevelProfile, BoundedEdge, RigLights, lit_pixel};
 use crate::gradient::pixel_center;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels};
-use crate::trig::sin_cos;
 use crate::{Angle, BevelPreset, DrawError, Iso3D, IsoCamera, LightRig};
 
-/// One directional light in shape-local `(x right, y up, z out)` coordinates.
-struct IsoLight {
-    dir: [f64; 3],
-    diffuse: f64,
-    specular: f64,
-}
-
-/// Shape-local three-point Phong rig (`threePt`, shininess `8`, zero ambient, pure white additive
-/// specular in sRGB) rotated around `+Z` by the light-rig direction angle.
-const ISO_THREE_PT_LIGHTS: [IsoLight; 3] = [
-    IsoLight {
-        dir: [-0.28141, 0.70367, 0.65243],
-        diffuse: 1.0553,
-        specular: 0.3268,
-    },
-    IsoLight {
-        dir: [-0.28883, -0.59524, -0.74984],
-        diffuse: 0.9951,
-        specular: 0.2714,
-    },
-    IsoLight {
-        dir: [0.22733, -0.72970, 0.64487],
-        diffuse: 0.5312,
-        specular: 0.1340,
-    },
-];
-
-/// Lighting model for isometric 3-D shapes.
-enum IsoRig {
-    LocalThreePt {
-        lights: [IsoLight; 3],
-        view: [f64; 3],
-    },
-    Fallback(RigLights),
+/// Lighting model for isometric 3-D shapes, delegating `threePt` and fallback rigs to
+/// [`RigLights`] (shape-local normal for `threePt`, camera-space normal for other rigs).
+struct IsoRig {
+    lights: RigLights,
+    local_space: bool,
 }
 
 impl IsoRig {
     fn of(rig: LightRig, light_angle: Angle, basis: &Basis) -> Self {
-        if rig == LightRig::ThreePt {
-            let (sin_a, cos_a) = sin_cos(light_angle.0);
-            let lights = ISO_THREE_PT_LIGHTS.map(|light| {
-                let [lx, ly, lz] = light.dir;
-                let dir = normalize([lx * cos_a - ly * sin_a, lx * sin_a + ly * cos_a, lz]);
-                IsoLight {
-                    dir,
-                    diffuse: light.diffuse,
-                    specular: light.specular,
-                }
-            });
-            Self::LocalThreePt {
-                lights,
-                view: [basis.ex[2], basis.ey[2], basis.ez[2]],
-            }
-        } else {
-            Self::Fallback(RigLights::of(rig, light_angle))
+        let local_space = rig == LightRig::ThreePt;
+        let view = [basis.ex[2], basis.ey[2], basis.ez[2]];
+        Self {
+            lights: RigLights::of_with_view(rig, light_angle, view),
+            local_space,
         }
     }
 
     /// Evaluates `(diffuse_multiplier, specular_add_0_to_1)` for a unit `local_normal`.
     fn shade_local(&self, local_normal: [f64; 3], basis: &Basis) -> (f64, f64) {
-        match self {
-            Self::LocalThreePt { lights, view } => {
-                let mut diff = 0.0;
-                let mut spec = 0.0;
-                for light in lights {
-                    let ndotl = dot(local_normal, light.dir);
-                    if ndotl > 0.0 {
-                        diff += light.diffuse * ndotl;
-                        let two_ndotl = 2.0 * ndotl;
-                        let reflect = [
-                            two_ndotl * local_normal[0] - light.dir[0],
-                            two_ndotl * local_normal[1] - light.dir[1],
-                            two_ndotl * local_normal[2] - light.dir[2],
-                        ];
-                        let rdotv = dot(reflect, *view);
-                        if rdotv > 0.0 {
-                            let r2 = rdotv * rdotv;
-                            let r4 = r2 * r2;
-                            spec += light.specular * (r4 * r4);
-                        }
-                    }
-                }
-                (diff, spec)
-            }
-            Self::Fallback(rig) => {
-                let [lnx, lny, lnz] = local_normal;
-                rig.shade([
-                    basis.ex[0] * lnx + basis.ey[0] * lny + basis.ez[0] * lnz,
-                    basis.ex[1] * lnx + basis.ey[1] * lny + basis.ez[1] * lnz,
-                    basis.ex[2] * lnx + basis.ey[2] * lny + basis.ez[2] * lnz,
-                ])
-            }
+        if self.local_space {
+            self.lights.shade(local_normal)
+        } else {
+            let [lnx, lny, lnz] = local_normal;
+            self.lights.shade([
+                basis.ex[0] * lnx + basis.ey[0] * lny + basis.ez[0] * lnz,
+                basis.ex[1] * lnx + basis.ey[1] * lny + basis.ez[1] * lnz,
+                basis.ex[2] * lnx + basis.ey[2] * lny + basis.ez[2] * lnz,
+            ])
         }
     }
 }

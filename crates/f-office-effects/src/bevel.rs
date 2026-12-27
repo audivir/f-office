@@ -24,25 +24,34 @@ struct RigSpec {
     lights: [LightSpec; 2],
 }
 
-/// Three-point studio rig (`threePt`): key light slightly left of top and secondary fill below,
-/// matching the two-light Blinn-Phong response of `a:lightRig rig="threePt"`.
-const THREE_PT_RIG: RigSpec = RigSpec {
-    ambient: 0.2566,
-    lights: [
-        LightSpec {
-            dir: [-0.0031, 0.6762, 0.7001],
-            diffuse: 0.7709,
-            specular: 0.3014,
-            shininess: 33.3,
-        },
-        LightSpec {
-            dir: [-0.0050, -0.7528, 0.6170],
-            diffuse: 0.3752,
-            specular: 0.0517,
-            shininess: 33.3,
-        },
-    ],
-};
+/// One directional Phong light in `+x right, +y up, +z out` coordinates.
+pub(crate) struct PhongLight {
+    dir: [f64; 3],
+    diffuse: f64,
+    specular: f64,
+}
+
+/// Shared three-point Phong rig (`threePt`, shininess `8`, zero ambient, pure white additive
+/// specular in sRGB) used by both 2-D `orthographicFront` bevels (`view = [0, 0, 1]`) and
+/// isometric 3-D shapes (`view` along the camera axis), rotated around `+Z` by the light-rig
+/// direction angle.
+const THREE_PT_LIGHTS: [PhongLight; 3] = [
+    PhongLight {
+        dir: [-0.28141, 0.70367, 0.65243],
+        diffuse: 1.0553,
+        specular: 0.3268,
+    },
+    PhongLight {
+        dir: [-0.28883, -0.59524, -0.74984],
+        diffuse: 0.9951,
+        specular: 0.2714,
+    },
+    PhongLight {
+        dir: [0.22733, -0.72970, 0.64487],
+        diffuse: 0.5312,
+        specular: 0.1340,
+    },
+];
 
 /// Uniform diffuse rig (`flat`): near-unit ambient with gentle top-right and opposing specular
 /// highlights, matching `a:lightRig rig="flat"`.
@@ -160,7 +169,7 @@ impl BoundedEdge {
 }
 
 /// Precomputed directional light entry in `+x right, +y up, +z viewer` coordinates.
-struct Light {
+pub(crate) struct Light {
     dir: [f64; 3],
     half: [f64; 3],
     diffuse: f64,
@@ -169,18 +178,40 @@ struct Light {
 }
 
 /// Precomputed lighting parameters for a [`LightRig`] rotated by `light_angle`.
-pub(crate) struct RigLights {
-    ambient: f64,
-    lights: [Light; 2],
+pub(crate) enum RigLights {
+    /// Three-light Phong model shared by `LightRig::ThreePt` across 2-D and isometric 3-D shapes.
+    ThreePt {
+        lights: [PhongLight; 3],
+        view: [f64; 3],
+    },
+    /// Ambient and two-light Blinn-Phong model for `LightRig::Flat` and `LightRig::Balanced`.
+    BlinnPhong { ambient: f64, lights: [Light; 2] },
 }
 
 impl RigLights {
+    /// Builds lighting parameters for a 2-D `orthographicFront` shape (`view = [0, 0, 1]`).
     pub(crate) fn of(rig: LightRig, light_angle: Angle) -> Self {
+        Self::of_with_view(rig, light_angle, [0.0, 0.0, 1.0])
+    }
+
+    /// Builds lighting parameters with an explicit camera `view` unit vector (used for
+    /// shape-local `threePt` shading on isometric 3-D shapes).
+    pub(crate) fn of_with_view(rig: LightRig, light_angle: Angle, view: [f64; 3]) -> Self {
         let (sin_a, cos_a) = sin_cos(light_angle.0);
+        if rig == LightRig::ThreePt {
+            let lights = THREE_PT_LIGHTS.map(|light| {
+                let [lx, ly, lz] = light.dir;
+                PhongLight {
+                    dir: normalize([lx * cos_a - ly * sin_a, lx * sin_a + ly * cos_a, lz]),
+                    diffuse: light.diffuse,
+                    specular: light.specular,
+                }
+            });
+            return Self::ThreePt { lights, view };
+        }
         let spec = match rig {
-            LightRig::ThreePt => &THREE_PT_RIG,
             LightRig::Flat => &FLAT_RIG,
-            LightRig::Balanced => &BALANCED_RIG,
+            LightRig::Balanced | LightRig::ThreePt => &BALANCED_RIG,
         };
         let make = |light: &LightSpec| -> Light {
             let [lx, ly, lz] = light.dir;
@@ -194,7 +225,7 @@ impl RigLights {
                 shininess: light.shininess,
             }
         };
-        Self {
+        Self::BlinnPhong {
             ambient: spec.ambient,
             lights: [make(&spec.lights[0]), make(&spec.lights[1])],
         }
@@ -202,17 +233,44 @@ impl RigLights {
 
     /// Evaluates `(diffuse_multiplier, specular_add_0_to_1)` for unit normal `normal`.
     pub(crate) fn shade(&self, normal: [f64; 3]) -> (f64, f64) {
-        let mut diff = self.ambient;
-        let mut spec = 0.0;
-        for light in &self.lights {
-            let diffuse_dot = dot(normal, light.dir).max(0.0);
-            diff += light.diffuse * diffuse_dot;
-            if light.specular > 0.0 {
-                let half_dot = dot(normal, light.half).clamp(0.0, 1.0);
-                spec += light.specular * pow_unit(half_dot, light.shininess);
+        match self {
+            Self::ThreePt { lights, view } => {
+                let mut diff = 0.0;
+                let mut spec = 0.0;
+                for light in lights {
+                    let ndotl = dot(normal, light.dir);
+                    if ndotl > 0.0 {
+                        diff += light.diffuse * ndotl;
+                        let two_ndotl = 2.0 * ndotl;
+                        let reflect = [
+                            two_ndotl * normal[0] - light.dir[0],
+                            two_ndotl * normal[1] - light.dir[1],
+                            two_ndotl * normal[2] - light.dir[2],
+                        ];
+                        let rdotv = dot(reflect, *view);
+                        if rdotv > 0.0 {
+                            let r2 = rdotv * rdotv;
+                            let r4 = r2 * r2;
+                            spec += light.specular * (r4 * r4);
+                        }
+                    }
+                }
+                (diff, spec)
+            }
+            Self::BlinnPhong { ambient, lights } => {
+                let mut diff = *ambient;
+                let mut spec = 0.0;
+                for light in lights {
+                    let diffuse_dot = dot(normal, light.dir).max(0.0);
+                    diff += light.diffuse * diffuse_dot;
+                    if light.specular > 0.0 {
+                        let half_dot = dot(normal, light.half).clamp(0.0, 1.0);
+                        spec += light.specular * pow_unit(half_dot, light.shininess);
+                    }
+                }
+                (diff, spec)
             }
         }
-        (diff, spec)
     }
 }
 
@@ -430,23 +488,72 @@ mod tests {
                 let rotated = RigLights::of(rig_kind, angle);
                 let rad = f64::from(i32::try_from(deg).unwrap_or(0)).to_radians();
                 let (sin_a, cos_a) = rad.sin_cos();
-                for (got, orig) in rotated.lights.iter().zip(&base.lights) {
+                let check_dir = |got_dir: [f64; 3], orig_dir: [f64; 3]| {
                     let expected_dir = normalize([
-                        orig.dir[0] * cos_a - orig.dir[1] * sin_a,
-                        orig.dir[0] * sin_a + orig.dir[1] * cos_a,
-                        orig.dir[2],
+                        orig_dir[0] * cos_a - orig_dir[1] * sin_a,
+                        orig_dir[0] * sin_a + orig_dir[1] * cos_a,
+                        orig_dir[2],
                     ]);
                     for axis in 0..3 {
                         assert!(
-                            (got.dir[axis] - expected_dir[axis]).abs() <= 1e-12,
+                            (got_dir[axis] - expected_dir[axis]).abs() <= 1e-12,
                             "{rig_kind:?} {deg} deg axis {axis}"
                         );
                     }
-                    let len = dot(got.dir, got.dir).sqrt();
-                    assert!((len - 1.0).abs() <= 1e-14);
-                    let half_len = dot(got.half, got.half).sqrt();
-                    assert!((half_len - 1.0).abs() <= 1e-14);
+                    assert!((dot(got_dir, got_dir).sqrt() - 1.0).abs() <= 1e-14);
+                };
+                match (&rotated, &base) {
+                    (
+                        RigLights::ThreePt { lights: rot, .. },
+                        RigLights::ThreePt { lights: orig, .. },
+                    ) => {
+                        for (r, o) in rot.iter().zip(orig) {
+                            check_dir(r.dir, o.dir);
+                        }
+                    }
+                    (
+                        RigLights::BlinnPhong { lights: rot, .. },
+                        RigLights::BlinnPhong { lights: orig, .. },
+                    ) => {
+                        for (r, o) in rot.iter().zip(orig) {
+                            check_dir(r.dir, o.dir);
+                            assert!((dot(r.half, r.half).sqrt() - 1.0).abs() <= 1e-14);
+                        }
+                    }
+                    _ => panic!("mismatched RigLights variants"),
                 }
+            }
+        }
+    }
+
+    fn expected_shade(rig: &RigLights, normal: [f64; 3]) -> (f64, f64) {
+        match rig {
+            RigLights::ThreePt { lights, view } => {
+                let (mut d, mut s) = (0.0, 0.0);
+                for light in lights {
+                    let ndotl = dot(normal, light.dir);
+                    if ndotl > 0.0 {
+                        d += light.diffuse * ndotl;
+                        let reflect = [
+                            2.0 * ndotl * normal[0] - light.dir[0],
+                            2.0 * ndotl * normal[1] - light.dir[1],
+                            2.0 * ndotl * normal[2] - light.dir[2],
+                        ];
+                        s += light.specular * dot(reflect, *view).max(0.0).powf(8.0);
+                    }
+                }
+                (d, s)
+            }
+            RigLights::BlinnPhong { ambient, lights } => {
+                let (mut d, mut s) = (*ambient, 0.0);
+                for light in lights {
+                    d += light.diffuse * dot(normal, light.dir).max(0.0);
+                    if light.specular > 0.0 {
+                        let h = dot(normal, light.half).clamp(0.0, 1.0);
+                        s += light.specular * h.powf(light.shininess);
+                    }
+                }
+                (d, s)
             }
         }
     }
@@ -465,15 +572,7 @@ mod tests {
                 let rig = RigLights::of(rig_kind, Angle::from_sixty_thousandths(deg * DEGREE));
                 for normal in normals {
                     let (got_diff, got_spec) = rig.shade(normal);
-                    let mut exp_diff = rig.ambient;
-                    let mut exp_spec = 0.0;
-                    for light in &rig.lights {
-                        exp_diff += light.diffuse * dot(normal, light.dir).max(0.0);
-                        if light.specular > 0.0 {
-                            let h = dot(normal, light.half).clamp(0.0, 1.0);
-                            exp_spec += light.specular * h.powf(light.shininess);
-                        }
-                    }
+                    let (exp_diff, exp_spec) = expected_shade(&rig, normal);
                     assert!(
                         (got_diff - exp_diff).abs() <= 1e-15,
                         "{rig_kind:?} {deg} diff"
@@ -485,6 +584,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn three_pt_ortho_left_and_right_bevel_asymmetry() {
+        let rig = RigLights::of(LightRig::ThreePt, Angle::from_sixty_thousandths(0));
+        let gray = [128, 128, 128, 255];
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(lit_pixel(gray, rig.shade([0.0, 0.0, 1.0]), 1.0)[0], 136);
+        assert_eq!(lit_pixel(gray, rig.shade([-s, 0.0, s]), 1.0)[0], 109);
+        assert_eq!(lit_pixel(gray, rig.shade([s, 0.0, s]), 1.0)[0], 77);
     }
 
     #[test]
