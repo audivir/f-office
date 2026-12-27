@@ -102,6 +102,9 @@ pub(super) struct PassOutput {
     /// started, by its number of [`Self::tables`], in the order of the starts: a table that a
     /// rewound trial starts again has a later entry of the same number.
     pub(super) table_columns: Vec<super::TableColumns>,
+    /// The cells of the rows of each table whose rows the layout of this story started, as
+    /// [`Self::table_columns`] keeps their widths.
+    pub(super) table_cells: Vec<super::TableCells>,
     /// The footnotes numbered so far.
     pub(super) notes: super::notes::NoteNumbers,
     /// The warnings of this layout and of the stories that it holds.

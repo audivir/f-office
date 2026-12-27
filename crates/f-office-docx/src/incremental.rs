@@ -843,6 +843,7 @@ impl IncrementalLayout {
             notes_missed: pass.notes_missed,
             lines: std::mem::take(&mut pass.lines),
             tables: std::mem::take(&mut pass.tables),
+            table_cells: std::mem::take(&mut pass.table_cells),
             warnings: std::mem::take(&mut pass.warnings),
             font_notes: std::mem::take(&mut pass.font_notes),
             item_sources: std::mem::take(&mut pass.item_sources),

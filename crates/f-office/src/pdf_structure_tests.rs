@@ -9,7 +9,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::content::TypedIter;
 use hayro::hayro_syntax::content::ops::TypedInstruction;
 use hayro::hayro_syntax::object::{
-    Array, Dict, MaybeRef, Name as PdfName, ObjRef, Stream, String as PdfString,
+    Array, Dict, MaybeRef, Name as PdfName, ObjRef, Object, Stream, String as PdfString,
 };
 use hayro::hayro_syntax::xref::XRef;
 
@@ -78,23 +78,35 @@ fn content_page(reference: &Dict<'_>, pages: &[ObjRef]) -> usize {
     pages.iter().position(|found| *found == page).unwrap()
 }
 
-/// The pages of the marked content of `element`, a run of one page once, and its child
-/// elements.
-fn kids(element: &Dict<'_>, pages: &[ObjRef]) -> (Vec<usize>, Vec<ObjRef>) {
-    let mut content_pages = Vec::new();
-    let mut children = Vec::new();
-    for child in element.get::<Array<'_>>(b"K").unwrap().raw_iter() {
-        match child {
-            MaybeRef::Ref(child) => children.push(child),
-            MaybeRef::NotRef(object) => {
-                let page = content_page(&object.into_dict().unwrap(), pages);
-                if content_pages.last() != Some(&page) {
-                    content_pages.push(page);
-                }
+/// A child of an element: its marked content on a page, by the place of the page's reference,
+/// a child element, or a link annotation of a page that an object reference names.
+enum Kid {
+    Content(usize),
+    Element(ObjRef),
+    Annotation,
+}
+
+/// The children of `element`, after a check that each object reference names a link
+/// annotation of one of the pages `pages` that has its key in the parent tree.
+fn kids(xref: &XRef, element: &Dict<'_>, pages: &[ObjRef]) -> Vec<Kid> {
+    let kid = |child: MaybeRef<Object<'_>>| match child {
+        MaybeRef::Ref(child) => Kid::Element(child),
+        MaybeRef::NotRef(object) => {
+            let reference = object.into_dict().unwrap();
+            if name(&reference, b"Type").as_deref() != Some("OBJR") {
+                return Kid::Content(content_page(&reference, pages));
             }
+            assert!(pages.contains(&reference.get_ref(b"Pg").unwrap()));
+            let annotation = xref
+                .get::<Dict<'_>>(reference.get_ref(b"Obj").unwrap().into())
+                .unwrap();
+            assert_eq!(name(&annotation, b"Subtype").as_deref(), Some("Link"));
+            assert!(annotation.get::<i32>(b"StructParent").is_some());
+            Kid::Annotation
         }
-    }
-    (content_pages, children)
+    };
+    let children = element.get::<Array<'_>>(b"K").unwrap();
+    children.raw_iter().map(kid).collect()
 }
 
 /// The element `id` and its descendants as [`Read::tree`] gives them, with the pages of their
@@ -103,19 +115,50 @@ fn element_tree(xref: &XRef, id: ObjRef, pages: &[ObjRef]) -> String {
     let element = xref.get::<Dict<'_>>(id.into()).unwrap();
     assert_eq!(name(&element, b"Type").as_deref(), Some("StructElem"));
     let mut tree = name(&element, b"S").unwrap();
-    let (content_pages, children) = kids(&element, pages);
+    let mut content_pages = Vec::new();
+    let mut children = Vec::new();
+    for kid in kids(xref, &element, pages) {
+        match kid {
+            Kid::Content(page) if content_pages.last() != Some(&page) => content_pages.push(page),
+            Kid::Content(_) => {}
+            Kid::Element(child) => children.push(element_tree(xref, child, pages)),
+            Kid::Annotation => children.push("OBJR".to_owned()),
+        }
+    }
     if !content_pages.is_empty() {
         let listed: Vec<String> = content_pages.iter().map(usize::to_string).collect();
         let _ = write!(tree, "@{}", listed.join(","));
     }
     if !children.is_empty() {
-        let children: Vec<String> = children
-            .into_iter()
-            .map(|child| element_tree(xref, child, pages))
-            .collect();
         let _ = write!(tree, "({})", children.join(" "));
     }
     tree
+}
+
+/// How many link annotations the pages of the PDF `bytes` hold, and how many of them have a key
+/// in the parent tree (`/StructParent`).
+fn link_annotations(bytes: &[u8]) -> (usize, usize) {
+    let pdf = Pdf::new(bytes.to_vec()).unwrap();
+    let xref = pdf.xref();
+    let catalog = xref.get::<Dict<'_>>(xref.root_id()).unwrap();
+    let kids = catalog
+        .get::<Dict<'_>>(b"Pages")
+        .unwrap()
+        .get::<Array<'_>>(b"Kids")
+        .unwrap();
+    let mut counts = (0, 0);
+    for page in kids.iter::<Dict<'_>>() {
+        let Some(annotations) = page.get::<Array<'_>>(b"Annots") else {
+            continue;
+        };
+        for annotation in annotations.iter::<Dict<'_>>() {
+            if name(&annotation, b"Subtype").as_deref() == Some("Link") {
+                counts.0 += 1;
+                counts.1 += usize::from(annotation.get::<i32>(b"StructParent").is_some());
+            }
+        }
+    }
+    counts
 }
 
 /// Reads the structure of the PDF `bytes`.
@@ -403,4 +446,211 @@ fn keeps_one_element_for_each_paragraph_through_kept_split_and_moved_lines_on_ma
         );
         assert!(kinds.contains(&"Span".to_owned()), "{kinds:?}");
     }
+}
+
+/// A table cell 2000 twips wide of the cell properties `properties` that holds `content`.
+fn cell(properties: &str, content: &str) -> String {
+    format!(
+        r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>{properties}</w:tcPr>{content}</w:tc>"#
+    )
+}
+
+/// A table row of the row properties `properties` and the cells `cells`.
+fn row(properties: &str, cells: &[String]) -> String {
+    format!(
+        "<w:tr><w:trPr>{properties}</w:trPr>{}</w:tr>",
+        cells.concat()
+    )
+}
+
+/// A table of the table properties `properties`, `columns` grid columns of 2000 twips and the
+/// rows `rows`.
+fn table(properties: &str, columns: usize, rows: &[String]) -> String {
+    let grid = r#"<w:gridCol w:w="2000"/>"#.repeat(columns);
+    let width = 2000 * columns;
+    format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="{width}" w:type="dxa"/>{properties}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{}</w:tbl>"#,
+        rows.concat()
+    )
+}
+
+/// A row of a cell for each text of `texts`, each with one paragraph of the text.
+fn text_row(properties: &str, texts: &[&str]) -> String {
+    let cells: Vec<String> = texts
+        .iter()
+        .map(|text| cell("", &paragraph("", text)))
+        .collect();
+    row(properties, &cells)
+}
+
+/// The look of a table whose first row and first column have no formatting of their own.
+const PLAIN_LOOK: &str = r#"<w:tblLook w:firstRow="0" w:firstColumn="0"/>"#;
+
+/// The look of a table whose first row alone has formatting of its own.
+const FIRST_ROW_LOOK: &str = r#"<w:tblLook w:firstRow="1" w:firstColumn="0"/>"#;
+
+/// The row properties of a row that repeats as a header row on each page.
+const HEADER_ROW: &str = "<w:tblHeader/>";
+
+#[test]
+fn tags_the_rows_of_a_table_as_its_head_and_body_with_header_cells_as_its_look_says() {
+    let rows = [text_row("", &["a", "b"]), text_row("", &["c", "d"])];
+    let around = |table: String| [paragraph("", "Before"), table, paragraph("", "After")].concat();
+    // A table without a look shows its first row and its first column as the look of a table
+    // without one does.
+    assert_eq!(
+        tree_of(&around(table("", 2, &rows))),
+        "Document(P@0 Table(THead(TR(TH(P@0) TH(P@0))) TBody(TR(TH(P@0) TD(P@0)))) P@0)"
+    );
+    assert_eq!(
+        tree_of(&around(table(PLAIN_LOOK, 2, &rows))),
+        "Document(P@0 Table(TBody(TR(TD(P@0) TD(P@0)) TR(TD(P@0) TD(P@0)))) P@0)"
+    );
+    // The head holds the rows that repeat as headers, and without the first row in the look
+    // there is no head.
+    let headed = [
+        text_row(HEADER_ROW, &["a", "b"]),
+        text_row(HEADER_ROW, &["c", "d"]),
+        text_row("", &["e", "f"]),
+    ];
+    assert_eq!(
+        tree_of(&table(FIRST_ROW_LOOK, 2, &headed)),
+        "Document(Table(THead(TR(TH(P@0) TH(P@0)) TR(TH(P@0) TH(P@0))) TBody(TR(TD(P@0) TD(P@0)))))"
+    );
+    assert_eq!(
+        tree_of(&table(PLAIN_LOOK, 2, &headed)),
+        "Document(Table(TBody(TR(TD(P@0) TD(P@0)) TR(TD(P@0) TD(P@0)) TR(TD(P@0) TD(P@0)))))"
+    );
+}
+
+#[test]
+fn gives_each_cell_of_a_row_an_element_and_a_cell_that_shows_nothing_no_children() {
+    let rows = [
+        row(
+            "",
+            &[cell(r#"<w:gridSpan w:val="2"/>"#, &paragraph("", "wide"))],
+        ),
+        row(
+            "",
+            &[
+                cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph("", "tall")),
+                cell("", &paragraph("", "x")),
+            ],
+        ),
+        row("", &[cell("<w:vMerge/>", "<w:p/>"), cell("", "<w:p/>")]),
+    ];
+    assert_eq!(
+        tree_of(&table(PLAIN_LOOK, 2, &rows)),
+        "Document(Table(TBody(TR(TD(P@0)) TR(TD(P@0) TD(P@0)) TR(TD TD))))"
+    );
+}
+
+#[test]
+fn puts_a_nested_table_and_the_lists_of_a_cell_inside_the_cell() {
+    let inner = table(PLAIN_LOOK, 1, &[text_row("", &["inner"])]);
+    let content = [paragraph("", "outer"), inner, "<w:p/>".to_owned()].concat();
+    let nested = table(PLAIN_LOOK, 1, &[row("", &[cell("", &content)])]);
+    assert_eq!(
+        tree_of(&nested),
+        "Document(Table(TBody(TR(TD(P@0 Table(TBody(TR(TD(P@0)))))))))"
+    );
+    // A list in a cell is a list of the cell, and the table ends the run of lists around it.
+    let listed = [item(1, 0, "one"), item(1, 0, "two")].concat();
+    let body = [
+        item(1, 0, "zero"),
+        table(PLAIN_LOOK, 1, &[row("", &[cell("", &listed)])]),
+        item(1, 0, "three"),
+    ]
+    .concat();
+    let list_item = "LI(Lbl@0 LBody@0)";
+    assert_eq!(
+        tree_of(&body),
+        format!(
+            "Document(L({list_item}) Table(TBody(TR(TD(L({list_item} {list_item}))))) L({list_item}))"
+        )
+    );
+}
+
+#[test]
+fn tags_the_text_of_a_cell_that_the_exact_height_of_its_row_clips() {
+    let exact = r#"<w:trHeight w:val="300" w:hRule="exact"/>"#;
+    let rows = [
+        row(exact, &[cell("", &paragraph("", &words(3)))]),
+        text_row("", &["below"]),
+    ];
+    assert_eq!(
+        tree_of(&table(PLAIN_LOOK, 1, &rows)),
+        "Document(Table(TBody(TR(TD(P@0)) TR(TD(P@0)))))"
+    );
+}
+
+#[test]
+fn repeats_the_head_rows_of_a_table_on_each_page_as_rows_of_its_head() {
+    let mut rows = vec![text_row(HEADER_ROW, &["Name", "Value"])];
+    rows.extend((0..16).map(|index| text_row("", &[&format!("Row {index}"), "words"])));
+    let document = open(&docx(&table(FIRST_ROW_LOOK, 2, &rows), ("", "")));
+    assert!(document.page_count() >= 2, "{}", document.page_count());
+    let tree = read(&tagged_pdf(&document)).tree;
+    let heads: String = (0..document.page_count())
+        .map(|page| format!("TR(TH(P@{page}) TH(P@{page}))"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        tree.starts_with(&format!("Document(Table(THead({heads}) TBody(TR(TD(P@0)")),
+        "{tree}"
+    );
+}
+
+/// A paragraph of Carlito whose text `before`, `linked` and `after` follow each other, with
+/// `linked` in a blue run of a hyperlink to the bookmark `target`.
+fn linked(before: &str, linked: &str, after: &str) -> String {
+    let run =
+        |text: &str| format!(r#"<w:r>{CARLITO_RUN}<w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let blue = format!(
+        r#"<w:r><w:rPr>{CARLITO_FONTS}<w:color w:val="0000FF"/></w:rPr><w:t xml:space="preserve">{linked}</w:t></w:r>"#
+    );
+    format!(
+        r#"<w:p>{}<w:hyperlink w:anchor="target">{blue}</w:hyperlink>{}</w:p>"#,
+        run(before),
+        run(after)
+    )
+}
+
+/// A paragraph that holds the bookmark `target`.
+fn target() -> String {
+    format!(
+        r#"<w:p><w:bookmarkStart w:id="0" w:name="target"/><w:r>{CARLITO_RUN}<w:t>Target</w:t></w:r><w:bookmarkEnd w:id="0"/></w:p>"#
+    )
+}
+
+#[test]
+fn names_the_annotation_of_a_hyperlink_by_a_link_element_that_holds_its_text_in_a_span() {
+    let body = [linked("Before ", "linked", " after"), target()].concat();
+    let document = open(&docx(&body, ("", "")));
+    let pdf = tagged_pdf(&document);
+    assert_eq!(read(&pdf).tree, "Document(P@0(Link(OBJR Span@0)) P@0)");
+    assert_eq!(link_annotations(&pdf), (1, 1));
+    // A link over two lines has an annotation on each, and one link element names both.
+    let long = [linked("", &words(2), " after"), target()].concat();
+    let document = open(&docx(&long, ("", "")));
+    let pdf = tagged_pdf(&document);
+    assert_eq!(read(&pdf).tree, "Document(P@0(Link(OBJR OBJR Span@0)) P@0)");
+    assert_eq!(link_annotations(&pdf), (2, 2));
+}
+
+#[test]
+fn tags_a_hyperlink_in_a_table_cell_inside_the_cell_s_paragraph() {
+    let content = linked("See ", "here", "");
+    let body = [
+        table(PLAIN_LOOK, 1, &[row("", &[cell("", &content)])]),
+        target(),
+    ]
+    .concat();
+    let document = open(&docx(&body, ("", "")));
+    let pdf = tagged_pdf(&document);
+    assert_eq!(
+        read(&pdf).tree,
+        "Document(Table(TBody(TR(TD(P@0(Link(OBJR Span@0)))))) P@0)"
+    );
+    assert_eq!(link_annotations(&pdf), (1, 1));
 }

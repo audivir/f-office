@@ -353,9 +353,13 @@ pub struct Document {
     bookmark_pages: std::collections::BTreeMap<String, String>,
     fidelity: FidelityReport,
     fonts: FontDb,
-    /// The item source of each item of each page of `list`, or none where the layout gave
-    /// none, as for the pages of a layout that is still running.
+    /// The item sources of each page of `list`, in the order of a walk through its items that
+    /// goes into each group whose source is [`f_office_docx::ItemSource::Group`], or none where
+    /// the layout gave none, as for the pages of a layout that is still running.
     item_sources: Vec<Vec<f_office_docx::ItemSource>>,
+    /// The cells of the rows of each table of the body, which the cells of the item sources
+    /// name.
+    table_cells: Vec<f_office_docx::TableCells>,
     /// The document language, as a BCP 47 language tag.
     language: Option<String>,
 }
@@ -610,16 +614,18 @@ impl Document {
     ///
     /// Each page becomes one PDF page of the same size, with every glyph at its laid out position
     /// and with its text, so that a viewer can search and copy it. The structure names the
-    /// document's headings, paragraphs and lists in reading order, and marks running headers,
-    /// footers and decorations as artifacts; it changes nothing that the pages show. The same
+    /// document's headings, paragraphs, lists and tables in reading order, with the rows and
+    /// cells of each table and the link annotations of each hyperlink of the body, and marks
+    /// running headers, footers and decorations as artifacts; it changes nothing that the pages
+    /// show. The same
     /// document and fonts always give the same bytes.
     ///
     /// # Errors
     ///
     /// Returns an error when the pages cannot be written as PDF.
     pub fn write_pdf(&self) -> Result<Warned<Vec<u8>>, Error> {
-        let navigation = pdf_nav::build(self);
-        let structure = pdf_structure::build(self);
+        let (navigation, links) = pdf_nav::build(self);
+        let structure = pdf_structure::build(self, &links);
         let pdf = f_office_docx::timing::span("pdf", || {
             f_office_pdf::write_pdf_with_structure(
                 &self.list,
@@ -643,8 +649,8 @@ impl Document {
     ///
     /// Returns an error when the pages cannot be written as PDF or when writing to `writer` fails.
     pub fn write_pdf_to<W: std::io::Write>(&self, writer: &mut W) -> Result<Warned<()>, Error> {
-        let navigation = pdf_nav::build(self);
-        let structure = pdf_structure::build(self);
+        let (navigation, links) = pdf_nav::build(self);
+        let structure = pdf_structure::build(self, &links);
         let pdf = f_office_docx::timing::span("pdf", || {
             f_office_pdf::write_pdf_with_structure_to(
                 &self.list,

@@ -231,6 +231,7 @@ impl Document {
                     fidelity: crate::FidelityReport::default(),
                     fonts,
                     item_sources: Vec::new(),
+                    table_cells: Vec::new(),
                     language: None,
                 };
                 let progress = LayoutProgress {
@@ -383,6 +384,7 @@ pub(crate) fn finish_laid_out(
         text_blocks,
         text_map,
         tables: _,
+        table_cells,
         writer,
         font_records,
         fonts,
@@ -400,6 +402,7 @@ pub(crate) fn finish_laid_out(
         text_blocks,
         text_map,
         tables,
+        table_cells,
         writer,
         font_records,
         fonts,
@@ -427,6 +430,7 @@ pub(crate) fn finish_laid_out(
         fidelity,
         fonts,
         item_sources,
+        table_cells,
         language,
     };
     (doc, warnings)

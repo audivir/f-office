@@ -252,12 +252,11 @@ impl Item {
                 if let Some(clip) = clip {
                     painted.push(Painted::ClipStart(clip));
                 }
-                let mask = group.mask.as_deref();
-                let layer = group.opacity < Opacity::FULL || mask.is_some();
+                let layer = group.is_layer();
                 if layer {
                     painted.push(Painted::LayerStart(Layer {
                         opacity: group.opacity,
-                        mask,
+                        mask: group.mask.as_deref(),
                     }));
                 }
                 for item in &group.items {

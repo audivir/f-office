@@ -11,6 +11,7 @@ use f_office_units::Length;
 
 use crate::body::ParagraphId;
 use crate::body::links::LinkTarget;
+use crate::item_sources::RunRange;
 use crate::layout::{
     CellFrame, CellPlace, LineStory, LineText, LineTextEnd, LineTurn, PlacedLine, RunSpan,
     StoryPart, TextCluster,
@@ -214,6 +215,10 @@ pub struct StoryLink {
     pub start_byte: u32,
     /// The byte after the last that shows it.
     pub end_byte: u32,
+    /// The runs of the paragraph that it spans: from the run where it starts to the run where it
+    /// ends, from the first run for a link that an earlier paragraph started, and to the last
+    /// place, [`u32::MAX`], for a link that goes on into the next paragraph.
+    pub runs: RunRange,
     /// Where it goes.
     pub target: LinkTarget,
     /// Its tooltip, as the document gives it.
@@ -221,17 +226,18 @@ pub struct StoryLink {
 }
 
 impl StoryLink {
-    /// The link to `target` with the tooltip `tooltip` that the bytes `start_byte` to
-    /// `end_byte` of a paragraph's text show.
+    /// The link to `target` with the tooltip `tooltip` that spans the runs `runs` of a
+    /// paragraph, whose glyphs the bytes `start_byte` to `end_byte` of its text show.
     pub(crate) const fn new(
-        start_byte: u32,
-        end_byte: u32,
+        (start_byte, end_byte): (u32, u32),
+        runs: RunRange,
         target: LinkTarget,
         tooltip: Option<String>,
     ) -> Self {
         Self {
             start_byte,
             end_byte,
+            runs,
             target,
             tooltip,
         }
@@ -1151,6 +1157,13 @@ impl TextMap {
     /// F-Office made itself.
     fn source_spans(&self, id: ParagraphId) -> Option<Arc<ParagraphSpans>> {
         self.marks.get(&id).and_then(RunMarks::spans).cloned()
+    }
+
+    /// The address of the paragraph `id`, as the head of its paragraph of a story's text gives
+    /// it ([`ParagraphHead::address`]); none for a paragraph that has none.
+    #[must_use]
+    pub fn paragraph_address(&self, id: ParagraphId) -> Option<&Address> {
+        self.addresses.get(&id)
     }
 
     /// The text of `story` by paragraph.

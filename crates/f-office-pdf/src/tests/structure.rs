@@ -5,8 +5,11 @@ use std::collections::HashMap;
 use std::error::Error as _;
 
 use f_office_fonts::FontDb;
-use f_office_paint::DisplayList;
-use f_office_paint::testing::carlito;
+use f_office_paint::testing::{carlito, encoded, image_item, page, pt};
+use f_office_paint::{
+    DisplayList, Group, GroupClip, GroupPlaces, Item, MaskKind, Opacity, Rgb, SoftMask,
+};
+use f_office_units::Length;
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::content::TypedIter;
 use hayro::hayro_syntax::content::ops::TypedInstruction;
@@ -14,11 +17,11 @@ use hayro::hayro_syntax::object::{
     Array, Dict, MaybeRef, Name as PdfName, ObjRef, Object, Stream, String as PdfString,
 };
 
-use super::{form_boxes, read, sample};
+use super::{assert_near, form_boxes, gray, read, sample};
 use crate::{
-    Error, PdfArtifactKind, PdfItemTag, PdfNavigation, PdfStructChild, PdfStructId, PdfStructNode,
-    PdfStructRole, PdfStructure, PdfStructureFault, write_pdf, write_pdf_with_structure,
-    write_pdf_with_structure_to,
+    Error, PdfArtifactKind, PdfDestination, PdfItemTag, PdfLink, PdfLinkTarget, PdfNavigation,
+    PdfRect, PdfStructChild, PdfStructId, PdfStructNode, PdfStructRole, PdfStructure,
+    PdfStructureFault, write_pdf, write_pdf_with_structure, write_pdf_with_structure_to,
 };
 
 const LAYOUT: PdfItemTag = PdfItemTag::Artifact(PdfArtifactKind::Layout);
@@ -32,8 +35,16 @@ fn untagged(list: &DisplayList, fonts: &FontDb) -> Vec<u8> {
 }
 
 fn tagged(list: &DisplayList, fonts: &FontDb, structure: &PdfStructure) -> Result<Vec<u8>, Error> {
-    write_pdf_with_structure(list, fonts, &PdfNavigation::default(), structure)
-        .map(|written| written.value)
+    linked(list, fonts, &PdfNavigation::default(), structure)
+}
+
+fn linked(
+    list: &DisplayList,
+    fonts: &FontDb,
+    navigation: &PdfNavigation,
+    structure: &PdfStructure,
+) -> Result<Vec<u8>, Error> {
+    write_pdf_with_structure(list, fonts, navigation, structure).map(|written| written.value)
 }
 
 fn node(role: PdfStructRole, children: Vec<PdfStructChild>) -> PdfStructNode {
@@ -122,7 +133,15 @@ fn unstated() -> Sequence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Child {
     Element(ObjRef),
-    Content { page: ObjRef, mcid: i32 },
+    Content {
+        page: ObjRef,
+        mcid: i32,
+    },
+    /// An object reference (`/OBJR`) to the object `object` on the page `page`.
+    Object {
+        page: ObjRef,
+        object: ObjRef,
+    },
 }
 
 /// A structure element as a reader finds it.
@@ -140,6 +159,11 @@ struct FoundPage {
     sequences: Vec<Sequence>,
     /// Whether the page paints its drawing as the form `Fm0`.
     form: bool,
+    /// The object of each of the page's annotations, with its key in the parent tree.
+    annotations: Vec<(ObjRef, Option<i32>)>,
+    /// Each marked-content identifier of the content stream, with the count of the graphics
+    /// states saved and not restored where its sequence starts.
+    mcid_depths: Vec<(i32, usize)>,
 }
 
 /// What a reader finds of the structure of a PDF.
@@ -150,6 +174,9 @@ struct Found {
     tree_root: Option<ObjRef>,
     root_element: Option<ObjRef>,
     parent_tree: HashMap<i32, Vec<Option<ObjRef>>>,
+    /// The keys of the parent tree that give one element, not an array, such as the key of an
+    /// annotation.
+    parent_objects: HashMap<i32, ObjRef>,
     next_key: Option<i32>,
     elements: HashMap<ObjRef, Element>,
     pages: Vec<FoundPage>,
@@ -229,18 +256,52 @@ fn sequences(content: &[u8]) -> Vec<Sequence> {
     found
 }
 
+/// Each marked-content identifier of a content stream, with the count of the graphics states
+/// saved and not restored where its sequence starts.
+fn mcid_depths(content: &[u8]) -> Vec<(i32, usize)> {
+    let mut operations = TypedIter::new(content);
+    let mut saved = 0_usize;
+    let mut found = Vec::new();
+    while let Some(operation) = operations.next() {
+        match operation {
+            TypedInstruction::SaveState(_) => saved += 1,
+            TypedInstruction::RestoreState(_) => saved = saved.checked_sub(1).unwrap(),
+            TypedInstruction::BeginMarkedContentWithProperties(begin) => {
+                let properties = begin.1.clone().into_dict().unwrap();
+                if let Some(mcid) = properties.get::<i32>(b"MCID") {
+                    found.push((mcid, saved));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 fn found_page(id: ObjRef, page: &Dict<'_>) -> FoundPage {
     let stream = page.get::<Stream<'_>>(b"Contents").unwrap();
+    let content = stream.decoded().unwrap();
     let form = page
         .get::<Dict<'_>>(b"Resources")
         .and_then(|resources| resources.get::<Dict<'_>>(b"XObject"))
         .is_some_and(|objects| objects.contains_key(b"Fm0"));
+    let annotations = page
+        .get::<Array<'_>>(b"Annots")
+        .map_or_else(Vec::new, |annotations| {
+            let objects = annotations.raw_iter().map(|a| a.as_obj_ref().unwrap());
+            let keys = annotations
+                .iter::<Dict<'_>>()
+                .map(|annotation| annotation.get::<i32>(b"StructParent"));
+            objects.zip(keys).collect()
+        });
     FoundPage {
         id,
         struct_parents: page.get::<i32>(b"StructParents"),
         tabs: name(page, b"Tabs"),
-        sequences: sequences(&stream.decoded().unwrap()),
+        sequences: sequences(&content),
         form,
+        annotations,
+        mcid_depths: mcid_depths(&content),
     }
 }
 
@@ -249,10 +310,48 @@ fn found_child(child: MaybeRef<Object<'_>>) -> Child {
         MaybeRef::Ref(element) => Child::Element(element),
         MaybeRef::NotRef(object) => {
             let reference = object.into_dict().unwrap();
-            assert_eq!(name(&reference, b"Type").as_deref(), Some("MCR"));
-            Child::Content {
-                page: reference.get_ref(b"Pg").unwrap(),
-                mcid: reference.get::<i32>(b"MCID").unwrap(),
+            let page = reference.get_ref(b"Pg").unwrap();
+            match name(&reference, b"Type").as_deref() {
+                Some("MCR") => Child::Content {
+                    page,
+                    mcid: reference.get::<i32>(b"MCID").unwrap(),
+                },
+                Some("OBJR") => Child::Object {
+                    page,
+                    object: reference.get_ref(b"Obj").unwrap(),
+                },
+                other => panic!("a child of the type {other:?}"),
+            }
+        }
+    }
+}
+
+/// Reads the entries of the parent tree of the structure tree root `root` into `found`: the
+/// owners of the marked content of each page's key, and the element of each object's key.
+fn read_parent_tree(root: &Dict<'_>, found: &mut Found) {
+    let nums = root
+        .get::<Dict<'_>>(b"ParentTree")
+        .unwrap()
+        .get::<Array<'_>>(b"Nums")
+        .unwrap();
+    let mut entries = nums.raw_iter();
+    while let Some(key) = entries.next() {
+        let MaybeRef::NotRef(key) = key else {
+            panic!("a key of the parent tree is a reference");
+        };
+        let key = key.into_i32().unwrap();
+        match entries.next().unwrap() {
+            MaybeRef::Ref(element) => {
+                assert!(found.parent_objects.insert(key, element).is_none());
+            }
+            MaybeRef::NotRef(elements) => {
+                let owners = elements
+                    .into_array()
+                    .unwrap()
+                    .raw_iter()
+                    .map(|entry| entry.as_obj_ref())
+                    .collect();
+                assert!(found.parent_tree.insert(key, owners).is_none());
             }
         }
     }
@@ -294,20 +393,7 @@ fn found(bytes: &[u8]) -> Found {
     assert_eq!(name(&root, b"Type").as_deref(), Some("StructTreeRoot"));
     found.root_element = root.get_ref(b"K");
     found.next_key = root.get::<i32>(b"ParentTreeNextKey");
-    let nums = root
-        .get::<Dict<'_>>(b"ParentTree")
-        .unwrap()
-        .get::<Array<'_>>(b"Nums")
-        .unwrap();
-    let mut entries = nums.flex_iter();
-    while let Some(key) = entries.next::<i32>() {
-        let elements = entries.next::<Array<'_>>().unwrap();
-        let owners = elements
-            .raw_iter()
-            .map(|entry| entry.as_obj_ref())
-            .collect();
-        found.parent_tree.insert(key, owners);
-    }
+    read_parent_tree(&root, &mut found);
     let mut stack: Vec<ObjRef> = found.root_element.into_iter().collect();
     while let Some(id) = stack.pop() {
         let element = xref.get::<Dict<'_>>(id.into()).unwrap();
@@ -320,7 +406,7 @@ fn found(bytes: &[u8]) -> Found {
             .collect();
         stack.extend(children.iter().filter_map(|child| match *child {
             Child::Element(element) => Some(element),
-            Child::Content { .. } => None,
+            Child::Content { .. } | Child::Object { .. } => None,
         }));
         let found_element = Element {
             role: name(&element, b"S").unwrap(),
@@ -478,7 +564,7 @@ fn links_each_element_with_its_parent_both_ways() {
         .iter()
         .map(|child| match *child {
             Child::Element(id) => found.elements[&id].role.as_str(),
-            Child::Content { .. } => "content",
+            Child::Content { .. } | Child::Object { .. } => "content",
         })
         .collect();
     assert_eq!(order, ["H1", "P", "L"]);
@@ -558,19 +644,308 @@ fn tags_only_the_pages_with_tags() {
     assert_eq!(found.parent_tree.keys().collect::<Vec<_>>(), [&1]);
 }
 
+/// A page of three images, of which the middle one is a group of two images under a clip of
+/// the opacity `opacity` and the area of `width` points, as the items of a table cell lie.
+fn grouped_list(opacity: Opacity, width: i32) -> DisplayList {
+    grouped_list_masked(opacity, width, None)
+}
+
+/// The grouped list whose group has the soft mask `mask`.
+fn grouped_list_masked(opacity: Opacity, width: i32, mask: Option<Box<SoftMask>>) -> DisplayList {
+    let png = encoded(gray(4, 3), image::ImageFormat::Png).unwrap();
+    let image = || image_item(&png, (10, 20, 40, 30), None);
+    let group = Item::Group(Group {
+        items: vec![image(), image()],
+        clip: Some(GroupClip::rect(pt(20), pt(25), pt(width), pt(5))),
+        places: GroupPlaces::Cell,
+        opacity,
+        mask,
+    });
+    DisplayList::new(vec![page(300, 200, vec![image(), group, image()])])
+}
+
+/// The tags of the grouped list's page that go into its group: the first image as the content
+/// of one element, the two images of the group as the content of another, and the last image
+/// as an artifact.
+fn grouped_tags() -> Vec<PdfItemTag> {
+    vec![tag(0), PdfItemTag::Group, tag(1), tag(1), LAYOUT]
+}
+
+/// A paragraph and a table cell, which hold the marked content 0 and 1 of the first page.
+fn cell_nodes() -> Vec<PdfStructNode> {
+    use PdfStructRole::{Document, P, TD};
+    vec![
+        node(Document, vec![kid(1), kid(2)]),
+        node(P, vec![content(0, 0)]),
+        node(TD, vec![content(0, 1)]),
+    ]
+}
+
+/// The items of a group of a group tag have their marked content inside the group's clip, and
+/// items of one identifier there share one sequence; a group tagged as a whole has its
+/// sequence around its clip. Neither changes the drawing.
+#[test]
+fn marks_the_items_of_a_group_inside_its_clip() {
+    let fonts = FontDb::new();
+    let list = grouped_list(Opacity::FULL, 10);
+    let plain = read(&untagged(&list, &fonts));
+    let inside = tagged(&list, &fonts, &with(cell_nodes(), vec![grouped_tags()])).unwrap();
+    let around = tagged(
+        &list,
+        &fonts,
+        &with(cell_nodes(), vec![vec![tag(0), tag(1), LAYOUT]]),
+    )
+    .unwrap();
+    let sequences = [
+        sequence("Span", Some(0), None),
+        sequence("Span", Some(1), None),
+        sequence("Artifact", None, Some("Layout")),
+    ];
+    for (bytes, cell_depth) in [(&inside, 1), (&around, 0)] {
+        let found = found(bytes);
+        assert_eq!(found.pages[0].sequences, sequences);
+        assert_eq!(found.pages[0].mcid_depths, [(0, 0), (1, cell_depth)]);
+        let role = |id: &Option<ObjRef>| found.elements[&id.unwrap()].role.as_str();
+        let owners: Vec<&str> = found.parent_tree[&0].iter().map(role).collect();
+        assert_eq!(owners, ["P", "TD"]);
+        let drawn = &read(bytes)[0].drawn;
+        assert_near(drawn[1].clip.unwrap(), [20.0, 25.0, 30.0, 30.0]);
+        assert_near(drawn[2].clip.unwrap(), [20.0, 25.0, 30.0, 30.0]);
+        for (plain, marked) in plain[0].drawn.iter().zip(drawn) {
+            assert_eq!((plain.bounds, plain.clip), (marked.bounds, marked.clip));
+        }
+    }
+}
+
+#[test]
+fn refuses_a_group_tag_of_an_item_that_is_no_group_that_paints_on_the_page() {
+    let run = with(
+        Vec::new(),
+        vec![vec![PdfItemTag::Group, LAYOUT, LAYOUT, LAYOUT]],
+    );
+    assert_eq!(fault(&run), PdfStructureFault::NotAGroup { page: 0 });
+    let fonts = FontDb::new();
+    let structure = with(cell_nodes(), vec![grouped_tags()]);
+    let none = PdfNavigation::default();
+    let half = Opacity::clamped(Opacity::FULL.share() / 2);
+    let mask = SoftMask::new(MaskKind::Alpha, Rgb::BLACK, Vec::new());
+    let masked = grouped_list_masked(Opacity::FULL, 10, Some(Box::new(mask)));
+    for list in [
+        grouped_list(half, 10),
+        grouped_list(Opacity::FULL, 0),
+        masked,
+    ] {
+        let refused = fault_in(&list, &fonts, &none, &structure);
+        assert_eq!(refused, PdfStructureFault::NotAGroup { page: 0 });
+    }
+}
+
+#[test]
+fn refuses_tags_that_do_not_match_the_walk_into_a_group() {
+    let fonts = FontDb::new();
+    let list = grouped_list(Opacity::FULL, 10);
+    let none = PdfNavigation::default();
+    let short = vec![tag(0), PdfItemTag::Group, tag(1), LAYOUT];
+    let long = vec![tag(0), PdfItemTag::Group, tag(1), tag(1), LAYOUT, LAYOUT];
+    for tags in [short, long] {
+        let refused = fault_in(&list, &fonts, &none, &with(cell_nodes(), vec![tags]));
+        assert_eq!(refused, PdfStructureFault::TagCount { page: 0 });
+    }
+}
+
+#[test]
+fn refuses_an_identifier_whose_items_lie_on_both_sides_of_the_edge_of_a_group() {
+    let fonts = FontDb::new();
+    let list = grouped_list(Opacity::FULL, 10);
+    let none = PdfNavigation::default();
+    let nodes = || vec![node(PdfStructRole::P, vec![content(0, 0)])];
+    let into = vec![tag(0), PdfItemTag::Group, tag(0), tag(0), LAYOUT];
+    let out_of = vec![LAYOUT, PdfItemTag::Group, tag(0), tag(0), tag(0)];
+    for tags in [into, out_of] {
+        let refused = fault_in(&list, &fonts, &none, &with(nodes(), vec![tags]));
+        assert_eq!(
+            refused,
+            PdfStructureFault::SplitContent { page: 0, mcid: 0 }
+        );
+    }
+}
+
+/// Four links of the sample: two on the first page and one on the second, which get link
+/// annotations, and one without area on the first page, which gets none.
+fn sample_links() -> PdfNavigation {
+    let uri = |address: &str| PdfLinkTarget::Uri(address.to_owned());
+    let to_first = PdfLinkTarget::Destination(PdfDestination::new(0, Some(pt(15)), Some(pt(50))));
+    PdfNavigation::new(
+        vec![
+            PdfLink::new(
+                0,
+                PdfRect::new(pt(20), pt(40), pt(80), pt(12)),
+                uri("https://a.invalid"),
+            ),
+            PdfLink::new(1, PdfRect::new(pt(20), pt(60), pt(70), pt(12)), to_first),
+            PdfLink::new(
+                0,
+                PdfRect::new(pt(20), pt(80), pt(70), pt(12)),
+                uri("https://b.invalid"),
+            ),
+            PdfLink::new(
+                0,
+                PdfRect::new(pt(10), pt(10), Length::ZERO, pt(10)),
+                uri("https://c.invalid"),
+            ),
+        ],
+        Vec::new(),
+    )
+}
+
+/// The sample's structure with its paragraph's text and its list item's second sequence in
+/// links: the first link element names the first page's two links, the later one first, and
+/// the second names the second page's link.
+fn linked_structure() -> PdfStructure {
+    use PdfStructRole::{Document, H1, L, LI, Link, P};
+    let link = |link| PdfStructChild::Link { link };
+    PdfStructure::new(
+        None,
+        vec![
+            node(Document, vec![kid(1), kid(2), kid(4)]),
+            node(H1, vec![content(0, 0)]),
+            node(P, vec![kid(3)]),
+            node(Link, vec![link(2), link(0), content(0, 1)]),
+            node(L, vec![kid(5)]),
+            node(LI, vec![content(1, 0), kid(6)]),
+            node(Link, vec![link(1), content(1, 1)]),
+        ],
+        sample_structure().page_tags,
+    )
+}
+
+/// The children of a link element of [`linked_structure`] on the page `page`: the object
+/// references of the page's annotations at the places `annotations`, then the page's marked
+/// content 1.
+fn link_children(page: &FoundPage, annotations: &[usize]) -> Vec<Child> {
+    let mut children: Vec<Child> = annotations
+        .iter()
+        .map(|&at| Child::Object {
+            page: page.id,
+            object: page.annotations[at].0,
+        })
+        .collect();
+    children.push(Child::Content {
+        page: page.id,
+        mcid: 1,
+    });
+    children
+}
+
+/// An element names a link's annotation on its page by an object reference, and the
+/// annotation's key in the parent tree gives the element: the keys of the links come after the
+/// keys of the pages, in the order of the links.
+#[test]
+fn names_each_link_annotation_by_an_object_reference_with_its_key_in_the_parent_tree() {
+    let (fonts, font) = carlito().unwrap();
+    let list = sample(&fonts, font);
+    let found = found(&linked(&list, &fonts, &sample_links(), &linked_structure()).unwrap());
+    let [first, second] = &found.pages[..] else {
+        panic!("the sample has two pages");
+    };
+    let keys = |page: &FoundPage| -> Vec<Option<i32>> {
+        page.annotations.iter().map(|&(_, key)| key).collect()
+    };
+    assert_eq!(
+        (keys(first), keys(second)),
+        (vec![Some(2), Some(4)], vec![Some(3)])
+    );
+    assert_eq!((found.next_key, found.parent_objects.len()), (Some(5), 3));
+    let first_link = found.parent_objects[&2];
+    let second_link = found.parent_objects[&3];
+    assert_eq!(
+        (
+            found.parent_objects[&4],
+            found.elements[&first_link].role.as_str(),
+            &found.elements[&first_link].children,
+            &found.elements[&second_link].children,
+        ),
+        (
+            first_link,
+            "Link",
+            &link_children(first, &[1, 0]),
+            &link_children(second, &[0]),
+        )
+    );
+    assert_eq!(
+        found.parent_tree[&0],
+        [holder(&found, first.id, 0), Some(first_link)]
+    );
+}
+
+/// The link annotations of a tagged PDF whose structure names no link have no key in the
+/// parent tree.
+#[test]
+fn gives_a_link_that_no_element_names_no_key_in_the_parent_tree() {
+    let (fonts, font) = carlito().unwrap();
+    let list = sample(&fonts, font);
+    let found = found(&linked(&list, &fonts, &sample_links(), &sample_structure()).unwrap());
+    let annotations: Vec<&(ObjRef, Option<i32>)> = found
+        .pages
+        .iter()
+        .flat_map(|page| &page.annotations)
+        .collect();
+    assert_eq!(annotations.len(), 3);
+    assert!(annotations.iter().all(|(_, key)| key.is_none()));
+    assert_eq!(found.next_key, Some(2));
+    assert!(found.parent_objects.is_empty());
+}
+
+#[test]
+fn refuses_a_link_that_gets_no_annotation_or_that_two_children_name() {
+    let (fonts, font) = carlito().unwrap();
+    let list = sample(&fonts, font);
+    let mut navigation = sample_links();
+    let nowhere = PdfLinkTarget::Destination(PdfDestination::new(7, None, None));
+    let area = PdfRect::new(pt(20), pt(100), pt(70), pt(12));
+    navigation.links.push(PdfLink::new(0, area, nowhere));
+    let link = |link| PdfStructChild::Link { link };
+    let naming =
+        |links: Vec<PdfStructChild>| with(vec![node(PdfStructRole::Document, links)], Vec::new());
+    // No link 9, no area for link 3, and no page 7 for link 4.
+    for missing in [9, 3, 4] {
+        let refused = fault_in(&list, &fonts, &navigation, &naming(vec![link(missing)]));
+        assert_eq!(refused, PdfStructureFault::MissingLink { link: missing });
+    }
+    let twice = naming(vec![link(1), link(0), link(1)]);
+    let shared = PdfStructureFault::SharedLink { link: 1 };
+    assert_eq!(fault_in(&list, &fonts, &navigation, &twice), shared);
+    let in_two = with(
+        vec![
+            node(PdfStructRole::Document, vec![kid(1), link(2)]),
+            node(PdfStructRole::Link, vec![link(2)]),
+        ],
+        Vec::new(),
+    );
+    let shared = PdfStructureFault::SharedLink { link: 2 };
+    assert_eq!(fault_in(&list, &fonts, &navigation, &in_two), shared);
+    let without = fault(&naming(vec![link(0)]));
+    assert_eq!(without, PdfStructureFault::MissingLink { link: 0 });
+}
+
 /// The fault of each structure that does not fit the sample, which the writer gives before it
 /// writes a byte.
 fn fault(structure: &PdfStructure) -> PdfStructureFault {
     let (fonts, font) = carlito().unwrap();
     let list = sample(&fonts, font);
+    fault_in(&list, &fonts, &PdfNavigation::default(), structure)
+}
+
+/// The fault of a structure that does not fit the display list `list` with the navigation
+/// `navigation`, which the writer gives before it writes a byte.
+fn fault_in(
+    list: &DisplayList,
+    fonts: &FontDb,
+    navigation: &PdfNavigation,
+    structure: &PdfStructure,
+) -> PdfStructureFault {
     let mut out = Vec::new();
-    let written = write_pdf_with_structure_to(
-        &list,
-        &fonts,
-        &PdfNavigation::default(),
-        structure,
-        &mut out,
-    );
+    let written = write_pdf_with_structure_to(list, fonts, navigation, structure, &mut out);
     assert_eq!(out, Vec::<u8>::new());
     match written {
         Err(Error::Structure(fault)) => fault,

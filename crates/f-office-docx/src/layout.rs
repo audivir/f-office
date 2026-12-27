@@ -926,6 +926,29 @@ pub struct TableColumns {
     pub widths: Vec<Length>,
 }
 
+/// The cells of each row of one table of the body that the layout laid out, nested tables too,
+/// with what its look and its rows say of its first row and first column (**Table cells**).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TableCells {
+    /// The table's number, as [`CellPlace::table`] counts it.
+    pub table: usize,
+    /// The cell that holds the table, for a table in a table cell.
+    pub holder: Option<CellPlace>,
+    /// Whether the table's look (`w:tblLook`) gives its first row formatting of its own, as
+    /// the look of a table without one does.
+    pub first_row: bool,
+    /// Whether the table's look gives its first column formatting of its own, as the look of
+    /// a table without one does.
+    pub first_column: bool,
+    /// How many rows at the table's top repeat as headers at the top of each page
+    /// (`w:tblHeader`).
+    pub header_rows: usize,
+    /// The first grid column of each cell of each row that the layout shows, from the top row,
+    /// each as [`CellPlace::column`] counts it.
+    pub rows: Vec<Vec<usize>>,
+}
+
 /// Where the items of a placed line lie among the items of its page while the layout runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirstItem {
@@ -1141,11 +1164,12 @@ impl PlacedLine {
     }
 }
 
-/// The last widths of each table number of `starts`, in the order of the numbers.
-fn last_columns(starts: Vec<TableColumns>) -> Vec<TableColumns> {
+/// The last record of each table of `starts`, in the order of the tables' numbers, which
+/// `number` gives for each record as [`CellPlace::table`] counts them.
+fn last_of_each<T>(starts: Vec<T>, number: impl Fn(&T) -> usize) -> Vec<T> {
     let mut last = std::collections::BTreeMap::new();
-    for columns in starts {
-        last.insert(columns.table, columns);
+    for record in starts {
+        last.insert(number(&record), record);
     }
     last.into_values().collect()
 }
@@ -1179,11 +1203,14 @@ pub struct Pass {
     pub lines: Vec<PlacedLine>,
     /// The widths of the grid columns of the body's tables, the last that the pass gave each.
     pub tables: Vec<TableColumns>,
+    /// The cells of the rows of the body's tables, the last that the pass gave each.
+    pub table_cells: Vec<TableCells>,
     /// The warnings of the pass and of its stories.
     pub warnings: crate::Warnings,
     /// The fonts that the pass and its stories drew in another way than the runs ask.
     pub font_notes: crate::text::FontNotes,
-    /// The item source of each item of each page.
+    /// The item sources of each page, in the order of a walk through its items that goes into
+    /// each group whose source is [`ItemSource::Group`].
     pub item_sources: Vec<Vec<ItemSource>>,
 }
 
@@ -2520,7 +2547,8 @@ impl<'a> Layout<'a> {
             note_heights,
             notes_missed,
             lines: self.output.placed,
-            tables: last_columns(self.output.table_columns),
+            tables: last_of_each(self.output.table_columns, |columns| columns.table),
+            table_cells: last_of_each(self.output.table_cells, |cells| cells.table),
             warnings: self.output.warnings,
             font_notes: self.shaper.take_notes(),
             item_sources: self.output.page_sources,

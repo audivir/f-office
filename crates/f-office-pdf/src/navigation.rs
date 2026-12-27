@@ -246,32 +246,47 @@ fn link_pdf_rect(rect: PdfRect, page_height: Length) -> Option<Rect> {
     Some(Rect::new(x1, y_bot, x2, y_top))
 }
 
-/// Streams link annotation objects for one page and returns their indirect references in order.
+/// The rectangle of the link annotation of `link` on its page, where the pages have the heights
+/// `page_heights`, when the link gets one: when its page is one of them, it has an area there,
+/// and it goes to a non-empty address or to a page among them.
+pub(crate) fn annotation_rect(link: &PdfLink, page_heights: &[Length]) -> Option<Rect> {
+    let page_height = *page_heights.get(link.page)?;
+    let goes = match &link.target {
+        PdfLinkTarget::Uri(uri) => !uri.is_empty(),
+        PdfLinkTarget::Destination(dest) => dest.page < page_heights.len(),
+    };
+    goes.then(|| link_pdf_rect(link.rect, page_height))
+        .flatten()
+}
+
+/// Streams the link annotation objects of the links `links` of one page, each with its place
+/// among the links of the navigation and, when an element of the structure names it, its key
+/// in the parent tree (`/StructParent`), and returns the place and the indirect reference of
+/// each annotation in order.
 pub(crate) fn emit_page_links<W: Write>(
-    links: &[&PdfLink],
-    page_height: Length,
+    links: &[(usize, &PdfLink, Option<i32>)],
     page_refs: &[Ref],
     page_heights: &[Length],
     pdf: &mut StreamPdf<'_, W>,
-) -> Result<Vec<Ref>, Error> {
+) -> Result<Vec<(usize, Ref)>, Error> {
     let mut annot_refs = Vec::with_capacity(links.len());
-    for link in links {
-        let Some(pdf_rect) = link_pdf_rect(link.rect, page_height) else {
+    for &(place, link, key) in links {
+        let Some(pdf_rect) = annotation_rect(link, page_heights) else {
             continue;
         };
         let mut chunk = Chunk::new();
         let annot_ref;
         match &link.target {
             PdfLinkTarget::Uri(uri) => {
-                if uri.is_empty() {
-                    continue;
-                }
                 annot_ref = pdf.alloc();
                 let mut annot = chunk.annotation(annot_ref);
                 annot
                     .subtype(AnnotationType::Link)
                     .rect(pdf_rect)
                     .border(0.0, 0.0, 0.0, None);
+                if let Some(key) = key {
+                    annot.struct_parent(key);
+                }
                 annot
                     .action()
                     .action_type(ActionType::Uri)
@@ -290,6 +305,9 @@ pub(crate) fn emit_page_links<W: Write>(
                     .subtype(AnnotationType::Link)
                     .rect(pdf_rect)
                     .border(0.0, 0.0, 0.0, None);
+                if let Some(key) = key {
+                    annot.struct_parent(key);
+                }
                 let mut action = annot.action();
                 action.action_type(ActionType::GoTo);
                 write_xyz_dest(
@@ -303,7 +321,7 @@ pub(crate) fn emit_page_links<W: Write>(
             }
         }
         pdf.emit(annot_ref, &chunk)?;
-        annot_refs.push(annot_ref);
+        annot_refs.push((place, annot_ref));
     }
     Ok(annot_refs)
 }

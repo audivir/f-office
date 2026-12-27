@@ -236,9 +236,10 @@ impl OutputMark {
             style_pages: _,
             // Open gap: a trial's numbered lines stay counted.
             line_count: _,
-            // A record for tools, in which a later entry of a table that a trial starts again
-            // wins.
+            // Records for tools and the tagged PDF, in which a later entry of a table that a
+            // trial starts again wins.
             table_columns: _,
+            table_cells: _,
             // A count that only numbers story parts, so a number that a trial took stays taken,
             // and the current part, set around the endnotes as `endnote` is.
             story_parts: _,

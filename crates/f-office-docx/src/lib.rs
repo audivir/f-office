@@ -692,12 +692,12 @@ pub use configuration::{
 pub use dates::DateTime;
 pub(crate) use font_choice::FontChoice;
 pub use grid::{EdgeCheck, FixedPlace, ObjectStart};
-pub use item_sources::{ItemSource, ListPlace, ParagraphPart, ShownParagraph};
+pub use item_sources::{ItemSource, ListPlace, ParagraphPart, RunRange, ShownParagraph};
 pub use layout::{
     AlignedParts, BaselineForm, CellEdgeParts, CellFrame, CellPlace, CheckpointDisabled,
     ContentKind, DrawnGlyph, FastPathBailout, FirstItem, LineArea, LineStory, LineText,
-    LineTextEnd, LineTurn, PlacedLine, ReflowReason, StepsStart, StoryPart, TableColumns,
-    TextCluster,
+    LineTextEnd, LineTurn, PlacedLine, ReflowReason, StepsStart, StoryPart, TableCells,
+    TableColumns, TextCluster,
 };
 pub use lines::{EndHyphen, Fit, Step};
 pub use props::{
@@ -821,6 +821,8 @@ pub struct LaidOut {
     pub text_map: TextMap,
     /// The widths of the grid columns that the last pass gave each table of the body.
     pub tables: Vec<TableColumns>,
+    /// The cells of the rows that the last pass gave each table of the body.
+    pub table_cells: Vec<TableCells>,
     /// The PDF writer of the configuration's target, which writes the pages.
     pub writer: f_office_paint::Writer,
     /// Deduplicated per-family font resolution records observed during layout.
@@ -837,8 +839,9 @@ pub struct LaidOut {
     pub page_numbers: Vec<String>,
     /// Formatted page number text recorded during layout for each bookmark.
     pub bookmark_pages: std::collections::BTreeMap<String, String>,
-    /// The item source of each item of each page of `list`: what the item shows of the
-    /// document.
+    /// The item sources of each page of `list`, in the order of a walk through its items that
+    /// goes into each group: what each item shows of the document. Right after the source of a
+    /// group that is [`ItemSource::Group`] come the sources of the group's items.
     pub item_sources: Vec<Vec<ItemSource>>,
     /// The document language: the language of the document's text that its styles name, as a
     /// BCP 47 language tag in its canonical case, such as `en-US` (`w:lang` of the default
@@ -1315,6 +1318,7 @@ impl LaidOut {
             list,
             lines,
             tables: pass.tables,
+            table_cells: pass.table_cells,
             writer,
             font_records,
             fonts: f_office_fonts::FontDb::default(),

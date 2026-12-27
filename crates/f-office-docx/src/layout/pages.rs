@@ -437,15 +437,17 @@ impl<'a> Layout<'a> {
                 bottom,
             };
             // The borders count the items before them toward the limit of dashed items.
+            let before = items.items.len();
             let (undrawn, limited) = page_borders(
                 &borders,
                 (&section, &self.device, drawing),
                 (text, pictures),
                 &mut items.items,
             );
+            let drawn = items.items.len().saturating_sub(before);
             items
                 .sources
-                .resize(items.items.len(), ItemSource::Decoration);
+                .extend(std::iter::repeat_n(ItemSource::Decoration, drawn));
             self.warn_of_page_borders(undrawn, limited);
         }
         self.story_page = None;
@@ -1328,7 +1330,10 @@ impl<'a> Layout<'a> {
         sources.append(&mut body_sources);
         let body = start..items.len();
         items.extend(stacked(std::mem::take(&mut self.front)));
-        sources.resize(items.len(), ItemSource::Other);
+        sources.extend(std::iter::repeat_n(
+            ItemSource::Other,
+            items.len() - body.end,
+        ));
         let places = BodyPlaces::new(prefix, places);
         (SourcedItems { items, sources }, places, body)
     }

@@ -1,6 +1,7 @@
 use super::{OpenLink, RunMarks};
 use crate::body::links::{Hyperlink, LinkMark, LinkTarget};
 use crate::body::{Content, Paragraph, Run};
+use crate::item_sources::RunRange;
 use crate::layout::RunSpan;
 use crate::text_map::{StoryBookmark, StoryLink};
 
@@ -47,8 +48,11 @@ fn spans(spans: &[(u32, u32, Option<u32>)]) -> Vec<RunSpan> {
         .collect()
 }
 
-fn link(start: u32, end: u32, bookmark: &str) -> StoryLink {
-    StoryLink::new(start, end, LinkTarget::Bookmark(bookmark.to_owned()), None)
+/// The link to `bookmark` over the bytes `bytes` of a paragraph's text that spans the runs
+/// `runs`.
+fn link(bytes: (u32, u32), (first, last): (u32, u32), bookmark: &str) -> StoryLink {
+    let runs = RunRange::new(first, last);
+    StoryLink::new(bytes, runs, LinkTarget::Bookmark(bookmark.to_owned()), None)
 }
 
 #[test]
@@ -70,7 +74,7 @@ fn places_a_link_over_the_glyphs_of_its_runs_and_a_bookmark_at_the_next_glyph() 
         &spans(&[(0, 4, Some(0)), (4, 8, Some(2)), (8, 12, Some(5))]),
         12,
     );
-    assert_eq!(placed.0, [link(4, 8, "there")]);
+    assert_eq!(placed.0, [link((4, 8), (1, 3), "there")]);
     assert_eq!(placed.1, [StoryBookmark::new("after".to_owned(), 8)]);
 }
 
@@ -88,7 +92,10 @@ fn gives_nested_links_outer_first_and_leaves_out_a_link_without_glyphs() {
     ];
     let marks = RunMarks::of(&paragraph(runs), &mut Vec::new());
     let placed = marks.placed(&spans(&[(0, 5, Some(1)), (6, 7, Some(3))]), 7);
-    assert_eq!(placed.0, [link(0, 7, "entry"), link(6, 7, "page")]);
+    assert_eq!(
+        placed.0,
+        [link((0, 7), (0, 5), "entry"), link((6, 7), (2, 4), "page")]
+    );
 }
 
 #[test]
@@ -102,8 +109,11 @@ fn runs_a_link_on_into_the_next_paragraph_to_its_end() {
     let second = RunMarks::of(&paragraph(vec![text("ef"), end(), text("gh")]), &mut open);
     assert_eq!(open, Vec::<OpenLink>::new());
     let line = spans(&[(0, 2, Some(0)), (2, 4, Some(2))]);
-    assert_eq!(first.placed(&line, 4).0, [link(2, 4, "on")]);
-    assert_eq!(second.placed(&line, 4).0, [link(0, 2, "on")]);
+    assert_eq!(
+        first.placed(&line, 4).0,
+        [link((2, 4), (1, u32::MAX), "on")]
+    );
+    assert_eq!(second.placed(&line, 4).0, [link((0, 2), (0, 1), "on")]);
 }
 
 #[test]

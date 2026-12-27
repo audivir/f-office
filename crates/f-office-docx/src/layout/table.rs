@@ -38,7 +38,9 @@ use crate::body::Block;
 use crate::props::{Anchor, Border, Color, ShadingFill, ShadingPattern};
 use crate::quirks::Quirks;
 use crate::styles::TableStyle;
-use crate::table::{Cell, HeightRule, Row, Table, TableAlignment, TablePlacement, VerticalAlign};
+use crate::table::{
+    Cell, HeightRule, Look, Row, Table, TableAlignment, TablePlacement, VerticalAlign,
+};
 pub(crate) use cell_slots::{CellAlone, CellItems, CellSlot};
 pub(super) use clips::CellClips;
 use keeps::Around;
@@ -1456,6 +1458,8 @@ impl Layout<'_> {
             table: self.output.tables,
             widths: shape.grid.column_widths_drawn(),
         });
+        let cells = self.table_cells(shape);
+        self.output.table_cells.push(cells);
         // A table in a cell of a row that splits breaks between the parts of the cell as a
         // table of the body breaks between pages.
         if !paginate && let Some(mut holder) = self.take_holder() {
@@ -1473,6 +1477,23 @@ impl Layout<'_> {
             return;
         }
         self.end_rows(shape, outer);
+    }
+
+    /// The cells of the rows of `shape`'s table, the table of the number that the layout just
+    /// gave it, in the cell that the layout is in.
+    fn table_cells(&self, shape: &Shape) -> super::TableCells {
+        let look = shape.grid.props.shown_look();
+        let rows = &shape.grid.table.rows;
+        super::TableCells {
+            table: self.output.tables,
+            holder: self.cell_place,
+            first_row: look.has(Look::FIRST_ROW),
+            first_column: look.has(Look::FIRST_COLUMN),
+            header_rows: rows.iter().take_while(|row| row.header).count(),
+            rows: (0..rows.len())
+                .map(|row| shape.slots(row).iter().map(|slot| slot.first + 1).collect())
+                .collect(),
+        }
     }
 
     /// Lays out the rows of `shape`'s table from row `first` on, as [`Self::laid_rows`] does,

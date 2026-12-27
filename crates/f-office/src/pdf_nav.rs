@@ -3,23 +3,49 @@
 
 use std::collections::HashMap;
 
+use f_office_docx::RunRange;
 use f_office_paint::Turn;
 use f_office_pdf::{
     PdfDestination, PdfLink, PdfLinkTarget, PdfNavigation, PdfOutlineItem, PdfRect,
 };
 use f_office_units::Length;
 
-use crate::{Document, LineTurn, LinkTarget, StoryParagraph, TextCluster, TextLine, TextStory};
+use crate::{
+    Address, Document, LineTurn, LinkTarget, StoryParagraph, TextCluster, TextLine, TextStory,
+};
 
 /// Adjacent horizontal clusters within 0.05 pt on the same line merge into one link rectangle.
 const MERGE_GAP_UNITS: i64 = Length::UNITS_PER_POINT / 20;
 
+/// The hyperlinks of the body's paragraphs, with the annotations of the PDF that cover their
+/// text, by the address of each paragraph: what the structure of a tagged PDF needs to name
+/// each annotation by the element of its text.
+#[derive(Debug, Default)]
+pub(crate) struct ParagraphLinks(HashMap<Address, Vec<ParagraphLink>>);
+
+/// One hyperlink of a paragraph: the runs of the paragraph that its text spans, and each of its
+/// annotations as its page and its place among the links of the navigation.
+#[derive(Debug)]
+pub(crate) struct ParagraphLink {
+    pub(crate) runs: RunRange,
+    pub(crate) annotations: Vec<(usize, usize)>,
+}
+
+impl ParagraphLinks {
+    /// The hyperlinks of the paragraph at `address`, in the order of their starts, a link
+    /// before the links inside it; none for a paragraph without one.
+    pub(crate) fn of(&self, address: &Address) -> &[ParagraphLink] {
+        self.0.get(address).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Builds [`PdfNavigation`] (external URI links, internal bookmark destinations, and heading
-/// outlines) from `document`'s laid-out text map and outline.
-pub(crate) fn build(document: &Document) -> PdfNavigation {
+/// outlines) from `document`'s laid-out text map and outline, with the hyperlinks of the
+/// body's paragraphs that its links cover.
+pub(crate) fn build(document: &Document) -> (PdfNavigation, ParagraphLinks) {
     let page_count = document.page_count();
     if page_count == 0 {
-        return PdfNavigation::default();
+        return (PdfNavigation::default(), ParagraphLinks::default());
     }
     let page_indices: Vec<usize> = (0..page_count).collect();
     let page_lines = document.text_maps(&page_indices);
@@ -37,10 +63,10 @@ pub(crate) fn build(document: &Document) -> PdfNavigation {
     }
 
     let bookmarks = resolve_bookmarks(&stories, &story_paragraphs, &page_lines);
-    let links = collect_links(&page_lines, &story_paragraphs, &bookmarks);
+    let (links, paragraph_links) = collect_links(&page_lines, &story_paragraphs, &bookmarks);
     let outlines = collect_outlines(document, &story_paragraphs, &page_lines);
 
-    PdfNavigation::new(links, outlines)
+    (PdfNavigation::new(links, outlines), paragraph_links)
 }
 
 /// Maps every bookmark name in the document to the page and top-left offset of the line holding
@@ -101,13 +127,32 @@ fn find_offset_destination(
     fallback
 }
 
-/// Collects clickable link annotations on every page in deterministic reading order.
+/// The target of the link annotations of a hyperlink whose target is `target`: its address, or
+/// the destination of its bookmark among `bookmarks`; none for an empty address, a bookmark that
+/// `bookmarks` lacks or another kind of target.
+fn annotation_target(
+    target: &LinkTarget,
+    bookmarks: &HashMap<&str, PdfDestination>,
+) -> Option<PdfLinkTarget> {
+    match target {
+        LinkTarget::External(uri) if !uri.is_empty() => Some(PdfLinkTarget::Uri(uri.clone())),
+        LinkTarget::Bookmark(name) => bookmarks
+            .get(name.as_str())
+            .copied()
+            .map(PdfLinkTarget::Destination),
+        _ => None,
+    }
+}
+
+/// Collects clickable link annotations on every page in deterministic reading order, with the
+/// hyperlinks of the body's paragraphs that they cover.
 fn collect_links(
     page_lines: &[Vec<TextLine>],
     story_paragraphs: &HashMap<TextStory, Vec<StoryParagraph>>,
     bookmarks: &HashMap<&str, PdfDestination>,
-) -> Vec<PdfLink> {
+) -> (Vec<PdfLink>, ParagraphLinks) {
     let mut links = Vec::new();
+    let mut paragraph_links = ParagraphLinks::default();
     for (page_idx, lines) in page_lines.iter().enumerate() {
         for line in lines {
             let Some(paragraph) = story_paragraphs
@@ -116,32 +161,39 @@ fn collect_links(
             else {
                 continue;
             };
-            for link in &paragraph.links {
+            // The hyperlinks of a paragraph of the body, whose text the structure tags.
+            let mut own = paragraph
+                .head
+                .address
+                .as_ref()
+                .filter(|_| line.story == TextStory::Body)
+                .map(|address| {
+                    paragraph_links.0.entry(address.clone()).or_insert_with(|| {
+                        (paragraph.links.iter())
+                            .map(|link| ParagraphLink {
+                                runs: link.runs,
+                                annotations: Vec::new(),
+                            })
+                            .collect()
+                    })
+                });
+            for (index, link) in paragraph.links.iter().enumerate() {
                 if link.start_byte >= line.end || line.start >= link.end_byte {
                     continue;
                 }
-                let target = match &link.target {
-                    LinkTarget::External(uri) => {
-                        if uri.is_empty() {
-                            continue;
-                        }
-                        PdfLinkTarget::Uri(uri.clone())
-                    }
-                    LinkTarget::Bookmark(name) => {
-                        let Some(&dest) = bookmarks.get(name.as_str()) else {
-                            continue;
-                        };
-                        PdfLinkTarget::Destination(dest)
-                    }
-                    _ => continue,
+                let Some(target) = annotation_target(&link.target, bookmarks) else {
+                    continue;
                 };
                 for rect in link_line_rects(line, link.start_byte, link.end_byte) {
+                    if let Some(own) = own.as_mut().and_then(|own| own.get_mut(index)) {
+                        own.annotations.push((page_idx, links.len()));
+                    }
                     links.push(PdfLink::new(page_idx, rect, target.clone()));
                 }
             }
         }
     }
-    links
+    (links, paragraph_links)
 }
 
 /// Builds PDF outline entries from [`Document::outline`], attaching the laid-out vertical position

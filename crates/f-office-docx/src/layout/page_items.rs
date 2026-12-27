@@ -9,7 +9,7 @@ use f_office_paint::{GroupPlaces, Item};
 use f_office_units::{Edges, Length};
 
 use super::table::{CellClips, move_items};
-use crate::item_sources::{ItemSource, ParagraphPart};
+use crate::item_sources::{ItemSource, ParagraphPart, RunRange};
 use lines::BorderLines;
 pub(in crate::layout) use lines::LineMark;
 pub(in crate::layout) use places::{BodyPlaces, ItemPlaces};
@@ -22,13 +22,13 @@ mod places;
 /// entry of its own among the page items that took their place.
 static NEXT_FILLS_KEY: AtomicU64 = AtomicU64::new(0);
 
-/// Items of a page in the order of painting, each with its **item source**: the two lists are
-/// equally long.
+/// Items of a page in the order of painting, with their **item sources**: one for each item,
+/// and after the source of a group that is [`ItemSource::Group`], those of the group's items.
 #[derive(Debug, Default)]
 pub(in crate::layout) struct SourcedItems {
     /// The items.
     pub(in crate::layout) items: Vec<Item>,
-    /// The item source of each item.
+    /// The item sources of the items.
     pub(in crate::layout) sources: Vec<ItemSource>,
 }
 
@@ -379,13 +379,19 @@ impl PageItems {
     }
 
     /// Makes the items that come next show the label of their paragraph alone, when `label`
-    /// holds and the item source that the layout set is a paragraph's, and gives the source
-    /// that it replaces.
-    pub(in crate::layout) const fn show_label(&mut self, label: bool) -> ItemSource {
+    /// holds, and else the characters of the runs `runs` of its text, when the item source that
+    /// the layout set is a paragraph's, and gives the source that it replaces.
+    pub(in crate::layout) const fn show_part(
+        &mut self,
+        label: bool,
+        runs: Option<RunRange>,
+    ) -> ItemSource {
         let before = self.source;
-        if label {
-            self.source = before.with_part(ParagraphPart::Label);
-        }
+        self.source = if label {
+            before.with_part(ParagraphPart::Label, None)
+        } else {
+            before.with_part(ParagraphPart::Text, runs)
+        };
         before
     }
 
@@ -496,8 +502,9 @@ impl PageItems {
 
     /// Takes the items of the page, each fills entry's fills at its place and the items of
     /// each cell grouped under its clip ([`CellClips::apply`]), with the **item places** of the
-    /// entries' flat items and the **item source** of each item that it gives, and starts
-    /// afresh with the item source that the layout set.
+    /// entries' flat items and the **item sources** of the items that it gives, in the order of
+    /// a walk that goes into each group of a group source, and starts afresh with the item
+    /// source that the layout set.
     pub(in crate::layout) fn take(&mut self) -> (Vec<Item>, ItemPlaces, Vec<ItemSource>) {
         let source = self.source;
         let Self {
@@ -514,8 +521,7 @@ impl PageItems {
             flat_sources.extend(std::iter::repeat_n(*source, entry.items().len()));
         }
         let (items, starts) = flattened(page_fills, entries);
-        let (items, places) = clips.apply(items, &starts);
-        let item_sources = places.sources(&flat_sources, items.len());
+        let (items, places, item_sources) = clips.apply(items, &flat_sources, &starts);
         (items, places.counted_from(fills), item_sources)
     }
 
@@ -761,7 +767,7 @@ mod tests {
     use f_office_units::{Edges, Length};
 
     use super::{LineMark, PageItems};
-    use crate::item_sources::ItemSource;
+    use crate::item_sources::{ItemSource, walked};
 
     fn rect(y: i64) -> Item {
         Item::Rect(Rect {
@@ -786,7 +792,9 @@ mod tests {
         let (taken, _, sources) = items.take();
         assert_eq!(taken.first(), Some(&rect(1)));
         assert!(matches!(taken.get(1), Some(Item::Group(_))));
+        // The cell's clip has no area, so its group takes one source.
         assert_eq!(sources.len(), taken.len());
+        assert_eq!(walked(&taken, &sources), sources.len());
     }
 
     #[test]

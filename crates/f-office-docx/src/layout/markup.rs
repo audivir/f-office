@@ -20,7 +20,7 @@ use super::decisions::{BracketBar, MarkupFit};
 use crate::body::{Block, Content, ParagraphId, Run, RunRecord};
 use crate::comments::Comments;
 use crate::grid::{DOT, Device};
-use crate::item_sources::ItemSource;
+use crate::item_sources::{ItemSource, walked};
 use crate::lines::CommentIndex;
 use crate::props::{FontRef, LineSpacing, RunProps};
 use crate::styles::Styles;
@@ -553,7 +553,7 @@ fn with_fills(mut body: Vec<Item>, fills: Vec<Item>, sources: &mut Vec<ItemSourc
         .iter()
         .position(|item| matches!(item, Item::Glyphs(_)))
         .unwrap_or(body.len());
-    let source_at = at.min(sources.len());
+    let source_at = walked(body.get(..at).unwrap_or_default(), sources).min(sources.len());
     let decorations = std::iter::repeat_n(ItemSource::Decoration, fills.len());
     sources.splice(source_at..source_at, decorations);
     body.splice(at..at, fills);

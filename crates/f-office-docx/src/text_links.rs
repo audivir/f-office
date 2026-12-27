@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::body::links::{LinkMark, LinkTarget};
 use crate::body::{Content, Paragraph};
+use crate::item_sources::RunRange;
 use crate::layout::RunSpan;
 use crate::source_span::ParagraphSpans;
 use crate::text_map::{StoryBookmark, StoryLink};
@@ -144,8 +145,8 @@ impl RunMarks {
                     }))
                 })?;
                 Some(StoryLink::new(
-                    start,
-                    end,
+                    (start, end),
+                    RunRange::new(link.first, link.last),
                     link.target.clone(),
                     link.tooltip.clone(),
                 ))

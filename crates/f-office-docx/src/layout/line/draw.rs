@@ -16,6 +16,7 @@ use super::shadow_path::{self, DevicePlace};
 use super::shift::{inner_mark_shrink_leading, inner_mark_shrink_trailing};
 use crate::character_class::CharacterClass;
 use crate::grid::{self, Device, Exact, Rounding};
+use crate::item_sources::RunRange;
 use crate::layout::floating::Size;
 use crate::layout::horizontal_runs::{self, HorizontalPlace};
 use crate::layout::metafile::PictureCut;
@@ -790,6 +791,7 @@ impl Layout<'_> {
         }
         let id = self.shaper.drawn_id(glyph).0;
         builder.note_label(glyph.label);
+        builder.note_run(glyph.place.run);
         if blank_mark {
             builder.push_with_text((glyph.ch, ' ', id, Some(index)), at, placed, trailing);
         } else {
@@ -2784,8 +2786,9 @@ impl Layout<'_> {
             return;
         };
         run.step_edges.0 = origin.lead_end;
-        // A run of the label alone shows that part of its paragraph.
-        let shown = self.items.show_label(run.shows_label_alone());
+        // A run of the label alone shows that part of its paragraph, and any other run the
+        // characters of its paragraph's runs.
+        let shown = self.items.show_part(run.shows_label_alone(), run.runs);
         // On a centered line whose pieces' middles lie on one line, each run moves to its
         // face's place, in whole dots of the device.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -4035,12 +4038,16 @@ struct RunBuilder {
     /// Whether each glyph of the line's pieces that it wrote shows the label of its
     /// paragraph's list level; none before the first.
     labels: Option<bool>,
+    /// The runs of its paragraph whose characters the glyphs of the line's pieces that it
+    /// wrote show; none before the first glyph of a run.
+    runs: Option<RunRange>,
 }
 
 impl RunBuilder {
     fn new(face: FaceIndex) -> Self {
         Self {
             labels: None,
+            runs: None,
             face,
             text: String::new(),
             glyphs: Vec::new(),
@@ -4070,6 +4077,14 @@ impl RunBuilder {
     /// paragraph's list level.
     const fn shows_label_alone(&self) -> bool {
         matches!(self.labels, Some(true))
+    }
+
+    /// Notes that the next glyph of the line's pieces that it writes shows a character of the
+    /// run `run` of its paragraph, when it shows one of a run and not of the list label.
+    fn note_run(&mut self, run: Option<u32>) {
+        if let Some(run) = run {
+            self.runs = Some(self.runs.map_or(RunRange::one(run), |runs| runs.with(run)));
+        }
     }
 
     /// Whether an edge of its fill and lines lies inside a split cluster whose width on the

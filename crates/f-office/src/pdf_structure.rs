@@ -1,22 +1,29 @@
 //! Builds the logical structure of a laid-out [`Document`]'s tagged PDF ([`PdfStructure`]) from
-//! the item source of each display list item of its pages: the document language; one root
+//! the item sources of the display list items of its pages: the document language; one root
 //! `Document` element; a heading (`H1` to `H6`) for each body paragraph of the first six levels
 //! of the outline, a list (`L`) of list items (`LI`, each with its label `Lbl` and its body
 //! `LBody`) for each run of list paragraphs, a list of a deeper level inside the body of the
-//! item before it, and a paragraph (`P`) for each other body paragraph; running headers and
-//! footers as pagination artifacts; and fills, borders, rules and the other decorations of the
-//! page as artifacts.
+//! item before it, and a paragraph (`P`) for each other body paragraph; a table (`Table`) for
+//! each table of the body, inside the cell that holds it for a nested one, with the rows of its
+//! head (`THead`) and of its body (`TBody`), a row (`TR`) for the part of a row on each page and
+//! a header cell (`TH`) or a data cell (`TD`) for each cell of the row; a link (`Link`) for a
+//! hyperlink of a paragraph whose text an annotation of the page covers, which names the
+//! annotation and holds that text in a span (`Span`); running headers and footers as pagination
+//! artifacts; and fills, borders, rules and the other decorations of the page as artifacts.
 
 use std::collections::HashMap;
 
-use f_office_docx::{ItemSource, ListPlace, ParagraphId, ParagraphPart, ShownParagraph};
+use f_office_docx::{
+    ItemSource, ListPlace, ParagraphId, ParagraphPart, RunRange, ShownParagraph, TableCells,
+};
 use f_office_paint::Item;
 use f_office_pdf::{
     PdfArtifactKind, PdfItemTag, PdfStructChild, PdfStructId, PdfStructNode, PdfStructRole,
     PdfStructure,
 };
 
-use crate::{Document, Warned, Warning, Warnings};
+use crate::pdf_nav::{ParagraphLink, ParagraphLinks};
+use crate::{CellPlace, Document, Warned, Warning, Warnings};
 
 /// The place of the root element in the structure's elements.
 const ROOT: usize = 0;
@@ -32,11 +39,11 @@ const HEADING_ROLES: [PdfStructRole; 6] = [
     PdfStructRole::H6,
 ];
 
-/// The logical structure of the tagged PDF of `document`, with a warning for each page whose
-/// item sources the layout did not give, one for each of its items: such a page has no marked
-/// content.
-pub(crate) fn build(document: &Document) -> Warned<PdfStructure> {
-    let mut builder = Builder::new();
+/// The logical structure of the tagged PDF of `document`, whose body's paragraphs have the
+/// hyperlinks `links`, with a warning for each page whose item sources the layout did not give
+/// in the order of a walk through its items: such a page has no marked content.
+pub(crate) fn build(document: &Document, links: &ParagraphLinks) -> Warned<PdfStructure> {
+    let mut builder = Builder::new(document, links);
     let mut warnings = Warnings::new();
     let page_tags = document
         .list
@@ -44,40 +51,58 @@ pub(crate) fn build(document: &Document) -> Warned<PdfStructure> {
         .iter()
         .enumerate()
         .map(|(page, items)| {
-            let items = items.items();
-            match document.item_sources.get(page) {
-                Some(sources) if sources.len() == items.len() => {
-                    builder.page_tags(page, items, sources)
-                }
-                _ => {
-                    warnings.push(Warning::UntaggedPage { page: page + 1 });
-                    Vec::new()
-                }
-            }
+            let walked = document
+                .item_sources
+                .get(page)
+                .and_then(|sources| builder.page_tags(page, items.items(), sources));
+            walked.unwrap_or_else(|| {
+                warnings.push(Warning::UntaggedPage { page: page + 1 });
+                Vec::new()
+            })
         })
         .collect();
+    builder.finish_tables();
     let structure = PdfStructure::new(document.language.clone(), builder.nodes, page_tags);
     Warned::new(structure, warnings)
 }
 
 /// The elements of the structure being built, in the order in which the pages first show
 /// their content, with what the next items need to find their elements.
-struct Builder {
+struct Builder<'d> {
+    document: &'d Document,
     nodes: Vec<PdfStructNode>,
-    /// The elements of each paragraph that an item showed.
-    paragraphs: HashMap<ParagraphId, ParagraphNodes>,
-    /// The lists that the next list paragraph can join, the outermost first: the lists of the
-    /// run of list paragraphs that the last paragraph ended.
+    /// The elements of each paragraph that an item showed, by the paragraph and the element
+    /// that holds them: the root, or a table cell's element for a paragraph of a cell.
+    paragraphs: HashMap<(ParagraphId, usize), ParagraphNodes<'d>>,
+    /// The lists that the next list paragraph of [`Self::lists_holder`] can join, the
+    /// outermost first: the lists of the run of list paragraphs that the last paragraph there
+    /// ended.
     lists: Vec<OpenList>,
+    /// The element that holds the open lists.
+    lists_holder: usize,
+    /// The cells of the rows of each table of the body, by the table's number.
+    cells: HashMap<usize, &'d TableCells>,
+    /// The elements of each table that an item showed, in the order of their starts.
+    tables: Vec<TableNodes<'d>>,
+    /// The place of each table's elements in [`Self::tables`], by the table's number and the
+    /// element that holds the table: the root, or the element of the cell that holds it.
+    table_places: HashMap<(usize, usize), usize>,
+    /// The hyperlinks of the body's paragraphs.
+    links: &'d ParagraphLinks,
+    /// The elements of each link that an item showed, by the element of its paragraph's text and
+    /// its place among the paragraph's hyperlinks.
+    link_nodes: HashMap<(usize, usize), LinkNodes>,
 }
 
-/// The elements of one paragraph.
+/// The elements of one paragraph, with its hyperlinks.
 #[derive(Clone, Copy)]
-struct ParagraphNodes {
+struct ParagraphNodes<'d> {
     /// The element of the paragraph's text: its heading, its paragraph or its list item's body.
     text: usize,
     /// The paragraph's list item, when it is one.
     item: Option<ListItem>,
+    /// The paragraph's hyperlinks.
+    links: &'d [ParagraphLink],
 }
 
 /// A list item, with the element of its label once an item shows the label alone.
@@ -95,71 +120,164 @@ struct OpenList {
     last_body: usize,
 }
 
-impl Builder {
-    fn new() -> Self {
+/// The elements of one table: its head and its body, and the row elements of each of the two,
+/// each with its cells' elements.
+struct TableNodes<'d> {
+    cells: &'d TableCells,
+    /// The head of the table, when its first rows are head rows.
+    head: Option<usize>,
+    /// The body of the table, which every table has.
+    body: usize,
+    /// How many rows at the table's top are head rows.
+    head_rows: usize,
+    /// The row elements of the head, then those of the body, each in the order of their pages
+    /// and of their rows.
+    rows: [Vec<RowNodes>; 2],
+    /// Whether each row of the table has an element.
+    laid: Vec<bool>,
+}
+
+/// The element of the part of one row of a table on one page, with its cells' elements.
+struct RowNodes {
+    page: usize,
+    /// The row, from 0.
+    row: usize,
+    cells: Vec<usize>,
+}
+
+/// The elements of a hyperlink, with the pages whose annotations it names.
+struct LinkNodes {
+    link: usize,
+    span: usize,
+    pages: Vec<usize>,
+}
+
+/// What a walk through the items of one page gives: the tag of each item in the walk's order,
+/// and what the next item needs.
+struct PageWalk<'s> {
+    page: usize,
+    sources: std::slice::Iter<'s, ItemSource>,
+    tags: Vec<PdfItemTag>,
+    /// The element and the identifier of the item before, when it was content.
+    open: Option<(usize, u32)>,
+    next_mcid: u32,
+}
+
+impl<'d> Builder<'d> {
+    fn new(document: &'d Document, links: &'d ParagraphLinks) -> Self {
         Self {
+            document,
             nodes: vec![PdfStructNode::new(PdfStructRole::Document, Vec::new())],
             paragraphs: HashMap::new(),
             lists: Vec::new(),
+            lists_holder: ROOT,
+            cells: (document.table_cells.iter())
+                .map(|cells| (cells.table, cells))
+                .collect(),
+            tables: Vec::new(),
+            table_places: HashMap::new(),
+            links,
+            link_nodes: HashMap::new(),
         }
     }
 
-    /// The tag of each item `items` of the page `page` from its item source `sources`: one
-    /// marked-content sequence for each run of items that show one element, an artifact for
-    /// a header's, a footer's and a decoration's items, and no marked content for another item
-    /// that shows text or a picture.
+    /// The tag of each item of `items`, the items of the page `page`, in the order of a walk
+    /// through them that goes into each group whose source is a group's, from their item
+    /// sources `sources` in that order: one marked-content sequence for each run of items that
+    /// show one element, an artifact for a header's, a footer's and a decoration's items, and no
+    /// marked content for another item that shows text or a picture. None when the sources do
+    /// not follow the walk.
     fn page_tags(
         &mut self,
         page: usize,
         items: &[Item],
         sources: &[ItemSource],
-    ) -> Vec<PdfItemTag> {
-        let mut tags = Vec::with_capacity(items.len());
-        // The element and the identifier of the item before, when it was content.
-        let mut open: Option<(usize, u32)> = None;
-        let mut next_mcid = 0;
-        for (item, source) in items.iter().zip(sources) {
-            let ItemSource::Paragraph(shown) = source else {
-                open = None;
-                tags.push(outside_tag(source, item));
-                continue;
-            };
-            let element = self.element(shown);
-            let mcid = match open {
-                Some((last, mcid)) if last == element => mcid,
-                _ => {
-                    let mcid = next_mcid;
-                    next_mcid += 1;
-                    self.push_child(element, PdfStructChild::Content { page, mcid });
-                    mcid
-                }
-            };
-            open = Some((element, mcid));
-            tags.push(PdfItemTag::Content { mcid });
-        }
-        tags
+    ) -> Option<Vec<PdfItemTag>> {
+        let mut walk = PageWalk {
+            page,
+            sources: sources.iter(),
+            tags: Vec::with_capacity(sources.len()),
+            open: None,
+            next_mcid: 0,
+        };
+        self.walk(&mut walk, items)?;
+        walk.sources.next().is_none().then_some(walk.tags)
     }
 
-    /// The element whose content an item that shows `shown` is, which it adds when no item
-    /// showed the paragraph before.
-    fn element(&mut self, shown: &ShownParagraph) -> usize {
-        let nodes = if let Some(nodes) = self.paragraphs.get(&shown.paragraph) {
+    /// Tags `items` and, inside each group whose source is a group's, the group's items, as
+    /// [`Self::page_tags`] says. None when the sources do not follow the walk.
+    fn walk(&mut self, walk: &mut PageWalk<'_>, items: &[Item]) -> Option<()> {
+        for item in items {
+            match (walk.sources.next()?, item) {
+                (ItemSource::Group, Item::Group(group)) if group.paints_on_page() => {
+                    // A marked-content sequence does not cross the edge of the group's clip.
+                    walk.open = None;
+                    walk.tags.push(PdfItemTag::Group);
+                    self.walk(walk, &group.items)?;
+                    walk.open = None;
+                }
+                (ItemSource::Group, _) => return None,
+                (ItemSource::Paragraph(shown), _) => {
+                    let element = self.element(shown, walk.page);
+                    let mcid = match walk.open {
+                        Some((last, mcid)) if last == element => mcid,
+                        _ => {
+                            let mcid = walk.next_mcid;
+                            walk.next_mcid += 1;
+                            let content = PdfStructChild::Content {
+                                page: walk.page,
+                                mcid,
+                            };
+                            self.push_child(element, content);
+                            mcid
+                        }
+                    };
+                    walk.open = Some((element, mcid));
+                    walk.tags.push(PdfItemTag::Content { mcid });
+                }
+                (source, item) => {
+                    walk.open = None;
+                    walk.tags.push(outside_tag(source, item));
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// The element whose content an item of the page `page` that shows `shown` is, which it
+    /// adds when no item showed that part of the paragraph there before.
+    fn element(&mut self, shown: &ShownParagraph, page: usize) -> usize {
+        let holder = shown
+            .cell
+            .and_then(|cell| self.cell_element(cell, page))
+            .unwrap_or(ROOT);
+        let key = (shown.paragraph, holder);
+        let nodes = if let Some(nodes) = self.paragraphs.get(&key) {
             *nodes
         } else {
-            let nodes = self.open_paragraph(shown);
-            self.paragraphs.insert(shown.paragraph, nodes);
+            let nodes = self.open_paragraph(shown, holder);
+            self.paragraphs.insert(key, nodes);
             nodes
         };
         match (shown.part, nodes.item) {
-            (ParagraphPart::Label, Some(item)) => self.label(shown.paragraph, nodes, item),
-            _ => nodes.text,
+            (ParagraphPart::Label, Some(item)) => self.label(key, nodes, item),
+            _ => self.text_element(nodes, shown.runs, page),
         }
     }
 
-    /// Adds the elements of the paragraph that `shown` names: a heading for an outline level
-    /// of a heading, which wins over a list; a list item in its list for a list paragraph; and
-    /// a paragraph otherwise. A paragraph that is no list paragraph ends the run of lists.
-    fn open_paragraph(&mut self, shown: &ShownParagraph) -> ParagraphNodes {
+    /// Adds the elements of the paragraph that `shown` names as the last child of the element
+    /// `holder`: a heading for an outline level of a heading, which wins over a list; a list
+    /// item in its list for a list paragraph; and a paragraph otherwise. A paragraph that is no
+    /// list paragraph, and a paragraph of another holder, end the run of lists.
+    fn open_paragraph(&mut self, shown: &ShownParagraph, holder: usize) -> ParagraphNodes<'d> {
+        if holder != self.lists_holder {
+            self.lists.clear();
+            self.lists_holder = holder;
+        }
+        let (document, paragraph_links) = (self.document, self.links);
+        let links = (document.text_map)
+            .paragraph_address(shown.paragraph)
+            .map_or(&[][..], |address| paragraph_links.of(address));
         let heading = shown
             .outline_level
             .and_then(|level| HEADING_ROLES.get(usize::from(level)));
@@ -168,11 +286,12 @@ impl Builder {
             self.lists.clear();
             let role = heading.copied().unwrap_or(PdfStructRole::P);
             return ParagraphNodes {
-                text: self.add(role, ROOT),
+                text: self.add(role, holder),
                 item: None,
+                links,
             };
         };
-        let list = self.list_for(place);
+        let list = self.list_for(place, holder);
         let item = self.add(PdfStructRole::LI, list);
         let body = self.add(PdfStructRole::LBody, item);
         if let Some(open) = self.lists.last_mut() {
@@ -181,14 +300,15 @@ impl Builder {
         ParagraphNodes {
             text: body,
             item: Some(ListItem { item, label: None }),
+            links,
         }
     }
 
     /// The list that an item of the list place `place` joins: the open list of its place; else
     /// a new list inside the body of the last item of the open list of a shallower level, which
     /// ends the open lists of deeper levels and of its level in another list; else a new list
-    /// under the root.
-    fn list_for(&mut self, place: ListPlace) -> usize {
+    /// under the element `holder`.
+    fn list_for(&mut self, place: ListPlace, holder: usize) -> usize {
         while let Some(open) = self.lists.last() {
             if open.place == place {
                 return open.list;
@@ -199,7 +319,7 @@ impl Builder {
             }
             self.lists.pop();
         }
-        self.start_list(place, ROOT)
+        self.start_list(place, holder)
     }
 
     /// Adds a list of the items of the list place `place` under the element `parent`, as the
@@ -214,9 +334,14 @@ impl Builder {
         list
     }
 
-    /// The label element of the list item `item` of the paragraph `paragraph` of the elements
-    /// `nodes`, which it adds before the item's body when the item has none.
-    fn label(&mut self, paragraph: ParagraphId, nodes: ParagraphNodes, item: ListItem) -> usize {
+    /// The label element of the list item `item` of the paragraph of the key `key` and the
+    /// elements `nodes`, which it adds before the item's body when the item has none.
+    fn label(
+        &mut self,
+        key: (ParagraphId, usize),
+        nodes: ParagraphNodes<'d>,
+        item: ListItem,
+    ) -> usize {
         if let Some(label) = item.label {
             return label;
         }
@@ -232,8 +357,203 @@ impl Builder {
             ..item
         });
         self.paragraphs
-            .insert(paragraph, ParagraphNodes { item, ..nodes });
+            .insert(key, ParagraphNodes { item, ..nodes });
         label
+    }
+
+    /// The element of the text of a paragraph of the elements `nodes` that an item of the page
+    /// `page` showing the characters of the paragraph's runs `runs` is content of: the span of
+    /// the innermost hyperlink whose runs hold them and that has an annotation, which it adds
+    /// when no item of the link showed before, with the link's annotations of the page; else
+    /// the element of the paragraph's text.
+    fn text_element(
+        &mut self,
+        nodes: ParagraphNodes<'d>,
+        runs: Option<RunRange>,
+        page: usize,
+    ) -> usize {
+        let found = runs.and_then(|runs| {
+            (nodes.links.iter().enumerate().rev())
+                .find(|(_, link)| link.runs.holds(runs) && !link.annotations.is_empty())
+        });
+        let Some((index, link)) = found else {
+            return nodes.text;
+        };
+        let key = (nodes.text, index);
+        if !self.link_nodes.contains_key(&key) {
+            let element = self.add(PdfStructRole::Link, nodes.text);
+            let span = self.add(PdfStructRole::Span, element);
+            let link_nodes = LinkNodes {
+                link: element,
+                span,
+                pages: Vec::new(),
+            };
+            self.link_nodes.insert(key, link_nodes);
+        }
+        let Some(link_nodes) = self.link_nodes.get_mut(&key) else {
+            return nodes.text;
+        };
+        let (element, span) = (link_nodes.link, link_nodes.span);
+        if !link_nodes.pages.contains(&page) {
+            link_nodes.pages.push(page);
+            // The annotations of the page come before the link's span.
+            let named = (link.annotations.iter())
+                .filter(|(on, _)| *on == page)
+                .map(|&(_, link)| PdfStructChild::Link { link });
+            if let Some(node) = self.nodes.get_mut(element) {
+                let at = node.children.len().saturating_sub(1);
+                for (offset, child) in named.enumerate() {
+                    node.children.insert(at + offset, child);
+                }
+            }
+        }
+        span
+    }
+
+    /// The element of the cell at `place` in its row's part on the page `page`, which it adds
+    /// with the elements of the table, of its head or body and of the row's part there when no
+    /// item showed them before; none for a table whose cells the layout did not give.
+    fn cell_element(&mut self, place: CellPlace, page: usize) -> Option<usize> {
+        let cells = *self.cells.get(&place.table)?;
+        let row = place.row.checked_sub(1)?;
+        let index = cells
+            .rows
+            .get(row)?
+            .iter()
+            .position(|column| *column == place.column)?;
+        let holder = match cells.holder {
+            Some(holder) => self.cell_element(holder, page)?,
+            None => ROOT,
+        };
+        let table = self.table(cells, holder);
+        let elements = self.row_part(table, row, page)?;
+        elements.get(index).copied()
+    }
+
+    /// The place in [`Self::tables`] of the elements of the table of the cells `cells` that the
+    /// element `holder` holds, which it adds as the last child of `holder` with the table's head
+    /// when the table has one, and its body, which every table has. A table has a head when its
+    /// look gives its first row formatting of its own, and the head holds its rows that repeat
+    /// as headers, else its first row.
+    fn table(&mut self, cells: &'d TableCells, holder: usize) -> usize {
+        let key = (cells.table, holder);
+        if let Some(&place) = self.table_places.get(&key) {
+            return place;
+        }
+        let table = self.add(PdfStructRole::Table, holder);
+        let head_rows = if cells.first_row {
+            cells.header_rows.max(1)
+        } else {
+            0
+        };
+        let head = (head_rows > 0).then(|| self.add(PdfStructRole::THead, table));
+        let body = self.add(PdfStructRole::TBody, table);
+        self.tables.push(TableNodes {
+            cells,
+            head,
+            body,
+            head_rows,
+            rows: [Vec::new(), Vec::new()],
+            laid: vec![false; cells.rows.len()],
+        });
+        let place = self.tables.len() - 1;
+        self.table_places.insert(key, place);
+        place
+    }
+
+    /// The elements of the cells of the part of the row `row`, from 0, of the table at the
+    /// place `table` of [`Self::tables`] on the page `page`, which it adds when no item showed
+    /// them before, after an element on that page for each earlier row that has none.
+    fn row_part(&mut self, table: usize, row: usize, page: usize) -> Option<&[usize]> {
+        let found = |nodes: &TableNodes<'_>| {
+            let part = usize::from(row >= nodes.head_rows);
+            let rows = nodes.rows.get(part)?;
+            rows.iter()
+                .position(|laid| (laid.page, laid.row) == (page, row))
+                .map(|at| (part, at))
+        };
+        let nodes = self.tables.get(table)?;
+        if found(nodes).is_none() {
+            let earlier: Vec<usize> = (0..row)
+                .filter(|&earlier| nodes.laid.get(earlier) == Some(&false))
+                .collect();
+            for earlier in earlier {
+                self.add_row_part(table, earlier, page);
+            }
+            self.add_row_part(table, row, page);
+        }
+        let nodes = self.tables.get(table)?;
+        let (part, at) = found(nodes)?;
+        let laid = nodes.rows.get(part)?.get(at)?;
+        Some(&laid.cells)
+    }
+
+    /// Adds the element of the part of the row `row`, from 0, of the table at the place `table`
+    /// of [`Self::tables`] on the page `page`, among the rows of its head or body in the order of
+    /// their pages and rows, with an element for each of its cells: a header cell in the head,
+    /// and in the body for the row's first cell where the table's look gives its first column
+    /// formatting of its own, else a data cell.
+    fn add_row_part(&mut self, table: usize, row: usize, page: usize) {
+        let Some(nodes) = self.tables.get(table) else {
+            return;
+        };
+        let in_head = row < nodes.head_rows;
+        let section = match nodes.head {
+            Some(head) if in_head => head,
+            _ => nodes.body,
+        };
+        let count = nodes.cells.rows.get(row).map_or(0, Vec::len);
+        let first_column = nodes.cells.first_column;
+        let part = usize::from(!in_head);
+        let at = nodes.rows.get(part).map_or(0, |rows| {
+            rows.partition_point(|laid| (laid.page, laid.row) <= (page, row))
+        });
+        let element = self.nodes.len();
+        self.nodes
+            .push(PdfStructNode::new(PdfStructRole::TR, Vec::new()));
+        if let Some(node) = self.nodes.get_mut(section) {
+            let child = PdfStructChild::Node(PdfStructId::new(element));
+            node.children.insert(at.min(node.children.len()), child);
+        }
+        let cells = (0..count)
+            .map(|index| {
+                let role = if in_head || (first_column && index == 0) {
+                    PdfStructRole::TH
+                } else {
+                    PdfStructRole::TD
+                };
+                self.add(role, element)
+            })
+            .collect();
+        if let Some(nodes) = self.tables.get_mut(table) {
+            if let Some(rows) = nodes.rows.get_mut(part) {
+                rows.insert(at.min(rows.len()), RowNodes { page, row, cells });
+            }
+            if let Some(laid) = nodes.laid.get_mut(row) {
+                *laid = true;
+            }
+        }
+    }
+
+    /// Adds an element for each row of each table that has none, on the last page of the
+    /// table's rows: a row whose cells show nothing.
+    fn finish_tables(&mut self) {
+        for table in 0..self.tables.len() {
+            let Some(nodes) = self.tables.get(table) else {
+                continue;
+            };
+            let last_page = (nodes.rows.iter().flatten())
+                .map(|laid| laid.page)
+                .max()
+                .unwrap_or_default();
+            let empty: Vec<usize> = (nodes.laid.iter().enumerate())
+                .filter(|(_, laid)| !**laid)
+                .map(|(row, _)| row)
+                .collect();
+            for row in empty {
+                self.add_row_part(table, row, last_page);
+            }
+        }
     }
 
     /// Adds an element of the role `role` as the last child of the element `parent`.

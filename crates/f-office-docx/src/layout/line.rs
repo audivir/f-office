@@ -1511,7 +1511,7 @@ impl Layout<'_> {
         align: (Alignment, Length),
         place: &LinePlace,
     ) -> draw::DrawnSteps {
-        let shown = ShownParagraph::text_of(place.paragraph, props);
+        let shown = ShownParagraph::text_of(place.paragraph, props, self.cell_place);
         let outside = self.items.set_source(ItemSource::Paragraph(shown));
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
         self.centered_middle = self.centered_line(line, props).map(|c| c.middle);

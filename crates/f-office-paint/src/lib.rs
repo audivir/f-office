@@ -436,6 +436,20 @@ impl Group {
     pub fn shows_nothing(&self) -> bool {
         self.opacity.share() == 0 || self.clip.as_ref().is_some_and(|clip| !clip.has_area())
     }
+
+    /// Whether the group's items paint into a layer of their own, which then lies over what is
+    /// under the group: a group below full opacity or with a soft mask.
+    pub(crate) fn is_layer(&self) -> bool {
+        self.opacity < Opacity::FULL || self.mask.is_some()
+    }
+
+    /// Whether the group paints its items on the page itself, inside its clip if it has one:
+    /// it shows something, at full opacity and without a soft mask, so that no layer of its own
+    /// holds its items.
+    #[must_use]
+    pub fn paints_on_page(&self) -> bool {
+        !self.is_layer() && !self.shows_nothing()
+    }
 }
 
 /// The outline outside which the items of a group show nothing: a path, whose outlines close

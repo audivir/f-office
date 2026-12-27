@@ -12,6 +12,7 @@ use f_office_units::{Edges, Length};
 use super::borders::{CellSide, LineEdge, RowTop};
 use super::merges::Open;
 use super::{Shape, Slot};
+use crate::item_sources::ItemSource;
 use crate::layout::page_items::ItemPlaces;
 use crate::layout::{Layout, decisions};
 
@@ -379,35 +380,44 @@ impl CellClips {
     /// intersection of the open cells' device-snapped picture rectangles (without the writer's
     /// cell-clip page offset). The list names places of entries, and `starts` gives the index in
     /// `items` of the first item of each entry, and last the count of the items. Gives the
-    /// page's items with the **item places** of `items`.
+    /// page's items with the **item places** of `items` and the **item sources** of the page's
+    /// items, from `sources`, those of `items`: each item takes its own, but the items of a
+    /// floating drawing, which take [`ItemSource::Other`], and each group that the walk makes
+    /// takes [`ItemSource::Group`] before those of its items when it paints on the page, or else
+    /// the source of its items as a whole ([`ItemSource::of_group`]). An item past the end of
+    /// `sources` takes [`ItemSource::Other`].
     pub(in crate::layout) fn apply(
         &mut self,
         items: Vec<Item>,
+        sources: &[ItemSource],
         starts: &[usize],
-    ) -> (Vec<Item>, ItemPlaces) {
+    ) -> (Vec<Item>, ItemPlaces, Vec<ItemSource>) {
         let (cells, drawings) = self.walk_order(starts);
         let count = items.len();
         let mut walk = Walk {
             out: Vec::with_capacity(count),
+            out_sources: Vec::with_capacity(count),
             open: Vec::new(),
             cells: cells.into_iter().peekable(),
             drawings: drawings.into_iter().peekable(),
             alone_to: 0,
             lifted: false,
             front: Vec::new(),
+            front_sources: Vec::new(),
             places: ItemPlaces::default(),
             taken_alone: false,
         };
         for (at, item) in items.into_iter().enumerate() {
             walk.reach(at);
-            walk.take(at, item);
+            walk.take(at, item, sources.get(at).copied().unwrap_or_default());
         }
         while !walk.open.is_empty() {
             walk.close();
         }
         walk.note_place(count);
         walk.out.append(&mut walk.front);
-        (walk.out, walk.places)
+        walk.out_sources.append(&mut walk.front_sources);
+        (walk.out, walk.places, walk.out_sources)
     }
 
     /// Empties the list, and gives its cells and drawings as ranges of the items that `starts`
@@ -464,46 +474,60 @@ fn after_lead(leads: &[Range<usize>], items: &Range<usize>) -> Range<usize> {
 
 /// A cell that the walk of [`CellClips::apply`] is in: the start and the end of its items, its
 /// text/fill clip (`None` for a spaced table), its device-snapped picture clip, its items since
-/// its group last opened, and how many items the page's items and the items in front of the
-/// text held when it opened.
+/// its group last opened with their item sources, and how many items the page's items and the
+/// items in front of the text held when it opened.
 struct OpenCell {
     start: usize,
     end: usize,
     rect: Option<Edges<Length>>,
     picture_rect: Edges<Length>,
     run: Vec<Item>,
+    run_sources: Vec<ItemSource>,
     out_start: usize,
     front_start: usize,
 }
 
 impl OpenCell {
-    /// The group of the cell's items since its group last opened, if it has a text/fill clip and
-    /// any items, and opens the group again.
-    fn group(&mut self) -> Option<Item> {
+    /// The group of the cell's items since its group last opened, with its item sources, if it
+    /// has a text/fill clip and any items, and opens the group again.
+    fn group(&mut self) -> Option<(Item, Vec<ItemSource>)> {
         let rect = self.rect?;
         (!self.run.is_empty()).then(|| {
-            Item::Group(Group::of_cell(
-                std::mem::take(&mut self.run),
-                group_clip(rect),
-            ))
+            let items = std::mem::take(&mut self.run);
+            let sources = std::mem::take(&mut self.run_sources);
+            sourced_group(Group::of_cell(items, group_clip(rect)), sources)
         })
     }
 }
 
-/// The walk of [`CellClips::apply`]: the page's items so far, the cells open where it stands,
-/// the innermost last, the cells and the floating drawings that it has not reached yet, the
-/// end of the drawing whose items stand alone and whether they go in front, the items of the
-/// drawings in front of the text, which come after all the others, the **item places** of the
-/// places outside every cell group so far, and whether the item last taken joined the page's
-/// items alone, outside every cell group.
+/// The group `group` that the walk made, with its item sources, from `sources`, those of its
+/// items: [`ItemSource::Group`] before them when it paints on the page, else the source of its
+/// items as a whole.
+fn sourced_group(group: Group, sources: Vec<ItemSource>) -> (Item, Vec<ItemSource>) {
+    let sources = if group.paints_on_page() {
+        std::iter::once(ItemSource::Group).chain(sources).collect()
+    } else {
+        vec![ItemSource::of_group(&sources)]
+    };
+    (Item::Group(group), sources)
+}
+
+/// The walk of [`CellClips::apply`]: the page's items so far with their item sources, the cells
+/// open where it stands, the innermost last, the cells and the floating drawings that it has
+/// not reached yet, the end of the drawing whose items stand alone and whether they go in
+/// front, the items of the drawings in front of the text with their item sources, which come
+/// after all the others, the **item places** of the places outside every cell group so far,
+/// and whether the item last taken joined the page's items alone, outside every cell group.
 struct Walk {
     out: Vec<Item>,
+    out_sources: Vec<ItemSource>,
     open: Vec<OpenCell>,
     cells: Peekable<vec::IntoIter<Cell>>,
     drawings: Peekable<vec::IntoIter<CellDrawing>>,
     alone_to: usize,
     lifted: bool,
     front: Vec<Item>,
+    front_sources: Vec<ItemSource>,
     places: ItemPlaces,
     taken_alone: bool,
 }
@@ -524,6 +548,7 @@ impl Walk {
                 rect: cell.rect,
                 picture_rect: cell.picture_rect,
                 run: Vec::new(),
+                run_sources: Vec::new(),
                 out_start: self.out.len(),
                 front_start: self.front.len(),
             });
@@ -535,13 +560,15 @@ impl Walk {
         {}
     }
 
-    /// Takes `item`, the item `at`: an item of a floating drawing in front of the text stands
-    /// alone after all the page's items, whether a cell clip holds it or not; an item of a
-    /// floating drawing behind the text in the innermost open cell stands alone in its place; an
-    /// inline picture inside open cells stands alone wrapped in a `GroupPlaces::Page` clip equal
-    /// to the intersection of the open cells' picture rectangles; and any other item joins the
-    /// innermost open cell with a text/fill clip.
-    fn take(&mut self, at: usize, item: Item) {
+    /// Takes `item`, the item `at` of the item source `source`: an item of a floating drawing
+    /// in front of the text stands alone after all the page's items, whether a cell clip holds
+    /// it or not; an item of a floating drawing behind the text in the innermost open cell
+    /// stands alone in its place; an inline picture inside open cells stands alone wrapped in a
+    /// `GroupPlaces::Page` clip equal to the intersection of the open cells' picture
+    /// rectangles; and any other item joins the innermost open cell with a text/fill clip. The
+    /// items of a floating drawing show no paragraph of the body and take
+    /// [`ItemSource::Other`].
+    fn take(&mut self, at: usize, item: Item, source: ItemSource) {
         self.taken_alone = false;
         if at >= self.alone_to {
             let innermost_end = self.open.last().map(|cell| cell.end);
@@ -553,16 +580,16 @@ impl Walk {
                 (self.alone_to, self.lifted) = (drawing.items.end, drawing.front);
             } else if !self.open.is_empty() && is_raster_picture_item(&item) {
                 self.lifted = false;
-                let clipped = self.clip_picture(item);
-                self.stand_alone(clipped);
+                let (clipped, sources) = self.clip_picture(item, source);
+                self.stand_alone(clipped, &sources);
                 return;
             } else {
                 self.taken_alone = self.outside_cell_groups();
-                self.push(item);
+                self.push(item, &[source]);
                 return;
             }
         }
-        self.stand_alone(item);
+        self.stand_alone(item, &[ItemSource::Other]);
     }
 
     /// Notes the place `at` among the **item places** when it lies outside every cell group
@@ -573,11 +600,12 @@ impl Walk {
         }
     }
 
-    /// Wraps `item` in a `GroupPlaces::Page` clip equal to the intersection of all open cells'
-    /// device-snapped picture rectangles.
-    fn clip_picture(&self, item: Item) -> Item {
+    /// Wraps `item`, of the item source `source`, in a `GroupPlaces::Page` clip equal to the
+    /// intersection of all open cells' device-snapped picture rectangles, and gives it with its
+    /// item sources.
+    fn clip_picture(&self, item: Item, source: ItemSource) -> (Item, Vec<ItemSource>) {
         let Some(first) = self.open.first() else {
-            return item;
+            return (item, vec![source]);
         };
         let rect = self
             .open
@@ -586,26 +614,32 @@ impl Walk {
             .fold(first.picture_rect, |acc, cell| {
                 intersect_rect(acc, cell.picture_rect)
             });
-        Item::Group(Group::of_page(vec![item], group_clip(rect)))
+        sourced_group(Group::of_page(vec![item], group_clip(rect)), vec![source])
     }
 
-    /// Puts `item`, which stands alone, after the items of the page when it belongs to a
-    /// drawing in front of the text, and otherwise after the groups of the open cells so far.
-    fn stand_alone(&mut self, item: Item) {
+    /// Puts `item`, which stands alone, with its item sources `sources`, after the items of the
+    /// page when it belongs to a drawing in front of the text, and otherwise after the groups of
+    /// the open cells so far.
+    fn stand_alone(&mut self, item: Item, sources: &[ItemSource]) {
         if self.lifted {
             self.front.push(item);
+            self.front_sources.extend_from_slice(sources);
         } else {
             self.close_runs();
             self.out.push(item);
+            self.out_sources.extend_from_slice(sources);
         }
     }
 
-    /// Adds `item` to the group of the innermost open cell with a text/fill clip, or to the
-    /// page's items.
-    fn push(&mut self, item: Item) {
-        match self.open.iter_mut().rev().find(|cell| cell.rect.is_some()) {
-            Some(cell) => cell.run.push(item),
-            None => self.out.push(item),
+    /// Adds `item`, with its item sources `sources`, to the group of the innermost open cell
+    /// with a text/fill clip, or to the page's items.
+    fn push(&mut self, item: Item, sources: &[ItemSource]) {
+        if let Some(cell) = self.open.iter_mut().rev().find(|cell| cell.rect.is_some()) {
+            cell.run.push(item);
+            cell.run_sources.extend_from_slice(sources);
+        } else {
+            self.out.push(item);
+            self.out_sources.extend_from_slice(sources);
         }
     }
 
@@ -619,8 +653,8 @@ impl Walk {
             return;
         };
         let clipped = cell.rect.is_some();
-        if let Some(group) = cell.group() {
-            self.push(group);
+        if let Some((group, sources)) = cell.group() {
+            self.push(group, &sources);
         }
         if clipped && self.outside_cell_groups() && self.front.len() == cell.front_start {
             let finished = cell.out_start..self.out.len();
@@ -638,14 +672,20 @@ impl Walk {
     /// Closes the groups of all the open cells, the innermost first, each into the group of
     /// the cell around it, before an item that stands alone.
     fn close_runs(&mut self) {
-        let mut inner = None;
+        let mut inner: Option<(Item, Vec<ItemSource>)> = None;
         for cell in self.open.iter_mut().rev() {
             if cell.rect.is_some() {
-                cell.run.extend(inner.take());
+                if let Some((group, sources)) = inner.take() {
+                    cell.run.push(group);
+                    cell.run_sources.extend(sources);
+                }
                 inner = cell.group();
             }
         }
-        self.out.extend(inner);
+        if let Some((group, sources)) = inner {
+            self.out.push(group);
+            self.out_sources.extend(sources);
+        }
     }
 }
 
@@ -655,6 +695,20 @@ mod tests {
     use f_office_units::{Edges, Length};
 
     use super::{CellClips, ItemPlaces, group_clip, intersect_rect};
+    use crate::item_sources::{ItemSource, walked};
+
+    /// The page's items that `clips` makes of `items`, each of another source, with their item
+    /// places; their item sources follow the walk into the groups that paint on the page.
+    fn applied(
+        clips: &mut CellClips,
+        items: Vec<Item>,
+        starts: &[usize],
+    ) -> (Vec<Item>, ItemPlaces) {
+        let sources = vec![ItemSource::Other; items.len()];
+        let (items, places, given) = clips.apply(items, &sources, starts);
+        assert_eq!(walked(&items, &given), given.len());
+        (items, places)
+    }
 
     fn fill(y: i64) -> Item {
         Item::Rect(Rect {
@@ -714,7 +768,7 @@ mod tests {
         clips.push(1..9, Some(rect(1)), rect(1));
         clips.push(9..10, Some(rect(9)), rect(9));
         let starts: Vec<usize> = (0..=items.len()).collect();
-        let (items, places) = clips.apply(items, &starts);
+        let (items, places) = applied(&mut clips, items, &starts);
         (items, places, clips)
     }
 
@@ -754,7 +808,7 @@ mod tests {
         clips.push(4..6, Some(rect(4)), rect(4));
         clips.drawing(5..6, true);
         let starts: Vec<usize> = (0..=items.len()).collect();
-        let (items, places) = clips.apply(items, &starts);
+        let (items, places) = applied(&mut clips, items, &starts);
         assert_eq!(shape(&items), "0 [1] (p2) [3] [4] p5");
         assert_eq!(places.cell_places(&(1..4)), Some(1..4));
         assert_eq!(places.cell_places(&(4..6)), None);
@@ -768,7 +822,7 @@ mod tests {
         clips.push(1..3, Some(rect(1)), rect(1));
         clips.push(0..5, Some(rect(0)), rect(0));
         let starts: Vec<usize> = (0..=items.len()).collect();
-        let (items, _) = clips.apply(items, &starts);
+        let (items, _) = applied(&mut clips, items, &starts);
         assert_eq!(shape(&items), "[0 [1]] (p2) [3] (p4)");
         let Item::Group(nested_pic) = &items[1] else {
             panic!("expected page clip group for nested cell picture");
@@ -792,7 +846,7 @@ mod tests {
         clips.push(0..3, None, rect(2));
         clips.drawing(2..3, true);
         let starts: Vec<usize> = (0..=items.len()).collect();
-        let (items, _) = clips.apply(items, &starts);
+        let (items, _) = applied(&mut clips, items, &starts);
         assert_eq!(shape(&items), "0 (p1) p2");
     }
 
@@ -815,7 +869,7 @@ mod tests {
         clips.push(3..4, None, rect(3));
         clips.push(4..6, None, rect(4));
         let starts: Vec<usize> = (0..=items.len()).collect();
-        let (items, places) = clips.apply(items, &starts);
+        let (items, places) = applied(&mut clips, items, &starts);
         assert_eq!(shape(&items), "0 1 2 (p3) 4 5 6");
         assert_eq!(places.finished(1..3), Some(1..3));
         assert_eq!(places.finished(4..6), Some(4..6));
@@ -850,7 +904,7 @@ mod tests {
         let mut clips = CellClips::new();
         clips.push(1..3, Some(rect(1)), rect(1));
         clips.push(3..4, Some(rect(3)), rect(3));
-        let (items, _) = clips.apply(items, &starts);
+        let (items, _) = applied(&mut clips, items, &starts);
         assert_eq!(shape(&items), "0 [1 2] [3]");
     }
 
@@ -863,7 +917,7 @@ mod tests {
         let starts: Vec<usize> = (0..=items.len()).collect();
         let inner = Item::Group(Group::of_cell(items.clone(), group_clip(rect(0))));
         let outer = Item::Group(Group::of_cell(vec![inner], group_clip(rect(5))));
-        assert_eq!(clips.apply(items, &starts).0, [outer]);
+        assert_eq!(applied(&mut clips, items, &starts).0, [outer]);
     }
 
     #[test]
@@ -873,7 +927,7 @@ mod tests {
         clips.push(1..4, Some(rect(1)), rect(1));
         clips.drawing(1..3, false);
         let starts: Vec<usize> = (0..=items.len()).collect();
-        assert_eq!(shape(&clips.apply(items, &starts).0), "0 1 2 [3]");
+        assert_eq!(shape(&applied(&mut clips, items, &starts).0), "0 1 2 [3]");
     }
 
     #[test]
@@ -886,7 +940,10 @@ mod tests {
         clips.drawing(2..4, true);
         clips.push(5..7, Some(rect(5)), rect(5));
         let starts: Vec<usize> = (0..=items.len()).collect();
-        assert_eq!(shape(&clips.apply(items, &starts).0), "0 [1 4] [5 6] 2 3");
+        assert_eq!(
+            shape(&applied(&mut clips, items, &starts).0),
+            "0 [1 4] [5 6] 2 3"
+        );
     }
 
     #[test]
@@ -898,7 +955,7 @@ mod tests {
         clips.drawing(1..3, true);
         clips.drawing(4..5, false);
         let starts: Vec<usize> = (0..=items.len()).collect();
-        assert_eq!(shape(&clips.apply(items, &starts).0), "0 3 4 5 1 2");
+        assert_eq!(shape(&applied(&mut clips, items, &starts).0), "0 3 4 5 1 2");
     }
 
     #[test]
@@ -910,7 +967,7 @@ mod tests {
         clips.push(0..5, Some(rect(0)), rect(0));
         clips.drawing(2..3, false);
         let starts = [0, 1, 2, 2, 3, 4];
-        assert_eq!(shape(&clips.apply(items, &starts).0), "[0 1 2 3]");
+        assert_eq!(shape(&applied(&mut clips, items, &starts).0), "[0 1 2 3]");
     }
 
     #[test]
@@ -941,7 +998,7 @@ mod tests {
         clips.lead(9..10);
         clips.push(9..10, Some(rect(9)), rect(9));
         let starts: Vec<usize> = (0..=items.len()).collect();
-        let items = clips.apply(items, &starts).0;
+        let items = applied(&mut clips, items, &starts).0;
         assert_eq!(clips, CellClips::new());
         shape(&items)
     }
@@ -955,5 +1012,55 @@ mod tests {
         assert_eq!(cells_after_leads(9), "0 1 2 [3 4] 5 6 7 8 9");
         // A lead that holds no item changes nothing.
         assert_eq!(cells_after_leads(1), "0 [1 2 [3 4] 5 6 7 8] 9");
+    }
+
+    /// The item sources of the items that `clips` makes of `items`, whose sources are, by turns,
+    /// a header's, a footer's and a decoration's.
+    fn sources_after(clips: &mut CellClips, items: Vec<Item>) -> Vec<ItemSource> {
+        let turns = [
+            ItemSource::Header,
+            ItemSource::Footer,
+            ItemSource::Decoration,
+        ];
+        let sources: Vec<ItemSource> = turns.into_iter().cycle().take(items.len()).collect();
+        let starts: Vec<usize> = (0..=items.len()).collect();
+        clips.apply(items, &sources, &starts).2
+    }
+
+    /// Each item keeps its source, each group that paints on the page has a group source before
+    /// those of its items, nested groups too, and a floating drawing's items take another
+    /// source, behind the text and in front of it.
+    #[test]
+    fn gives_the_items_of_each_group_their_own_sources_after_the_group_s() {
+        use ItemSource::{Decoration as D, Footer as F, Group as G, Header as H, Other as O};
+        let items: Vec<Item> = (0..10).map(fill).collect();
+        let mut clips = CellClips::new();
+        clips.push(3..5, Some(rect(3)), rect(3));
+        clips.drawing(6..7, false);
+        clips.push(1..9, Some(rect(1)), rect(1));
+        clips.push(9..10, Some(rect(9)), rect(9));
+        // "0 [1 2 [3 4] 5] 6 [7 8] [9]"
+        let nested = [H, G, F, D, G, H, F, D, O, G, F, D, G, H];
+        assert_eq!(sources_after(&mut clips, items), nested);
+        let items = vec![fill(0), fill(1), picture(2), fill(3), fill(4), picture(5)];
+        clips.push(1..4, Some(rect(1)), rect(1));
+        clips.push(4..6, Some(rect(4)), rect(4));
+        clips.drawing(5..6, true);
+        // "0 [1] (p2) [3] [4] p5"
+        let parted = [H, G, F, G, D, G, H, G, F, O];
+        assert_eq!(sources_after(&mut clips, items), parted);
+    }
+
+    /// A group whose clip has no area shows nothing and takes one source for all its items.
+    #[test]
+    fn gives_a_group_that_shows_nothing_one_source() {
+        let mut clips = CellClips::new();
+        clips.push(0..3, Some(Edges::default()), Edges::default());
+        let sources = sources_after(&mut clips, (0..3).map(fill).collect());
+        assert_eq!(sources, [ItemSource::Other]);
+        clips.push(0..1, Some(Edges::default()), Edges::default());
+        let starts = [0, 1];
+        let (_, _, sources) = clips.apply(vec![fill(0)], &[ItemSource::Decoration], &starts);
+        assert_eq!(sources, [ItemSource::Decoration]);
     }
 }

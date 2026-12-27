@@ -5,12 +5,14 @@
 use std::fmt;
 use std::io::Write;
 
-use f_office_paint::Page;
+use f_office_paint::{Group, Item, Page};
+use f_office_units::Length;
 use pdf_writer::types::{ArtifactAttachment, ArtifactSubtype, ArtifactType, StructRole};
 use pdf_writer::writers::StructTreeRoot;
 use pdf_writer::{Chunk, Content, Finish, Name, Null, Ref};
 
 use crate::Error;
+use crate::navigation::{PdfLink, annotation_rect};
 use crate::stream::StreamPdf;
 
 /// The logical structure that a tagged PDF carries beside its pages: the language of its text, a
@@ -29,8 +31,9 @@ pub struct PdfStructure {
     /// structure tree.
     pub nodes: Vec<PdfStructNode>,
     /// For each page, counted from 0, the tag of each of its display list items in the order of
-    /// [`f_office_paint::Page::items`]. A page whose list is empty, or that has no list, has no
-    /// marked content.
+    /// a walk of [`f_office_paint::Page::items`] that meets each item in turn and, right after
+    /// a group whose tag is [`PdfItemTag::Group`], the items of the group. A page whose list is
+    /// empty, or that has no list, has no marked content.
     pub page_tags: Vec<Vec<PdfItemTag>>,
 }
 
@@ -101,6 +104,13 @@ pub enum PdfStructChild {
         /// The sequence's marked-content identifier on its page.
         mcid: u32,
     },
+    /// The link annotation of the link at the place `link` of
+    /// [`crate::PdfNavigation::links`], counted from 0, by an object reference (`/OBJR`); the
+    /// annotation's `/StructParent` names the element in the parent tree.
+    Link {
+        /// The link's place among the links of the navigation.
+        link: usize,
+    },
 }
 
 /// What one display list item of a page is in the structure.
@@ -114,12 +124,16 @@ pub enum PdfItemTag {
     /// as a running header or a table border.
     Artifact(PdfArtifactKind),
     /// The item is part of the marked-content sequence of the identifier `mcid` on its page.
-    /// The items of one identifier follow one another on the page, and one child of one element
-    /// names the sequence.
+    /// The items of one identifier follow one another on the page, inside one group, and one
+    /// child of one element names the sequence.
     Content {
-        /// The sequence's marked-content identifier, below the count of the page's items.
+        /// The sequence's marked-content identifier, below the count of the page's tags.
         mcid: u32,
     },
+    /// The item is a group without marked content around it whose items have tags of their
+    /// own, which follow its tag: a group that paints on the page itself, inside its clip if it
+    /// has one, and that shows something, such as the group of a table cell's items.
+    Group,
 }
 
 /// The kind of an artifact, which its property list gives, or the lack of one.
@@ -265,19 +279,28 @@ pub enum PdfStructureFault {
         /// The page, counted from 0.
         page: usize,
     },
-    /// A page's list of tags is neither empty nor as long as the page's list of items.
+    /// A page's list of tags is neither empty nor as long as the walk of the page's items that
+    /// goes into the groups of a group tag.
     TagCount {
         /// The page, counted from 0.
         page: usize,
     },
-    /// A marked-content identifier is not below the count of its page's items.
+    /// A group tag names an item that is no group which paints on the page itself and shows
+    /// something: another item, a group that paints as a layer of its own, or a group that
+    /// shows nothing.
+    NotAGroup {
+        /// The page, counted from 0.
+        page: usize,
+    },
+    /// A marked-content identifier is not below the count of its page's tags.
     McidRange {
         /// The page, counted from 0.
         page: usize,
         /// The identifier.
         mcid: u32,
     },
-    /// The items of one marked-content identifier do not follow one another on the page.
+    /// The items of one marked-content identifier do not follow one another on the page inside
+    /// one group.
     SplitContent {
         /// The page, counted from 0.
         page: usize,
@@ -321,6 +344,18 @@ pub enum PdfStructureFault {
         /// The element.
         node: PdfStructId,
     },
+    /// A child of an element names a link that the navigation does not have, or one that gets
+    /// no link annotation: a link with no area on its page, with an empty address, or with a
+    /// destination on a page that the display list does not have.
+    MissingLink {
+        /// The link's place among the links of the navigation.
+        link: usize,
+    },
+    /// More than one child of the elements names one link.
+    SharedLink {
+        /// The link's place among the links of the navigation.
+        link: usize,
+    },
 }
 
 impl fmt::Display for PdfStructureFault {
@@ -331,9 +366,13 @@ impl fmt::Display for PdfStructureFault {
             Self::TagCount { page } => {
                 write!(f, "the tags of page {page} do not match its items")
             }
+            Self::NotAGroup { page } => write!(
+                f,
+                "a group tag of page {page} names no group that paints on the page and shows something"
+            ),
             Self::McidRange { page, mcid } => write!(
                 f,
-                "marked content {mcid} of page {page} is not below the count of its items"
+                "marked content {mcid} of page {page} is not below the count of its tags"
             ),
             Self::SplitContent { page, mcid } => write!(
                 f,
@@ -368,27 +407,36 @@ impl fmt::Display for PdfStructureFault {
                     node.index()
                 )
             }
+            Self::MissingLink { link } => write!(
+                f,
+                "a structure element names link {link}, which has no link annotation"
+            ),
+            Self::SharedLink { link } => {
+                write!(f, "more than one structure element names link {link}")
+            }
         }
     }
 }
 
 impl std::error::Error for PdfStructureFault {}
 
-/// What one item of a tagged page has around it in the content stream.
+/// What one item of a tagged page has around it in the content stream: for a group whose items
+/// have marks of their own, those marks follow its mark, in the order of the page's tags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ItemMark {
     Unmarked,
     Artifact(PdfArtifactKind),
     Content { mcid: i32 },
+    Group,
 }
 
 impl ItemMark {
-    /// Opens the marked-content sequence of the mark, or nothing for an unmarked item. The
-    /// sequence of a structure element's content takes the tag `/Span`, whatever the element's
-    /// role, as Word for Windows writes it.
+    /// Opens the marked-content sequence of the mark, or nothing for an unmarked item and for a
+    /// group whose items have marks of their own. The sequence of a structure element's content
+    /// takes the tag `/Span`, whatever the element's role, as Word for Windows writes it.
     pub(crate) fn open(self, content: &mut Content) {
         match self {
-            Self::Unmarked => {}
+            Self::Unmarked | Self::Group => {}
             Self::Artifact(kind) => kind.open(content),
             Self::Content { mcid } => {
                 content
@@ -400,25 +448,52 @@ impl ItemMark {
     }
 }
 
-/// A structure checked against the pages of its display list, as the writer takes it.
+/// A structure checked against the pages of its display list and the links of its navigation,
+/// as the writer takes it.
 pub(crate) struct Tagging<'s> {
     structure: &'s PdfStructure,
-    /// For each page, the mark of each of its items, or nothing for a page without marks.
+    /// For each page, the mark of each of its items in the order of its tags, or nothing for a
+    /// page without marks.
     marks: Vec<Vec<ItemMark>>,
     /// For each page, the element of each marked-content identifier up to the last that the
     /// page uses, or nothing for a page without one.
     owners: Vec<Vec<Option<usize>>>,
     /// The element that each element is the child of, or `None` for the root.
     parents: Vec<Option<usize>>,
+    /// The links that elements name, by their place among the links of the navigation, each
+    /// with its page and its element. The annotation of the link at place `n` of this list has
+    /// the key of the page count plus `n` in the parent tree.
+    links: Vec<NamedLink>,
+    /// The count of the pages, the first key of a link annotation in the parent tree.
+    page_count: usize,
+}
+
+/// A link that a child of an element names.
+#[derive(Clone, Copy)]
+struct NamedLink {
+    /// Its place among the links of the navigation.
+    link: usize,
+    /// Its page, counted from 0.
+    page: usize,
+    /// The element whose child names it.
+    element: usize,
 }
 
 impl<'s> Tagging<'s> {
-    /// Checks `structure` against `pages`.
-    pub(crate) fn check(structure: &'s PdfStructure, pages: &[Page]) -> Result<Self, Error> {
-        Self::checked(structure, pages).map_err(Error::Structure)
+    /// Checks `structure` against `pages` and the links `links` of the navigation.
+    pub(crate) fn check(
+        structure: &'s PdfStructure,
+        links: &[PdfLink],
+        pages: &[Page],
+    ) -> Result<Self, Error> {
+        Self::checked(structure, links, pages).map_err(Error::Structure)
     }
 
-    fn checked(structure: &'s PdfStructure, pages: &[Page]) -> Result<Self, PdfStructureFault> {
+    fn checked(
+        structure: &'s PdfStructure,
+        links: &[PdfLink],
+        pages: &[Page],
+    ) -> Result<Self, PdfStructureFault> {
         if structure.lang.as_deref() == Some("") {
             return Err(PdfStructureFault::EmptyLanguage);
         }
@@ -439,17 +514,32 @@ impl<'s> Tagging<'s> {
             .enumerate()
             .map(|(page, (tags, owners))| marks(page, tags, owners))
             .collect::<Result<Vec<_>, _>>()?;
+        let page_heights: Vec<Length> = pages.iter().map(Page::height).collect();
+        let links = named_links(&structure.nodes, links, &page_heights)?;
         Ok(Self {
             structure,
             marks,
             owners,
             parents,
+            links,
+            page_count: pages.len(),
         })
     }
 
-    /// The marks of the items of page `page`, or nothing for a page without marks.
+    /// The marks of the items of page `page` in the order of its tags, or nothing for a page
+    /// without marks.
     pub(crate) fn page_marks(&self, page: usize) -> &[ItemMark] {
         self.marks.get(page).map_or(&[], Vec::as_slice)
+    }
+
+    /// The key in the parent tree of the annotation of the link at the place `link` of the
+    /// navigation's links, which its `/StructParent` gives, when an element names the link.
+    pub(crate) fn link_key(&self, link: usize) -> Option<i32> {
+        let at = self
+            .links
+            .binary_search_by_key(&link, |named| named.link)
+            .ok()?;
+        i32::try_from(self.page_count.checked_add(at)?).ok()
     }
 
     /// The key of page `page` in the parent tree, which its `/StructParents` gives, when the
@@ -467,11 +557,14 @@ impl<'s> Tagging<'s> {
         self.structure.lang.as_deref()
     }
 
-    /// Writes the structure elements and the structure tree root with its parent tree, and
-    /// returns the structure tree root, or `None` when the structure has no element.
+    /// Writes the structure elements and the structure tree root with its parent tree, where
+    /// `annotations` gives the object of the link annotation of each link of the navigation that
+    /// has one, and returns the structure tree root, or `None` when the structure has no
+    /// element.
     pub(crate) fn emit_tree<W: Write>(
         &self,
         page_refs: &[Ref],
+        annotations: &[Option<Ref>],
         pdf: &mut StreamPdf<'_, W>,
     ) -> Result<Option<Ref>, Error> {
         let nodes = &self.structure.nodes;
@@ -494,6 +587,20 @@ impl<'s> Tagging<'s> {
                 .copied()
                 .ok_or(Error::Structure(PdfStructureFault::MissingPage { page }))
         };
+        let named_link = |link: usize| {
+            let missing = || Error::Structure(PdfStructureFault::MissingLink { link });
+            let at = self
+                .links
+                .binary_search_by_key(&link, |named| named.link)
+                .map_err(|_| missing())?;
+            let named = self.links.get(at).ok_or_else(missing)?;
+            let annotation = annotations
+                .get(link)
+                .copied()
+                .flatten()
+                .ok_or_else(missing)?;
+            Ok::<_, Error>((page_ref(named.page)?, annotation))
+        };
         for ((node, &id), &parent) in nodes.iter().zip(&node_refs).zip(&self.parents) {
             let parent = parent.map_or(Ok(root_ref), node_ref)?;
             let mut chunk = Chunk::new();
@@ -510,6 +617,10 @@ impl<'s> Tagging<'s> {
                             .marked_content_ref()
                             .page(page_ref(page)?)
                             .marked_content_id(mcid_number(page, mcid).map_err(Error::Structure)?);
+                    }
+                    PdfStructChild::Link { link } => {
+                        let (page, annotation) = named_link(link)?;
+                        children.object_ref().page(page).object(annotation);
                     }
                 }
             }
@@ -536,9 +647,19 @@ impl<'s> Tagging<'s> {
                     };
                 }
             }
+            for named in &self.links {
+                let key = self.link_key(named.link).ok_or(Error::Structure(
+                    PdfStructureFault::MissingLink { link: named.link },
+                ))?;
+                nums.item(key);
+                nums.item(node_ref(named.element)?);
+            }
         }
-        let next_key = i32::try_from(page_refs.len())
-            .map_err(|_| Error::Write("too many pages for PDF".into()))?;
+        let next_key = page_refs
+            .len()
+            .checked_add(self.links.len())
+            .and_then(|keys| i32::try_from(keys).ok())
+            .ok_or_else(|| Error::Write("too many pages and links for PDF".into()))?;
         root.parent_tree_next_key(next_key);
         root.finish();
         pdf.emit(root_ref, &chunk)?;
@@ -575,7 +696,7 @@ fn parents(nodes: &[PdfStructNode]) -> Result<Vec<Option<usize>>, PdfStructureFa
         let children = nodes.get(index).map_or(&[][..], |node| &node.children);
         stack.extend(children.iter().filter_map(|child| match *child {
             PdfStructChild::Node(id) => Some(id.index()),
-            PdfStructChild::Content { .. } => None,
+            PdfStructChild::Content { .. } | PdfStructChild::Link { .. } => None,
         }));
     }
     match reached.iter().position(|&seen| !seen) {
@@ -587,7 +708,8 @@ fn parents(nodes: &[PdfStructNode]) -> Result<Vec<Option<usize>>, PdfStructureFa
 }
 
 /// Which marked-content identifiers the tags of page `page` use, each below the count of the
-/// page's items and with its items one after another.
+/// page's tags and with its items one after another inside one group, when the tags follow the
+/// walk of the page's items that goes into the groups of a group tag.
 fn used_mcids(
     page: usize,
     items: &Page,
@@ -596,30 +718,114 @@ fn used_mcids(
     let Some(tags) = tags.filter(|tags| !tags.is_empty()) else {
         return Ok(Vec::new());
     };
-    let count = items.items().len();
-    if tags.len() != count {
+    let mut walk = TagWalk {
+        page,
+        tags: tags.iter(),
+        used: vec![false; tags.len()],
+        last: None,
+    };
+    walk.items(items.items())?;
+    if walk.tags.next().is_some() {
         return Err(PdfStructureFault::TagCount { page });
     }
-    let mut used = vec![false; count];
-    let mut last = None;
-    for tag in tags {
-        let PdfItemTag::Content { mcid } = *tag else {
-            last = None;
-            continue;
-        };
-        if last != Some(mcid) {
+    Ok(walk.used)
+}
+
+/// The walk of a page's items beside its tags: the tags not met yet, which identifiers the
+/// tags met so far use, and the identifier of the item before, when it was content of the
+/// same group.
+struct TagWalk<'t> {
+    page: usize,
+    tags: std::slice::Iter<'t, PdfItemTag>,
+    used: Vec<bool>,
+    last: Option<u32>,
+}
+
+impl TagWalk<'_> {
+    /// Meets each of `items` with its tag, and the items of a group of a group tag right after
+    /// the group's tag.
+    fn items(&mut self, items: &[Item]) -> Result<(), PdfStructureFault> {
+        let page = self.page;
+        for item in items {
+            let tag = *self
+                .tags
+                .next()
+                .ok_or(PdfStructureFault::TagCount { page })?;
+            match tag {
+                PdfItemTag::Group => {
+                    let group = opened_group(item).ok_or(PdfStructureFault::NotAGroup { page })?;
+                    self.last = None;
+                    self.items(&group.items)?;
+                    self.last = None;
+                }
+                PdfItemTag::Content { mcid } => self.content(mcid)?,
+                PdfItemTag::Unmarked | PdfItemTag::Artifact(_) => self.last = None,
+            }
+        }
+        Ok(())
+    }
+
+    /// Meets an item of the identifier `mcid`.
+    fn content(&mut self, mcid: u32) -> Result<(), PdfStructureFault> {
+        let page = self.page;
+        if self.last != Some(mcid) {
             let range = PdfStructureFault::McidRange { page, mcid };
             let index = usize::try_from(mcid).map_err(|_| range)?;
-            let seen = used.get_mut(index).ok_or(range)?;
+            let seen = self.used.get_mut(index).ok_or(range)?;
             if *seen {
                 return Err(PdfStructureFault::SplitContent { page, mcid });
             }
             *seen = true;
             mcid_number(page, mcid).map_err(|_| range)?;
         }
-        last = Some(mcid);
+        self.last = Some(mcid);
+        Ok(())
     }
-    Ok(used)
+}
+
+/// The group of `item` when the writer can open it on the page for the marks of its items: a
+/// group that paints on the page itself ([`Group::paints_on_page`]).
+pub(crate) fn opened_group(item: &Item) -> Option<&Group> {
+    match item {
+        Item::Group(group) if group.paints_on_page() => Some(group),
+        _ => None,
+    }
+}
+
+/// The links that the children of the elements `nodes` name, by their place among the links
+/// `links` of the navigation, each with its page and its element, when each names a link that
+/// gets an annotation on a page of the heights `page_heights` and no two name one link.
+fn named_links(
+    nodes: &[PdfStructNode],
+    links: &[PdfLink],
+    page_heights: &[Length],
+) -> Result<Vec<NamedLink>, PdfStructureFault> {
+    let mut named = Vec::new();
+    for (element, node) in nodes.iter().enumerate() {
+        for child in &node.children {
+            let PdfStructChild::Link { link } = *child else {
+                continue;
+            };
+            let target = links
+                .get(link)
+                .filter(|target| annotation_rect(target, page_heights).is_some())
+                .ok_or(PdfStructureFault::MissingLink { link })?;
+            named.push(NamedLink {
+                link,
+                page: target.page,
+                element,
+            });
+        }
+    }
+    named.sort_by_key(|named| named.link);
+    let shared = named.windows(2).find_map(|pair| match pair {
+        [first, second] if first.link == second.link => Some(first.link),
+        _ => None,
+    });
+    if let Some(link) = shared {
+        return Err(PdfStructureFault::SharedLink { link });
+    }
+    Ok(named)
 }
 
 /// For each page, the element that names each marked-content identifier that the page uses, up
@@ -669,6 +875,7 @@ fn marks(
         .map(|tag| match *tag {
             PdfItemTag::Unmarked => Ok(ItemMark::Unmarked),
             PdfItemTag::Artifact(kind) => Ok(ItemMark::Artifact(kind)),
+            PdfItemTag::Group => Ok(ItemMark::Group),
             PdfItemTag::Content { mcid } => {
                 let owned = usize::try_from(mcid)
                     .ok()

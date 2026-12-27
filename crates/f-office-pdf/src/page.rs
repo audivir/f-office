@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use f_office_paint::{
-    self as paint, GlyphRun, GradientItem, GradientStop, GroupClip, ImageItem, Page, Painted,
+    self as paint, GlyphRun, GradientItem, GradientStop, GroupClip, ImageItem, Item, Page, Painted,
     PathItem, Rect as PaintRect, Rgb, TilingItem,
 };
 use f_office_units::Length;
@@ -18,10 +18,11 @@ use crate::fonts::UsedFonts;
 use crate::images::EmittedImages;
 use crate::navigation::{PdfLink, emit_page_links};
 use crate::stream::{StreamPdf, deflate};
-use crate::structure::ItemMark;
+use crate::structure::{ItemMark, opened_group};
 use crate::{
-    Anchor, Error, FillAnchor, SideStart, Warning, Warnings, clip_commands, decimal, points,
-    printed, side_scale, stop_offset, text, to_f32, turn_entries, upright_run, upright_start,
+    Anchor, Error, FillAnchor, PdfStructureFault, SideStart, Warning, Warnings, clip_commands,
+    decimal, points, printed, side_scale, stop_offset, text, to_f32, turn_entries, upright_run,
+    upright_start,
 };
 
 /// Shared cross-page registries for streaming a PDF document.
@@ -134,9 +135,11 @@ pub(crate) struct PagePlace<'a> {
     pub(crate) page_heights: &'a [Length],
 }
 
-/// The marked content of a page: the mark of each of its items, or nothing for a page without
-/// marks, and its key in the parent tree when it has marked content of the structure.
+/// The marked content of a page: its place, counted from 0, the mark of each of its items in
+/// the order of its tags, or nothing for a page without marks, and its key in the parent tree
+/// when it has marked content of the structure.
 pub(crate) struct PageMarks<'a> {
+    pub(crate) page: usize,
     pub(crate) marks: &'a [ItemMark],
     pub(crate) struct_parents: Option<i32>,
 }
@@ -150,15 +153,17 @@ enum PageDrawing {
     Direct,
 }
 
-/// Streams one [`Page`] straight to `state.pdf` using its pre-allocated object, emitting any
-/// link annotations targeting the page.
+/// Streams one [`Page`] straight to `state.pdf` using its pre-allocated object, with the link
+/// annotations of the links `page_links` on the page, each with its place among the links of
+/// the navigation and its key in the parent tree when the structure names it, and returns the
+/// place and the object of each annotation that it wrote.
 pub(crate) fn write_page<W: Write>(
     page: &Page,
     place: &PagePlace<'_>,
-    page_links: &[&PdfLink],
+    page_links: &[(usize, &PdfLink, Option<i32>)],
     marks: &PageMarks<'_>,
     state: &mut DocState<'_, '_, W>,
-) -> Result<(), Error> {
+) -> Result<Vec<(usize, Ref)>, Error> {
     let width = points(page.width());
     let height = points(page.height());
     if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
@@ -171,16 +176,16 @@ pub(crate) fn write_page<W: Write>(
         resources: PageResources::default(),
         bounds: PageBounds::new(width, height),
     };
-    let (content_ref, drawing) = emit_drawing(&mut ctx, page, marks.marks, state)?;
+    let (content_ref, drawing) = emit_drawing(&mut ctx, page, marks, state)?;
 
     // Emit clickable link annotations for this page (if any).
-    let annot_refs = emit_page_links(
+    let annotations = emit_page_links(
         page_links,
-        page.height(),
         place.page_refs,
         place.page_heights,
         &mut state.pdf,
     )?;
+    let annot_refs: Vec<Ref> = annotations.iter().map(|&(_, annot)| annot).collect();
 
     // Emit the Page dictionary immediately.
     let mut dict_chunk = Chunk::new();
@@ -205,7 +210,7 @@ pub(crate) fn write_page<W: Write>(
     }
     entry.finish();
     state.pdf.emit(place.leaf, &dict_chunk)?;
-    Ok(())
+    Ok(annotations)
 }
 
 /// Writes the drawing of a page and its content stream, and returns the content stream and
@@ -214,10 +219,10 @@ pub(crate) fn write_page<W: Write>(
 fn emit_drawing<W: Write>(
     ctx: &mut PageCtx,
     page: &Page,
-    marks: &[ItemMark],
+    marks: &PageMarks<'_>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(Ref, PageDrawing), Error> {
-    if marks.is_empty() {
+    if marks.marks.is_empty() {
         let mut painted = page.painted().into_iter();
         write_items(ctx, &mut painted, state)?;
         return emit_form_drawing(ctx, state);
@@ -261,23 +266,73 @@ fn emit_form_drawing<W: Write>(
     Ok((content_ref, PageDrawing::Form(form_ref)))
 }
 
-/// Writes each item of a tagged page inside the marked-content sequence of its mark. Items of
-/// one mark that follow one another share one sequence, and each sequence holds whole items, so
+/// Writes each item of a tagged page inside the marked-content sequence of its mark, and the
+/// items of a group whose mark is [`ItemMark::Group`] inside the group's clip, each inside the
+/// sequence of its own mark, which follows the group's in `marks`. Items of one mark that
+/// follow one another in one group share one sequence, and each sequence holds whole items, so
 /// that it nests with the saved states, clips and groups of its items.
 fn write_marked_items<W: Write>(
     ctx: &mut PageCtx,
     page: &Page,
-    marks: &[ItemMark],
+    marks: &PageMarks<'_>,
+    state: &mut DocState<'_, '_, W>,
+) -> Result<(), Error> {
+    let mut walk = MarkWalk {
+        marks: marks.marks.iter(),
+        page: marks.page,
+    };
+    write_marked_group(ctx, page.items(), &mut walk, state)
+}
+
+/// The marks of a tagged page not met yet, in the order of its tags, which the check of the
+/// structure made as long as the walk of the page's items, and the page's place.
+struct MarkWalk<'m> {
+    marks: std::slice::Iter<'m, ItemMark>,
+    page: usize,
+}
+
+impl MarkWalk<'_> {
+    /// The mark of the next item of the walk.
+    fn next(&mut self) -> Result<ItemMark, Error> {
+        let page = self.page;
+        self.marks
+            .next()
+            .copied()
+            .ok_or(Error::Structure(PdfStructureFault::TagCount { page }))
+    }
+}
+
+/// Writes `items`, the items of a tagged page or of a group of it whose items have marks of
+/// their own, each inside the marked-content sequence of its mark in `walk`.
+fn write_marked_group<W: Write>(
+    ctx: &mut PageCtx,
+    items: &[Item],
+    walk: &mut MarkWalk<'_>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(), Error> {
     let mut current = ItemMark::Unmarked;
-    for (item, &mark) in page.items().iter().zip(marks) {
+    for item in items {
+        let mark = walk.next()?;
         if mark != current {
             if current != ItemMark::Unmarked {
                 ctx.content.end_marked_content();
             }
             mark.open(&mut ctx.content);
             current = mark;
+        }
+        if mark == ItemMark::Group {
+            let page = walk.page;
+            let group = opened_group(item)
+                .ok_or(Error::Structure(PdfStructureFault::NotAGroup { page }))?;
+            if let Some(clip) = &group.clip {
+                begin_clip(ctx, clip)?;
+            }
+            write_marked_group(ctx, &group.items, walk, state)?;
+            if group.clip.is_some() {
+                ctx.content.restore_state();
+            }
+            current = ItemMark::Unmarked;
+            continue;
         }
         let mut painted = item.painted().into_iter();
         write_items(ctx, &mut painted, state)?;
@@ -449,6 +504,15 @@ fn draw_clipped<W: Write>(
     painted: &mut std::vec::IntoIter<Painted<'_>>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(), Error> {
+    begin_clip(ctx, clip)?;
+    let res = write_items(ctx, painted, state);
+    ctx.content.restore_state();
+    res
+}
+
+/// Saves the graphics state and sets `clip`, inside which the items of a group paint until the
+/// state is restored.
+fn begin_clip(ctx: &mut PageCtx, clip: &GroupClip) -> Result<(), Error> {
     let anchor = crate::clip_anchor(ctx.width, ctx.height, &clip.commands);
     let cleaned = paint::fill_commands(&clip.commands);
     let filled = clip_commands(&cleaned);
@@ -463,9 +527,7 @@ fn draw_clipped<W: Write>(
         paint::FillRule::EvenOdd => ctx.content.clip_even_odd().end_path(),
     };
     ctx.content.transform(anchor.undone_matrix());
-    let res = write_items(ctx, painted, state);
-    ctx.content.restore_state();
-    res
+    Ok(())
 }
 
 fn fill_rect(ctx: &mut PageCtx, rect: &PaintRect) {
