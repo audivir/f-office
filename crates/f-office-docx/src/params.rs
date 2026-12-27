@@ -5022,6 +5022,16 @@ pub const NOTES_OF_LINE_TOGETHER_MODE: CompatibilityMode = CompatibilityMode::Mo
 /// - status: measured
 pub const PLACED_ROW_SPLITS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a row with `w:cantSplit` that does not fit on
+/// a page that it starts splits there, on a target whose quirk `CantSplitPageRows` lets the
+/// header rows give way to it. In modes 14 and 12 and in a document that names no mode, the row
+/// stays whole where it starts and runs over the page's foot, below the header rows that repeat
+/// there too.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const CANT_SPLIT_PAGE_ROWS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which the first part of a floating table of the
 /// body placed from the page or the margin that breaks across pages, where the target's quirks
 /// `FloatingTableBreaks` and `FloatingBreakTop` say so, stays in the body: its rows break at the

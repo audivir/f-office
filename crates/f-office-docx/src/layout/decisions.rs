@@ -119,9 +119,9 @@ use crate::quirks::{
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
-    CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds, CellEndListSpace, CellFillRows,
-    CellFillSides, CellFrames, CellLineFills, CellPaintOrder, CellTextRoom, CellTopBand,
-    CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
+    CantSplitPageRows, CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds, CellEndListSpace,
+    CellFillRows, CellFillSides, CellFrames, CellLineFills, CellPaintOrder, CellTextRoom,
+    CellTopBand, CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
     ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, ColumnStretchShares, CommentFill,
     ComputedFieldDecorations, ComputedFieldFormat, ControlObjects, DashedTableJoints,
@@ -2765,6 +2765,32 @@ pub(in crate::layout) fn split_part_page_top<T>(
         SplitPartBelowHeaders::RowBefore => None,
         // quirk: SplitPartBelowHeaders::PageTop (src/quirks.rs)
         SplitPartBelowHeaders::PageTop => Some(page_top()),
+    }
+}
+
+/// How a row with `w:cantSplit` lays out on a page that it starts and does not fit on, in a table
+/// whose rows with it stay whole elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum CantSplitPage {
+    /// It splits there, below the header rows that repeat there, which repeat above each part.
+    SplitsBelowHeaders,
+    /// It splits there, and the header rows repeat above it, or above a part of it on a later
+    /// page, only where the rest of the row fits below them.
+    HeadersGiveWay,
+    /// It stays whole where it starts and runs over the page's foot.
+    StaysWhole,
+}
+
+/// How such a row lays out, where `splits` says whether the document's mode splits it
+/// (`CANT_SPLIT_PAGE_ROWS_MODE`): below the header rows in every mode, or where the target lets
+/// the header rows give way to it (`CantSplitPageRows::HeadersGiveWay`), giving way from that
+/// mode and staying whole below it.
+pub(in crate::layout) const fn cant_split_page(quirks: &Quirks, splits: bool) -> CantSplitPage {
+    match quirks.cant_split_page_rows {
+        CantSplitPageRows::SplitsBelowHeaders => CantSplitPage::SplitsBelowHeaders,
+        // quirk: CantSplitPageRows::HeadersGiveWay (src/quirks.rs)
+        CantSplitPageRows::HeadersGiveWay if splits => CantSplitPage::HeadersGiveWay,
+        CantSplitPageRows::HeadersGiveWay => CantSplitPage::StaysWhole,
     }
 }
 

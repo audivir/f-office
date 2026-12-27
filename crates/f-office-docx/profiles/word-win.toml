@@ -1220,6 +1220,12 @@ value = "LastHeader"
 [quirks.SplitPartBelowHeaders]
 value = "PageTop"
 
+# From mode 15 the header rows repeat above a row with w:cantSplit, or above a part of it on a
+# later page, only where the rest of the row fits below them; below mode 15 the row stays whole
+# where it starts and runs over the page's foot.
+[quirks.CantSplitPageRows]
+value = "HeadersGiveWay"
+
 [quirks.RowLineRoom]
 value = "CellsAbove"
 

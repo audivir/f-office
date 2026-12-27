@@ -56,6 +56,7 @@ impl RegionStart {
                 base_step: row.base_step,
                 wrap_tops: row.wrap_tops,
                 band_span: (!slot.floating).then_some((slot.left, slot.right)),
+                headed_area: row.headed_area,
                 ..PartLimits::fixed(self.first_cut.limit, row.next_top + top, NO_LIMIT, notes)
             },
         };

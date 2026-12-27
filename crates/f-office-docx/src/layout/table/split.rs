@@ -24,6 +24,7 @@ use super::rows::{cell_fills, stays_here};
 use super::shape::{Above, PageEdges};
 use super::{Shape, Slot, align, move_items, move_items_by};
 use crate::grid::Device;
+use crate::layout::decisions::CantSplitPage;
 use crate::layout::line::height::{LineBox, twips_rest};
 use crate::layout::notes::PageNotes;
 use crate::layout::page_items::{FillsEntry, PageItems};
@@ -70,6 +71,11 @@ pub(super) struct PartLimits {
     /// before are placed; the parts after them follow `next_top` and the areas from the
     /// next column or page on. Empty for every other cell.
     pub(super) placed: Vec<PlacedPart>,
+    /// The area, counted from the one where the row starts and from the second after it on,
+    /// whose part starts lower than at the area's top by the given length: the last part of a
+    /// row with `w:cantSplit`, below the header rows that repeat above it alone. A part on the
+    /// next area starts lower with `next_top`.
+    pub(super) headed_area: Option<(usize, Length)>,
 }
 
 /// A placed part: a part of a cell of a row that splits that is fixed already, with the top of
@@ -102,7 +108,26 @@ impl PartLimits {
             keep_first_line: false,
             fn_caps: Vec::new(),
             placed: Vec::new(),
+            headed_area: None,
         }
+    }
+
+    /// Lets the part `step` (`step >= 1`) of a row that splits start `by` lower, below the
+    /// header rows that repeat above it.
+    fn lower_part(&mut self, step: usize, by: Length) {
+        if step == 1 {
+            self.next_top += by;
+        } else {
+            self.headed_area = Some((self.base_step + step, by));
+        }
+    }
+
+    /// How far below its area's top the part on area `area` starts, beyond the room above
+    /// every later part.
+    fn headed_drop(&self, area: usize) -> Length {
+        (self.headed_area)
+            .filter(|&(at, _)| at == area)
+            .map_or(Length::ZERO, |(_, by)| by)
     }
 
     /// Returns any legacy footnote-overflow line-bottom cap for `step`.
@@ -417,6 +442,67 @@ struct SplitParts {
 /// before each cell's part, and the rests at its end where they are known.
 type RowPart = (Length, Length, Vec<Option<FillsEntry>>, Option<RowRests>);
 
+/// What lies above the parts of a row that splits on the pages after its first one, counted
+/// from the part on its first page: the header rows that repeat there, from a part on, and the
+/// page's top above the parts before it.
+#[derive(Clone, Copy)]
+struct LaterEdges {
+    /// What lies above a part below the header rows ([`Layout::later_above`]).
+    headed: Option<Above>,
+    /// The first part that the header rows repeat above.
+    headed_from: usize,
+}
+
+impl LaterEdges {
+    /// Edges of a row whose later parts each stand below the header rows, or at the page's
+    /// top where the table has none.
+    const fn below_headers(headed: Option<Above>) -> Self {
+        Self {
+            headed,
+            headed_from: 1,
+        }
+    }
+
+    /// Edges of a row whose later parts the header rows give way to, each at the page's top.
+    const fn at_page_tops(headed: Option<Above>) -> Self {
+        Self {
+            headed,
+            headed_from: usize::MAX,
+        }
+    }
+
+    /// Whether the header rows give way to some of the later parts.
+    const fn give_way(self) -> bool {
+        self.headed_from > 1
+    }
+
+    /// Whether the header rows repeat above part `step`.
+    const fn has_headers(self, step: usize) -> bool {
+        step >= self.headed_from
+    }
+
+    /// What lies above part `step`.
+    const fn above(self, step: usize) -> Option<Above> {
+        if self.has_headers(step) {
+            self.headed
+        } else {
+            Some(Above::Nothing)
+        }
+    }
+
+    /// The part `step`'s own edge where the row's slots are drawn: the row's top border again
+    /// where the target's row does not meet the header rows above it.
+    fn part_above(self, step: usize) -> Above {
+        self.above(step).unwrap_or(Above::Row)
+    }
+}
+
+/// The parts that a row that splits has after the one on the page after its first, for its
+/// cells `cells`.
+fn later_part_count(cells: &[SplitCell]) -> usize {
+    cells.iter().map(|c| c.later.len()).max().unwrap_or(0)
+}
+
 /// Output of a single `split_cells_with_fn_caps` pass before committing its trial.
 struct SplitPass {
     trial: crate::layout::output::WarningsTrial,
@@ -464,21 +550,21 @@ impl Layout<'_> {
         self.y_rest = saved_y.1;
         self.set_twips(saved_y.2);
         let above = self.page_edges(index, merges).above;
-        let (mut row_limits, later_above) =
-            self.split_row_limits(shape, index, merges, next_start, headers, defer_first_notes);
-        self.cut_for_split(shape, index, merges, &row_limits);
-        let next_above = later_above.unwrap_or(Above::Row);
-        let Some(SplitTrial {
-            mut cells,
-            ranges,
-            mut carried,
-            fills,
-            cont_height,
-        }) = self.split_cells_clearing_floating(
+        let Some((
+            SplitTrial {
+                mut cells,
+                ranges,
+                mut carried,
+                fills,
+                cont_height,
+            },
+            edges,
+            row_limits,
+        )) = self.split_row_parts(
             shape,
             (index, top, above),
-            (&mark, merges, next_start.0),
-            &mut row_limits,
+            (&mark, merges),
+            (next_start, headers, defer_first_notes),
         )
         else {
             return false;
@@ -529,7 +615,9 @@ impl Layout<'_> {
             let here = shape.part_slots(index, above);
             let slots = &*here;
             self.carry_region_records(merges, slots, next, dx);
-            self.headers(shape, index);
+            if edges.has_headers(1) {
+                self.headers(shape, index);
+            }
             self.merge_split_next_notes(&mut cells);
             let top = self.y;
             let (fills, placed) = self.place_carried_cells(slots, merges, (&ranges, carried));
@@ -545,20 +633,128 @@ impl Layout<'_> {
             (top, end, fills, rests)
         };
         // The part of the row on the next page has the row's minimum height again.
+        let step = later_part_count(&cells) + 1;
         let last = self.later_parts(
             shape,
-            (index, later_above, next_above),
+            (index, edges),
             (start_left, mark.lines),
             (&mut cells, merges),
             (top, end, fills, rests),
         );
-        self.finish_split_row(
-            shape,
-            (index, later_above, next_above),
-            last,
-            (mark.lines, merges),
-        );
+        self.finish_split_row(shape, (index, edges, step), last, (mark.lines, merges));
+        self.keep_left_out_room(merges, edges, (step, headers));
         true
+    }
+
+    /// Where the header rows of height `headers` gave way to the row's last part, part `step`,
+    /// notes the page or column of that part with their room, which the content after the
+    /// table keeps below it where the table ends there.
+    fn keep_left_out_room(
+        &self,
+        merges: &mut Merges,
+        edges: LaterEdges,
+        (step, headers): (usize, Length),
+    ) {
+        if edges.give_way() {
+            let area = (self.output.pages.len(), self.column_index);
+            merges.headers_left_out = (!edges.has_headers(step)).then_some((area, headers));
+        }
+    }
+
+    /// Lays out the cells of row `index`, which splits at `top` below `above` on this page,
+    /// for all its parts: below the header rows of height `headers` on the later pages, or at
+    /// their tops where the header rows give way to the row. Gives the split, the edges of its
+    /// later parts and the limits of its parts, or none where no line stays on this page.
+    fn split_row_parts(
+        &mut self,
+        shape: &mut Shape,
+        (index, top, above): (usize, Length, Above),
+        (mark, merges): (&crate::layout::columns::RowMark, &mut Merges),
+        (next_start, headers, defer_first_notes): ((Length, Option<[Length; 3]>), Length, bool),
+    ) -> Option<(SplitTrial, LaterEdges, PartLimits)> {
+        let headed = self.later_above(shape, index);
+        let gives_way = self.headers_give_way(shape, index, merges);
+        let edges = if gives_way {
+            LaterEdges::at_page_tops(headed)
+        } else {
+            LaterEdges::below_headers(headed)
+        };
+        let inset = if gives_way { Length::ZERO } else { headers };
+        let mut row_limits = self.split_row_limits(
+            shape,
+            (index, merges),
+            (next_start, inset, edges.above(1)),
+            defer_first_notes,
+        );
+        self.cut_for_split(shape, index, merges, &row_limits);
+        let at = (index, top, above);
+        let from = (mark, &*merges, next_start.0);
+        let split = if gives_way {
+            // The header rows and the border below them lie above the part that they repeat
+            // above, in place of the row's top border at the page's top.
+            let below = Shape::top_part(&Self::next_page_slots(shape, index, headed));
+            let page_top = Shape::top_part(&Self::next_page_slots(shape, index, edges.above(1)));
+            let lowering = headers + below - page_top;
+            self.split_cells_giving_way(shape, (at, from), &mut row_limits, (edges, lowering))
+        } else {
+            (self.split_cells_clearing_floating(shape, at, from, &mut row_limits))
+                .map(|split| (split, edges))
+        };
+        split.map(|(split, edges)| (split, edges, row_limits))
+    }
+
+    /// Whether the header rows that repeat above row `index` give way to its parts on the
+    /// pages after its first one, as they gave way to it on its first page: a row with
+    /// `w:cantSplit` where the target lets them, in a table with header rows and without
+    /// merged regions that go on into the row.
+    fn headers_give_way(&self, shape: &Shape, index: usize, merges: &Merges) -> bool {
+        self.cant_split_page(shape, index) == Some(CantSplitPage::HeadersGiveWay)
+            && shape.grid.has_headers_above(index)
+            && merges.open.is_empty()
+    }
+
+    /// Splits row `index`, whose later parts the header rows give way to (`edges`), as
+    /// [`Self::split_cells_clearing_floating`] does. The parts start at the page's top, and
+    /// the header rows repeat above the last part where it still fits below them: the row is
+    /// laid out again with that part `lowering` lower, and keeps that layout where it needs no
+    /// more parts so. Gives the split and the edges of its later parts.
+    fn split_cells_giving_way(
+        &mut self,
+        shape: &mut Shape,
+        (at, (mark, merges, next_top_base)): (
+            (usize, Length, Above),
+            (&crate::layout::columns::RowMark, &Merges, Length),
+        ),
+        row_limits: &mut PartLimits,
+        (edges, lowering): (LaterEdges, Length),
+    ) -> Option<(SplitTrial, LaterEdges)> {
+        let from = (mark, merges, next_top_base);
+        let trial = self.output.start_trial();
+        let Some(split) = self.split_cells_clearing_floating(shape, at, from, row_limits) else {
+            self.output.end_trial(trial, true);
+            return None;
+        };
+        let parts = later_part_count(&split.cells);
+        self.output.end_trial(trial, false);
+        self.back_to_row_mark(mark);
+        let step = parts + 1;
+        let mut lowered = row_limits.clone();
+        lowered.lower_part(step, lowering);
+        let trial = self.output.start_trial();
+        let headed = (self.split_cells_clearing_floating(shape, at, from, &mut lowered))
+            .filter(|split| later_part_count(&split.cells) == parts);
+        self.output.end_trial(trial, headed.is_some());
+        if let Some(split) = headed {
+            *row_limits = lowered;
+            let edges = LaterEdges {
+                headed_from: step,
+                ..edges
+            };
+            return Some((split, edges));
+        }
+        self.back_to_row_mark(mark);
+        let split = self.split_cells_clearing_floating(shape, at, from, row_limits)?;
+        Some((split, edges))
     }
 
     /// Ends the column at `end`, below the part of row `index` on it, and starts the next
@@ -721,12 +917,12 @@ impl Layout<'_> {
         })
     }
 
-    /// Closes the last part of a split row on its final page: borders, fills, outline, and
-    /// cursor, which takes the rests at the part's end, as at the end of a row.
+    /// Closes the last part of a split row, part `step`, on its final page: borders, fills,
+    /// outline, and cursor, which takes the rests at the part's end, as at the end of a row.
     fn finish_split_row(
         &mut self,
         shape: &Shape,
-        (index, later_above, next_above): (usize, Option<Above>, Above),
+        (index, edges, step): (usize, LaterEdges, usize),
         (top, end, fills, rests): RowPart,
         (from, merges): (usize, &mut Merges),
     ) {
@@ -734,11 +930,11 @@ impl Layout<'_> {
         // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
         self.table_twips.row_end = rests.filter(|rests| rests.at == end);
         let last = index + 1 == shape.grid.table.rows.len();
-        let next_slots = Self::next_page_slots(shape, index, later_above);
+        let next_slots = Self::next_page_slots(shape, index, edges.above(step));
         // The row's last part starts a page: no vertical line runs on into it, and the row
         // below meets its vertical lines.
         let span = ((RowTop::without_rest(top), end), last);
-        let part = (next_above, PartEnd::RowEnd);
+        let part = (edges.part_above(step), PartEnd::RowEnd);
         let (head, rest) = OutlinePart::around_cells(&self.context.quirks);
         if let Some(head) = head {
             self.part_outline(shape, (index, &next_slots), (top, end), part, head);
@@ -757,23 +953,25 @@ impl Layout<'_> {
         self.carry_row_twips();
     }
 
-    /// Computes the per-page limits and continuation edge style for splitting row `index`.
+    /// Computes the per-page limits for splitting row `index`, whose later parts start
+    /// `headers` below the page's top with `later_above` above them.
     fn split_row_limits(
         &self,
         shape: &Shape,
-        index: usize,
-        merges: &Merges,
-        (next_top, wrap_tops): (Length, Option<[Length; 3]>),
-        headers: Length,
+        (index, merges): (usize, &Merges),
+        ((next_top, wrap_tops), headers, later_above): (
+            (Length, Option<[Length; 3]>),
+            Length,
+            Option<Above>,
+        ),
         defer_first_notes: bool,
-    ) -> (PartLimits, Option<Above>) {
+    ) -> PartLimits {
         let foot_room = shape.split_foot_room(index);
         let limit = self.rows_end(merges) - foot_room;
         let later_limit = self.later_limit(shape, index, merges);
-        let later_above = self.later_above(shape, index);
         let top_inset =
             headers + Shape::top_part(&Self::next_page_slots(shape, index, later_above));
-        let limits = PartLimits {
+        PartLimits {
             limit,
             next_top: next_top + top_inset,
             later_limit,
@@ -787,8 +985,8 @@ impl Layout<'_> {
             keep_first_line: false,
             fn_caps: Vec::new(),
             placed: Vec::new(),
-        };
-        (limits, later_above)
+            headed_area: None,
+        }
     }
 
     /// The slots of row `index` for its continuation parts on pages after the first.
@@ -1095,7 +1293,10 @@ impl Layout<'_> {
         }
         match limits.top_inset {
             Some(inset) => {
-                self.continuation_area_top(limits.base_step + step, limits.wrap_tops) + inset
+                let area = limits.base_step + step;
+                self.continuation_area_top(area, limits.wrap_tops)
+                    + inset
+                    + limits.headed_drop(area)
             }
             None => limits.next_top,
         }
@@ -1161,6 +1362,7 @@ impl Layout<'_> {
                 .get(step..)
                 .unwrap_or_default()
                 .to_vec(),
+            headed_area: holder.limits.headed_area,
         }
     }
 
@@ -1185,25 +1387,27 @@ impl Layout<'_> {
     /// Goes on with a row whose cells need more than two pages. The part of the row from
     /// `top` to `end` is the last one when no cell has a later part. Otherwise each part
     /// ends below the content of its tallest cell, and the next part starts on the page after
-    /// it, below the header rows. Each part draws the borders of `slots`, the row's cells where
-    /// it stands on those pages, and fills its filled cells into its fills entry, `fills` for
-    /// the part from `top`, with the second fills over the lines of the row's records from
-    /// `from` on that lie there. Gives the top, the end and the fills entry of the row's last
-    /// part.
+    /// it, below the header rows where `edges` repeats them above it. Each part draws the
+    /// borders of the row's cells where it stands on those pages, and fills its filled cells
+    /// into its fills entry, `fills` for the part from `top`, with the second fills over the
+    /// lines of the row's records from `from` on that lie there. Gives the top, the end and the
+    /// fills entry of the row's last part.
     fn later_parts(
         &mut self,
         shape: &mut Shape,
-        (index, later_above, above): (usize, Option<Above>, Above),
+        (index, edges): (usize, LaterEdges),
         (start_left, from): (Length, usize),
         (cells, merges): (&mut [SplitCell], &mut Merges),
         (mut top, mut end, mut fills, mut rests): RowPart,
     ) -> RowPart {
-        let parts = cells.iter().map(|c| c.later.len()).max().unwrap_or(0);
+        let parts = later_part_count(cells);
         for part in 0..parts {
             {
+                // The part that ends on this page, the row's part `part + 1`.
+                let later_above = edges.above(part + 1);
                 let slots = Self::next_page_slots(shape, index, later_above);
                 let span = ((RowTop::without_rest(top), end), true);
-                let foot = (above, PartEnd::PageFoot);
+                let foot = (edges.part_above(part + 1), PartEnd::PageFoot);
                 let (head, rest) = OutlinePart::around_cells(&self.context.quirks);
                 if let Some(head) = head {
                     self.part_outline(shape, (index, &slots), (top, end), foot, head);
@@ -1225,10 +1429,12 @@ impl Layout<'_> {
             self.next_column();
             self.realign_and_clear_continuation(shape, (index, Length::ZERO));
             let dx = self.device.snap(shape.grid.left_edge() - start_left);
-            self.headers(shape, index);
+            if edges.has_headers(part + 2) {
+                self.headers(shape, index);
+            }
             top = self.y;
             fills.clear();
-            let slots = Self::next_page_slots(shape, index, later_above);
+            let slots = Self::next_page_slots(shape, index, edges.above(part + 2));
             let next = top + Shape::top_part(&slots);
             let mut ends = Vec::with_capacity(slots.len());
             for (slot, cell) in slots.iter().zip(cells.iter_mut()) {
@@ -1387,6 +1593,7 @@ impl Layout<'_> {
             keep_first_line: row_limits.keep_first_line,
             fn_caps: row_limits.cell_fn_caps(slot.margins.bottom),
             placed: Vec::new(),
+            headed_area: row_limits.headed_area,
         };
         let (first, drawn) = (self.items.len(), self.items.count());
         let (bottom, fragment) = self.fragment_content(slot, top, limits, moved_on);

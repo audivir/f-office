@@ -1476,7 +1476,7 @@ impl Layout<'_> {
         if self.row_starts.stopped() {
             return;
         }
-        self.end_rows(shape, outer);
+        self.end_rows(shape, merges, outer);
     }
 
     /// The cells of the rows of `shape`'s table, the table of the number that the layout just
@@ -1534,9 +1534,15 @@ impl Layout<'_> {
     }
 
     /// Ends the rows of `shape`'s table: the line below the last of them, and the number of
-    /// the table that holds it, `outer`, back.
-    fn end_rows(&mut self, shape: &Shape, outer: usize) {
+    /// the table that holds it, `outer`, back. Where the table ends on the page or column on
+    /// which its header rows gave way to a row with `w:cantSplit` or to its last part, the
+    /// content after it keeps their room below the table.
+    fn end_rows(&mut self, shape: &Shape, merges: &Merges, outer: usize) {
         self.advance_space(shape.bottom_border(shape.grid.table.rows.len().saturating_sub(1)));
+        let area = (self.output.pages.len(), self.column_index);
+        if let Some((_, height)) = merges.headers_left_out.filter(|&(at, _)| at == area) {
+            self.advance_space(height);
+        }
         self.table_number = outer;
     }
 

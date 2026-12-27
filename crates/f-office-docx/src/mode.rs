@@ -435,6 +435,13 @@ impl ModeRules {
         self.holds_from(params::PLACED_ROW_SPLITS_MODE)
     }
 
+    /// Whether a row with `w:cantSplit` that does not fit on a page that it starts splits there,
+    /// where the target lets the header rows give way to it (`CANT_SPLIT_PAGE_ROWS_MODE`).
+    #[must_use]
+    pub fn splits_cant_split_page_rows(self) -> bool {
+        self.holds_from(params::CANT_SPLIT_PAGE_ROWS_MODE)
+    }
+
     /// Whether the first part of a floating table placed from the page or the margin that
     /// breaks across pages stays in the body: it ends above the body's end, and it starts on the
     /// next page where its rows break in the flow below a line of its page

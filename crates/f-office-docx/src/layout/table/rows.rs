@@ -8,7 +8,8 @@ use f_office_units::{Edges, Length};
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::cell_slots::{RowCell, RowPlace};
 use super::merges::{
-    Carried, FirstCut, Merges, Open, OpenDiagonal, RegionCut, RegionStart, Regions, StartState,
+    Carried, FirstCut, Merges, Open, OpenDiagonal, RegionCut, RegionStart, Regions,
+    RepeatedHeaders, StartState,
 };
 use super::shape::{Above, HeaderRoom, PageEdges};
 use super::split::NO_LIMIT;
@@ -19,7 +20,7 @@ use super::{
 use crate::body::{Block, Paragraph};
 use crate::layout::columns::BlockStart;
 use crate::layout::cursor::BodyObserver;
-use crate::layout::decisions::{self, ClipOpening};
+use crate::layout::decisions::{self, CantSplitPage, ClipOpening};
 use crate::layout::floating::Square;
 use crate::layout::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use crate::layout::page_items::FillsEntry;
@@ -297,15 +298,21 @@ impl Layout<'_> {
             self.move_row(shape, (index, top, below_row), &moved);
             return self.row_in_place(shape, index, paginate, merges);
         }
+        // The header rows that repeat above a row with `w:cantSplit` whose rest does not fit
+        // below them give way to it, where the target says so: the row starts at the page's top.
+        let page = self.cant_split_page(shape, index);
+        if page == Some(CantSplitPage::HeadersGiveWay) && self.leave_out_headers(index, merges) {
+            return self.row_in_place(shape, index, paginate, merges);
+        }
         // A region of turned text does not stay open over the page break: its text turns over
         // its part on this page, and its part on the next page holds none.
         merges.cut_turned();
         // From mode 15, `w:cantSplit` does not keep a row whole in a table with `w:tblpPr`,
         // while a kept inline body row stays whole rather than splitting on a non-empty page.
         // A row that is the first thing on its page splits with `w:cantSplit` or keep-next too:
-        // it is taller than the page.
-        let placed = shape.grid.table.props.placement.is_some()
-            && self.settings.mode_rules.splits_placed_rows();
+        // it is taller than the page, unless the target keeps a row with `w:cantSplit` whole
+        // there in the document's mode.
+        let placed = self.placed_row_splits(shape);
         let (kept_whole, modern) = self.kept_row_stays_whole(shape, index);
         let cant_split = shape
             .grid
@@ -313,12 +320,13 @@ impl Layout<'_> {
             .rows
             .get(index)
             .is_some_and(|row| row.cant_split);
+        let first_splits = first && page != Some(CantSplitPage::StaysWhole);
         let splits = shape
             .grid
             .table
             .rows
             .get(index)
-            .is_some_and(|_| placed || first || (!cant_split && !kept_whole))
+            .is_some_and(|_| placed || first_splits || (!cant_split && !kept_whole))
             && (first || self.minimum_fits(shape, (index, top), merges));
         let defer_first_notes =
             !placed && first && (cant_split || kept_whole) && modern && self.page_notes.is_empty();
@@ -344,6 +352,45 @@ impl Layout<'_> {
             return self.row_on_new_page(shape, index, paginate, merges);
         }
         self.row_here(shape, index, merges);
+    }
+
+    /// Whether `w:cantSplit` leaves a row whole on a non-empty page in `shape`'s table: it does
+    /// not from mode 15 in a table with `w:tblpPr`, where the row splits as any other.
+    fn placed_row_splits(&self, shape: &Shape) -> bool {
+        shape.grid.table.props.placement.is_some() && self.settings.mode_rules.splits_placed_rows()
+    }
+
+    /// How row `index` lays out on a page that it starts and does not fit on, where it has
+    /// `w:cantSplit` and its table keeps such a row whole on a non-empty page; None for another
+    /// row.
+    pub(super) fn cant_split_page(&self, shape: &Shape, index: usize) -> Option<CantSplitPage> {
+        let cant_split = (shape.grid.table.rows.get(index)).is_some_and(|row| row.cant_split);
+        let splits = self.settings.mode_rules.splits_cant_split_page_rows();
+        (cant_split && !self.placed_row_splits(shape))
+            .then(|| decisions::cant_split_page(&self.context.quirks, splits))
+    }
+
+    /// Takes back the header rows that repeat above row `index` at the top of its page, which
+    /// give way to it there, and keeps the room that they leave for the content after the
+    /// table. False where none repeat there, or where the row does not start the page below
+    /// them at the current place.
+    fn leave_out_headers(&mut self, index: usize, merges: &mut Merges) -> bool {
+        let area = (self.output.pages.len(), self.column_index);
+        if merges.page_top_row != Some((index, area.0, self.y)) {
+            return false;
+        }
+        let Some(repeated) = merges.repeated.take() else {
+            return false;
+        };
+        self.back_to_row_mark(&repeated.mark);
+        let (top, y_rest, twips) = repeated.top;
+        self.move_to(top);
+        self.y_rest = y_rest;
+        self.set_twips(twips);
+        merges.page_start = Some((index, Above::Nothing));
+        merges.page_top_row = Some((index, area.0, top));
+        merges.headers_left_out = Some((area, repeated.height));
+        true
     }
 
     /// Rewinds a failed row layout trial back to `mark`, restoring cursor position, twips rest,
@@ -708,7 +755,11 @@ impl Layout<'_> {
         let dx = self
             .device
             .snap(self.realign_and_clear_continuation(shape, (index, cont_height)));
-        self.headers(shape, index);
+        // Where the header rows may give way to the row, the layout keeps the place before them.
+        let mark = (shape.grid.has_headers_above(index) && merges.open.is_empty())
+            .then(|| (self.row_mark(), (self.y, self.y_rest, self.twips_here())));
+        let height = self.headers(shape, index);
+        merges.repeated = mark.map(|(mark, top)| RepeatedHeaders { mark, top, height });
         // The content that the open regions carry goes on at the top of the row's part on the
         // new page.
         // The row and that content take the same top border, also when the content stands

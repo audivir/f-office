@@ -3276,6 +3276,32 @@ pub enum SplitPartBelowHeaders {
 }
 quirk!(SplitPartBelowHeaders: RowBefore, PageTop);
 
+/// How a row with `w:cantSplit` lays out on a page that it starts and does not fit on: a row
+/// taller than a page, or a row whose rest does not fit below the header rows that repeat at the
+/// top of the page that its table goes on to. A table with `w:tblpPr` splits such a row from
+/// `PLACED_ROW_SPLITS_MODE` as any other row, which this quirk leaves alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CantSplitPageRows {
+    /// The row splits there in every mode, below the header rows that repeat there, and they
+    /// repeat above each of its parts on the later pages. The variant follows from the rule of
+    /// a row taller than a page, measured in mode 15 on an empty page.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    SplitsBelowHeaders,
+    /// From `CANT_SPLIT_PAGE_ROWS_MODE`, the header rows repeat above the row, or above a part of
+    /// it on a later page, only where the rest of the row fits below them. Where they stay out,
+    /// the row starts at the page's top and splits where it is taller than the page, and the
+    /// content after the table takes the room of the header rows below the table on that page,
+    /// so that it starts the next page. Below that mode the row stays whole where it starts, also
+    /// on an empty page and below the header rows, and runs over the page's foot.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    HeadersGiveWay,
+}
+quirk!(CantSplitPageRows: SplitsBelowHeaders, HeadersGiveWay);
+
 /// Which cells of the row above give the room of the line between two rows over a cell of the
 /// lower row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12257,6 +12283,8 @@ pub struct Quirks {
     pub(crate) row_below_headers: RowBelowHeaders,
     /// See [`SplitPartBelowHeaders`].
     pub(crate) split_part_below_headers: SplitPartBelowHeaders,
+    /// See [`CantSplitPageRows`].
+    pub(crate) cant_split_page_rows: CantSplitPageRows,
     /// See [`RowLineRoom`].
     pub(crate) row_line_room: RowLineRoom,
     /// See [`MergedTopRoom`].
@@ -13192,6 +13220,7 @@ pub const NAMES: &[&str] = &[
     UnsetCellMargins::NAME,
     RowBelowHeaders::NAME,
     SplitPartBelowHeaders::NAME,
+    CantSplitPageRows::NAME,
     RowLineRoom::NAME,
     MergedTopRoom::NAME,
     MergedCellFill::NAME,
@@ -13742,6 +13771,7 @@ impl Quirks {
             unset_cell_margins: one(variant)?,
             row_below_headers: one(variant)?,
             split_part_below_headers: one(variant)?,
+            cant_split_page_rows: one(variant)?,
             row_line_room: one(variant)?,
             merged_top_room: one(variant)?,
             merged_cell_fill: one(variant)?,
@@ -14260,6 +14290,7 @@ impl Quirks {
             |quirks| chosen(quirks.unset_cell_margins),
             |quirks| chosen(quirks.row_below_headers),
             |quirks| chosen(quirks.split_part_below_headers),
+            |quirks| chosen(quirks.cant_split_page_rows),
             |quirks| chosen(quirks.row_line_room),
             |quirks| chosen(quirks.merged_top_room),
             |quirks| chosen(quirks.merged_cell_fill),

@@ -1329,6 +1329,11 @@ value = "RowBefore"
 [quirks.SplitPartBelowHeaders]
 value = "RowBefore"
 
+# A row with w:cantSplit that does not fit on a page that it starts splits there in every mode,
+# below the header rows that repeat there.
+[quirks.CantSplitPageRows]
+value = "SplitsBelowHeaders"
+
 [quirks.RowLineRoom]
 value = "FirstColumn"
 

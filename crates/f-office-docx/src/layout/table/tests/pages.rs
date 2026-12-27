@@ -8,7 +8,8 @@ use crate::layout::testing::{
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
-    CompoundTableLines, PagePartJunctions, RowBelowHeaders, SplitPartBelowHeaders, TableLines,
+    CantSplitPageRows, CompoundTableLines, PagePartJunctions, RowBelowHeaders,
+    SplitPartBelowHeaders, TableLines,
 };
 
 #[test]
@@ -2101,4 +2102,154 @@ fn splits_a_row_taller_than_the_page_that_moves_below_repeated_header_rows() {
     // On each later page the row's part starts below the header row.
     let z = find_all(&list, 'z');
     assert_eq!((z[0].2, z[63].2), (base(1440 + 200), base(1440 + 200)));
+}
+
+/// The rows of a table with a header row of `header` lines `h`, a first row of `first` lines,
+/// a second row of `second` lines `z` with `w:cantSplit`, and a third row of the line `c` when
+/// `third` is set, and the line `n` after the table.
+fn kept_below_headers(header: usize, first: usize, second: usize, third: bool) -> String {
+    let head: String = (0..header).map(|_| p("h")).collect();
+    let first = filler(first);
+    let tall: String = (0..second).map(|_| p("z")).collect();
+    let c = p("c");
+    let head_cells = [head.as_str()];
+    let mut rows: Vec<(&str, &[&str])> = vec![("<w:tblHeader/>", &head_cells)];
+    let first_cells = [first.as_str()];
+    let tall_cells = [tall.as_str()];
+    let third_cells = [c.as_str()];
+    if !first_cells[0].is_empty() {
+        rows.push(("", &first_cells));
+    }
+    rows.push(("<w:cantSplit/>", &tall_cells));
+    if third {
+        rows.push(("", &third_cells));
+    }
+    table("", &[4000], &rows) + &p("n")
+}
+
+fn pages_of(list: &DisplayList, ch: char) -> Vec<usize> {
+    find_all(list, ch).iter().map(|glyph| glyph.0).collect()
+}
+
+/// Lays out `body` in compatibility mode `mode` on a target whose header rows give way to a row
+/// with `w:cantSplit` (`CantSplitPageRows::HeadersGiveWay`).
+fn lay_out_giving_way(body: &str, mode: Option<u32>) -> DisplayList {
+    let target = on_base_with(|p| p.with_variant(CantSplitPageRows::HeadersGiveWay));
+    pass_with(body, (NORMAL, mode), None, Numbering::default(), target).list
+}
+
+#[test]
+fn leaves_the_header_rows_out_above_a_kept_row_whose_rest_does_not_fit_below_them() {
+    // 64 lines of 200 twips fit on a page. The second row, of 70 lines with `w:cantSplit`,
+    // moves to page 2, where its rest does not fit below the header row: the header row stays
+    // out there, and the row starts at the page's top and splits at its foot. Its last 6 lines
+    // fit below the header row on page 3, which repeats above them.
+    let list = lay_out_giving_way(&kept_below_headers(1, 63, 70, false), Some(15));
+    assert_eq!(pages_of(&list, 'h'), [0, 2]);
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 64], vec![2; 6]].concat());
+    let z = find_all(&list, 'z');
+    assert_eq!((z[0].2, z[64].2), (base(1440), base(1440 + 200)));
+    assert_eq!(find(&list, 'n').0, 2);
+}
+
+#[test]
+fn repeats_the_header_rows_above_the_last_part_only_where_it_fits_below_them() {
+    // The row starts page 2 without the header row, and the header row repeats above its last
+    // part where that part fits below it, on page 3 or on page 4, and else stays out there too.
+    for (rows, last, headed) in [
+        (128, 2, false),
+        (130, 3, true),
+        (191, 3, true),
+        (192, 3, false),
+    ] {
+        check_last_part(rows, last, headed);
+    }
+}
+
+/// Checks the pages of a row of `rows` lines with `w:cantSplit` below a header row, whose last
+/// part stands on page `end_page`, below the header row where `headed`.
+fn check_last_part(rows: usize, end_page: usize, headed: bool) {
+    let list = lay_out_giving_way(&kept_below_headers(1, 63, rows, false), Some(15));
+    let headers: &[usize] = if headed { &[0, end_page] } else { &[0] };
+    assert_eq!(pages_of(&list, 'h'), headers, "{rows}");
+    let full = (end_page - 1) * 64;
+    let mut pages: Vec<usize> = (1..end_page).flat_map(|page| [page; 64]).collect();
+    pages.extend(std::iter::repeat_n(end_page, rows - full));
+    assert_eq!(pages_of(&list, 'z'), pages, "{rows}");
+    let top = if headed { 1440 + 200 } else { 1440 };
+    let z = find_all(&list, 'z');
+    assert_eq!(z.get(full).map(|glyph| glyph.2), Some(base(top)), "{rows}");
+    // The paragraph after the table starts the next page where the header rows stayed out or
+    // the page is full.
+    let room = rows - full + usize::from(headed) < 64;
+    assert_eq!(find(&list, 'n').0, end_page + usize::from(!room), "{rows}");
+}
+
+#[test]
+fn keeps_a_row_with_cant_split_whole_below_mode_15() {
+    // Below mode 15 the row with `w:cantSplit` stays whole where it starts and runs over the
+    // page's foot: below the header row that repeats on page 2, and at the top of an empty page.
+    for mode in [Some(14), None] {
+        let list = lay_out_giving_way(&kept_below_headers(1, 63, 70, false), mode);
+        assert_eq!(pages_of(&list, 'h'), [0, 1], "{mode:?}");
+        assert_eq!(pages_of(&list, 'z'), [1; 70], "{mode:?}");
+        assert_eq!(find(&list, 'z').2, base(1440 + 200), "{mode:?}");
+        assert_eq!(find(&list, 'n').0, 2, "{mode:?}");
+    }
+}
+
+#[test]
+fn keeps_a_row_with_cant_split_whole_at_the_top_of_an_empty_page_below_mode_15() {
+    let tall: String = (0..70).map(|_| p("z")).collect();
+    let body = filler(64) + &table("", &[4000], &[("<w:cantSplit/>", &[&tall])]) + &p("n");
+    for mode in [Some(14), None] {
+        let list = lay_out_giving_way(&body, mode);
+        assert_eq!(pages_of(&list, 'z'), [1; 70], "{mode:?}");
+        assert_eq!(find(&list, 'n').0, 2, "{mode:?}");
+    }
+    // In mode 15 the row splits there.
+    let list = lay_out_giving_way(&body, Some(15));
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 64], vec![2; 6]].concat());
+}
+
+#[test]
+fn splits_a_row_with_cant_split_below_the_header_rows_in_every_mode_on_the_other_variant() {
+    let list = lay_out(&kept_below_headers(1, 63, 70, false), NORMAL, Some(14));
+    assert_eq!(pages_of(&list, 'h'), [0, 1, 2]);
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 63], vec![2; 7]].concat());
+}
+
+#[test]
+fn keeps_a_header_row_alone_at_the_top_of_a_page_above_a_kept_row_that_does_not_fit() {
+    // The header row starts the table at the top of page 1. The row with `w:cantSplit` below
+    // it does not fit there and moves to page 2, where the header row stays out above it.
+    let list = lay_out_giving_way(&kept_below_headers(1, 0, 70, false), Some(15));
+    assert_eq!(pages_of(&list, 'h'), [0, 2]);
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 64], vec![2; 6]].concat());
+    assert_eq!(find(&list, 'z').2, base(1440));
+    assert_eq!(find(&list, 'n').0, 2);
+}
+
+#[test]
+fn starts_a_page_after_a_table_whose_header_rows_stay_out_on_its_last_page() {
+    // A header row of 3 lines leaves 61 lines on a page. The row of 62 lines with
+    // `w:cantSplit` fits on page 2 whole, but not below the header row, which stays out. The
+    // table's next row goes on on page 2 below it, and the line after the table starts page 3.
+    for third in [false, true] {
+        let list = lay_out_giving_way(&kept_below_headers(3, 61, 62, third), Some(15));
+        assert_eq!(pages_of(&list, 'h'), [0; 3], "{third}");
+        assert_eq!(pages_of(&list, 'z'), [1; 62], "{third}");
+        assert_eq!(find(&list, 'z').2, base(1440), "{third}");
+        if third {
+            assert_eq!(
+                find(&list, 'c'),
+                (1, find(&list, 'c').1, base(1440 + 62 * 200))
+            );
+        }
+        assert_eq!(
+            (find(&list, 'n').0, find(&list, 'n').2),
+            (2, base(1440)),
+            "{third}"
+        );
+    }
 }

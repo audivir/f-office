@@ -176,6 +176,14 @@ pub(super) struct Merges {
     /// there, when nothing stands above it on the page but the header rows that repeat there:
     /// the row is the first thing on its page, as a row on a page with no line is.
     pub(super) page_top_row: Option<(usize, usize, Length)>,
+    /// The header rows that repeat above the row of `page_top_row`, where they may give way to
+    /// a row with `w:cantSplit` whose rest does not fit below them. None where no header row
+    /// repeats there, or where open regions carry content below them.
+    pub(super) repeated: Option<RepeatedHeaders>,
+    /// The page or column where the header rows gave way to a row with `w:cantSplit` or to its
+    /// part there, with their height: the content after the table keeps that room below the
+    /// table when the table ends there.
+    pub(super) headers_left_out: Option<((usize, usize), Length)>,
     /// The items of the content of each region that the last row laid out ended, with how far
     /// that content moved down for its alignment, so that the trial of a row that does not fit
     /// can move it back.
@@ -203,6 +211,26 @@ pub(super) struct Merges {
     /// For a table in a cell of a row that splits, the part of that cell that its rows fill
     /// now; none for a table whose rows fill pages.
     pub(super) holder: Option<HolderPart>,
+}
+
+/// The header rows that repeat at the top of a page above the row that starts it there: where
+/// the layout stood before them, to go back to when they give way to the row, and their height.
+pub(super) struct RepeatedHeaders {
+    /// The items and records before the header rows.
+    pub(super) mark: crate::layout::columns::RowMark,
+    /// The place down the page above the header rows, with its rests.
+    pub(super) top: (Length, i64, Option<i64>),
+    /// The height of the header rows.
+    pub(super) height: Length,
+}
+
+impl std::fmt::Debug for RepeatedHeaders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RepeatedHeaders")
+            .field("top", &self.top)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Whether the rows of a table go on past the end of the column or page where they start, as a
