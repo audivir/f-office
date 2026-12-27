@@ -205,19 +205,28 @@ pub(super) fn stretched_spaces(line: &Line) -> Option<i64> {
     adjusted_spaces(line, Length::ZERO)
 }
 
-/// Whether `line` is aligned as its paragraph's last line: it is the last one (`last`), or it
-/// ends in a soft line break where the document's `settings` keep such lines from being
-/// justified (the compatibility option `w:doNotExpandShiftReturn`, ECMA-376 Part 1, 17.15.3.5)
-/// and the target's `quirks` follow them.
+/// Whether `line` is aligned as its paragraph's last line: it is the last one (`last`), it ends
+/// in a page break or a column break in a document of compatibility mode 15
+/// (`ModeRules::aligns_break_lines_as_last`), or it ends in a soft line break where the
+/// document's `settings` keep such lines from being justified (the compatibility option
+/// `w:doNotExpandShiftReturn`, ECMA-376 Part 1, 17.15.3.5) and the target's `quirks` follow
+/// them.
 pub(in crate::layout) fn aligned_as_last(
     line: &Line,
     last: bool,
     settings: &Settings,
     quirks: &Quirks,
 ) -> bool {
-    last || (matches!(line.end, LineEnd::Break(_))
-        && decisions::followed_soft_break_lines(quirks, settings.soft_break_lines)
-            == Some(SoftBreakLines::AsLastLine))
+    last || match line.end {
+        LineEnd::PageBreak | LineEnd::ColumnBreak => {
+            settings.mode_rules.aligns_break_lines_as_last()
+        }
+        LineEnd::Break(_) => {
+            decisions::followed_soft_break_lines(quirks, settings.soft_break_lines)
+                == Some(SoftBreakLines::AsLastLine)
+        }
+        _ => false,
+    }
 }
 
 impl Layout<'_> {
@@ -1314,14 +1323,25 @@ fn holds_only_whole_spans(line: &Line) -> bool {
         .is_some_and(|last| (0..=last).all(|index| in_whole_span(line, index)))
 }
 
-/// Whether the gap before the piece at `index` of `line` takes a share of Phase-3 expansion under
-/// `mode`.
-pub(in crate::layout) fn spread_gap_in(line: &Line, index: usize, mode: GapSpreadMode) -> bool {
-    if !inner_piece(line, index)
+/// Whether the gap before the piece at `index` of `line` takes no share under any
+/// [`GapSpreadMode`]: it is no inner gap ([`inner_piece`]), it lies beside a list label or inside a
+/// whole span ([`same_whole_span`]), or the strut that gives the line of a column break its height
+/// follows it.
+fn takes_no_gap(line: &Line, index: usize) -> bool {
+    !inner_piece(line, index)
+        || matches!(
+            line.placed.get(index).map(|p| p.piece),
+            Some(Piece::Strut(_))
+        )
         || labeled_glyph(line, index - 1)
         || labeled_glyph(line, index)
         || same_whole_span(line, index - 1, index)
-    {
+}
+
+/// Whether the gap before the piece at `index` of `line` takes a share of Phase-3 expansion under
+/// `mode`.
+pub(in crate::layout) fn spread_gap_in(line: &Line, index: usize, mode: GapSpreadMode) -> bool {
+    if takes_no_gap(line, index) {
         return false;
     }
     match mode {

@@ -5129,6 +5129,13 @@ pub const KEPT_SPLIT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// - status: specified
 pub const PAGE_BREAK_SPACE_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a line that ends in a page break or a column
+/// break is aligned as its paragraph's last line.
+///
+/// - unit: compatibility mode
+/// - status: derived
+pub const BREAK_LINE_ALIGNMENT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which Word ignores `w:splitPgBreakAndParaMark`.
 /// Before this mode (and when no compatibility mode is set), `w:splitPgBreakAndParaMark` keeps
 /// the trailing empty paragraph-mark line after a page break at the end of a paragraph, placing

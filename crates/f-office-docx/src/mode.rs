@@ -488,6 +488,13 @@ impl ModeRules {
         self.holds_from(params::PAGE_BREAK_SPACE_MODE)
     }
 
+    /// Whether a line that ends in a page break or a column break is aligned as its paragraph's
+    /// last line, and not justified (`BREAK_LINE_ALIGNMENT_MODE`).
+    #[must_use]
+    pub fn aligns_break_lines_as_last(self) -> bool {
+        self.holds_from(params::BREAK_LINE_ALIGNMENT_MODE)
+    }
+
     /// Whether each footnote of a section of more than one text column stands at the foot of
     /// the column that holds its reference, as wide as that column (before `NOTE_FLOW_MODE`).
     #[must_use]

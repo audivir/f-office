@@ -2115,9 +2115,12 @@ fn a_soft_break_line_is_aligned_as_the_last_where_the_option_and_the_target_say_
         super::testing::on_base_with(|p| p.with_variant(SoftBreakLine::OptionFollowed)).1;
     let ignored = super::testing::on_base_with(|p| p.with_variant(SoftBreakLine::Justified)).1;
     assert!(aligned_as_last(&broken, false, &set, &followed));
-    for other in [LineEnd::Wrap, LineEnd::PageBreak, LineEnd::ColumnBreak] {
-        assert!(!aligned_as_last(&ending(other), false, &set, &followed));
-    }
+    assert!(!aligned_as_last(
+        &ending(LineEnd::Wrap),
+        false,
+        &set,
+        &followed
+    ));
     assert!(!aligned_as_last(&broken, false, &unset, &followed));
     assert!(!aligned_as_last(&broken, false, &set, &ignored));
     assert!(aligned_as_last(
@@ -2126,6 +2129,30 @@ fn a_soft_break_line_is_aligned_as_the_last_where_the_option_and_the_target_say_
         &unset,
         &ignored
     ));
+}
+
+#[test]
+fn a_line_before_a_page_or_column_break_is_aligned_as_the_last_from_mode_15() {
+    use crate::lines::LineEnd;
+    use crate::styles::Settings;
+    let quirks = super::testing::on_base_with(Clone::clone).1;
+    let as_last = |end, mode| {
+        let line = Line {
+            end,
+            ..Line::default()
+        };
+        let settings = Settings {
+            mode_rules: ModeRules::of(CompatibilityMode::read(mode)),
+            ..Settings::default()
+        };
+        aligned_as_last(&line, false, &settings, &quirks)
+    };
+    for end in [LineEnd::PageBreak, LineEnd::ColumnBreak] {
+        assert!(as_last(end, Some(15)));
+        assert!(!as_last(end, Some(14)));
+        assert!(!as_last(end, None));
+    }
+    assert!(!as_last(LineEnd::Wrap, Some(15)));
 }
 
 #[test]
