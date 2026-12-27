@@ -51,6 +51,9 @@ pub struct CollabHost<H> {
     /// edits of other copies stay untracked, and each edit of the person is refused while it
     /// is on.
     tracking: bool,
+    /// Why the source stopped following the shared document, after which the copy must join the
+    /// room again ([`Self::failure`]).
+    failure: Option<CollabError>,
 }
 
 impl<H: std::fmt::Debug> std::fmt::Debug for CollabHost<H> {
@@ -86,8 +89,42 @@ impl<H: SourceHost> CollabHost<H> {
             composing: false,
             held: Vec::new(),
             tracking: false,
+            failure: None,
         };
         Ok((client, joined(commits)))
+    }
+
+    /// Why the source no longer follows the shared document, so that the copy must join the
+    /// room again; none while it follows. A change of the shared document that the source could
+    /// not take sets it, and so does an edit of the source that the shared document could not
+    /// take. Each later update, take and shared position then fails with it.
+    #[must_use]
+    pub const fn failure(&self) -> Option<&CollabError> {
+        self.failure.as_ref()
+    }
+
+    /// Fails with [`Self::failure`] when the source no longer follows the shared document.
+    fn check_follows(&self) -> Result<(), CollabError> {
+        match &self.failure {
+            Some(failure) => Err(failure.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// Keeps `failure` as the reason why the source no longer follows the shared document, unless
+    /// an earlier one is kept.
+    fn keep_failure(&mut self, failure: CollabError) {
+        self.failure.get_or_insert(failure);
+    }
+
+    /// The result `taken` of a change of the shared document that the source follows: each
+    /// error but that of bytes that are no update leaves the source behind the shared document.
+    fn followed<T>(&mut self, taken: Result<T, CollabError>) -> Result<T, CollabError> {
+        taken.inspect_err(|error| {
+            if *error != CollabError::Malformed {
+                self.keep_failure(error.clone());
+            }
+        })
     }
 
     /// The source host.
@@ -113,17 +150,22 @@ impl<H: SourceHost> CollabHost<H> {
     ///
     /// # Errors
     ///
-    /// Returns [`CollabError::Malformed`] for bytes that are no update, and
-    /// [`CollabError::Diverged`] when the source is not the one that the room client knows, so
-    /// that the copy must join again.
+    /// Returns [`CollabError::Malformed`] for bytes that are no update, which change nothing,
+    /// and [`Self::failure`] once the source no longer follows the shared document. Each other
+    /// error, such as [`CollabError::Diverged`] when the source is not the one that the room
+    /// client knows, becomes that failure, so that the copy must join again.
     pub fn apply_update(&mut self, update: &[u8]) -> Result<Option<Commit>, CollabError> {
+        self.check_follows()?;
         if self.composing {
             LoroDoc::decode_import_blob_meta(update, false).map_err(|_| CollabError::Malformed)?;
             self.held.push(update.to_vec());
             return Ok(None);
         }
-        let deltas = self.doc.apply_update(update)?;
-        self.follow(&deltas)
+        let taken = self
+            .doc
+            .apply_update(update)
+            .and_then(|deltas| self.follow(&deltas));
+        self.followed(taken)
     }
 
     /// Whether updates of other copies wait for the end of a composition.
@@ -141,13 +183,17 @@ impl<H: SourceHost> CollabHost<H> {
     /// As [`Self::apply_update`]; the updates after a refused one are dropped, and the copy
     /// must join again.
     pub fn release_held(&mut self) -> Result<Option<Commit>, CollabError> {
+        self.check_follows()?;
         if self.composing {
             return Ok(None);
         }
         let mut commits = Vec::new();
         for update in std::mem::take(&mut self.held) {
-            let deltas = self.doc.apply_update(&update)?;
-            commits.extend(self.follow(&deltas)?);
+            let taken = self
+                .doc
+                .apply_update(&update)
+                .and_then(|deltas| self.follow(&deltas));
+            commits.extend(self.followed(taken)?);
         }
         Ok(joined(commits))
     }
@@ -158,8 +204,10 @@ impl<H: SourceHost> CollabHost<H> {
     ///
     /// # Errors
     ///
-    /// Returns the CRDT's error.
+    /// Returns [`Self::failure`] once the source no longer follows the shared document, so that
+    /// no update of a copy that must join again reaches the room, and the CRDT's error.
     pub fn take_update(&mut self) -> Result<Option<Vec<u8>>, CollabError> {
+        self.check_follows()?;
         self.doc.take_update()
     }
 
@@ -177,7 +225,8 @@ impl<H: SourceHost> CollabHost<H> {
         docx: &[u8],
     ) -> Result<(AgentBatch, Option<Commit>), CollabError> {
         let batch = self.doc.merge_agent_docx(version, docx)?;
-        let commit = self.follow(&batch.change.deltas)?;
+        let taken = self.follow(&batch.change.deltas);
+        let commit = self.followed(taken)?;
         Ok((batch, commit))
     }
 
@@ -190,7 +239,8 @@ impl<H: SourceHost> CollabHost<H> {
     pub fn undo_agent_batch(&mut self, batch: &BatchId) -> Result<Option<Commit>, CollabError> {
         self.undo.group_end();
         let change = self.doc.undo_agent_batch(batch)?;
-        self.follow(&change.deltas)
+        let taken = self.follow(&change.deltas);
+        self.followed(taken)
     }
 
     /// Makes the source hold the changes `deltas` of the shared document.
@@ -213,8 +263,10 @@ impl<H: SourceHost> CollabHost<H> {
     /// # Errors
     ///
     /// Returns [`CollabError::NotShared`] for a place in a paragraph that the shared document
-    /// does not hold, such as in a header.
+    /// does not hold, such as in a header, and [`Self::failure`] once the source no longer
+    /// follows the shared document.
     pub fn encode_position(&self, position: EditPosition) -> Result<Vec<u8>, CollabError> {
+        self.check_follows()?;
         let source = self.host.source();
         let (text, index) = self.bridge.text_place(self.doc.loro(), source, position)?;
         // A shared position names a character and its side: the character before the place,
@@ -235,8 +287,10 @@ impl<H: SourceHost> CollabHost<H> {
     ///
     /// # Errors
     ///
-    /// Returns [`CollabError::Malformed`] for bytes that are no shared position.
+    /// Returns [`CollabError::Malformed`] for bytes that are no shared position, and
+    /// [`Self::failure`] once the source no longer follows the shared document.
     pub fn resolve_position(&self, shared: &[u8]) -> Result<Option<EditPosition>, CollabError> {
+        self.check_follows()?;
         let cursor = Cursor::decode(shared).map_err(|_| CollabError::Malformed)?;
         let Ok(found) = self.doc.loro().get_cursor_pos(&cursor) else {
             return Ok(None);
@@ -284,7 +338,8 @@ impl<H: SourceHost> CollabHost<H> {
     }
 
     /// Undoes or redoes this copy's last step through `step`, skipping steps that changed
-    /// nothing, and makes the source hold the change.
+    /// nothing, and makes the source hold the change. The step changes the shared document
+    /// first, so that each of its errors leaves the source behind it.
     fn step(
         &mut self,
         step: fn(&mut UndoManager) -> loro::LoroResult<bool>,
@@ -295,9 +350,11 @@ impl<H: SourceHost> CollabHost<H> {
             if !left(&self.undo) {
                 return Ok(None);
             }
-            if step(&mut self.undo)? {
+            let stepped = step(&mut self.undo).map_err(CollabError::from);
+            if self.followed(stepped)? {
                 let deltas = self.doc.take_deltas();
-                return self.follow(&deltas);
+                let taken = self.follow(&deltas);
+                return self.followed(taken);
             }
         }
         Ok(None)
@@ -329,14 +386,17 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
             .apply(edits, selection, HistoryMode::New)
             .map_err(|failure| CollabError::Engine(failure.into()))?;
         self.composing = false;
-        match self.write(&commit, mode) {
-            Ok(()) => Ok(commit),
-            Err(CollabError::NotShared) => {
-                let _ = self.host.undo();
-                Err(CollabError::NotShared)
-            }
-            Err(error) => Err(error),
+        let Err(error) = self.write(&commit, mode) else {
+            return Ok(commit);
+        };
+        // The source takes the edit back. The shared document took nothing of a change that it
+        // does not hold, and after any other error it may hold a part of the edit.
+        if let Err(failure) = self.host.undo() {
+            self.keep_failure(CollabError::Engine(failure.into()));
+        } else if error != CollabError::NotShared {
+            self.keep_failure(error.clone());
         }
+        Err(error)
     }
 
     fn undo(&mut self) -> Result<Option<Commit>, CollabError> {

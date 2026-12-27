@@ -230,6 +230,11 @@ impl DesktopHost {
                 room.away = Some(t(cx, MessageKey::EditorDriveNotSavedFailed).to_string());
                 room.people.clear();
                 self.show_room_people(view, cx);
+                // A close or a quit that waited for the room to store the window's updates gets
+                // no answer on this connection.
+                if self.follows_room() {
+                    self.end_drive_wait(cx);
+                }
                 if let RoomEvent::Unavailable(status) = event {
                     log_error(&format!(
                         "the live room said with HTTP {status} that the file is not available"
@@ -345,12 +350,17 @@ impl DesktopHost {
         view: &Entity<EditorView>,
         cx: &mut Context<HostedView<Self>>,
     ) {
-        let Some(LiveRoom { token, .. }) =
+        let Some(LiveRoom { token, shared, .. }) =
             self.drive.as_mut().and_then(|binding| binding.room.take())
         else {
             return;
         };
         show_people(view, Vec::new(), cx);
+        // A close or a quit that waited for the room to store the window's updates gets no
+        // answer from it now.
+        if shared.epoch.is_some() {
+            self.end_drive_wait(cx);
+        }
         match end {
             RoomEnd::Revoked => self.lose_drive_access(cx),
             RoomEnd::SessionEnded => {
@@ -448,8 +458,7 @@ pub(in crate::host::desktop) mod tests {
     use serde_json::{Value, json};
 
     use crate::chrome::AccountNotice;
-    use crate::contract::{EditingMode, SyncStatus};
-    use crate::host::desktop::AUTOSAVE_DEBOUNCE;
+    use crate::contract::{EditingMode, EditorCommand, SyncStatus};
     use crate::host::desktop::account::tests::notice;
     use crate::host::desktop::auth::mock_site::{MockSite, USER_ID, USER_NAME};
     use crate::host::desktop::auth::{DOCX_MIME, SessionToken};
@@ -460,6 +469,7 @@ pub(in crate::host::desktop) mod tests {
     use crate::host::desktop::ipc::CloudHandle;
     use crate::host::desktop::live_room::{RoomTimes, room_address};
     use crate::host::desktop::websocket::{self, Message, WebSocket};
+    use crate::host::desktop::{AUTOSAVE_DEBOUNCE, DesktopWindows, continue_quit_sequence};
     use crate::latency;
     use crate::presence::{FLAG_FADE_IN_MS, FLAG_HOLD_MS, Presence, Role};
     use f_office_docs::editor::DocHost as _;
@@ -811,6 +821,38 @@ pub(in crate::host::desktop) mod tests {
         });
         let (bytes, _) = site.file(PLAN).expect("the file");
         assert!(text_of(&bytes).contains("Mine"));
+    }
+
+    #[gpui::test]
+    fn a_quit_stops_when_the_save_after_its_save_cannot_start(cx: &mut TestAppContext) {
+        let site = MockSite::start();
+        let (win, _) = in_room(cx, &site, false);
+        settle(cx, |_| site.room_sessions_of(USER_ID) == 1);
+        type_in(cx, &win, "Mine ");
+
+        // The quit's save runs, and before it ends the person types again and the room makes
+        // them a viewer, so that the save of the later edit cannot start.
+        let entries = cx.read(|cx| cx.global::<DesktopWindows>().entries.clone());
+        let (hosted, view) = (win.hosted.clone(), win.view.clone());
+        cx.update(|cx| {
+            cx.global_mut::<DesktopWindows>().quitting = true;
+            continue_quit_sequence(entries, cx);
+            view.update(cx, |view, cx| {
+                let _ = view.dispatch(EditorCommand::InsertText("Later ".to_owned()), cx);
+            });
+            hosted.update(cx, |hosted, cx| {
+                hosted.host_mut().take_room_role(Role::Viewer, &view, cx);
+            });
+        });
+        settle(cx, |_| site.file(PLAN).is_some_and(|(_, seq)| seq == 1));
+        cx.run_until_parked();
+
+        // The quit stops, and the later edit stays in the window.
+        assert!(!cx.read(|cx| cx.global::<DesktopWindows>().quitting));
+        assert!(!cx.has_pending_prompt());
+        let (bytes, _) = site.file(PLAN).expect("the file");
+        assert!(text_of(&bytes).contains("Mine") && !text_of(&bytes).contains("Later"));
+        assert!(shown_text(cx, &win).contains("Later"));
     }
 
     #[gpui::test]

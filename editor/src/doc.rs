@@ -266,9 +266,6 @@ pub struct DocSession {
     pub font_face_count: usize,
     /// How long the last writing of the document's file took, in milliseconds.
     last_serialize_ms: Cell<Option<f64>>,
-    /// Why the document stopped following the live room's shared document, after which it must
-    /// join the room again.
-    room_failure: Option<String>,
 }
 
 impl DocSession {
@@ -404,7 +401,6 @@ impl DocSession {
             last_layout_ms: t0.elapsed().as_secs_f64() * 1000.0,
             font_face_count,
             last_serialize_ms: Cell::new(None),
-            room_failure: None,
         };
         doc.record_changes(&opening);
         doc.last_update = Some(opening);
@@ -719,7 +715,6 @@ impl DocSession {
     /// Returns an error when the document no longer follows the shared document and must join
     /// the room again, or the shared document cannot write the update.
     pub fn take_room_update(&mut self) -> Result<Option<Vec<u8>>> {
-        self.check_room()?;
         let Some(room) = self.session.host_mut().room_mut() else {
             return Ok(None);
         };
@@ -739,7 +734,6 @@ impl DocSession {
     /// shared document, or the document no longer follows the shared document and must join
     /// the room again.
     pub fn apply_room_update(&mut self, update: &[u8]) -> Result<bool> {
-        self.check_room()?;
         let t0 = Instant::now();
         let before = self.source().version();
         let room = self
@@ -748,7 +742,7 @@ impl DocSession {
             .room_mut()
             .context("the document is in no live room")?;
         let taken = room.apply_update(update);
-        let Some(commit) = self.room_step(taken)? else {
+        let Some(commit) = Self::room_taken(taken)? else {
             return Ok(false);
         };
         self.session.follow_host_commit(&commit);
@@ -765,9 +759,6 @@ impl DocSession {
     /// paragraph that the shared document does not hold.
     #[must_use]
     pub fn encode_position(&self, position: EditPosition) -> Option<Vec<u8>> {
-        if self.room_failure.is_some() {
-            return None;
-        }
         self.session.host().room()?.encode_position(position).ok()
     }
 
@@ -778,9 +769,6 @@ impl DocSession {
     /// does not hold its character, as before the update that wrote it came.
     #[must_use]
     pub fn resolve_position(&self, shared: &[u8]) -> Option<EditPosition> {
-        if self.room_failure.is_some() {
-            return None;
-        }
         self.session
             .host()
             .room()?
@@ -789,26 +777,12 @@ impl DocSession {
             .flatten()
     }
 
-    /// Fails when the document no longer follows the live room's shared document.
-    fn check_room(&self) -> Result<()> {
-        match &self.room_failure {
-            Some(reason) => Err(anyhow!(
-                "the document must join the room again, since {reason}"
-            )),
-            None => Ok(()),
-        }
-    }
-
-    /// The commit of a step of the room client, `taken`. A failure after the shared document
-    /// took an update leaves the source behind it, so that the document must join the room
-    /// again; bytes that are no update change nothing.
-    fn room_step(&mut self, taken: Result<Option<Commit>, CollabError>) -> Result<Option<Commit>> {
-        taken.map_err(|err| {
-            if err != CollabError::Malformed {
-                self.room_failure = Some(err.to_string());
-            }
-            anyhow!("the room's update cannot be taken: {err}")
-        })
+    /// The commit of a step of the room client that took updates of the room, `taken`. The
+    /// room client keeps each failure that leaves the source behind its shared document
+    /// ([`f_office_docs_collab::CollabHost::failure`]), so that the document must join the room
+    /// again.
+    fn room_taken(taken: Result<Option<Commit>, CollabError>) -> Result<Option<Commit>> {
+        taken.map_err(|err| anyhow!("the room's update cannot be taken: {err}"))
     }
 
     /// Makes the source hold the updates of the live room that waited for the end of a
@@ -821,7 +795,7 @@ impl DocSession {
             return;
         }
         let released = room.release_held();
-        match self.room_step(released) {
+        match Self::room_taken(released) {
             Ok(Some(commit)) => self.session.follow_host_commit(&commit),
             Ok(None) => {}
             Err(err) => self.layout_error = Some(format!("{err:#}")),
