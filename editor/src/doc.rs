@@ -1548,7 +1548,7 @@ pub fn load_native_system_fonts() -> (FontDb, usize) {
 /// The font files besides the open fonts with which the editor's tests lay out
 /// ([`load_test_fonts`]): a fixed set of open fonts of a Linux system, so that a test's pages do
 /// not change with the fonts that the computer that runs it has installed.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), any(test, feature = "testing")))]
 const TEST_FONT_FILES: [&str; 5] = [
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
@@ -1559,9 +1559,10 @@ const TEST_FONT_FILES: [&str; 5] = [
 
 /// The fonts with which the editor's tests lay out, with the number of faces: the files of a fixed
 /// set that the computer has, then the open fonts of the families that they lack. The app lays out
-/// with the fonts installed on the computer instead ([`load_native_system_fonts`]). Strictly
+/// with the fonts installed on the computer instead ([`load_native_system_fonts`]). Only the tests
+/// have it: the crate's own tests, and with the feature `testing` the integration tests. Strictly
 /// native-only (never compiled into WebAssembly).
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), any(test, feature = "testing")))]
 #[must_use]
 pub fn load_test_fonts() -> (FontDb, usize) {
     let files: Vec<std::path::PathBuf> = TEST_FONT_FILES

@@ -2248,6 +2248,7 @@ dependencies = [
  "f-office-docs",
  "f-office-docs-collab",
  "f-office-docx",
+ "f-office-editor",
  "f-office-fonts",
  "f-office-kitchen-sink",
  "f-office-opc",
