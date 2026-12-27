@@ -186,6 +186,148 @@ fn check_number_ref(
     }
 }
 
+/// The text of the first paragraph of the body `xml` by its runs, each with whether it is bold.
+fn bold_texts(xml: &str) -> Vec<(String, bool)> {
+    let parsed = body_with(xml, BodyFieldResults::ComputesFieldsAndReferences);
+    let texts = first_paragraph(&parsed.blocks).runs.iter().map(|run| {
+        let text: String = (run.content.iter())
+            .filter_map(|item| match item {
+                Content::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        (text, run.props.bold == Some(true))
+    });
+    texts.filter(|(text, _)| !text.is_empty()).collect()
+}
+
+/// Builds a two-paragraph body whose first paragraph holds a `REF a` field (`code`) with stored
+/// result `result` and whose second paragraph holds bookmark `a` around `held`.
+fn ref_body_bold_texts(held: &str, code: &str, lock: &str, result: &str) -> Vec<(String, bool)> {
+    bold_texts(&format!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r>{code}<w:r><w:fldChar w:fldCharType="separate"/></w:r>{result}<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:bookmarkStart w:id="1" w:name="a"/>{held}<w:bookmarkEnd w:id="1"/></w:p>"#
+    ))
+}
+
+#[test]
+fn an_updated_reference_shows_the_text_of_its_bookmark_with_its_formatting() {
+    let run = |text: &str, bold: bool| {
+        let props = if bold { "<w:rPr><w:b/></w:rPr>" } else { "" };
+        format!("<w:r>{props}<w:t>{text}</w:t></w:r>")
+    };
+    let instr = |switch: &str| format!("<w:r><w:instrText> REF a {switch}</w:instrText></w:r>");
+    let owned = |texts: &[(&str, bool)]| -> Vec<(String, bool)> {
+        texts.iter().map(|&(t, b)| (t.to_owned(), b)).collect()
+    };
+    let held = run("ab", false) + &run("cd", true);
+    let old = run("old", true);
+    let copied = owned(&[("ab", false), ("cd", true)]);
+    let kept = owned(&[("old", true)]);
+    assert_eq!(ref_body_bold_texts(&held, &instr(""), "", &old), copied);
+    assert_eq!(ref_body_bold_texts(&held, &instr(r"\h "), "", &old), copied);
+    assert_eq!(
+        ref_body_bold_texts(&held, &instr(r"\* MERGEFORMAT "), "", &old),
+        owned(&[("abcd", true)])
+    );
+    // An up-to-date `\* MERGEFORMAT` field keeps its stored per-run formatting intact.
+    let mixed_stored = run("ab", false) + &run("cd", true);
+    assert_eq!(
+        ref_body_bold_texts(&held, &instr(r"\* MERGEFORMAT "), "", &mixed_stored),
+        copied
+    );
+    // A locked field, an empty bookmark, and a bookmark with non-text keep their stored results.
+    assert_eq!(
+        ref_body_bold_texts(&held, &instr(""), r#" w:fldLock="true""#, &old),
+        kept
+    );
+    assert_eq!(
+        ref_body_bold_texts(&format!("{held}<w:r><w:tab/></w:r>"), &instr(""), "", &old),
+        kept
+    );
+    assert_eq!(ref_body_bold_texts("", &instr(""), "", &old), kept);
+}
+
+#[test]
+fn an_updated_reference_takes_the_formatting_and_case_that_its_last_switches_name() {
+    let run = |text: &str, props: &str| {
+        format!(r#"<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    };
+    let part = |code: &str, props: &str| {
+        format!(
+            r#"<w:r><w:rPr>{props}</w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r>"#
+        )
+    };
+    let held = run("ab c", "") + &run("d ef", "<w:b/>");
+    let old = "<w:r><w:t>old</w:t></w:r>";
+    let code = |switches: &str| part(&format!(" REF a {switches} "), "<w:b/>");
+    let whole = |text: &str, bold: bool| vec![(text.to_owned(), bold)];
+    let parts = |a: &str, b: &str| vec![(a.to_owned(), false), (b.to_owned(), true)];
+    let split = part(" ", "") + &part("R", "<w:b/>") + &part(r"EF a \* CHARFORMAT ", "");
+    for (instr_xml, expected) in [
+        (code(r"\* CHARFORMAT"), whole("ab cd ef", true)),
+        (
+            code(r"\* charformat \* MERGEFORMAT"),
+            whole("ab cd ef", false),
+        ),
+        (
+            code(r"\* MERGEFORMAT \* CHARFORMAT \* Upper"),
+            whole("AB CD EF", true),
+        ),
+        (split, whole("ab cd ef", true)),
+        (code(r"\* Upper"), parts("AB C", "D EF")),
+        (code(r"\* Upper \* Lower"), parts("ab c", "d ef")),
+        (code(r"\* FirstCap"), parts("Ab c", "d ef")),
+        (code(r"\* Caps"), parts("Ab C", "d Ef")),
+    ] {
+        assert_eq!(ref_body_bold_texts(&held, &instr_xml, "", old), expected);
+    }
+}
+
+#[test]
+fn an_updated_reference_to_a_part_of_an_equation_takes_its_font_or_switch_format() {
+    let eq_xml = |switch: &str| {
+        format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:b/></w:rPr><w:instrText xml:space="preserve"> REF a {switch} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><m:oMath xmlns:m="{}"><m:r><m:t>x</m:t></m:r><w:bookmarkStart w:id="1" w:name="a"/><m:r><m:t>42</m:t></m:r><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
+            crate::ns::M
+        )
+    };
+    let read_runs = |switch: &str| -> Vec<(String, bool, bool, bool)> {
+        let parsed = body_with(
+            &eq_xml(switch),
+            BodyFieldResults::ComputesFieldsAndReferences,
+        );
+        first_paragraph(&parsed.blocks)
+            .runs
+            .iter()
+            .filter_map(|run| {
+                let text: String = run
+                    .content
+                    .iter()
+                    .filter_map(|item| match item {
+                        Content::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                (!text.is_empty()).then_some((
+                    text,
+                    run.props.math == Some(true),
+                    run.props.bold == Some(true),
+                    run.props.italic == Some(true),
+                ))
+            })
+            .collect()
+    };
+    assert_eq!(read_runs(""), vec![("42".to_owned(), true, false, false)]);
+    assert_eq!(
+        read_runs(r"\* CHARFORMAT"),
+        vec![("42".to_owned(), false, true, false)]
+    );
+    assert_eq!(
+        read_runs(r"\* MERGEFORMAT"),
+        vec![("42".to_owned(), false, false, true)]
+    );
+}
+
 #[test]
 fn reads_the_shown_branch_of_alternate_content_around_runs_blocks_and_cells() {
     fn text(blocks: &[Block]) -> Vec<String> {

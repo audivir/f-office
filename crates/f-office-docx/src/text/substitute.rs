@@ -89,7 +89,7 @@ impl ByClass {
 }
 
 /// The table of substitute faces of the target that chooses them by block.
-const ROWS: [Row; 10] = [
+const ROWS: [Row; 11] = [
     // Hangul syllables, jamo and compatibility jamo.
     Row {
         blocks: &[
@@ -131,6 +131,12 @@ const ROWS: [Row; 10] = [
     // The circled numbers 1 to 20.
     Row {
         blocks: &[('\u{2460}', '\u{2473}')],
+        own: &[],
+        by_class: ByClass::all("Cambria Math"),
+    },
+    // Mathematical Alphanumeric Symbols.
+    Row {
+        blocks: &[('\u{1D400}', '\u{1D7FF}')],
         own: &[],
         by_class: ByClass::all("Cambria Math"),
     },
@@ -430,6 +436,7 @@ mod tests {
         );
         assert_eq!(take("Georgia", ROMAN, 'क').as_deref(), Some("Nirmala UI"));
         assert_eq!(take("Georgia", ROMAN, '①').as_deref(), Some("Cambria Math"));
+        assert_eq!(take("Arial", SANS, '𝑎').as_deref(), Some("Cambria Math"));
         assert_eq!(
             take("Georgia", ROMAN, 'ก').as_deref(),
             Some("Leelawadee UI")

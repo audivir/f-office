@@ -17,7 +17,7 @@ mod round;
 mod stack;
 mod words;
 use super::decisions::{BracketBar, MarkupFit};
-use crate::body::{Block, Content, ParagraphId, Run, RunRecord};
+use crate::body::{Block, Content, ParagraphId, Run};
 use crate::comments::Comments;
 use crate::grid::{DOT, Device};
 use crate::item_sources::{ItemSource, walked};
@@ -1146,22 +1146,9 @@ pub(crate) fn balloon_text_props(
 /// A run of a balloon's own text: `text` in the properties `props`.
 fn text_run(props: RunProps, text: String) -> Run {
     Run {
-        style: None,
         props,
         content: vec![Content::Text(text)],
-        revisions: Default::default(),
-        starts_buffer: false,
-        starts_object: false,
-        buffer_only: crate::body::BufferOnly::default(),
-        record: RunRecord::default(),
-        code_format: None,
-        links: Vec::new(),
-        display_align: None,
-        format_change: None,
-        comments: Vec::new(),
-        label: false,
-        nested_paragraph: None,
-        source: crate::source_span::SourceSpan::NONE,
+        ..Run::default()
     }
 }
 
@@ -1367,11 +1354,11 @@ mod tests {
     use super::{
         Anchor, AnchorLine, CellAnchor, CommentMarkup, MarkupFit, Transform, balloon_blocks,
     };
-    use crate::body::{Block, Content, Paragraph, Run, RunRecord};
+    use crate::body::{Block, Content, Paragraph, Run};
     use crate::comments::{Comment, Comments};
     use crate::grid::DOT;
     use crate::lines::CommentIndex;
-    use crate::props::{LineSpacing, RunProps};
+    use crate::props::LineSpacing;
     use crate::testing::WordParts;
     use f_office_paint::{Item, PathCommand, Rgb};
     use f_office_units::Length;
@@ -1530,22 +1517,8 @@ mod tests {
         let paragraph = |content: Vec<Content>| {
             Block::Paragraph(Paragraph {
                 runs: vec![Run {
-                    style: None,
-                    props: RunProps::default(),
                     content,
-                    revisions: Default::default(),
-                    starts_buffer: false,
-                    starts_object: false,
-                    buffer_only: crate::body::BufferOnly::default(),
-                    record: RunRecord::default(),
-                    code_format: None,
-                    links: Vec::new(),
-                    display_align: None,
-                    format_change: None,
-                    comments: Vec::new(),
-                    label: false,
-                    nested_paragraph: None,
-                    source: crate::source_span::SourceSpan::NONE,
+                    ..Run::default()
                 }],
                 ..Paragraph::empty()
             })
@@ -1583,22 +1556,8 @@ mod tests {
         let paragraph = |content: Vec<Content>| {
             Block::Paragraph(Paragraph {
                 runs: vec![Run {
-                    style: None,
-                    props: RunProps::default(),
                     content,
-                    revisions: Default::default(),
-                    starts_buffer: false,
-                    starts_object: false,
-                    buffer_only: crate::body::BufferOnly::default(),
-                    record: RunRecord::default(),
-                    code_format: None,
-                    links: Vec::new(),
-                    display_align: None,
-                    format_change: None,
-                    comments: Vec::new(),
-                    label: false,
-                    nested_paragraph: None,
-                    source: crate::source_span::SourceSpan::NONE,
+                    ..Run::default()
                 }],
                 ..Paragraph::empty()
             })
