@@ -2208,13 +2208,7 @@ impl Layout<'_> {
         self.measured = outer_measured;
         let runs = std::mem::replace(&mut self.hyphen_runs, outer);
         self.number_context = previous;
-        self.auto_space(
-            &mut pieces,
-            resolved,
-            &measured.off_grid,
-            offset,
-            &measured.page_fields,
-        );
+        self.auto_space(&mut pieces, resolved, offset, &measured);
         self.place_guides_and_snap(&mut pieces, offset, &measured);
         self.stand_horizontal_runs(pieces.get_mut(offset..).unwrap_or_default());
         if let (Some(rules), Some(runs)) = (rules, runs) {
@@ -2293,14 +2287,14 @@ impl Layout<'_> {
     /// text while keeping automatic spacing between adjacent glyphs inside the equation; and
     /// zero-width custom-mark footnote anchors (`Piece::Note(_, 0)`) are transparent so the
     /// following custom-mark text keeps automatic spacing. A horizontal run that stands upright
-    /// takes none on either side.
+    /// takes none on either side, and neither does a phonetic guide, whose base text keeps the
+    /// automatic spacing between its own letters.
     fn auto_space(
         &self,
         pieces: &mut [Piece],
         resolved: &Resolved,
-        off_grid: &[u32],
         offset: usize,
-        page_fields: &[std::ops::Range<usize>],
+        measured: &MeasuredRuns,
     ) {
         let flags = resolved.props.flags();
         let (digits, latin) = (flags.auto_space_digits, flags.auto_space_latin);
@@ -2312,14 +2306,21 @@ impl Layout<'_> {
             return;
         }
         let in_page_field = |at: usize| {
-            at.checked_sub(offset)
-                .is_some_and(|rel| page_fields.iter().any(|range| range.contains(&rel)))
+            at.checked_sub(offset).is_some_and(|rel| {
+                measured
+                    .page_fields
+                    .iter()
+                    .any(|range| range.contains(&rel))
+            })
         };
         let mut prev_glyph: Option<usize> = None;
         for index in 0..pieces.len() {
             let Some(piece) = pieces.get(index) else {
                 break;
             };
+            if rubies::meets_edge(&measured.rubies, offset, index) {
+                prev_glyph = None;
+            }
             if matches!(piece, Piece::Note(_, 0)) {
                 continue;
             }
@@ -2337,7 +2338,8 @@ impl Layout<'_> {
             else {
                 continue;
             };
-            if let Some((advance, extra)) = self.auto_space_between(a, b, digits, latin, off_grid)
+            if let Some((advance, extra)) =
+                self.auto_space_between(a, b, digits, latin, &measured.off_grid)
                 && let Some(Piece::Glyph(a)) = pieces.get_mut(prev_idx)
             {
                 a.advance += advance;
@@ -6629,6 +6631,42 @@ mod tests {
                 ('標', false),
             ]
         );
+    }
+
+    #[test]
+    fn a_phonetic_guide_takes_no_auto_space_from_its_neighbours() {
+        use f_office_units::Length;
+
+        let guide = |base: &str, text: &str| {
+            format!(
+                r#"<w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="distributeSpace"/><w:hps w:val="10"/><w:hpsRaise w:val="18"/><w:hpsBaseText w:val="21"/></w:rubyPr><w:rt><w:r><w:t>{text}</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>{base}</w:t></w:r></w:rubyBase></w:ruby></w:r>"#
+            )
+        };
+        let run = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+        let spaced = |inner: &str| -> String {
+            measure_ea_auto_space(inner)
+                .into_iter()
+                .filter(|(_, space)| *space > Length::ZERO)
+                .map(|(ch, _)| ch)
+                .collect()
+        };
+
+        assert_eq!(spaced(&run("氣18標")), "氣8");
+        // Neither the character before the guide nor the last one of its guide text takes any.
+        assert_eq!(
+            spaced(&format!("{}{}{}", run("氣"), guide("18", "い"), run("標"))),
+            ""
+        );
+        assert_eq!(
+            spaced(&format!("{}{}{}", run("1"), guide("標", "か"), run("2"))),
+            ""
+        );
+        assert_eq!(
+            spaced(&format!("{}{}", guide("18", "い"), guide("標", "12"))),
+            ""
+        );
+        // The base text keeps the space between its own letters.
+        assert_eq!(spaced(&guide("標1", "か")), "標");
     }
 
     fn with_test_layout<R>(
