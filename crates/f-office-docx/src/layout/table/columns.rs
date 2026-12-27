@@ -2645,16 +2645,16 @@ impl SpreadWidths {
             .map(|(&now, &down)| now.max(down))
             .collect();
         let floor_t = round_twip(MIN_TABLE_CELL_CONTENT);
-        let takers: Vec<bool> = specs
+        let may_take: Vec<bool> = specs
             .get(sc.first..sc.end)?
             .iter()
             .zip(least_now)
             .map(|(spec, &now)| spec.own_max > Length::ZERO || now != floor_t)
             .collect();
         let takes = if width >= largest_now.iter().sum::<i64>() {
-            first_takes(shares.leftover, &takers)
+            first_takes(shares.leftover, &may_take)
         } else {
-            growth_takes(shares.leftover, &raised, largest_now, &takers)
+            growth_takes(shares.leftover, &raised, largest_now, &may_take)
         };
         for (column, (&base, &take)) in (sc.first..).zip(raised.iter().zip(&takes)) {
             self.take(column, base, take);
@@ -5447,13 +5447,13 @@ mod tests {
             tw(9_000),
             &rules
         ));
-        let raises = in_rows(PercentSpanLeast::WhatTheyLack);
+        let every_cell_raises = in_rows(PercentSpanLeast::WhatTheyLack);
         assert!(!holds_until_fit(
             &specs,
             &own,
             across_halves(1_000),
             tw(9_000),
-            &raises
+            &every_cell_raises
         ));
     }
 
@@ -5490,7 +5490,7 @@ mod tests {
         // cell that waits is then no wider than its columns and spreads nothing.
         let (mins, spread) = waiting_and_raising([1, 0]);
         assert_eq!(mins, [2_401, 2_300]);
-        assert!(spread.is_empty());
+        assert_eq!(spread, []);
     }
 
     /// Five columns that ask for 10, 20, 20, 20 and 30 % with least widths of `mins` twips,
