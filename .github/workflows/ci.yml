@@ -107,6 +107,8 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar -xz -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-version_133/bin" >> "${GITHUB_PATH}"
+      - name: Verify render-only f-office-wasm build without collab feature
+        run: cargo check --target wasm32-unknown-unknown -p f-office-wasm --no-default-features --features woff2
       - name: Build, test, and verify @f-office/locales, @f-office/core, @f-office/convert, @f-office/docs, @f-office/docs-react, and @f-office/docs-editor
         run: |
           pnpm --dir packages install

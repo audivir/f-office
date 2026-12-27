@@ -123,6 +123,14 @@ function sourceOf() {
 }
 
 function main() {
+  const args = new Set(process.argv.slice(2));
+  const unknown = [...args].filter((arg) => arg !== "--no-collab");
+  if (unknown.length > 0) {
+    fail(`unknown argument(s): ${unknown.join(", ")}`);
+  }
+  const withCollab = !args.has("--no-collab");
+  const features = withCollab ? ["woff2", "collab"] : ["woff2"];
+
   const targetDir = process.env.CARGO_TARGET_DIR
     ? path.resolve(repoDir, process.env.CARGO_TARGET_DIR)
     : path.join(repoDir, "target");
@@ -150,12 +158,20 @@ function main() {
       delete env[variable];
     }
   }
-  console.log(`Building f-office-wasm (profile=${PROFILE})...`);
-  run(
-    "cargo",
-    ["build", "--profile", PROFILE, "--target", "wasm32-unknown-unknown", "-p", "f-office-wasm"],
-    { env },
-  );
+  const cargoArgs = [
+    "build",
+    "--profile",
+    PROFILE,
+    "--target",
+    "wasm32-unknown-unknown",
+    "-p",
+    "f-office-wasm",
+  ];
+  if (!withCollab) {
+    cargoArgs.push("--no-default-features", "--features", features.join(","));
+  }
+  console.log(`Building f-office-wasm (profile=${PROFILE}, features=${features.join(",")})...`);
+  run("cargo", cargoArgs, { env });
   const builtWasm = path.join(targetDir, "wasm32-unknown-unknown", PROFILE, `${NAME}.wasm`);
   if (!existsSync(builtWasm)) {
     fail(`cargo wrote no ${builtWasm}`);
@@ -188,6 +204,7 @@ function main() {
     const record = {
       ...sourceOf(),
       preview: false,
+      features,
       optimized: true,
       package: "f-office-wasm",
       profile: PROFILE,
