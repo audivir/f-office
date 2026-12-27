@@ -158,6 +158,9 @@ pub struct FileMetrics {
     pub east_asian: bool,
     /// The ten numbers of the PANOSE classification.
     pub panose: [u8; 10],
+    /// The advance that all emoji of the font share, in a font of emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji_advance: Option<u16>,
 }
 
 /// The line that Word gives a family drawn with another family's face, in thousandths of an em.

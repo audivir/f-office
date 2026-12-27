@@ -113,6 +113,7 @@ impl crate::Fonts for Joining {
                 east_asian: false,
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: bold,
             synthetic_italic: false,
@@ -10071,6 +10072,150 @@ fn groups_emoji_sequences_and_keeps_plain_bmp_symbols_unshaped() {
     for sample in plain_cases {
         assert_eq!(stretches(sample), Vec::new());
     }
+}
+
+/// Minimal `Fonts` stub for testing stand-in `emoji_advance` overrides and `own_device_width`.
+struct EmojiStandIn {
+    emoji_advance: Option<u16>,
+    multi_glyph: bool,
+}
+
+impl crate::Fonts for EmojiStandIn {
+    fn face(
+        &self,
+        _family: &f_office_fonts::FamilyName,
+        _bold: bool,
+        _italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        Some(crate::ChosenFace {
+            font: f_office_fonts::FontId::from_index(0),
+            metrics: crate::FaceMetrics {
+                units_per_em: 2048,
+                hhea_ascender: 1491,
+                hhea_descender: -431,
+                hhea_line_gap: 269,
+                descent: 514,
+                line_top: 2210,
+                script_top: 2210,
+                average_width: 2786,
+                emoji_advance: self.emoji_advance,
+                ..crate::FaceMetrics::default()
+            },
+            synthetic_bold: false,
+            synthetic_italic: false,
+            stands_in: self.emoji_advance.is_some(),
+        })
+    }
+
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph == 0xFE0F { 0 } else { 2048 })
+    }
+
+    fn has_color_glyphs(&self, _font: f_office_fonts::FontId) -> bool {
+        true
+    }
+
+    fn target_face(&self, _font: f_office_fonts::FontId) -> Option<(String, String)> {
+        Some(("SegoeUISymbol".to_owned(), "Version 6.24".to_owned()))
+    }
+
+    fn device_width(&self, _font: f_office_fonts::FontId, _glyph: u32, _ppem: u16) -> Option<i32> {
+        Some(100)
+    }
+
+    fn shape(
+        &self,
+        _font: f_office_fonts::FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, crate::ShapeFailure> {
+        let _ = request;
+        if self.multi_glyph {
+            return Ok(vec![
+                f_office_fonts::ShapedGlyph {
+                    glyph: 0x2764,
+                    cluster: 0,
+                    advance: 1716,
+                    offset: (0, 0),
+                },
+                f_office_fonts::ShapedGlyph {
+                    glyph: 0xFE0F,
+                    cluster: 0,
+                    advance: 0,
+                    offset: (0, 0),
+                },
+            ]);
+        }
+        Ok(vec![f_office_fonts::ShapedGlyph {
+            glyph: 0x1F680,
+            cluster: 0,
+            advance: 2048,
+            offset: (0, 0),
+        }])
+    }
+}
+
+/// Measures `text` with `fonts` at 12 pt under `GridAdvances::RightEdgeSteps`, returning each
+/// glyph's advance, the face's scale for `2812` and `2048`, and whether `device_width` returns
+/// `Some` for the first glyph.
+fn measure_emoji_stand_in(fonts: &EmojiStandIn, text: &str) -> (Vec<Length>, Length, Length, bool) {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = on_steps(|p| p.with_variant(crate::quirks::GridAdvances::RightEdgeSteps));
+    let props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Calibri".into())),
+        size: Some(24), // 12 pt
+        ..RunProps::default()
+    };
+    let device_size = (Length::from_points(12).unwrap().units(), 100);
+    let mut shaper = super::Shaper::new(fonts, &theme, &table, &settings);
+    let mut glyphs = Vec::new();
+    shaper.measure(&props, text, &mut glyphs);
+    let face = shaper.faces().get(glyphs[0].face).unwrap();
+    let has_device = shaper
+        .device_width(glyphs[0].face, glyphs[0].ch, glyphs[0].id, device_size)
+        .is_some();
+    let advances = glyphs.iter().map(|g| g.advance).collect();
+    (advances, face.scale(2812), face.scale(2048), has_device)
+}
+
+#[test]
+fn emoji_stand_in_takes_targets_emoji_advance_and_preserves_zero_advance_marks() {
+    // Stand-in with emoji_advance = 2812 replaces the stand-in's 2048 advance and skips its
+    // own device width (even when the stand-in is a target-owned font like Segoe UI Symbol).
+    let (adv, target_adv, _, has_device) = measure_emoji_stand_in(
+        &EmojiStandIn {
+            emoji_advance: Some(2812),
+            multi_glyph: false,
+        },
+        "\u{1F680}",
+    );
+    assert_eq!((adv, has_device), (vec![target_adv], false));
+
+    // Zero-advance marks inside an unligated emoji cluster keep zero advance.
+    let (multi_adv, target_adv, _, _) = measure_emoji_stand_in(
+        &EmojiStandIn {
+            emoji_advance: Some(2812),
+            multi_glyph: true,
+        },
+        "\u{2764}\u{FE0F}",
+    );
+    assert_eq!(multi_adv, vec![target_adv, Length::ZERO]);
+
+    // Without emoji_advance, the emoji keeps its own shaped advance and device width.
+    let (native_adv, _, own_adv, has_device) = measure_emoji_stand_in(
+        &EmojiStandIn {
+            emoji_advance: None,
+            multi_glyph: false,
+        },
+        "\u{1F680}",
+    );
+    assert_eq!((native_adv, has_device), (vec![own_adv], true));
 }
 
 #[test]

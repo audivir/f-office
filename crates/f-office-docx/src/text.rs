@@ -2429,9 +2429,10 @@ impl<'a> Shaper<'a> {
     }
 
     /// The device width of `glyph` of the target's own face `face` at `per_em` device dots per
-    /// em, in dots; nothing for another face.
+    /// em, in dots; nothing for another face, or for a stand-in face whose emoji take the
+    /// target emoji font's advance.
     fn own_device_width(&self, face: &Face, glyph: u32, per_em: i64) -> Option<i64> {
-        if !self.own_faces.contains(&face.font) {
+        if !self.own_faces.contains(&face.font) || face.metrics.emoji_advance.is_some() {
             return None;
         }
         let ppem = u16::try_from(per_em).ok()?;
@@ -4845,8 +4846,16 @@ impl<'a> Shaper<'a> {
             format_characters.note_all(group, out.len());
             return;
         };
+        let own_advance = self
+            .faces()
+            .get(face)
+            .and_then(|face| face.metrics.emoji_advance);
         for (index, shaped) in cluster_glyphs.iter().enumerate() {
             let ch = visible.get(index).copied().unwrap_or(fallback);
+            let advance = own_advance
+                .filter(|_| shaped.advance > 0)
+                .map_or(shaped.advance, i32::from);
+            let shaped = &ShapedGlyph { advance, ..*shaped };
             if let Some(mut glyph) = self.shaped_glyph(face, ch, shaped) {
                 glyph.shaped_break = cluster_break_role(index, has_break);
                 out.push(glyph);
