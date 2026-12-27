@@ -1833,7 +1833,7 @@ fn widen_span_last_column(specs: &mut [ColumnSpec], sc: SpanConstraint, deficit:
 /// each cell of `in_turn` (an index with its width in twips) first shares its twips among its
 /// columns as `distribute_span_unknowns_only` does. Each column keeps the widest width of its own
 /// cells first (`ColumnSpec::own_max`). Returns the cells whose least widths count only after the
-/// fit (`held_percent_spans`).
+/// fit (`holds_until_fit`), in the order of the rows.
 fn propagate_span_bounds(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
@@ -1846,10 +1846,24 @@ fn propagate_span_bounds(
     for spec in specs.iter_mut() {
         spec.own_max = spec.max;
     }
+    let mut held = Vec::new();
     match rules.span_order() {
         SpanOrder::WidestFirst => {
             propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), rules);
-            propagate_span_mins(specs, multi_spans, span_min_cap, rules);
+            let held_at: Vec<usize> = row_order
+                .iter()
+                .copied()
+                .filter(|&k| {
+                    multi_spans
+                        .get(k)
+                        .is_some_and(|&sc| holds_until_fit(specs, sc, rules))
+                })
+                .collect();
+            held = held_at
+                .iter()
+                .filter_map(|&k| multi_spans.get(k).copied())
+                .collect();
+            propagate_span_mins(specs, multi_spans, &held_at, span_min_cap, rules);
         }
         SpanOrder::InRowOrder => {
             let raw_mins = floor_span_deduced_mins(specs);
@@ -1860,36 +1874,27 @@ fn propagate_span_bounds(
                 if let Some(&(_, span_w)) = in_turn.iter().find(|&&(i, _)| i == k) {
                     distribute_span_unknowns_only(specs, sc, span_w, rules.span_share());
                 }
-                propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
+                if holds_until_fit(specs, sc, rules) {
+                    held.push(sc);
+                } else {
+                    propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
+                }
                 propagate_span_max(specs, sc, pre_pct.as_deref_mut(), rules);
             }
         }
     }
-    held_percent_spans(specs, multi_spans, row_order, rules)
+    held
 }
 
-/// The cells of `multi_spans` over columns that all ask for a percent, in the order of the rows
-/// (`row_order`), whose least widths the target's `rules` count only after the fit
-/// (`PercentLeast::AfterTheFit`, `widen_to_shares`); none where they count before it.
-fn held_percent_spans(
-    specs: &[ColumnSpec],
-    multi_spans: &[SpanConstraint],
-    row_order: &[usize],
-    rules: &TableRules,
-) -> Vec<SpanConstraint> {
-    if rules.percent_least() != PercentLeast::AfterTheFit {
-        return Vec::new();
-    }
-    row_order
-        .iter()
-        .filter_map(|&k| multi_spans.get(k))
-        .filter(|sc| {
-            specs
-                .get(sc.first..sc.end)
-                .is_some_and(|slice| slice.iter().all(|s| s.asked.is_pct()))
+/// Whether the target's `rules` count the least width of the cell `sc` only after the fit
+/// (`PercentLeast::AfterTheFit`, `widen_to_shares`): where its columns of `specs` all ask for a
+/// percent and its least width does not pass what they ask for together.
+fn holds_until_fit(specs: &[ColumnSpec], sc: SpanConstraint, rules: &TableRules) -> bool {
+    rules.percent_least() == PercentLeast::AfterTheFit
+        && specs.get(sc.first..sc.end).is_some_and(|slice| {
+            slice.iter().all(|s| s.asked.is_pct())
+                && sc.min <= slice.iter().map(ColumnSpec::span_asked).sum::<Length>()
         })
-        .copied()
-        .collect()
 }
 
 /// Gives each span-only column with a positive deduced explicit width Word's 6-twip content
@@ -1938,16 +1943,19 @@ fn span_min_cap(preferred: Option<Length>, room: Length) -> Length {
 /// Grows the least widths of the columns of each spanning cell of `multi_spans` to hold its
 /// least width (capped at `span_min_cap` where that is above zero) as the target's `rules` say,
 /// after the span-only columns with a positive deduced explicit width take Word's 6-twip content
-/// floor.
+/// floor. The cells at the indices of `held_at` wait for the fit and grow nothing here.
 fn propagate_span_mins(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
+    held_at: &[usize],
     span_min_cap: Length,
     rules: &TableRules,
 ) {
     let raw_mins = floor_span_deduced_mins(specs);
-    for &sc in multi_spans {
-        propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
+    for (k, &sc) in multi_spans.iter().enumerate() {
+        if !held_at.contains(&k) {
+            propagate_span_min(specs, &raw_mins, sc, span_min_cap, rules);
+        }
     }
 }
 
@@ -2125,7 +2133,7 @@ fn propagate_one_span_min(
             .map(|spec| spec.asked.percent_fiftieths().unwrap_or(0).max(0))
             .collect();
         match rules.percent_least() {
-            PercentLeast::RoundedShares => {
+            PercentLeast::RoundedShares | PercentLeast::AfterTheFit => {
                 apply_rounded_percent_shares(mut_slice, eff_min, &weights, raw_slice);
                 return;
             }
@@ -2134,8 +2142,6 @@ fn propagate_one_span_min(
                 return;
             }
             PercentLeast::WhatTheyLack => {}
-            // The cell's shares widen the columns after the fit (`widen_to_shares`).
-            PercentLeast::AfterTheFit => return,
         }
     }
     let use_min_weights = !all_pct && all_have_single_min;
