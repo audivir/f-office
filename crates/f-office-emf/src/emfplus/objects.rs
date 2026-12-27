@@ -330,14 +330,20 @@ type PenCaps = (StrokeCap, Join, (StrokeCap, StrokeCap));
 type PenDashes = (EpDashStyle, StrokeCap);
 
 fn parse_pen_optional(cursor: &mut Cursor<'_>, flags: u32) -> Option<(PenCaps, PenDashes)> {
-    const UNSUPPORTED_PEN_FLAGS: u32 =
-        PEN_TRANSFORM | PEN_COMPOUND_LINE | PEN_CUSTOM_START_CAP | PEN_CUSTOM_END_CAP;
+    const UNSUPPORTED_PEN_FLAGS: u32 = PEN_TRANSFORM | PEN_CUSTOM_START_CAP | PEN_CUSTOM_END_CAP;
     if flags & UNSUPPORTED_PEN_FLAGS != 0 {
         return None;
     }
     let shape = parse_pen_caps_and_join(cursor, flags)?;
     let dash = parse_pen_dash(cursor, flags)?;
     let _alignment = read_flag_u32(cursor, flags, PEN_ALIGNMENT)?;
+    // A compound line array of [0.0, 1.0] is a single unbroken band across the full pen width.
+    if flags & PEN_COMPOUND_LINE != 0 {
+        let compound = read_f32_array(cursor, MAX_PEN_ENTRIES)?;
+        if compound.as_slice() != [0.0, 1.0] {
+            return None;
+        }
+    }
     Some((shape, dash))
 }
 

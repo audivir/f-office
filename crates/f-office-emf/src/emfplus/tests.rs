@@ -1608,6 +1608,61 @@ fn dashed_figures_in(flags: u32, optional: &[u8], length: f32, frame: Frame) -> 
     joined(figure_extents(&item.commands))
 }
 
+#[test]
+fn full_band_compound_pen_matches_plain_pen_and_other_arrays_fail_closed() {
+    let mut full_band = Vec::new();
+    full_band.extend_from_slice(&2u32.to_le_bytes());
+    for v in [0.0f32, 1.0] {
+        full_band.extend_from_slice(&v.to_le_bytes());
+    }
+    // Solid pen: [0.0, 1.0] compound line draws identically to no compound array.
+    assert_eq!(
+        dashed_figures(0x0400, &full_band, 40.0),
+        dashed_figures(0, &[], 40.0)
+    );
+    // Dashed pen with [0.0, 1.0] compound line draws identically to the same dashed pen.
+    let mut dashed_compound = three_and_one(&[]);
+    dashed_compound.extend_from_slice(&full_band);
+    assert_eq!(
+        dashed_figures(0x0500, &dashed_compound, 78.0),
+        dashed_figures(0x0100, &three_and_one(&[]), 78.0),
+    );
+    // Multi-band and partial compound line arrays fail closed in pen parsing.
+    let make_pen = |bands: &[f32]| {
+        let mut pen = Vec::new();
+        for w in [EP_VERSION, 0, 0x0400, 0] {
+            pen.extend_from_slice(&w.to_le_bytes());
+        }
+        pen.extend_from_slice(&4.0f32.to_le_bytes());
+        pen.extend_from_slice(&u32::try_from(bands.len()).expect("len fits").to_le_bytes());
+        for v in bands {
+            pen.extend_from_slice(&v.to_le_bytes());
+        }
+        for w in [EP_VERSION, 0, BLUE_ARGB] {
+            pen.extend_from_slice(&w.to_le_bytes());
+        }
+        pen
+    };
+    let check = |bands: &[f32]| {
+        let mut ep = EpBuf::default();
+        ep.rec(0x4008, (2 << 8) | 1, &make_pen(bands));
+        let mut path = Vec::new();
+        for w in [EP_VERSION, 2u32, 0u32] {
+            path.extend_from_slice(&w.to_le_bytes());
+        }
+        for v in [10.0f32, 40.0, 50.0, 40.0] {
+            path.extend_from_slice(&v.to_le_bytes());
+        }
+        path.extend_from_slice(&[0, 1, 0, 0]);
+        ep.rec(0x4008, 3 << 8, &path);
+        ep.rec(0x4015, 0, &1u32.to_le_bytes());
+        super::try_play(&wrap_dual(&ep), test_frame())
+    };
+    assert!(check(&[0.0, 1.0]).is_some());
+    assert!(check(&[0.0, 0.25, 0.75, 1.0]).is_none());
+    assert!(check(&[0.0, 0.5]).is_none());
+}
+
 /// The left and right edges of each figure of `commands`, in display list units.
 fn figure_extents(commands: &[PathCommand]) -> Vec<(f64, f64)> {
     let mut figures: Vec<(f64, f64)> = Vec::new();
