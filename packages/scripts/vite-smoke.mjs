@@ -3,7 +3,7 @@
  * Real Vite 8 consumer bundler smoke test against packed @f-office/core, @f-office/docs,
  * @f-office/docs-react and @f-office/docs-editor tarballs (zero src/ aliases). Verifies:
  *   1. Clean Vite 8 + React 19 production build
- *   2. Content-hashed WASM (< 11 MiB), lazy dictionaries.postcard (> 2 MiB), worker JS, and CSS emitted
+ *   2. Content-hashed WASM (< 15.5 MiB), lazy dictionaries.postcard (> 2 MiB), worker JS, and CSS emitted
  *   3. The editor's WebAssembly and JavaScript glue emitted byte for byte as their build.json
  *      records them, because the editor's raster worker imports the glue by its own address
  *   4. Zero unresolved bare "@f-office/core", "@f-office/docs" or "@f-office/docs-editor"
