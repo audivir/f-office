@@ -13,15 +13,17 @@ use f_office_units::{Edges, Length};
 use crate::chart::{
     AxisTitle, LayoutCorner, LayoutMode, Title, TitleParagraph, TitleRun, TitleText,
 };
-use crate::layout::Layout;
+use crate::grid::{Device, Rounding, TextObject};
+use crate::layout::{Layout, decisions};
 use crate::params::{
-    CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP, CHART_TITLE_LINE_INSET,
-    CHART_TITLE_LINE_SHARE, CHART_TITLE_LINE_TOP, CHART_TRENDLINE_SCRIPT_SCALE,
+    CHART_TEXT_UNIT, CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP, CHART_TITLE_LINE_INSET,
+    CHART_TITLE_LINE_SHARE, CHART_TITLE_LINE_TOP, CHART_TITLE_START_ROOM, CHART_TITLE_START_SHARE,
+    CHART_TRENDLINE_SCRIPT_SCALE,
 };
 use crate::props::RunProps;
 
 use super::downward::DownwardLetters;
-use super::labels::ChartText;
+use super::labels::{ChartText, LineDots, RunSteps};
 use super::wrap::{WordBreaks, wrap_word_spans};
 use super::{ONE, share};
 
@@ -47,24 +49,22 @@ impl Layout<'_> {
         let descent = face.win_line() - face.win_top();
         let color = self.label_color(text.fill.as_ref());
         let (middle, top) = match title.corner {
-            None => (
-                (frame.left + frame.right).div_toward_zero(2),
-                frame.top + CHART_TITLE_LINE_TOP,
-            ),
-            Some(corner) => corner_place(frame, corner, &lines, line)?,
+            None => (None, frame.top + CHART_TITLE_LINE_TOP),
+            Some(corner) => {
+                let (middle, top) = corner_place(frame, corner, &lines, line)?;
+                (Some(middle), top)
+            }
         };
         let mut box_top = top;
         let mut items = Vec::with_capacity(lines.len());
         for shaped in lines {
             let (line_top, height) = title_line(shaped.iter(), (line - descent, line));
             if let Some(shaped) = shaped {
-                let width = shaped.width();
-                shaped.push_items(
-                    middle - width.div_toward_zero(2),
-                    box_top + line_top,
-                    color,
-                    &mut items,
-                )?;
+                let mut reached = LineDots::default();
+                let shaped = self.boxed_steps(shaped, &mut reached);
+                let start = self.title_start((frame, middle), shaped.width(), &reached);
+                let place = (start, box_top + self.boxed_top(line_top));
+                self.push_title_text(shaped, (place, middle.is_none()), color, &mut items)?;
             }
             box_top += height;
         }
@@ -82,11 +82,11 @@ impl Layout<'_> {
         let widest = lines.iter().map(|l| l.width).max().unwrap_or_default();
         let block_h: Length = lines.iter().map(|l| l.height).sum();
         let (middle, top) = match title.corner {
-            None => (
-                (frame.left + frame.right).div_toward_zero(2),
-                frame.top + CHART_TITLE_LINE_TOP,
-            ),
-            Some(corner) => corner_place_width(frame, corner, widest, block_h)?,
+            None => (None, frame.top + CHART_TITLE_LINE_TOP),
+            Some(corner) => {
+                let (middle, top) = corner_place_width(frame, corner, widest, block_h)?;
+                (Some(middle), top)
+            }
         };
         let mut box_top = top;
         let mut items = Vec::with_capacity(lines.len());
@@ -95,17 +95,158 @@ impl Layout<'_> {
                 line.runs.iter().map(|run| &run.text),
                 (line.height - line.descent, line.height),
             );
-            let baseline = box_top + line_top;
-            let mut cursor = middle - line.width.div_toward_zero(2);
+            let baseline = box_top + self.boxed_top(line_top);
+            let (line, reached) = self.title_line_steps(line);
+            let mut cursor = self.title_start((frame, middle), line.width, &reached);
             for run in line.runs {
                 let width = run.text.width();
-                run.text
-                    .push_items(cursor, baseline - run.y_lift, run.color, &mut items)?;
+                let place = (cursor, baseline - run.y_lift);
+                self.push_title_text(run.text, (place, middle.is_none()), run.color, &mut items)?;
                 cursor += width;
             }
             box_top += height;
         }
         Some(items)
+    }
+
+    /// Where a line of the chart's title starts in the frame `frame`, whose glyphs step by `width`
+    /// and reach `line`: half of it before the middle `middle` that the title's place in the file
+    /// gives, or before that of the frame.
+    ///
+    /// A target that steps it by whole dots rounds the start once ([`rounded_start`]).
+    fn title_start(
+        &self,
+        (frame, middle): (Edges<Length>, Option<Length>),
+        width: Length,
+        line: &LineDots,
+    ) -> Length {
+        let middle = middle.unwrap_or((frame.left + frame.right).div_toward_zero(2));
+        middle - self.boxed_half(width, line)
+            + self.start_move(frame, width, CHART_TITLE_START_SHARE)
+    }
+
+    /// How far right of half its dots before its middle a level text box `width` wide starts in a
+    /// chart of the frame `frame`, whatever its middle, on a target that steps it by whole dots:
+    /// what the one rounding of its start ([`rounded_start`]) moves it, by the chart's width counted
+    /// `share` times, [`CHART_TITLE_START_SHARE`] or
+    /// [`CHART_LABEL_START_SHARE`](crate::params::CHART_LABEL_START_SHARE).
+    pub(super) fn start_move(&self, frame: Edges<Length>, width: Length, share: i64) -> Length {
+        if !decisions::chart_boxes_on_dots(&self.context.quirks) {
+            return Length::ZERO;
+        }
+        let half = width.div_toward_zero(2);
+        let dots = self.device.dots(self.device.count(half, Rounding::Up));
+        rounded_start(&self.device, (frame.right - frame.left, share), width) + dots - half
+    }
+
+    /// The text `text` of a text box of its own, as a title or a data label, with the steps that
+    /// the target takes: whole dots ([`ChartText::on_dots`]), or its advances.
+    /// `line` counts how far the line reaches before the text and after it.
+    pub(super) fn boxed_steps(&self, text: ChartText, line: &mut LineDots) -> ChartText {
+        if decisions::chart_boxes_on_dots(&self.context.quirks) {
+            text.on_dots(&self.device, line, |run, glyph, advance| {
+                self.boxed_glyph_dots(run, glyph, advance)
+            })
+        } else {
+            text
+        }
+    }
+
+    /// The whole dots by which the glyph `glyph` of the run `run` of such a text steps, whose
+    /// advance with its kerning is `advance` at the size in the markup: the width that the
+    /// instructions of its font give it at the drawn size, and the kerning in whole dots; for a
+    /// font without them, the nearest dots to both together.
+    fn boxed_glyph_dots(&self, run: &RunSteps, glyph: u32, advance: Length) -> Length {
+        let per_em = self.device.count(run.size, Rounding::HalfUp);
+        let units = self.shaper.font_advance(run.font, glyph).unwrap_or(0);
+        let kerning = advance - run.advance(units);
+        match self.shaper.hinted_advance(run.font, glyph, per_em) {
+            Some(width) => self.device.dots(width) + self.device.snap(run.drawn(kerning)),
+            None => self.device.snap(run.drawn(advance)),
+        }
+    }
+
+    /// The line `line` of a title with the steps of each of its runs ([`Self::boxed_steps`]) and
+    /// their width, and how far it reaches.
+    pub(super) fn title_line_steps(
+        &self,
+        mut line: StyledTitleLine,
+    ) -> (StyledTitleLine, LineDots) {
+        let mut reached = LineDots::default();
+        if decisions::chart_boxes_on_dots(&self.context.quirks) {
+            line.runs = (line.runs.into_iter())
+                .map(|run| ShapedTitleRun {
+                    text: self.boxed_steps(run.text, &mut reached),
+                    ..run
+                })
+                .collect();
+            line.width = line.runs.iter().map(|run| run.text.width()).sum();
+        }
+        (line, reached)
+    }
+
+    /// How far a line `width` wide of such a text starts before its middle: half its width; on a
+    /// target that steps it by whole dots, rounded up to whole dots and less what the half of its
+    /// width by the advances loses ([`LineDots::half_rest`]), where the line reaches `line`.
+    pub(super) fn boxed_half(&self, width: Length, line: &LineDots) -> Length {
+        let half = width.div_toward_zero(2);
+        if decisions::chart_boxes_on_dots(&self.context.quirks) {
+            self.device.dots(self.device.count(half, Rounding::Up)) - line.half_rest()
+        } else {
+            half
+        }
+    }
+
+    /// How far the baseline of a line of such a text lies below the line's top, `exact` by its
+    /// face: the nearest whole dots on a target that steps it by whole dots.
+    pub(super) fn boxed_top(&self, exact: Length) -> Length {
+        if decisions::chart_boxes_on_dots(&self.context.quirks) {
+            self.device.snap(exact)
+        } else {
+            exact
+        }
+    }
+
+    /// Appends the items of the text `text` of the chart's title from `start` on `baseline`: on the
+    /// steps of the target's writer ([`Self::on_writer_steps`]) where `exact` says that the title
+    /// has no place of its own in the file.
+    fn push_title_text(
+        &self,
+        text: ChartText,
+        ((start, baseline), exact): ((Length, Length), bool),
+        color: Rgb,
+        items: &mut Vec<Item>,
+    ) -> Option<()> {
+        let first = items.len();
+        text.push_items(start, baseline, color, items)?;
+        if exact {
+            self.on_writer_steps(items.get_mut(first..).unwrap_or_default());
+        }
+        Some(())
+    }
+
+    /// Puts the glyphs of the level runs `items` on the steps of the target's writer, where its
+    /// text steps by whole dots ([`TextObject::written_reaches`]): the chart's title and the
+    /// category names of a non-3-D chart.
+    pub(super) fn on_writer_steps(&self, items: &mut [Item]) {
+        if !decisions::chart_boxes_on_dots(&self.context.quirks) {
+            return;
+        }
+        let writer = TextObject::of(&self.device);
+        for item in items {
+            let Item::Glyphs(run) = item else { continue };
+            let Some(x) = run.glyphs.first().map(|glyph| glyph.x) else {
+                continue;
+            };
+            let dots: Vec<_> = (run.glyphs.iter())
+                .map(|glyph| self.device.snap(glyph.x - x))
+                .collect();
+            let steps = (dots.iter().skip(1).zip(&dots)).map(|(&next, &dot)| next - dot);
+            let reaches = writer.written_reaches(x, steps.chain([Length::ZERO]));
+            for (glyph, reach) in run.glyphs.iter_mut().zip(reaches.unwrap_or_default()) {
+                glyph.x = x + reach;
+            }
+        }
     }
 
     /// Total height of the chart's title `title` in `frame`, measured in each line's own face and
@@ -481,6 +622,21 @@ fn corner_place(
         .unwrap_or_default();
     let block_h = line_height.checked_mul(i64::try_from(lines.len().max(1)).ok()?)?;
     corner_place_width(frame, corner, widest, block_h)
+}
+
+/// How far right of half its width before its middle a line `line` wide of a level text box starts
+/// in a chart `chart` wide. Its start lies whole dots of `device` from there and from as many
+/// [`CHART_TEXT_UNIT`]s left as `share` times the twentieths of a point of the chart's width: at
+/// the last such place that is no more than [`CHART_TITLE_START_ROOM`] right of the exact one.
+pub(super) fn rounded_start(
+    device: &Device,
+    (chart, share): (Length, i64),
+    line: Length,
+) -> Length {
+    let twips = chart.units() / Length::UNITS_PER_TWIP;
+    let beside = CHART_TEXT_UNIT * (twips * share) + line.div_toward_zero(2);
+    let dots = device.count(beside + CHART_TITLE_START_ROOM, Rounding::Down);
+    device.dots(dots) - beside
 }
 
 /// Manual corner or factor-offset `(middle_x, top_y)` for a title whose widest line has advance

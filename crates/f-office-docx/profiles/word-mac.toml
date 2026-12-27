@@ -1737,9 +1737,13 @@ value = "WithFill"
 [quirks.ChartManualPlotMoves]
 value = "Never"
 
-# The PDF writer moves the rectangles of a chart as those of the page.
-[quirks.ChartRectangles]
+# The PDF writer moves the rectangles of a chart as those of the page, and not its text across.
+[quirks.ChartPlaces]
 value = "AsPage"
+
+# The glyphs of a chart's titles and data labels step by their advances.
+[quirks.ChartBoxSteps]
+value = "Advances"
 
 # An inline chart shows whole, also where it reaches past its line.
 [quirks.InlineChartClip]

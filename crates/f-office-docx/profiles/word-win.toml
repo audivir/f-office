@@ -1893,9 +1893,14 @@ value = "Last"
 value = "ForTurnedLabels"
 
 # The PDF writer leaves the lines, the bars and the other rectangles of a chart where the chart's
-# layout puts them.
-[quirks.ChartRectangles]
-value = "InPlace"
+# layout puts them, and moves the start of each line of its text as that of the page's text.
+[quirks.ChartPlaces]
+value = "Written"
+
+# A title, an axis title and a data label of a chart step by whole dots, each word from the dot
+# nearest its own place, on a baseline whole dots below the line's top.
+[quirks.ChartBoxSteps]
+value = "WholeDots"
 
 # An inline chart, its area's line too, shows nothing above or below the box of its line, the
 # box that cuts an inline picture, outside a text box, a frame and a table cell.

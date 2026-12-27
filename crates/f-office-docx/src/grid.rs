@@ -1787,6 +1787,60 @@ impl TextObject {
         Length::from_units(div_round(self.exact_start_of(place), THOUSANDTHS))
     }
 
+    /// Where the writer writes the start of an object at `place`, which need not lie on a dot of
+    /// the device, with the writer's digits.
+    pub(crate) fn written_start_between(&self, place: Length) -> Length {
+        let units = self.written_units(place) - place.units();
+        let exact = written_start(place.units(), (units * THOUSANDTHS, units));
+        Length::from_units(div_round(exact, THOUSANDTHS))
+    }
+
+    /// How far the writer has moved on at each glyph of an object that starts at `start`, which
+    /// need not lie on a dot, whose glyphs step by `steps`: each step is the written place of the
+    /// start and the step together less that of the start. From a start just below the half of
+    /// one of the writer's steps, a wide glyph goes one of them further than its own step.
+    /// Nothing for a writer without such steps.
+    pub(crate) fn written_reaches(
+        &self,
+        start: Length,
+        steps: impl Iterator<Item = Length>,
+    ) -> Option<Vec<Length>> {
+        let per_inch = self.steps_per_inch()?;
+        let from = self.written_units(start);
+        let mut count = 0;
+        let reaches = steps.map(|step| {
+            let reach = whole_steps(count, per_inch);
+            let moved = self.written_units(start + step) - from;
+            count += div_round(moved * per_inch, Length::UNITS_PER_INCH);
+            reach
+        });
+        Some(reaches.collect())
+    }
+
+    /// Whether `reach` is a whole number of the writer's steps, to the half-EMU.
+    pub(crate) fn on_steps(&self, reach: Length) -> bool {
+        self.steps_per_inch().is_some_and(|per_inch| {
+            let count = div_round(reach.units() * per_inch, Length::UNITS_PER_INCH);
+            whole_steps(count, per_inch) == reach
+        })
+    }
+
+    /// How many of the writer's steps make an inch, for a writer that offsets a place by them.
+    const fn steps_per_inch(&self) -> Option<i64> {
+        match self.start.0 {
+            f_office_paint::Offset::Page { per_inch, .. } => Some(per_inch),
+            f_office_paint::Offset::None | f_office_paint::Offset::Share { .. } => None,
+        }
+    }
+
+    /// The writer's own place for `place`, in half-EMUs, before its digits: the place moved by
+    /// the page's offset at the place itself, and not at its nearest dot.
+    fn written_units(&self, place: Length) -> i64 {
+        let (offset, page_width) = self.start;
+        let (place, side) = (place.units(), page_width.units());
+        place + between_dots(offset).of(place, side)
+    }
+
     /// The start of [`Self::written_start_of`] exactly, in thousandths of a half-EMU.
     fn exact_start_of(&self, place: Length) -> i64 {
         let (offset, page_width) = self.start;
@@ -2514,6 +2568,33 @@ pub fn base_quirks() -> crate::quirks::Quirks {
     crate::profile::Profile::of(crate::Target::base())
         .expect("the base profile reads")
         .quirks()
+}
+
+/// `count` steps of `1/per_inch` inch, to the nearest half-EMU.
+fn whole_steps(count: i64, per_inch: i64) -> Length {
+    Length::from_units(div_round(count * Length::UNITS_PER_INCH, per_inch))
+}
+
+/// The offset `offset` with its places counted in half-EMUs in place of whole device dots, for a
+/// place between two dots.
+fn between_dots(offset: f_office_paint::Offset) -> f_office_paint::Offset {
+    use f_office_paint::{Offset, OffsetProduct};
+    match offset {
+        Offset::Page {
+            steps,
+            parts,
+            per_inch,
+            product: OffsetProduct::Binary32 { .. },
+        } => Offset::Page {
+            steps,
+            parts,
+            per_inch,
+            product: OffsetProduct::Binary32 {
+                dots_per_inch: Length::UNITS_PER_INCH,
+            },
+        },
+        other => other,
+    }
 }
 
 /// A text object's start, its first glyph's `place` in half-EMUs plus the writer's offset, as
@@ -4100,6 +4181,33 @@ mod tests {
             (Some((15, Length::from_units(91_440))), false)
         );
         assert_eq!(step(RightToLeftSteps::Nearest), (None, true));
+    }
+
+    /// From a start just below the half of one of the writer's steps, a wide glyph goes one step
+    /// further than its own dots, and from another start it does not.
+    #[test]
+    fn drifts_from_a_start_just_below_the_half_of_a_writer_step() {
+        let points = |points| Length::from_points(points).unwrap();
+        let device = Device::per_inch(600).unwrap();
+        let offset = f_office_paint::Offset::Page {
+            steps: (473_073, 100_000),
+            parts: 16,
+            per_inch: 3_000,
+            product: f_office_paint::OffsetProduct::Binary32 { dots_per_inch: 600 },
+        };
+        let writer = super::TextObject::starting(offset, points(612));
+        let step = |start: Length| {
+            let steps = [device.dots(100), device.dots(100)];
+            let reaches = writer.written_reaches(start, steps.into_iter()).unwrap();
+            assert!(reaches.iter().all(|&reach| writer.on_steps(reach)));
+            reaches[1]
+        };
+        // 966 dots left of the middle of a chart 432 pt wide at the page's margin, and the half of
+        // a unit of 1/14,400 inch: the title of 16 pt that drifts in Word's PDF.
+        let middle = points(288);
+        let start = middle - device.dots(966) + Length::from_units(63);
+        assert_eq!(step(start) - device.dots(100), super::whole_steps(1, 3_000));
+        assert_eq!(step(middle), device.dots(100));
     }
 
     /// The devices of `RightToLeftPlacements::OwnSpan` and `RightToLeftPlacements::Exact`.

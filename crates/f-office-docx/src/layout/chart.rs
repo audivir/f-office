@@ -8,8 +8,10 @@ use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::pattern::PatternFill;
 use f_office_drawingml::shape::{CompoundLine, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
+use f_office_fonts::FontId;
 use f_office_paint::{
-    FillRule, Group, GroupClip, Item, Opacity, PathCommand, PathItem, Point, Rect, Rgb, stroke,
+    FillRule, Glyph, GlyphRun, Group, GroupClip, Item, Opacity, PathCommand, PathItem, Point, Rect,
+    Rgb, stroke,
 };
 use f_office_units::scale::{PERCENT, TENTHS, THOUSANDTHS};
 use f_office_units::{Edges, Length};
@@ -25,7 +27,7 @@ use crate::chart::{
     PlotRule, SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth, TickMark,
     ValueLabels, WrittenLabel,
 };
-use crate::grid::{Device, Rounding};
+use crate::grid::{Device, Rounding, TextObject};
 use crate::params::{
     CHART_AXIS_HEADROOM, CHART_AXIS_LABEL_ROOM, CHART_AXIS_NONZERO_RATIO, CHART_AXIS_SPARE_LINES,
     CHART_AXIS_STEP_LIMIT, CHART_AXIS_STEP_TOLERANCE, CHART_AXIS_STEPS, CHART_AXIS_UNITS,
@@ -1420,28 +1422,93 @@ pub(super) fn pattern_item(
     ))
 }
 
-/// The items `items` of a chart with each filled rectangle as a path of the same outline: a
-/// target's PDF writer moves the rectangles of a page, such as borders, and not its paths.
-pub(super) fn in_place(items: Vec<Item>) -> Vec<Item> {
-    let path = |rect: Rect| match rect_commands(&rect) {
-        Some(commands) => Item::Path(PathItem {
-            commands,
-            color: rect.color,
-            fill_rule: FillRule::NonZero,
-        }),
-        None => Item::Rect(rect),
-    };
+/// The items `items` of a chart as Word for Windows writes them: each filled rectangle as a path
+/// of the same outline, since the PDF writer moves the rectangles of a page and not its paths,
+/// and each glyph run moved across by the offset of a text object of the page that starts at its
+/// first glyph ([`TextObject::written_start_of`]). A run turned by another angle than quarter
+/// turns stays, since Word writes its glyphs as outlines.
+pub(super) fn written(items: Vec<Item>, writer: &ChartWriter<'_>) -> Vec<Item> {
     items
         .into_iter()
         .map(|item| match item {
-            Item::Rect(rect) => path(rect),
+            Item::Rect(rect) => match rect_commands(&rect) {
+                Some(commands) => Item::Path(PathItem {
+                    commands,
+                    color: rect.color,
+                    fill_rule: FillRule::NonZero,
+                }),
+                None => Item::Rect(rect),
+            },
+            Item::Glyphs(mut run) => {
+                write_run(&mut run, writer);
+                Item::Glyphs(run)
+            }
             Item::Group(mut group) => {
-                group.items = in_place(group.items);
+                group.items = written(group.items, writer);
                 Item::Group(group)
             }
             other => other,
         })
         .collect()
+}
+
+/// What writes the text of a chart as text objects of the page.
+pub(super) struct ChartWriter<'a> {
+    /// The layout device.
+    pub(super) device: &'a Device,
+    /// The width of a glyph of a font in whole thousandths of an em, as the writer has it.
+    pub(super) width: &'a dyn Fn(FontId, u32) -> Option<u16>,
+}
+
+/// Moves the glyphs of the level or quarter-turned `run` to where the writer draws them, as one
+/// text object: each on the dot nearest to its place from the first glyph, and from there by the
+/// writer's own corrections ([`TextObject::draw`]). A level run whose glyphs stand on the writer's
+/// steps already, as those of the chart's title do, keeps them there, and one turned by another
+/// angle than quarter turns keeps its places.
+fn write_run(run: &mut GlyphRun, writer: &ChartWriter<'_>) {
+    let level = run.turn.is_none_or(|turn| turn.yx == 0);
+    let upright = run.turn.is_some_and(|turn| turn.xx == 0);
+    let Some(&Glyph { x, y, .. }) = run.glyphs.first() else {
+        return;
+    };
+    if !level && !upright {
+        return;
+    }
+    let page = TextObject::of(writer.device);
+    // The writer counts along the line, which an upright text runs up or down the page.
+    let mut object = if level {
+        page.clone()
+    } else {
+        page.clone().without_start_offset()
+    };
+    let up = run.glyphs.last().is_some_and(|last| last.y < y);
+    let along = |glyph: &Glyph| match (level, up) {
+        (true, _) => glyph.x - x,
+        (false, true) => y - glyph.y,
+        (false, false) => glyph.y - y,
+    };
+    let from = if level { x } else { Length::ZERO };
+    let stepped = level && run.glyphs.iter().all(|glyph| page.on_steps(along(glyph)));
+    for glyph in &run.glyphs {
+        let width = (writer.width)(run.font, glyph.id);
+        let reach = along(glyph);
+        let reach = if stepped {
+            reach
+        } else {
+            writer.device.snap(reach)
+        };
+        object.push_at(from + reach, Length::ZERO, (run.size, run.size), width);
+    }
+    let across = page.written_start_between(x);
+    let drawn = object.draw();
+    let first = drawn.first().copied().unwrap_or(from);
+    for (glyph, place) in run.glyphs.iter_mut().zip(drawn) {
+        (glyph.x, glyph.y) = match (level, up) {
+            (true, _) => (across + (place - first), glyph.y),
+            (false, true) => (across, y - place),
+            (false, false) => (across, y + place),
+        };
+    }
 }
 
 /// The outline of the rectangle `rect`, or `None` when it has no area.
@@ -5767,7 +5834,8 @@ impl Layout<'_> {
     /// a text of Arabic or Hebrew letters in the faces that draw its pieces
     /// ([`Self::chart_text`]).
     fn text_width(&mut self, props: &RunProps, text: &str) -> Length {
-        if order::holds_right_to_left(text) {
+        let counted = decisions::chart_boxes_on_dots(&self.context.quirks);
+        if counted || order::holds_right_to_left(text) {
             return self
                 .chart_text(props, text)
                 .map_or(Length::ZERO, |shaped| shaped.width());
@@ -5871,10 +5939,16 @@ impl Layout<'_> {
         let device = self.device;
         let face = self.shaper.face(props, true)?;
         let face = self.shaper.faces().get(face)?;
+        let (top, descent) = (face.win_top(), face.win_line() - face.win_top());
+        let (top, descent) = if decisions::chart_boxes_on_dots(&self.context.quirks) {
+            (labels::whole_units(top), labels::whole_units(descent))
+        } else {
+            (top, descent)
+        };
         Some(LabelLines {
             size: face.size,
-            line: face.win_line(),
-            top: face.win_top(),
+            line: top + descent,
+            top,
             dot_top: device.snap(face.win_top()),
             single_top: face.ascent(),
             single_line: face.line_height(),

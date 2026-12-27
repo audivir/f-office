@@ -2903,10 +2903,41 @@ impl<'a> Shaper<'a> {
         })
     }
 
+    /// The units per em of `font`, which a face of this shaper has.
+    fn units_per_em(&self, font: FontId) -> Option<u16> {
+        let face = self.faces.iter().find(|face| face.font == font)?;
+        Some(face.metrics.units_per_em.max(1))
+    }
+
+    /// The width in whole thousandths of an em with which the target's PDF writer writes a glyph
+    /// of `font` that stands at its plain advance: its written width where the target has one,
+    /// else its advance rounded.
+    pub(crate) fn plain_written_width(&self, font: FontId, glyph: u32) -> Option<u16> {
+        let thousandths = f_office_units::scale::THOUSANDTHS;
+        let units = i64::from(self.fonts.advance(font, glyph)?);
+        let em = i64::from(self.units_per_em(font)?);
+        let linear = f_office_units::div_round(units * thousandths, em);
+        let hinted = self.settings.written_width(|| {
+            let ppem = u16::try_from(thousandths).ok()?;
+            let width = self.fonts.bi_level_advance(font, glyph, ppem);
+            Some((linear, width.map_or(linear, i64::from), None))
+        });
+        hinted.or_else(|| u16::try_from(linear).ok())
+    }
+
     /// The advance of a glyph of a font in font units.
     #[must_use]
     pub fn font_advance(&self, font: FontId, glyph: u32) -> Option<u16> {
         self.fonts.advance(font, glyph)
+    }
+
+    /// The advance of a glyph of a font in whole pixels at `ppem` pixels per em, as bi-level
+    /// rendering with the font's instructions gives it; nothing for a font without them.
+    pub(crate) fn hinted_advance(&self, font: FontId, glyph: u32, ppem: i64) -> Option<i64> {
+        let ppem = u16::try_from(ppem).ok()?;
+        self.fonts
+            .bi_level_advance(font, glyph, ppem)
+            .map(i64::from)
     }
 
     /// The lowest and the highest point of a glyph's ink, at the size of its face and from

@@ -968,7 +968,7 @@ pub const CHART_PIE_INNER_END_GAP: (i64, i64) = (37, 1000);
 ///
 /// - unit: share
 /// - status: measured
-pub const CHART_PIE_OUTER_END_ACROSS: (i64, i64) = (511, 10_000);
+pub const CHART_PIE_OUTER_END_ACROSS: (i64, i64) = (508, 10_000);
 
 /// The gap down between the circle of a pie and the text boxes of its data labels at the outer
 /// end, as a share of the radius, as [`CHART_PIE_OUTER_END_ACROSS`] is across.
@@ -982,7 +982,7 @@ pub const CHART_PIE_OUTER_END_DOWN: (i64, i64) = (1, 25);
 ///
 /// - unit: share
 /// - status: measured
-pub const CHART_PIE_OUTER_END_WIDTH: (i64, i64) = (127, 125);
+pub const CHART_PIE_OUTER_END_WIDTH: (i64, i64) = (51, 50);
 
 /// How fast a pie's data label at the outer end slides across from its point, within 45
 /// degrees of the vertical, as the slice's bisector leans from the vertical: the share of its
@@ -1375,7 +1375,7 @@ pub const CHART_AXIS_TITLE_GAP: Length = points(9);
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_VALUE_TITLE_LEFT: Length = point_parts(1_252, PERCENT);
+pub const CHART_VALUE_TITLE_LEFT: Length = point_parts(1_250, PERCENT);
 /// The distance from the plot area's top down to the end of the text of a value axis' unit
 /// label, which reads upward: its text starts its length further down, whatever its length.
 ///
@@ -1388,7 +1388,7 @@ pub const CHART_UNIT_LABEL_END: Length = point_parts(311, PERCENT);
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_245, PERCENT);
+pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_250, PERCENT);
 /// The part of the win line, one part in so many, by which each 100 of `c:lblOffset` moves the
 /// category labels from their axis: a quarter.
 ///
@@ -1552,12 +1552,35 @@ pub const CHART_LEGEND_AREA_TITLE: Length = point_parts(900, PERCENT);
 /// - unit: thousandths of the legend's line
 /// - status: measured
 pub const CHART_LEGEND_KEY: i64 = 450;
-/// How much less than half a key's side lies between the key's right edge and the start of its
-/// name: 0.32 pt.
+/// The unit in which the target counts the widths of the glyphs of a chart's title: 1/14,400 inch,
+/// a tenth of a twentieth of a point.
 ///
-/// - unit: hundredths of a point
+/// - unit: 1/200 pt
 /// - status: measured
-pub const CHART_LEGEND_NAME_INSET: Length = point_parts(32, PERCENT);
+pub const CHART_TEXT_UNIT: Length = point_parts(5, THOUSANDTHS);
+/// How often the twentieths of a point of a chart's width count in the units beside which a level
+/// title starts whole dots from its exact place.
+///
+/// - unit: count
+/// - status: measured
+pub const CHART_TITLE_START_SHARE: i64 = 4;
+/// The same for a level data label.
+///
+/// - unit: count
+/// - status: measured
+pub const CHART_LABEL_START_SHARE: i64 = 1;
+/// How far right of its exact place a level title or data label of a chart may start at most, on the
+/// grid of dots on which the target puts it: 6 [`CHART_TEXT_UNIT`]s, 0.03 pt.
+///
+/// - unit: thousandths of a point
+/// - status: measured
+pub const CHART_TITLE_START_ROOM: Length = point_parts(30, THOUSANDTHS);
+/// How much less than half a key's side lies between the key's right edge and the start of its
+/// name: 0.375 pt.
+///
+/// - unit: thousandths of a point
+/// - status: measured
+pub const CHART_LEGEND_NAME_INSET: Length = point_parts(375, THOUSANDTHS);
 /// The width of a line key's area in a legend entry, where a square key's area is two of its
 /// sides: 24 pt. The key stands in its middle, and the name starts
 /// [`CHART_LEGEND_NAME_INSET`] before its end.
@@ -1706,11 +1729,11 @@ pub const CHART_LEGEND_BOX_WRAP_COUNT: (i64, i64) = (8_713, 10_000);
 pub const CHART_LEGEND_BOX_ROW_LOW: i64 = 981;
 /// How far the widest line of a chart title at the corner of its manual layout starts right of
 /// the title's box, and ends left of the frame's right edge when the box moves left to fit:
-/// 2.979 pt.
+/// 3 pt.
 ///
 /// - unit: thousandths of a point
 /// - status: measured
-pub const CHART_TITLE_CORNER_LEFT: Length = point_parts(2_979, THOUSANDTHS);
+pub const CHART_TITLE_CORNER_LEFT: Length = point_parts(3_000, THOUSANDTHS);
 /// How far the line of a chart title at the corner of its manual layout lies below the corner:
 /// 1.505 pt. The title's first baseline lies its face's single line, less its win descent, below
 /// that line's top.
@@ -1719,11 +1742,11 @@ pub const CHART_TITLE_CORNER_LEFT: Length = point_parts(2_979, THOUSANDTHS);
 /// - status: measured
 pub const CHART_TITLE_CORNER_TOP: Length = point_parts(1_505, THOUSANDTHS);
 /// How far the middle of a legend row's keys lies inside the frame's bottom, or inside the top of
-/// the legend's area, beyond half the line: 8.90 pt.
+/// the legend's area, beyond half the line: 8.94 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LEGEND_ROW_INSET: Length = point_parts(890, PERCENT);
+pub const CHART_LEGEND_ROW_INSET: Length = point_parts(894, PERCENT);
 /// How many key sides an entry of a legend row counts for, beside its name.
 ///
 /// - unit: key sides
@@ -1741,11 +1764,11 @@ pub const CHART_LEGEND_ENTRY_FACTOR: i64 = 1_200;
 /// - status: measured
 pub const CHART_LEGEND_ROW_LINES: i64 = 250;
 /// How far before the first key, beyond half a key's side, the extent of a legend row that is
-/// centered on the frame starts: 1.15 pt.
+/// centered on the frame starts: 1.125 pt.
 ///
-/// - unit: hundredths of a point
+/// - unit: thousandths of a point
 /// - status: measured
-pub const CHART_LEGEND_ROW_LEAD: Length = point_parts(115, PERCENT);
+pub const CHART_LEGEND_ROW_LEAD: Length = point_parts(1_125, THOUSANDTHS);
 /// The cap of a legend row, 0.9 of its frame's width. The entries of a row count at most the
 /// cap, so that the spaces of a nearly full row shrink equally; and the row goes on more than
 /// one line when its names' advances and two key sides of each entry pass the cap.

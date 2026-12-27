@@ -1732,10 +1732,15 @@ impl Layout<'_> {
         };
         match self.columns(chart, frame) {
             Some((columns, drawn)) => {
+                let shaper = &self.shaper;
+                let writer = super::chart::ChartWriter {
+                    device: &self.device,
+                    width: &|font, glyph| shaper.plain_written_width(font, glyph),
+                };
                 items.extend(decisions::placed_chart_items(
                     &self.context.quirks,
                     columns,
-                    super::chart::in_place,
+                    |items| super::chart::written(items, &writer),
                 ));
                 for feature in drawn.left_out() {
                     self.warn_of_feature(feature, drawing.part.as_str());

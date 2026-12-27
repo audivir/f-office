@@ -147,7 +147,7 @@ use crate::quirks::{
     UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
     WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
-use crate::quirks::{ChartManualPlotMoves, ChartRectangles};
+use crate::quirks::{ChartBoxSteps, ChartManualPlotMoves, ChartPlaces};
 use crate::quirks::{CombineLayout, HorizontalRuns};
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -3554,18 +3554,28 @@ pub(in crate::layout) fn chart_area_line_last(quirks: &Quirks) -> bool {
     }
 }
 
-/// The items `items` of a chart, whose rectangles become paths by `in_place` where the target's
-/// PDF writer leaves them in their places (`ChartRectangles::InPlace`): it moves the rectangles
-/// of a page and not its paths.
+/// Whether a chart's text in a text box of its own, as a title, an axis title or a data label,
+/// steps from glyph to glyph by whole device dots (`ChartBoxSteps::WholeDots`); else it steps by
+/// its advances at the size in the markup.
+pub(in crate::layout) fn chart_boxes_on_dots(quirks: &Quirks) -> bool {
+    match quirks.chart_box_steps {
+        ChartBoxSteps::Advances => false,
+        // quirk: ChartBoxSteps::WholeDots (src/quirks.rs)
+        ChartBoxSteps::WholeDots => true,
+    }
+}
+
+/// The items `items` of a chart as the target's PDF writer places them, by `written` where it
+/// leaves the chart's rectangles in their places and moves its text (`ChartPlaces::Written`).
 pub(in crate::layout) fn placed_chart_items<T>(
     quirks: &Quirks,
     items: T,
-    in_place: impl FnOnce(T) -> T,
+    written: impl FnOnce(T) -> T,
 ) -> T {
-    match quirks.chart_rectangles {
-        ChartRectangles::AsPage => items,
-        // quirk: ChartRectangles::InPlace (src/quirks.rs)
-        ChartRectangles::InPlace => in_place(items),
+    match quirks.chart_places {
+        ChartPlaces::AsPage => items,
+        // quirk: ChartPlaces::Written (src/quirks.rs)
+        ChartPlaces::Written => written(items),
     }
 }
 

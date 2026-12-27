@@ -9220,23 +9220,26 @@ pub enum ChartAreaLine {
 }
 quirk!(ChartAreaLine: WithFill, Last);
 
-/// The **places of a chart's rectangles**: whether the target's PDF writer moves the lines, the
-/// bars and the other rectangles of a chart as it moves the borders and the shading of a page.
+/// The **places of a chart in the PDF**: what of a chart the target's PDF writer moves by its
+/// offsets on the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ChartRectangles {
-    /// F-Office's earlier reading: the writer moves them as every filled rectangle of the page.
+pub enum ChartPlaces {
+    /// F-Office's earlier reading: the writer moves the lines, the bars and the other rectangles
+    /// of a chart as every filled rectangle of the page, and leaves its text across the page.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
     AsPage,
-    /// They stay where the layout of the chart puts them, as its other shapes do.
+    /// The writer leaves the rectangles where the layout of the chart puts them, as its other
+    /// shapes, and moves the start of each line of its text across the page as that of the
+    /// page's text, with the letters of the line on whole dots of the device from there.
     ///
     /// - class: undocumented
     /// - status: derived
-    InPlace,
+    Written,
 }
-quirk!(ChartRectangles: AsPage, InPlace);
+quirk!(ChartPlaces: AsPage, Written);
 
 /// The **manual plot area of a chart whose turned labels hang inside it**: what happens to an
 /// `inner` manual plot area whose category axis crosses the value axis inside it, when the labels
@@ -9259,6 +9262,29 @@ pub enum ChartManualPlotMoves {
     ForTurnedLabels,
 }
 quirk!(ChartManualPlotMoves: Never, ForTurnedLabels);
+
+/// The **steps of a chart's text in a text box of its own**: how the glyphs of a chart's title,
+/// of its axes' titles and of its data labels stand along and across their line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChartBoxSteps {
+    /// F-Office's earlier reading: each glyph steps by its advance at the size in the markup, from
+    /// half their sum before the middle of the line, on a baseline that lies the face's exact top
+    /// below the line's top.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Advances,
+    /// On the whole dots of the layout device: each glyph steps by the width that its font's
+    /// instructions give at the drawn size, and each word starts at the dot nearest its place by
+    /// the exact advances. The line starts half its steps, rounded up to whole dots, before its
+    /// middle, and its baseline lies the face's top, on the nearest dot, below the line's top.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    WholeDots,
+}
+quirk!(ChartBoxSteps: Advances, WholeDots);
 
 /// The **clip of an inline chart**: what of a chart in a line shows where the chart, or the
 /// line of its area, reaches past its line.
@@ -12934,8 +12960,10 @@ pub struct Quirks {
     pub(crate) chart_area_line: ChartAreaLine,
     /// See [`ChartManualPlotMoves`].
     pub(crate) chart_manual_plot_moves: ChartManualPlotMoves,
-    /// See [`ChartRectangles`].
-    pub(crate) chart_rectangles: ChartRectangles,
+    /// See [`ChartPlaces`].
+    pub(crate) chart_places: ChartPlaces,
+    /// See [`ChartBoxSteps`].
+    pub(crate) chart_box_steps: ChartBoxSteps,
     /// See [`InlineChartClip`].
     pub(crate) inline_chart_clip: InlineChartClip,
     /// See [`ChartLineStrokes`].
@@ -13536,7 +13564,8 @@ pub const NAMES: &[&str] = &[
     InlinePictureClip::NAME,
     ChartAreaLine::NAME,
     ChartManualPlotMoves::NAME,
-    ChartRectangles::NAME,
+    ChartPlaces::NAME,
+    ChartBoxSteps::NAME,
     InlineChartClip::NAME,
     ChartLineStrokes::NAME,
     ChartCompoundLines::NAME,
@@ -14084,7 +14113,8 @@ impl Quirks {
             inline_picture_clip: one(variant)?,
             chart_area_line: one(variant)?,
             chart_manual_plot_moves: one(variant)?,
-            chart_rectangles: one(variant)?,
+            chart_places: one(variant)?,
+            chart_box_steps: one(variant)?,
             inline_chart_clip: one(variant)?,
             chart_line_strokes: one(variant)?,
             chart_compound_lines: one(variant)?,
@@ -14600,7 +14630,8 @@ impl Quirks {
             |quirks| chosen(quirks.inline_picture_clip),
             |quirks| chosen(quirks.chart_area_line),
             |quirks| chosen(quirks.chart_manual_plot_moves),
-            |quirks| chosen(quirks.chart_rectangles),
+            |quirks| chosen(quirks.chart_places),
+            |quirks| chosen(quirks.chart_box_steps),
             |quirks| chosen(quirks.inline_chart_clip),
             |quirks| chosen(quirks.chart_line_strokes),
             |quirks| chosen(quirks.chart_compound_lines),

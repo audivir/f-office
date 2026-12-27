@@ -9,7 +9,8 @@ use f_office_units::scale::PERCENT;
 use f_office_units::{Edges, Length};
 
 use super::labels::{
-    LabelPoint, category_name_at, format_label_parts, resolve_point_label, written_plain_text,
+    LabelPoint, LineDots, category_name_at, format_label_parts, resolve_point_label,
+    written_plain_text,
 };
 use super::{DrawnParts, LabelLines, UnitParts, ValueAxis, path};
 use crate::chart::{
@@ -540,6 +541,8 @@ impl Layout<'_> {
         let Some(shaped) = self.chart_text(props, &text) else {
             return false;
         };
+        let mut reached = LineDots::default();
+        let shaped = self.boxed_steps(shaped, &mut reached);
         let Some(dist) = radial_distance(axis, radius, val) else {
             return true;
         };
@@ -553,7 +556,7 @@ impl Layout<'_> {
         } else if sin < -eps {
             anchor.x - width
         } else {
-            anchor.x - width.div_toward_zero(2)
+            anchor.x - self.boxed_half(width, &reached)
         };
         let baseline = if cos > eps {
             anchor.y - (dl_lines.line - dl_lines.top)

@@ -14,7 +14,8 @@ use crate::layout::Layout;
 use crate::params::{
     CHART_AXIS_TITLE_ACROSS_SHARE, CHART_AXIS_TITLE_GAP, CHART_CATEGORY_TITLE_BOTTOM,
     CHART_LINES_LABEL_START, CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP,
-    CHART_TITLE_LINE_INSET, CHART_TITLE_LINE_SHARE, CHART_UNIT_LABEL_END, CHART_VALUE_TITLE_LEFT,
+    CHART_TITLE_LINE_INSET, CHART_TITLE_LINE_SHARE, CHART_TITLE_START_SHARE, CHART_UNIT_LABEL_END,
+    CHART_VALUE_TITLE_LEFT,
 };
 use crate::props::RunProps;
 
@@ -424,7 +425,7 @@ impl Layout<'_> {
                 self.left_axis_title_anchor(chart, title.corner, (axis, plot, frame), laid.size())?;
             let start = corner.map_or(start + inset, |_| start);
             let lines = laid.lines_at(start, corner, ((plot.top, plot.bottom), title.along));
-            self.push_side_title(laid, lines, &mut items)?;
+            self.push_side_title(laid, (lines, frame), &mut items)?;
         }
         if let Some(title) = bottom {
             let laid = self.side_title(title, TitleSide::Below, frame)?;
@@ -435,7 +436,7 @@ impl Layout<'_> {
                 laid.size(),
             )?;
             let lines = laid.lines_at(start, corner, ((plot.left, plot.right), title.along));
-            self.push_side_title(laid, lines, &mut items)?;
+            self.push_side_title(laid, (lines, frame), &mut items)?;
         }
         Some(items)
     }
@@ -469,7 +470,7 @@ impl Layout<'_> {
             )?;
             let start = corner.map_or(start - inset, |_| start);
             let lines = laid.lines_at(start, corner, ((plot.top, plot.bottom), title.along));
-            self.push_side_title(laid, lines, &mut items)?;
+            self.push_side_title(laid, (lines, frame), &mut items)?;
         }
         Some(items)
     }
@@ -479,7 +480,7 @@ impl Layout<'_> {
     fn push_side_title(
         &self,
         title: SideTitle,
-        at: TitleLines,
+        (at, frame): (TitleLines, Edges<Length>),
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let turn = title.turn;
@@ -498,8 +499,13 @@ impl Layout<'_> {
             at.from
         };
         for line in title.lines {
-            let baseline = edge + across(line.height - line.descent);
-            let mut cursor = (at.middle_twice - ahead(line.width)).div_toward_zero(2);
+            let baseline = edge + across(self.boxed_top(line.height - line.descent));
+            let (line, reached) = self.title_line_steps(line);
+            let half = self.boxed_half(line.width, &reached);
+            let mut cursor = at.middle_twice.div_toward_zero(2) - ahead(half);
+            if matches!(turn, AxisTitleTurn::Level) {
+                cursor += self.start_move(frame, line.width, CHART_TITLE_START_SHARE);
+            }
             for run in line.runs {
                 let width = run.text.width();
                 self.push_title_run(run, (cursor, baseline), turn, items)?;
