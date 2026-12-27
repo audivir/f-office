@@ -496,6 +496,20 @@ impl TextPathRails {
 }
 
 impl Floating {
+    /// Whether the drawing itself is a text box that holds paragraphs.
+    pub(crate) fn is_paragraph_box(&self) -> bool {
+        self.box_text == BoxText::Paragraphs && !self.blocks.is_empty()
+    }
+
+    /// Whether the drawing or a part of its group is a text box that holds paragraphs.
+    pub(crate) fn holds_paragraph_box(&self) -> bool {
+        self.is_paragraph_box()
+            || self
+                .parts
+                .iter()
+                .any(|(_, _, part)| part.holds_paragraph_box())
+    }
+
     /// A drawing of the part `part` with the defaults of every other field: no size, no wrap,
     /// no content and no look, which its reader then sets.
     pub(crate) fn in_part(part: &str) -> Self {

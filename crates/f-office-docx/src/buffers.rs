@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::body::{Block, Content, Notes, Paragraph, Run, field_code};
-use crate::floating::{BoxText, Floating};
+use crate::floating::Floating;
 use crate::params::{
     HEADER_FOOTER_BUFFER_PREFIX_LENGTH, HYPERLINK_FIELD_EXTRA_LENGTH,
     TEXT_BOX_BUFFER_BOUNDARY_LENGTH, TEXT_BUFFER_FIRST_FILL, TEXT_BUFFER_LENGTH,
@@ -81,8 +81,8 @@ pub(crate) fn block_has_text_boxes(block: &Block) -> bool {
     match block {
         Block::Paragraph(paragraph) => paragraph.runs.iter().any(|run| {
             run.content.iter().any(|content| match content {
-                Content::Floating(drawing) => holds_box_text(drawing),
-                Content::Drawing(inline) => holds_box_text(&inline.shape),
+                Content::Floating(drawing) => drawing.holds_paragraph_box(),
+                Content::Drawing(inline) => inline.shape.holds_paragraph_box(),
                 _ => false,
             })
         }),
@@ -195,7 +195,7 @@ fn mark_boxes_in_paragraph(paragraph: &mut Paragraph, filled: &mut usize, counti
                 Content::Floating(drawing) => mark_drawing_boxes(drawing, filled, counting),
                 // A layout that holds the drawing too keeps its own copy, with the marks
                 // that it was laid out with.
-                Content::Drawing(inline) if holds_box_text(&inline.shape) => {
+                Content::Drawing(inline) if inline.shape.holds_paragraph_box() => {
                     mark_drawing_boxes(&mut Rc::make_mut(inline).shape, filled, counting);
                 }
                 _ => {}
@@ -204,18 +204,8 @@ fn mark_boxes_in_paragraph(paragraph: &mut Paragraph, filled: &mut usize, counti
     }
 }
 
-/// Whether `drawing` or one of its parts holds a text box of paragraphs, whose runs
-/// [`mark_drawing_boxes`] marks.
-fn holds_box_text(drawing: &Floating) -> bool {
-    (drawing.box_text == BoxText::Paragraphs && !drawing.blocks.is_empty())
-        || drawing
-            .parts
-            .iter()
-            .any(|(_, _, part)| holds_box_text(part))
-}
-
 fn mark_drawing_boxes(drawing: &mut Floating, filled: &mut usize, counting: &Counting<'_>) {
-    if drawing.box_text == BoxText::Paragraphs && !drawing.blocks.is_empty() {
+    if drawing.is_paragraph_box() {
         mark_blocks(&mut drawing.blocks, filled, counting);
         *filled += TEXT_BOX_BUFFER_BOUNDARY_LENGTH;
     }
