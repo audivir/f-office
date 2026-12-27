@@ -320,6 +320,13 @@ fn hash_image_color(hasher: &mut impl ContentHasher, color: &ImageColor) {
                 hash_color_effect(hasher, effect);
             }
         }
+        ImageColor::VmlEffects(effects) => {
+            hasher.update(&[3]);
+            update_usize(hasher, effects.len());
+            for &effect in effects.iter() {
+                hash_color_effect(hasher, effect);
+            }
+        }
     }
 }
 

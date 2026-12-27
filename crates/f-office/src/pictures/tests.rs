@@ -1480,3 +1480,72 @@ fn applies_color_effects_before_or_after_resampling_as_the_writer_says() {
     assert_eq!(color, black_and_white);
     assert!(samples.iter().all(|&level| level == 130));
 }
+
+#[test]
+fn vml_color_effects_keep_whole_pixel_crop_and_round_luminance() {
+    use f_office_paint::{Clip, ColorEffect, Image, ImageColor};
+
+    // 8x2 RGB PNG: left half dark (15, 15, 15), right half bright (152, 152, 152).
+    let raw = image::RgbImage::from_fn(8, 2, |x, _| {
+        let v = if x < 4 { 15 } else { 152 };
+        image::Rgb([v, v, v])
+    });
+    let mut png = Vec::new();
+    raw.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let png: Arc<[u8]> = png.into();
+
+    let wash = vec![ColorEffect::Luminance {
+        bright: 70_000,
+        contrast: -70_000,
+    }];
+    let render_crop = |color: ImageColor| {
+        let mut image = Image::new(Arc::clone(&png));
+        image.color = color;
+        let item = Item::Image(ImageItem {
+            x: Length::ZERO,
+            y: Length::ZERO,
+            width: Length::from_units(80),
+            height: Length::from_units(20),
+            // Crop left = 1.5 px, right = 1.5 px (fractional bounds [1.5, 0.0, 6.5, 2.0]).
+            clip: Some(Clip {
+                x: Length::from_units(15),
+                y: Length::ZERO,
+                width: Length::from_units(50),
+                height: Length::from_units(20),
+            }),
+            turn: None,
+            image,
+        });
+        let list = write_pictures_again(
+            DisplayList::new(vec![page(vec![item])]),
+            Rewriting {
+                crop: PictureCrop::VisiblePartAtScale,
+                color_effects: ColorEffectsOrder::BeforeResampling,
+                ..rewriting(None, &|_, _, _| None)
+            },
+        );
+        let Item::Image(out) = &list.pages()[0].items()[0] else {
+            panic!("expected image item");
+        };
+        let bytes = out.image.load_bytes().unwrap();
+        let mut rgba = decode_file(&bytes, ImageFormat::Png, MAX_DECODED_BYTES)
+            .unwrap()
+            .to_rgba8();
+        out.image.color.apply(rgba.as_mut());
+        assert_eq!(rgba.dimensions(), (5, 2));
+        (0..5).map(|x| rgba.get_pixel(x, 0)[0]).collect::<Vec<_>>()
+    };
+
+    // VML whole-pixel crop starts at round(1.5)=2 with width 5 -> [15, 15, 152, 152, 152],
+    // rounded half-up under washout -> 210 and 251 with zero sub-pixel blur.
+    assert_eq!(
+        render_crop(ImageColor::from_vml_effects(wash.clone())),
+        vec![210, 210, 251, 251, 251]
+    );
+    // DrawingML fractional crop sub-pixel blurs across the step edge and truncates luminance.
+    let dml = render_crop(ImageColor::from_effects(wash));
+    assert_eq!(dml[0], 209);
+    assert_eq!(dml[4], 250);
+    assert_ne!(dml[2], 250);
+}

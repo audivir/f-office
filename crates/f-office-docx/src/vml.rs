@@ -1131,7 +1131,7 @@ fn image_color(reader: &mut PartReader, data: NodeId) -> ImageColor {
     if unsupported {
         reader.feature_not_supported(Feature::VmlPictureColors);
     }
-    ImageColor::from_effects(effects)
+    ImageColor::from_vml_effects(effects)
 }
 
 /// The CSS properties of one axis of a VML shape's place, with the tables of their keywords.

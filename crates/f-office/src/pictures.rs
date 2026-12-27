@@ -598,6 +598,7 @@ fn fractional_crop(
 ) -> Option<FractionalBounds> {
     if rewriting.crop != PictureCrop::VisiblePartAtScale
         || image.image.color == ImageColor::Original
+        || image.image.color.is_vml()
         || size.is_some()
     {
         return None;

@@ -275,7 +275,7 @@ fn reads_vml_picture_color_effects_in_word_pipeline_order() {
     let floating = read_floating(&mut PartReader::new(&washed), washed.root().unwrap()).unwrap();
     assert_eq!(
         floating.picture.unwrap().color,
-        ImageColor::from_effects(vec![ColorEffect::Luminance {
+        ImageColor::from_vml_effects(vec![ColorEffect::Luminance {
             bright: 70_002,
             contrast: -70_000,
         }])
@@ -289,7 +289,7 @@ fn reads_vml_picture_color_effects_in_word_pipeline_order() {
         read_floating(&mut PartReader::new(&combined), combined.root().unwrap()).unwrap();
     assert_eq!(
         floating.picture.unwrap().color,
-        ImageColor::from_effects(vec![
+        ImageColor::from_vml_effects(vec![
             ColorEffect::Gray709,
             ColorEffect::Luminance {
                 bright: 40_000,

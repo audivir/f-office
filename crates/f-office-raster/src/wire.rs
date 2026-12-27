@@ -764,6 +764,11 @@ impl Wire for ImageColor {
                 out.length(effects.len(), "list")?;
                 effects.iter().try_for_each(|effect| effect.put(out))
             }
+            Self::VmlEffects(effects) => {
+                out.byte(3);
+                out.length(effects.len(), "list")?;
+                effects.iter().try_for_each(|effect| effect.put(out))
+            }
         }
     }
 
@@ -772,6 +777,7 @@ impl Wire for ImageColor {
             0 => Ok(Self::Original),
             1 => Ok(Self::Gray709),
             2 => Ok(Self::Effects(Vec::<ColorEffect>::take(input)?.into())),
+            3 => Ok(Self::VmlEffects(Vec::<ColorEffect>::take(input)?.into())),
             kind => kind_error("image color", kind),
         }
     }
