@@ -3686,6 +3686,20 @@ pub(in crate::layout) fn play_wmf(
     bytes: &[u8],
     frame: f_office_emf::Frame,
 ) -> Option<f_office_emf::Warned<Vec<f_office_emf::Drawing>>> {
+    play_wmf_checked(quirks, screen, (from_vml, has_color_effect), bytes, frame)
+        .map(|(played, _)| played)
+}
+
+/// Like [`play_wmf`], also returning `true` when a VML WMF file's only drawing is one bitmap
+/// whose destination rectangle lies within one logical unit of its window on every edge, so the
+/// target draws it directly as an image over the frame without the VML metafile half-dot shift.
+pub(in crate::layout) fn play_wmf_checked(
+    quirks: &Quirks,
+    screen: Option<crate::configuration::ScreenPixels>,
+    (from_vml, has_color_effect): (bool, bool),
+    bytes: &[u8],
+    frame: f_office_emf::Frame,
+) -> Option<(f_office_emf::Warned<Vec<f_office_emf::Drawing>>, bool)> {
     let span = emf_span(quirks, from_vml);
     let whole = f_office_emf::WindowShare::WHOLE;
     let (share, skip_wmfc) = match quirks.wmf_form {
@@ -3717,32 +3731,46 @@ pub(in crate::layout) fn play_wmf(
         }
     };
     let Some(share) = share else {
-        return play(whole);
+        return play(whole).map(|played| (played, false));
     };
     let played = play(share)?;
     if !from_vml {
-        return Some(played);
+        return Some((played, false));
     }
     if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(_))] = played.value.as_slice() {
-        // One bitmap over the whole window: the target draws it as an image over the whole frame,
-        // which the file played over the whole frame shows.
-        let over_frame = play(whole)?;
-        let near = |first: Length, second: Length| {
-            first - second <= Length::from_units(1) && second - first <= Length::from_units(1)
+        // One bitmap within one logical unit of the window on every edge: the target draws it
+        // directly as an image over the whole frame without the VML metafile half-dot shift.
+        let mut over_frame = play(whole)?;
+        let logical_unit = |side: Length, extent: Option<u32>| {
+            let Some(extent) = extent.filter(|&e| e > 0) else {
+                return Length::from_units(1);
+            };
+            let step = (side.units().abs() + i64::from(extent) - 1) / i64::from(extent);
+            Length::from_units(step.max(1).saturating_add(1))
+        };
+        let size = f_office_emf::placeable_size(bytes);
+        let tol_x = logical_unit(frame.width, size.map(|s| s.across));
+        let tol_y = logical_unit(frame.height, size.map(|s| s.down));
+        let near = |first: Length, second: Length, tol: Length| {
+            first - second <= tol && second - first <= tol
         };
         if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] =
-            over_frame.value.as_slice()
+            over_frame.value.as_mut_slice()
             && image.turn.is_none()
             && image.clip.is_none()
-            && near(image.x, frame.x)
-            && near(image.y, frame.y)
-            && near(image.width, frame.width)
-            && near(image.height, frame.height)
+            && near(image.x, frame.x, tol_x)
+            && near(image.y, frame.y, tol_y)
+            && near(image.x + image.width, frame.x + frame.width, tol_x)
+            && near(image.y + image.height, frame.y + frame.height, tol_y)
         {
-            return Some(over_frame);
+            image.x = frame.x;
+            image.y = frame.y;
+            image.width = frame.width;
+            image.height = frame.height;
+            return Some((over_frame, true));
         }
     }
-    Some(played)
+    Some((played, false))
 }
 
 /// The share of a WMF file's window, under `WmfShapeEdges::ScreenSteps` drawn on the pixels of

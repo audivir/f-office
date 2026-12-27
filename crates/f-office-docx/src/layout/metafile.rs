@@ -45,6 +45,55 @@ impl Layout<'_> {
         self.picture_items_in(picture, x, top, None).items
     }
 
+    /// Resolves the VML metafile half-dot shift for `picture` at `(x, top)`, skipping the shift
+    /// and returning the already-played image drawing when a VML WMF picture holds a single
+    /// bitmap within one logical unit of its window on every edge.
+    fn vml_metafile_placement(
+        &self,
+        picture: &Picture,
+        x: Length,
+        top: Length,
+    ) -> (Length, Option<Vec<Drawing>>) {
+        let is_vml_metafile = picture.from_vml
+            && picture
+                .image
+                .as_ref()
+                .is_some_and(|image| matches!(image.format, ImageFormat::Emf | ImageFormat::Wmf));
+        if !is_vml_metafile {
+            return (Length::ZERO, None);
+        }
+        let base_shift = decisions::vml_metafile_shift(
+            &self.context.quirks,
+            self.device.dots(1).div_toward_zero(2),
+        );
+        if base_shift == Length::ZERO {
+            return (Length::ZERO, None);
+        }
+        let wmf = picture
+            .image
+            .as_ref()
+            .filter(|image| image.format == ImageFormat::Wmf);
+        if let Some(image) = wmf
+            && let Some(whole) = picture.whole(x, top)
+            && let Some(bytes) = image.load_bytes()
+            && let Some((played, true)) = decisions::play_wmf_checked(
+                &self.context.quirks,
+                self.context.screen,
+                (true, picture.color != f_office_paint::ImageColor::Original),
+                &bytes,
+                Frame {
+                    x: whole.left,
+                    y: whole.top,
+                    width: whole.width(),
+                    height: whole.height(),
+                },
+            )
+        {
+            return (Length::ZERO, Some(played.value));
+        }
+        (base_shift, None)
+    }
+
     /// The items of a picture as [`Self::picture_items`] gives them, with its own items cut to
     /// `cut` where it has one and the picture reaches past it ([`clipped_to`]).
     pub(super) fn picture_items_in(
@@ -54,19 +103,7 @@ impl Layout<'_> {
         top: Length,
         cut: Option<PictureCut>,
     ) -> DrawnPicture {
-        let is_vml_metafile = picture.from_vml
-            && picture
-                .image
-                .as_ref()
-                .is_some_and(|image| matches!(image.format, ImageFormat::Emf | ImageFormat::Wmf));
-        let shift = if is_vml_metafile {
-            decisions::vml_metafile_shift(
-                &self.context.quirks,
-                self.device.dots(1).div_toward_zero(2),
-            )
-        } else {
-            Length::ZERO
-        };
+        let (shift, preplayed_wmf) = self.vml_metafile_placement(picture, x, top);
         let (x, top) = (x + shift, top + shift);
         let line = self.picture_line(picture, x, top);
         let mut items = self.picture_shadow(picture, (x, top), line.as_ref());
@@ -82,10 +119,10 @@ impl Layout<'_> {
                         feature: DrawingMlFeature::SoftEdge,
                     },
                 });
-                (self.picture_image(picture, x, top), false)
+                (self.picture_image(picture, x, top, preplayed_wmf), false)
             }
         } else {
-            (self.picture_image(picture, x, top), false)
+            (self.picture_image(picture, x, top, preplayed_wmf), false)
         };
         let image = if !baked_line
             && !image.is_empty()
@@ -379,42 +416,52 @@ impl Layout<'_> {
     /// PDF writer draws a metafile in its own space, where the writer's stretch and digits do
     /// not reach. The group shows nothing outside the box that the picture shows, inside its
     /// crop.
-    fn picture_image(&mut self, picture: &Picture, x: Length, top: Length) -> Vec<Item> {
+    fn picture_image(
+        &mut self,
+        picture: &Picture,
+        x: Length,
+        top: Length,
+        preplayed_wmf: Option<Vec<Drawing>>,
+    ) -> Vec<Item> {
         if let Some(svg_items) = self.svg_picture_items(picture, x, top) {
             return svg_items;
         }
-        let metafile = picture
-            .image
-            .as_ref()
-            .filter(|image| matches!(image.format, ImageFormat::Emf | ImageFormat::Wmf));
-        let drawings = metafile
-            .zip(picture.whole(x, top))
-            .and_then(|(image, whole)| {
-                let frame = Frame {
-                    x: whole.left,
-                    y: whole.top,
-                    width: whole.width(),
-                    height: whole.height(),
-                };
-                // The reader keeps the warnings of each picture's records once
-                // (`warnings::of_metafile`), so each placement drops its own.
-                let bytes = image.load_bytes()?;
-                let played = if image.format == ImageFormat::Wmf {
-                    decisions::play_wmf(
-                        &self.context.quirks,
-                        self.context.screen,
-                        (
-                            picture.from_vml,
-                            picture.color != f_office_paint::ImageColor::Original,
-                        ),
-                        &bytes,
-                        frame,
-                    )
-                } else {
-                    decisions::play_emf(&self.context.quirks, picture.from_vml, &bytes, frame)
-                };
-                played.map(|played| played.value)
-            });
+        let drawings = if let Some(drawings) = preplayed_wmf {
+            Some(drawings)
+        } else {
+            let metafile = picture
+                .image
+                .as_ref()
+                .filter(|image| matches!(image.format, ImageFormat::Emf | ImageFormat::Wmf));
+            metafile
+                .zip(picture.whole(x, top))
+                .and_then(|(image, whole)| {
+                    let frame = Frame {
+                        x: whole.left,
+                        y: whole.top,
+                        width: whole.width(),
+                        height: whole.height(),
+                    };
+                    // The reader keeps the warnings of each picture's records once
+                    // (`warnings::of_metafile`), so each placement drops its own.
+                    let bytes = image.load_bytes()?;
+                    let played = if image.format == ImageFormat::Wmf {
+                        decisions::play_wmf(
+                            &self.context.quirks,
+                            self.context.screen,
+                            (
+                                picture.from_vml,
+                                picture.color != f_office_paint::ImageColor::Original,
+                            ),
+                            &bytes,
+                            frame,
+                        )
+                    } else {
+                        decisions::play_emf(&self.context.quirks, picture.from_vml, &bytes, frame)
+                    };
+                    played.map(|played| played.value)
+                })
+        };
         let Some(drawings) = drawings else {
             return picture.item(x, top).into_iter().collect();
         };

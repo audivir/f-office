@@ -1525,6 +1525,59 @@ fn plays_a_vml_color_effect_wmf_over_its_logical_window_plus_one_unit() {
     assert_eq!(single_colored, single_whole);
 }
 
+#[test]
+fn detects_single_bitmap_wmf_within_one_logical_unit_of_window() {
+    let (profile, own) = crate::Target::all()
+        .find_map(|target| {
+            let profile = Profile::of(target).ok()?;
+            let own = profile.screen()?;
+            Some((profile, own))
+        })
+        .expect("a target with a screen");
+    let quirks = profile.with_variant(WmfForm::ScreenForm).quirks();
+    let frame = f_office_emf::Frame {
+        x: Length::from_points(72).unwrap(),
+        y: Length::from_points(72).unwrap(),
+        width: Length::from_points(95).unwrap(),
+        height: Length::from_points(67).unwrap(),
+    };
+    let check = |colored: bool, records: &[(u16, Vec<i16>)]| {
+        let wmf = placeable_wmf((140, 100), 144, records);
+        super::play_wmf_checked(&quirks, Some(own), (true, colored), &wmf, frame).expect("played")
+    };
+    // Exact, -1, +1, and dx=1 all draw as a direct image covering the exact frame.
+    for rect in [
+        (0, 0, 140, 100),
+        (0, 0, 139, 99),
+        (0, 0, 141, 100),
+        (0, 0, 140, 101),
+        (1, 0, 139, 100),
+    ] {
+        let (played, direct) = check(false, &[stretch_dib(rect.0, rect.1, rect.2, rect.3)]);
+        assert!(direct, "expected direct image for {rect:?}");
+        let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] =
+            played.value.as_slice()
+        else {
+            panic!("expected single image for {rect:?}");
+        };
+        assert_eq!(
+            (image.x, image.y, image.width, image.height),
+            (frame.x, frame.y, frame.width, frame.height)
+        );
+    }
+    // Color-effect single bitmap within 1 logical unit also takes the direct image path.
+    assert!(check(true, &[stretch_dib(0, 0, 140, 100)]).1);
+    // Any edge off by 2+ logical units, or an extra drawing record, stays a form.
+    for records in [
+        vec![stretch_dib(0, 0, 142, 100)],
+        vec![stretch_dib(0, 0, 138, 100)],
+        vec![stretch_dib(2, 0, 138, 100)],
+        vec![stretch_dib(0, 0, 140, 100), rectangle_of_window()],
+    ] {
+        assert!(!check(false, &records).1, "expected form for {records:?}");
+    }
+}
+
 /// For each target whose profile has a screen, what `play_wmf` draws of `file` in a frame of 50
 /// by 40 pt under `WmfForm::ScreenForm`, with `WmfShapeEdges::ScreenSteps` and with
 /// `WmfShapeEdges::Exact`, for a VML picture when `from_vml` is set and for a DrawingML picture
