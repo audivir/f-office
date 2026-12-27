@@ -46,7 +46,7 @@ impl<H: SourceHost> EditorSession<H> {
                 self.review(Edit::AcceptRevisions { range })
             }
             EditorCommand::RejectChange(range) => {
-                if self.editing_access != EditingAccess::Edit && !self.all_own_changes(range) {
+                if self.editing_access != EditingAccess::Edit && !self.all_own_changes(range)? {
                     return Err(EditRefusal::NotAllowed);
                 }
                 self.review(Edit::RejectRevisions { range })
@@ -135,20 +135,14 @@ impl<H: SourceHost> EditorSession<H> {
         ))
     }
 
-    /// Whether the person wrote every tracked change that `range` meets.
-    fn all_own_changes(&self, range: EditRange) -> bool {
+    /// Whether the person wrote every tracked change that the review of `range` takes, the
+    /// changes of the properties of the paragraphs and the tables that it meets among them.
+    fn all_own_changes(&self, range: EditRange) -> Result<bool, EditRefusal> {
         let Some(author) = self.source().revision_author() else {
-            return false;
+            return Ok(false);
         };
-        let source = self.source();
-        source
-            .tracked_changes()
-            .iter()
-            .filter(|change| {
-                source.order(change.range.start, range.end).is_le()
-                    && source.order(range.start, change.range.end).is_le()
-            })
-            .all(|change| change.author == author)
+        let authors = self.source().review_authors(range)?;
+        Ok(authors.iter().all(|found| found == author))
     }
 
     /// Whether the person wrote the comment `comment`.

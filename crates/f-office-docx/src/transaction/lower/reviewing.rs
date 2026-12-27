@@ -16,7 +16,9 @@ use crate::ns::W;
 use crate::source_tree::SourceTree;
 use crate::text_source::{Affinity, SourcePosition, TextSourceMap, is_other_story};
 use crate::transaction::markup::{check_unlocked, index_in_parent, next_block, w_child, w_name};
-use crate::transaction::{BlockChange, EditPosition, EditRange, PositionMap, Refusal, TextChange};
+use crate::transaction::{
+    BlockChange, EditPosition, EditRange, PositionMap, Refusal, SourceDocument, TextChange,
+};
 
 /// The tracked changes of a paragraph's mark, and the tracked changes that hold runs.
 const MARKS: [&str; 4] = ["ins", "del", "moveFrom", "moveTo"];
@@ -233,6 +235,42 @@ struct Before {
     after: Option<(NodeKey, String)>,
 }
 
+/// What the review of a range meets: the paragraphs that it reads, the revision elements that
+/// it takes and the paragraphs that it touches.
+type Met = (Vec<NodeKey>, BTreeSet<NodeKey>, Vec<NodeKey>);
+
+impl SourceDocument {
+    /// The authors of the tracked changes that the review of `range` takes
+    /// (`Edit::AcceptRevisions` and `Edit::RejectRevisions`), an empty name for a change
+    /// without one. They hold the authors of the changes of the properties of the paragraphs,
+    /// the cells, the rows and the tables that the range meets, which
+    /// [`SourceDocument::tracked_changes`] does not list. The document stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the review before it changes anything, such as
+    /// [`Refusal::OffText`] or [`Refusal::Backward`] when `range` does not name a forward span
+    /// of the current version's text.
+    pub fn review_authors(&self, range: EditRange) -> Result<BTreeSet<String>, Refusal> {
+        let mut work = Work::new(
+            (self.main.clone(), self.parts.clone()),
+            (self.markup_mode, &self.definitions),
+            self.numbers.clone(),
+            false,
+        );
+        let (_, found, _) = work.meet_range(range)?;
+        Ok(found
+            .into_iter()
+            .map(|node| {
+                work.part
+                    .attribute(node, Some(W), "author")
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect())
+    }
+}
+
 impl Work<'_> {
     /// Accepts (`accept`) or rejects the tracked changes that `range` meets, and gives the
     /// range over the same text after the review.
@@ -241,14 +279,7 @@ impl Work<'_> {
         range: EditRange,
         accept: bool,
     ) -> Result<EditRange, Refusal> {
-        let paragraphs = self.reviewed_paragraphs(range)?;
-        let caret =
-            range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset;
-        if !caret {
-            self.split_changes_at(range.start)?;
-            self.split_changes_at(range.end)?;
-        }
-        let (mut found, touched) = self.met_changes(range, &paragraphs, caret);
+        let (paragraphs, mut found, touched) = self.meet_range(range)?;
         for node in &found {
             check_unlocked(&self.part, *node)?;
         }
@@ -267,6 +298,20 @@ impl Work<'_> {
         let selection = step.map_range(range);
         self.positions.then(&step);
         Ok(selection)
+    }
+
+    /// What the review of `range` meets, after each tracked change that holds content on both
+    /// sides of an end of a range that is no caret splits there.
+    fn meet_range(&mut self, range: EditRange) -> Result<Met, Refusal> {
+        let paragraphs = self.reviewed_paragraphs(range)?;
+        let caret =
+            range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset;
+        if !caret {
+            self.split_changes_at(range.start)?;
+            self.split_changes_at(range.end)?;
+        }
+        let (found, touched) = self.met_changes(range, &paragraphs, caret);
+        Ok((paragraphs, found, touched))
     }
 
     /// The paragraphs of `range` in the order of its story, with the paragraphs whose content
