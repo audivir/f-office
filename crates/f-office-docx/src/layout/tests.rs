@@ -7069,6 +7069,38 @@ fn a_phonetic_guide_ignores_the_spacing_and_the_fit_of_its_guide_text() {
 }
 
 #[test]
+fn a_distributed_line_of_fitted_runs_and_guides_alone_stands_in_its_middle() {
+    use super::testing::{NORMAL, find, lay_out};
+    let fitted = |id: u32, text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:fitText w:val="840" w:id="{id}"/></w:rPr><w:t>{text}</w:t></w:r>"#
+        )
+    };
+    let plain = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let guide = ruby_xml("left", ("g", 20, 24), ("CD", 40));
+    let places = |jc: &str, line: &str, mode: u32| {
+        let body = format!(r#"<w:p><w:pPr><w:jc w:val="{jc}"/></w:pPr>{line}</w:p>"#);
+        let list = lay_out(&body, NORMAL, Some(mode));
+        ['A', 'B', 'C', 'D'].map(|ch| find(&list, ch).1)
+    };
+    // No gap opens between the two spans, so the line stands as a centered one does.
+    let whole = fitted(1, "AB") + &guide;
+    assert_eq!(
+        places("distribute", &whole, 15),
+        places("center", &whole, 15)
+    );
+    assert_ne!(
+        places("distribute", &whole, 14),
+        places("center", &whole, 14)
+    );
+    // Beside another letter, the gap takes all the room.
+    let mixed = fitted(1, "AB") + &plain("C") + &fitted(2, "D");
+    let (spread, start) = (places("distribute", &mixed, 15), places("left", &mixed, 15));
+    assert_eq!(spread[..2], start[..2]);
+    assert!(spread[2] > start[2]);
+}
+
+#[test]
 fn a_phonetic_guide_wider_than_its_line_stays_whole() {
     use super::testing::{NORMAL, find_all, lay_out};
     // Sixty 20 pt base letters are wider than the 6.5 inch line: the guide stays on one line

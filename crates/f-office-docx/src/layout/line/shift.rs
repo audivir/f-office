@@ -273,7 +273,8 @@ impl Layout<'_> {
         if props.is_distributed()
             && free > Length::ZERO
             && line.first_stretched() == 0
-            && line.last_visible() == Some(0)
+            && (line.last_visible() == Some(0)
+                || self.uses_width_share_mode() && holds_only_whole_spans(line))
         {
             return (
                 Alignment::Center,
@@ -1217,9 +1218,13 @@ pub(in crate::layout) enum GapSpreadMode {
     EastAsian,
     /// Pre-mode-15 East Asian justified spillover: full-width/balanced gaps plus stretched spaces.
     EastAsianWithSpaces,
-    /// Distributed alignment (`w:jc="distribute"`): every inner non-label character gap (excluding
-    /// ligature parts and intra-word cursive Arabic letter joins), including both sides of spaces.
+    /// Mode 15+ distributed alignment (`w:jc="distribute"`): every inner non-label character gap
+    /// (excluding ligature parts, intra-word cursive Arabic letter joins and the gap where two
+    /// whole spans meet), including both sides of spaces.
     AllInner,
+    /// Pre-mode-15 distributed alignment: the gaps of [`Self::AllInner`] and those where two whole
+    /// spans meet.
+    AllInnerWithSpans,
     /// Thai distributed alignment (`w:jc="thaiDistribute"`): every inner non-label cluster gap
     /// (excluding ligature parts, zero-advance combining marks, and intra-word cursive Arabic
     /// letter joins), including both sides of spaces.
@@ -1244,6 +1249,24 @@ fn same_whole_span(line: &Line, left: usize, right: usize) -> bool {
         )
 }
 
+/// Whether the piece at `index` of `line` belongs to a fitted run (`w:fitText`) or a phonetic guide
+/// (`w:ruby`).
+fn in_whole_span(line: &Line, index: usize) -> bool {
+    match line.placed.get(index).map(|p| p.piece) {
+        Some(Piece::Glyph(glyph)) => {
+            glyph.fit_text.is_some() || glyph.phonetic_guide == crate::text::PhoneticGuide::Inside
+        }
+        Some(Piece::Shift(_)) => true,
+        _ => false,
+    }
+}
+
+/// Whether `line` holds nothing but fitted runs and phonetic guides before its trailing spaces.
+fn holds_only_whole_spans(line: &Line) -> bool {
+    line.last_visible()
+        .is_some_and(|last| (0..=last).all(|index| in_whole_span(line, index)))
+}
+
 /// Whether the gap before the piece at `index` of `line` takes a share of Phase-3 expansion under
 /// `mode`.
 pub(in crate::layout) fn spread_gap_in(line: &Line, index: usize, mode: GapSpreadMode) -> bool {
@@ -1255,7 +1278,10 @@ pub(in crate::layout) fn spread_gap_in(line: &Line, index: usize, mode: GapSprea
         return false;
     }
     match mode {
-        GapSpreadMode::AllInner => {
+        GapSpreadMode::AllInner if in_whole_span(line, index - 1) && in_whole_span(line, index) => {
+            false
+        }
+        GapSpreadMode::AllInner | GapSpreadMode::AllInnerWithSpans => {
             let is_part = matches!(
                 line.placed.get(index).map(|p| p.piece),
                 Some(Piece::Glyph(g)) if g.part
@@ -1468,7 +1494,10 @@ fn gap_spread(
     );
     let n_spaces = i64::try_from(rooms.spaces.len()).unwrap_or(0);
     let missing_ea = n_spaces > 0
-        && mode != GapSpreadMode::AllInner
+        && !matches!(
+            mode,
+            GapSpreadMode::AllInner | GapSpreadMode::AllInnerWithSpans
+        )
         && auto_total <= Length::ZERO
         && !has_east_asian_spread_piece(line);
     let gaps: i64 = (0..line.placed.len())
@@ -1533,10 +1562,15 @@ pub(in crate::layout) fn distribute_gap_spread(
     pre_mode15_space_cap: Option<Length>,
     legacy_kerning: impl FnMut(Piece) -> Length,
 ) -> (AutoSpaceSpread, GapExtra, Option<Length>) {
+    let mode = if pre_mode15_space_cap.is_some() {
+        GapSpreadMode::AllInnerWithSpans
+    } else {
+        GapSpreadMode::AllInner
+    };
     gap_spread(
         line,
         spread,
-        GapSpreadMode::AllInner,
+        mode,
         pre_mode15_space_cap,
         crate::text::Faces::EMPTY,
         legacy_kerning,
