@@ -467,3 +467,73 @@ fn maps_symbol_font_transcoded_glyph_to_source_offset() {
     );
     round_trips(&map, text, 0);
 }
+
+/// Checks that each byte of `text` past `label` that starts a character maps, on either side, to
+/// a position of the source whose shown byte maps to that position again, and that the positions
+/// on the side after follow the text, as an editor needs when it takes a place of the pages to
+/// the source and back: a shown text without source text, such as a field's computed value or a
+/// phonetic guide, may take its position from a byte beside it.
+fn maps_back(map: &ShownMap, text: &str, label: u32) {
+    let mut last = 0;
+    for (byte, _) in text.char_indices().chain([(text.len(), ' ')]) {
+        let shown = u32::try_from(byte).unwrap();
+        if shown < label {
+            continue;
+        }
+        for affinity in [Affinity::Before, Affinity::After] {
+            let position = map.edit_position(shown, affinity);
+            let back = map.shown_offset(position).unwrap();
+            assert_eq!(
+                map.edit_position(back, affinity),
+                position,
+                "byte {shown} of {text:?} on the side {affinity:?} maps to {position:?} and back to byte {back}"
+            );
+        }
+        let after = map.edit_position(shown, Affinity::After).offset;
+        assert!(after >= last, "positions follow the text at byte {shown}");
+        last = after;
+    }
+}
+
+/// A phonetic guide (`w:ruby`) shows its base text and then its guide text, while the source
+/// holds the guide text first: the shown guide text takes no source text and stands after the
+/// base, and the guide text of the next phonetic guide lies between them in the source. The
+/// place before a shown guide text on the side after is the end of its base, and that end maps
+/// back to it.
+#[test]
+fn maps_the_places_of_phonetic_guides_side_by_side() {
+    let ruby = |guide: &str, base: &str| {
+        format!(
+            concat!(
+                r#"<w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="10"/>"#,
+                r#"<w:hpsRaise w:val="18"/><w:hpsBaseText w:val="21"/><w:lid w:val="ja-JP"/>"#,
+                "</w:rubyPr><w:rt><w:r><w:t>{}</w:t></w:r></w:rt>",
+                "<w:rubyBase><w:r><w:t>{}</w:t></w:r></w:rubyBase></w:ruby></w:r>",
+            ),
+            guide, base
+        )
+    };
+    let (mut engine, _, _) = open(&format!(
+        "<w:p><w:r><w:t>abc</w:t></w:r>{}{}<w:r><w:t>end</w:t></w:r></w:p>",
+        ruby("x", "y"),
+        ruby("w", "v")
+    ));
+    let (map, text, body) = map_of(&mut engine, 0);
+    let p = body[0];
+    assert_eq!(engine.source().text(p).unwrap().text(), "abcxywvend");
+    assert_eq!(text, "abcyxvwend");
+    assert_eq!(
+        map.edit_position(3, Affinity::After),
+        at(p, 4, Affinity::After)
+    );
+    assert_eq!(
+        map.edit_position(4, Affinity::After),
+        at(p, 5, Affinity::After)
+    );
+    assert_eq!(map.shown_offset(at(p, 5, Affinity::After)), Some(4));
+    assert_eq!(
+        map.edit_position(5, Affinity::After),
+        at(p, 6, Affinity::After)
+    );
+    maps_back(&map, &text, 0);
+}
