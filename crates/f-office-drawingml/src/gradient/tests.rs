@@ -408,14 +408,32 @@ fn tiled_linear_gradient_rejects_degenerate_and_excessive_tiles() {
         ))
         .is_none()
     );
-    let Some(super::ShapeFillGradient::Linear(grad)) = shape_grad(&format!(
-        r#"flip="x">{two}<a:lin ang="0"/><a:tileRect l="49999" r="49999"/>"#
-    )) else {
-        panic!("expected parseable tiny tile");
-    };
-    let corners = (at(0, 0), at(100, 100));
+    // Tiny horizontal tile on a horizontal gradient provably exceeds MAX_GRADIENT_TILES (64),
+    // so read_shape refuses it and ShapeLook emits Feature::GradientFill instead of silently
+    // falling back to a flat first-stop fill.
     assert!(
-        grad.resolve_in_corners(corners, &SchemeColors::default())
-            .is_none()
+        shape_grad(&format!(
+            r#"flip="x">{two}<a:lin ang="0"/><a:tileRect l="49999" r="49999"/>"#
+        ))
+        .is_none()
+    );
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:prstGeom prst="rect"/><a:gradFill flip="x">{two}<a:lin ang="0"/><a:tileRect l="49999" r="49999"/></a:gradFill></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let _ = crate::shape::ShapeLook::read(&doc, (Some(doc.root().unwrap()), None), &mut warnings);
+    assert!(warnings.iter().any(|(w, _)| matches!(
+        w,
+        crate::Warning::FeatureNotSupported {
+            feature: crate::Feature::GradientFill
+        }
+    )));
+    // Tiny vertical inset on a strictly horizontal gradient does not affect horizontal tile count.
+    assert!(
+        shape_grad(&format!(
+            r#"flip="x">{two}<a:lin ang="0"/><a:tileRect t="49999" b="49999"/>"#
+        ))
+        .is_some()
     );
 }

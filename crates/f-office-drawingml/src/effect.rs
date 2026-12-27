@@ -329,7 +329,7 @@ pub fn effects(
     let drawn = shadow
         .as_ref()
         .map_or(&[][..], |(node, _)| std::slice::from_ref(node));
-    for feature in features(doc, props, drawn, warnings) {
+    for feature in features(doc, props, drawn, false, warnings) {
         warnings.push(Warning::FeatureNotSupported { feature });
     }
     shadow.map(|(_, shadow)| shadow)
@@ -495,7 +495,8 @@ fn read_effects(
     .into_iter()
     .flatten()
     .collect();
-    for feature in features(doc, props, &drawn, warnings) {
+    let allow_iso3d = !with_soft_edge;
+    for feature in features(doc, props, &drawn, allow_iso3d, warnings) {
         warnings.push(Warning::FeatureNotSupported { feature });
     }
     PictureEffects {
@@ -932,7 +933,7 @@ pub(crate) fn effect_style(
     let drawn_slice = drawn
         .as_ref()
         .map_or(&[][..], |(node, _)| std::slice::from_ref(node));
-    let left_out = !features(doc, style, drawn_slice, warnings).is_empty();
+    let left_out = !features(doc, style, drawn_slice, false, warnings).is_empty();
     (drawn.map(|(_, shadow)| shadow), bevel, left_out)
 }
 
@@ -943,6 +944,7 @@ fn features(
     doc: &Document,
     props: NodeId,
     drawn: &[NodeId],
+    allow_iso3d: bool,
     warnings: &mut Warnings<Warning>,
 ) -> Vec<Feature> {
     let mut features = Vec::new();
@@ -961,7 +963,7 @@ fn features(
         .child(props, A, "effectDag")
         .filter(|graph| doc.child_elements(*graph).next().is_some())
         .map(|_| Feature::OtherEffect);
-    let look = three_d(doc, props, warnings).then_some(Feature::ThreeD);
+    let look = three_d(doc, props, allow_iso3d, warnings).then_some(Feature::ThreeD);
     for feature in listed.chain(graph).chain(look) {
         if !features.contains(&feature) {
             features.push(feature);
@@ -976,10 +978,16 @@ fn features(
 /// extrusion (`extrusionH`) or a contour (`contourW`) other than zero (`a:sp3d`). A light rig alone
 /// changes nothing on a flat shape, and a missing size of a bevel is the schema's default,
 /// 76,200 EMU. A size or an angle that is given and does not read counts as zero, with a
-/// warning in `warnings`. The 3-D look gives only the warning of [`Feature::ThreeD`], as
-/// F-Office draws none.
-fn three_d(doc: &Document, props: NodeId, warnings: &mut Warnings<Warning>) -> bool {
-    let mut value = |node: NodeId, name: &str| {
+/// warning in `warnings`. When `allow_iso3d` is true (shape properties paired with layout), a
+/// drawable isometric camera (`isometricTopUp`/`isometricTopDown`) without camera rotation,
+/// bottom bevel, or contour defers the `Feature::ThreeD` decision to layout.
+fn three_d(
+    doc: &Document,
+    props: NodeId,
+    allow_iso3d: bool,
+    warnings: &mut Warnings<Warning>,
+) -> bool {
+    let value = |node: NodeId, name: &str, warnings: &mut Warnings<Warning>| {
         attribute_of(
             doc,
             node,
@@ -988,31 +996,45 @@ fn three_d(doc: &Document, props: NodeId, warnings: &mut Warnings<Warning>) -> b
             warnings,
         )
     };
-    let turned = doc
+    let camera_node = doc
         .child(props, A, "scene3d")
-        .and_then(|scene| doc.child(scene, A, "camera"))
-        .is_some_and(|camera| {
-            doc.attribute(camera, None, "prst") != Some("orthographicFront")
-                || doc.child(camera, A, "rot").is_some_and(|rot| {
-                    ["lat", "lon", "rev"]
-                        .iter()
-                        .any(|n| value(rot, n).is_some_and(|angle| angle != 0))
-                })
+        .and_then(|scene| doc.child(scene, A, "camera"));
+    let camera_prst = camera_node.and_then(|camera| doc.attribute(camera, None, "prst"));
+    let camera_rot = camera_node
+        .and_then(|camera| doc.child(camera, A, "rot"))
+        .is_some_and(|rot| {
+            ["lat", "lon", "rev"]
+                .iter()
+                .any(|n| value(rot, n, warnings).is_some_and(|angle| angle != 0))
         });
-    let shaped = doc.child(props, A, "sp3d").is_some_and(|shape| {
-        let bevel = ["bevelT", "bevelB"]
-            .iter()
-            .filter_map(|name| doc.child(shape, A, name))
-            .any(|bevel| {
+    let sp3d = doc.child(props, A, "sp3d");
+    let non_zero_bevel = |name: &str, warnings: &mut Warnings<Warning>| {
+        sp3d.and_then(|shape| doc.child(shape, A, name))
+            .is_some_and(|bevel| {
                 ["w", "h"].iter().any(|n| {
                     doc.attribute(bevel, None, n).is_none()
-                        || value(bevel, n).is_some_and(|size| size != 0)
+                        || value(bevel, n, warnings).is_some_and(|size| size != 0)
                 })
-            });
-        bevel
-            || ["extrusionH", "contourW"]
-                .iter()
-                .any(|n| value(shape, n).is_some_and(|size| size != 0))
+            })
+    };
+    let has_bevel_b = non_zero_bevel("bevelB", warnings);
+    let has_contour =
+        sp3d.is_some_and(|shape| value(shape, "contourW", warnings).is_some_and(|s| s != 0));
+    let iso_drawable = allow_iso3d
+        && matches!(camera_prst, Some("isometricTopUp" | "isometricTopDown"))
+        && !camera_rot
+        && !has_bevel_b
+        && !has_contour;
+    if iso_drawable {
+        return false;
+    }
+    let turned =
+        camera_node.is_some_and(|_| camera_prst != Some("orthographicFront") || camera_rot);
+    let shaped = sp3d.is_some_and(|shape| {
+        non_zero_bevel("bevelT", warnings)
+            || has_bevel_b
+            || has_contour
+            || value(shape, "extrusionH", warnings).is_some_and(|size| size != 0)
     });
     turned || shaped
 }

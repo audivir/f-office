@@ -510,3 +510,60 @@ fn reads_isometric_three_d_camera_extrusion_and_bevel() {
     let pdoc = Document::parse(persp.as_bytes(), &Limits::default()).unwrap();
     assert!(super::ShapeThreeD::read(&pdoc, pdoc.root().unwrap(), &mut warnings).is_none());
 }
+
+#[test]
+fn defers_three_d_warning_only_for_drawable_isometric_shapes() {
+    let warnings_for = |props: &str, as_picture: bool| -> Vec<Feature> {
+        let xml = format!(r#"<a:spPr xmlns:a="{A}">{props}</a:spPr>"#);
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let mut warnings = Warnings::new();
+        if as_picture {
+            super::picture_effects_of(&doc, doc.root().unwrap(), &mut warnings);
+        } else {
+            super::shape_effects_of(&doc, doc.root().unwrap(), &mut warnings);
+        }
+        warnings
+            .iter()
+            .filter_map(|(w, _)| match w {
+                Warning::FeatureNotSupported { feature } => Some(*feature),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let iso = r#"<a:scene3d><a:camera prst="isometricTopUp"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d extrusionH="127000"><a:bevelT w="101600" h="101600" prst="circle"/></a:sp3d>"#;
+    let iso_dn = r#"<a:scene3d><a:camera prst="isometricTopDown"/></a:scene3d>"#;
+    assert_eq!(warnings_for(iso, false), Vec::<Feature>::new());
+    assert_eq!(warnings_for(iso_dn, false), Vec::<Feature>::new());
+    // Pictures never project in 3-D, so they still warn at parse time.
+    assert_eq!(warnings_for(iso, true), vec![Feature::ThreeD]);
+    // Unsupported 3-D camera / bottom bevel / contour / camera rotation still warn at parse time.
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="isometricTopUp"><a:rot lat="600000"/></a:camera></a:scene3d>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d><a:bevelB/></a:sp3d>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d contourW="12700"/>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="perspectiveFront"/></a:scene3d>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+}

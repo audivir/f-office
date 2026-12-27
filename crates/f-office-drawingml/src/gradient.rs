@@ -824,11 +824,50 @@ fn read_shape_head(
         return None;
     }
     let (angle, scaled) = read_linear_shade(doc, fill, true, warnings)?;
+    if let Some(tile) = tile_rect.as_deref().copied()
+        && tile_exceeds_limit(tile, angle, scaled)
+    {
+        return None;
+    }
     Some((
         EffectGradientKind::Linear { angle, scaled },
         rot_with_shape,
         tile_rect,
     ))
+}
+
+/// Returns `true` when a tiled linear gradient is provably guaranteed to need more than
+/// `MAX_GRADIENT_TILES` tiles regardless of the shape's box size.
+fn tile_exceeds_limit(tile: [i64; 4], angle: i64, scaled: bool) -> bool {
+    let whole = i128::from(DRAWING_WHOLE);
+    let tile_w = whole.saturating_sub(i128::from(tile[0]) + i128::from(tile[2]));
+    let tile_h = whole.saturating_sub(i128::from(tile[1]) + i128::from(tile[3]));
+    if tile_w <= 0 || tile_h <= 0 {
+        return true;
+    }
+    let axis_aligned = angle % (FULL_TURN / 4) == 0;
+    if scaled || axis_aligned {
+        let unit = (
+            Point {
+                x: Length::ZERO,
+                y: Length::ZERO,
+            },
+            Point {
+                x: Length::from_units(10_000_000),
+                y: Length::from_units(10_000_000),
+            },
+        );
+        return tile_box(unit, tile)
+            .and_then(|tile_corners| linear_axis(angle, scaled, tile_corners))
+            .and_then(|axis| tile_span(unit, axis))
+            .is_none();
+    }
+    tile_w
+        .checked_mul(MAX_GRADIENT_TILES)
+        .is_some_and(|span| span < whole)
+        && tile_h
+            .checked_mul(MAX_GRADIENT_TILES)
+            .is_some_and(|span| span < whole)
 }
 
 /// Reads the `(angle, scaled)` attributes of `<a:lin>` inside `fill`.
