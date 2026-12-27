@@ -6,7 +6,7 @@ use std::ops::Range;
 use f_office_units::Length;
 
 use super::gap_minimums::{exact_ink, ink, lift_part_with_leading, move_part_exactly};
-use super::structures::last_italic_correction;
+use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{
     CellJustification, ColumnSpacing, GridKind, MatrixBase, MatrixMark, MatrixSettings,
 };
@@ -50,6 +50,7 @@ pub(in crate::layout) fn mark(
 ) {
     match mark {
         MatrixMark::Start(settings) => {
+            close_italic_box(shaper, pieces);
             let face = shaper.face(props, true);
             let style = props
                 .math_script
@@ -191,6 +192,11 @@ fn place_columns(
     (matrix, ranges): (&OpenMatrix, &[Range<usize>]),
     size: Length,
 ) {
+    for range in ranges {
+        if let Some(cell) = pieces.get_mut(range.clone()) {
+            close_italic_box(shaper, cell);
+        }
+    }
     let advances: Vec<Length> = ranges
         .iter()
         .map(|range| sum(pieces.get(range.clone()).unwrap_or(&[])))

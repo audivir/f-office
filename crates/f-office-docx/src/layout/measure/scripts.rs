@@ -133,7 +133,10 @@ pub(in crate::layout) fn mark(
             start_pre(shaper, (open, pieces), props);
         }
         ScriptMark::PreBase(boxes) => mark_pre_base((open, pieces.len()), boxes),
-        ScriptMark::PreEnd => end_pre((shaper, device), (open, pieces), props),
+        ScriptMark::PreEnd => {
+            end_pre((shaper, device), (open, pieces), props);
+            close_italic_box(shaper, pieces);
+        }
     }
 }
 

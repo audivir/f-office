@@ -5408,7 +5408,7 @@ impl<'a> Shaper<'a> {
             || (l.math.outer.in_equation()
                 && r.math.outer.in_equation()
                 && l.size == right_size
-                && crate::math::ordinary(right.ch))
+                && crate::math::drops_italic_correction(right.ch))
             || right.part
             || r.math_symbol.is_some()
             || (l.border_spec != r.border_spec && !same_lifted_border)
@@ -5479,7 +5479,8 @@ impl<'a> Shaper<'a> {
                 continue;
             };
             if let Some(left) = left.and_then(|at| glyphs.get_mut(at))
-                && !(crate::math::ordinary(right.ch) && (math || self.same_font(left, &right)))
+                && !(crate::math::drops_italic_correction(right.ch)
+                    && (math || self.same_font(left, &right)))
             {
                 self.correct_italic(left, &right);
             }

@@ -29,7 +29,7 @@ mod classes;
 mod spacing;
 
 pub(crate) use atoms::ParsedEquation;
-pub(crate) use classes::ordinary;
+pub(crate) use classes::{drops_italic_correction, ordinary};
 pub(crate) use spacing::{EquationChain, emit_equation};
 
 use atoms::{

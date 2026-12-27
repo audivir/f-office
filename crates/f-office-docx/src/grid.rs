@@ -4578,6 +4578,9 @@ mod tests {
             ('\u{1D715}', EquationKind::MathAlphanumeric),
             ('\u{B1}', EquationKind::Alone),
             (',', EquationKind::Alone),
+            ('^', EquationKind::Neutral),
+            ('_', EquationKind::Neutral),
+            ('~', EquationKind::Neutral),
         ];
         for (ch, kind) in kinds {
             assert_eq!(EquationKind::of(ch), kind, "{ch:?}");

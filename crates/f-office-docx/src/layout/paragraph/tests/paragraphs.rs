@@ -6390,9 +6390,42 @@ fn keeps_the_italic_correction_before_ascii_tilde_caret_and_underscore() {
     };
     let plain = step(&math_run("x2"), '2');
     for (sym, ch) in [("~", '~'), ("^", '^'), ("_", '_')] {
-        let eq = format!("{}{}", math_run("x"), math_run(sym));
-        assert!(step(&eq, ch) - plain > DOT, "{sym}");
+        let same = math_run(&format!("x{sym}"));
+        let split = format!("{}{}", math_run("x"), math_run(sym));
+        assert!(step(&same, ch) - plain > DOT, "same-run {sym}");
+        assert!(step(&split, ch) - plain > DOT, "split-run {sym}");
     }
+}
+
+#[test]
+fn keeps_the_italic_correction_at_spre_end_and_matrix_start() {
+    use testing::{FakeScripts, MATH_X};
+    const MATH_Y: char = '\u{1D466}';
+    let step = |equation: &str, ch: char| {
+        let list = equation_list(equation, &FakeScripts);
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
+    };
+    let plain = step(&format!("{}{}", math_run("x"), math_run("y")), MATH_Y);
+    let spre_end = format!(
+        "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:sPre>{}",
+        math_run("1"),
+        math_run("2"),
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&spre_end, MATH_Y) - plain > DOT);
+    let before_matrix = format!(
+        "{}<m:m><m:mr><m:e>{}</m:e></m:mr></m:m>",
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&before_matrix, MATH_Y) - plain > DOT);
+    let after_matrix = format!(
+        "<m:m><m:mr><m:e>{}</m:e></m:mr></m:m>{}",
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&after_matrix, MATH_Y) - plain > DOT);
 }
 
 #[test]
