@@ -27,7 +27,7 @@ use super::commands::{
     UiDialog,
 };
 use super::document::DocumentEditor;
-use super::ranges::TrackedRanges;
+use super::ranges::{TrackedRanges, is_empty};
 use super::{EditRefusal, Selection, SourceHost};
 
 /// Whether `changes` changed the content of its story: its text, or the elements that it added
@@ -724,9 +724,4 @@ const fn reads_only(cmd: &EditorCommand) -> bool {
             | EditorCommand::ImeCancel
             | EditorCommand::SetEditingMode(_)
     )
-}
-
-/// Whether `range` holds no text.
-fn is_empty(range: EditRange) -> bool {
-    range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset
 }

@@ -568,7 +568,7 @@ fn edit_range(start: Place, end: Place) -> EditRange {
 }
 
 /// Whether `range` holds no text.
-fn is_empty(range: EditRange) -> bool {
+pub(super) fn is_empty(range: EditRange) -> bool {
     range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset
 }
 
