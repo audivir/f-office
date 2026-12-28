@@ -666,3 +666,129 @@ fn wmf_strokes_stretch_anisotropically_with_frame_and_use_x_axis_pen_width() {
     let nonplace_hair = &placeable_wmf((1_000, 2_000), 500, &lines((1_000, 2_000), 0))[22..];
     check(nonplace_hair, (100, 300), vml, (0.10, 0.15), 0.005);
 }
+
+fn split_rop(op: u32) -> (i16, i16) {
+    let [b0, b1, b2, b3] = op.to_le_bytes();
+    (i16::from_le_bytes([b0, b1]), i16::from_le_bytes([b2, b3]))
+}
+
+/// Header-only `META_STRETCHDIB` with no DIB bytes attached (proves scanning never decodes DIBs).
+fn stretch_dib_header(op: u32, x: i16, y: i16, w: i16, h: i16) -> Vec<u8> {
+    let (lo, hi) = split_rop(op);
+    wmf_record(0x0F43, &[lo, hi, 0, 1, 1, 0, 0, h, w, y, x])
+}
+
+#[test]
+fn scans_single_bitmap_covering_window_matches() {
+    let srccopy = 0x00CC_0020_u32;
+    let rop_nop = 0x00AA_0029_u32;
+    let (lo, hi) = split_rop(srccopy);
+    let dib_stretch_blt = wmf_record(0x0B41, &[lo, hi, 1, 1, 0, 0, 100, 140, 0, 0]);
+    let dib_bit_blt = wmf_record(0x0940, &[lo, hi, 0, 0, 100, 140, 0, 0]);
+
+    for rect in [
+        (0, 0, 140, 100),
+        (0, 0, 139, 99),
+        (0, 0, 141, 100),
+        (1, 0, 139, 100),
+        (0, 1, 140, 99),
+    ] {
+        let file = placeable_wmf(
+            (140, 100),
+            144,
+            &[stretch_dib_header(srccopy, rect.0, rect.1, rect.2, rect.3)],
+        );
+        assert!(
+            crate::single_bitmap_covers_window(&file, false),
+            "expected match for {rect:?}"
+        );
+    }
+
+    let cases = [
+        placeable_wmf((140, 100), 144, &[dib_stretch_blt]),
+        placeable_wmf((140, 100), 144, &[dib_bit_blt]),
+        placeable_wmf(
+            (140, 100),
+            144,
+            &[
+                stretch_dib_header(rop_nop, 5, 5, 10, 10),
+                stretch_dib_header(srccopy, 0, 0, 140, 100),
+            ],
+        ),
+        wmf(&[
+            wmf_record(0x020B, &[0, 0]),     // SetWindowOrg (0, 0)
+            wmf_record(0x020C, &[100, 140]), // SetWindowExt (140, 100)
+            stretch_dib_header(srccopy, 0, 0, 140, 100),
+        ])[22..]
+            .to_vec(),
+        // Trailing SetWindowExt/SetWindowOrg after the bitmap must not invalidate the snapshot
+        // taken when the bitmap record was drawn.
+        wmf(&[
+            wmf_record(0x020B, &[0, 0]),
+            wmf_record(0x020C, &[100, 140]),
+            stretch_dib_header(srccopy, 0, 0, 140, 100),
+            wmf_record(0x020B, &[50, 50]),
+            wmf_record(0x020C, &[200, 200]),
+        ])[22..]
+            .to_vec(),
+    ];
+    for file in cases {
+        assert!(crate::single_bitmap_covers_window(&file, false));
+    }
+}
+
+#[test]
+fn scans_single_bitmap_covering_window_rejects() {
+    let srccopy = 0x00CC_0020_u32;
+    let dib = stretch_dib_header(srccopy, 0, 0, 140, 100);
+    let rejected = [
+        placeable_wmf(
+            (140, 100),
+            144,
+            &[stretch_dib_header(srccopy, 0, 0, 142, 100)],
+        ),
+        placeable_wmf(
+            (140, 100),
+            144,
+            &[stretch_dib_header(srccopy, 2, 0, 138, 100)],
+        ),
+        placeable_wmf((140, 100), 144, &[dib.clone(), rectangle(0, 0, 10, 10)]),
+        placeable_wmf(
+            (140, 100),
+            144,
+            &[wmf_record(0x0416, &[100, 140, 0, 0]), dib.clone()],
+        ),
+        placeable_wmf((140, 100), 144, &[wmf_record(0x0103, &[1]), dib.clone()]),
+        placeable_wmf((140, 100), 144, &[dib.clone(), dib.clone()]),
+        placeable_wmf((140, 100), 144, &[wmf_record(0x001E, &[]), dib]),
+        // Trailing SetWindowExt/SetWindowOrg after a half-window bitmap must not make it match.
+        wmf(&[
+            wmf_record(0x020B, &[0, 0]),
+            wmf_record(0x020C, &[200, 200]),
+            stretch_dib_header(srccopy, 0, 0, 100, 100),
+            wmf_record(0x020C, &[100, 100]),
+        ])[22..]
+            .to_vec(),
+        wmf(&[
+            wmf_record(0x020B, &[0, 0]),
+            wmf_record(0x020C, &[100, 100]),
+            stretch_dib_header(srccopy, 10, 10, 100, 100),
+            wmf_record(0x020B, &[10, 10]),
+        ])[22..]
+            .to_vec(),
+        // Non-placeable WMF with window set only after the bitmap must be rejected.
+        wmf(&[
+            stretch_dib_header(srccopy, 0, 0, 100, 100),
+            wmf_record(0x020B, &[0, 0]),
+            wmf_record(0x020C, &[100, 100]),
+        ])[22..]
+            .to_vec(),
+        b"not a wmf".to_vec(),
+    ];
+    for (idx, file) in rejected.iter().enumerate() {
+        assert!(
+            !crate::single_bitmap_covers_window(file, false),
+            "expected reject for case {idx}"
+        );
+    }
+}

@@ -3742,14 +3742,32 @@ pub(in crate::layout) fn play_wmf(
         .map(|(played, _)| played)
 }
 
-/// Like [`play_wmf`], also returning `true` when a VML WMF file's only drawing is one bitmap
-/// whose destination rectangle lies within one logical unit of its window on every edge, so the
-/// target draws it directly as an image over the frame without the VML metafile half-dot shift.
+/// The placement plan of a WMF file under the target's [`WmfForm`] rule.
 #[derive(Debug, PartialEq)]
 struct WmfPlacement {
     share: Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)>,
     skip_wmfc: bool,
     vml_bbox_px: Option<(u64, u64)>,
+}
+
+/// Resolves the VML metafile half-dot shift for a VML WMF picture: returns `Length::ZERO` when
+/// its only drawing is one bitmap covering its window within one logical unit on every edge
+/// (scanned from record headers without playing or decoding the file), or `base_shift` otherwise.
+pub(in crate::layout) fn vml_wmf_shift(
+    quirks: &Quirks,
+    screen: Option<crate::configuration::ScreenPixels>,
+    has_color_effect: bool,
+    bytes: &[u8],
+    base_shift: Length,
+) -> Length {
+    let WmfPlacement {
+        share, skip_wmfc, ..
+    } = wmf_placement(quirks, screen, true, has_color_effect, bytes);
+    if share.is_some() && f_office_emf::single_bitmap_covers_window(bytes, skip_wmfc) {
+        Length::ZERO
+    } else {
+        base_shift
+    }
 }
 
 fn wmf_placement(
@@ -3792,6 +3810,9 @@ fn wmf_placement(
     }
 }
 
+/// Like [`play_wmf`], also returning `true` when a VML WMF file's only drawing is one bitmap
+/// whose destination rectangle lies within one logical unit of its window on every edge, so the
+/// target draws it directly as an image over the frame without the VML metafile half-dot shift.
 pub(in crate::layout) fn play_wmf_checked(
     quirks: &Quirks,
     screen: Option<crate::configuration::ScreenPixels>,
@@ -3820,47 +3841,55 @@ pub(in crate::layout) fn play_wmf_checked(
     let Some(share) = share else {
         return play(whole).map(|played| (played, false));
     };
-    let mut played = play(share)?;
-    if !from_vml {
-        return Some((played, false));
-    }
-    if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(_))] = played.value.as_slice() {
-        // One bitmap within one logical unit of the window on every edge: the target draws it
-        // directly as an image over the whole frame without the VML metafile half-dot shift.
+    if from_vml && f_office_emf::single_bitmap_covers_window(bytes, skip_wmfc) {
+        // One bitmap within one logical unit of the window on every edge: play directly over the
+        // whole frame once, skipping the form play.
         let mut over_frame = play(whole)?;
-        let logical_unit = |side: Length, extent: Option<u32>| {
-            let Some(extent) = extent.filter(|&e| e > 0) else {
-                return Length::from_units(1);
-            };
-            let step = (side.units().abs() + i64::from(extent) - 1) / i64::from(extent);
-            Length::from_units(step.max(1).saturating_add(1))
-        };
-        let size = f_office_emf::placeable_size(bytes);
-        let tol_x = logical_unit(frame.width, size.map(|s| s.across));
-        let tol_y = logical_unit(frame.height, size.map(|s| s.down));
-        let near = |first: Length, second: Length, tol: Length| {
-            first - second <= tol && second - first <= tol
-        };
-        if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] =
-            over_frame.value.as_mut_slice()
-            && image.turn.is_none()
-            && image.clip.is_none()
-            && near(image.x, frame.x, tol_x)
-            && near(image.y, frame.y, tol_y)
-            && near(image.x + image.width, frame.x + frame.width, tol_x)
-            && near(image.y + image.height, frame.y + frame.height, tol_y)
-        {
-            image.x = frame.x;
-            image.y = frame.y;
-            image.width = frame.width;
-            image.height = frame.height;
+        if snap_single_bitmap_to_frame(&mut over_frame.value, bytes, frame) {
             return Some((over_frame, true));
         }
     }
+    let mut played = play(share)?;
     if on_screen && let Some(bbox_px) = vml_bbox_px {
         snap_vml_wmf_images(&mut played.value, frame, bbox_px);
     }
     Some((played, false))
+}
+
+/// If `drawings` contains a single unturned, unclipped image within one logical unit of `frame`
+/// on every edge, snaps it to `frame` and returns `true`.
+fn snap_single_bitmap_to_frame(
+    drawings: &mut [f_office_emf::Drawing],
+    bytes: &[u8],
+    frame: f_office_emf::Frame,
+) -> bool {
+    let logical_unit = |side: Length, extent: Option<u32>| {
+        let Some(extent) = extent.filter(|&e| e > 0) else {
+            return Length::from_units(1);
+        };
+        let step = (side.units().abs() + i64::from(extent) - 1) / i64::from(extent);
+        Length::from_units(step.max(1).saturating_add(1))
+    };
+    let size = f_office_emf::placeable_size(bytes);
+    let tol_x = logical_unit(frame.width, size.map(|s| s.across));
+    let tol_y = logical_unit(frame.height, size.map(|s| s.down));
+    let near =
+        |first: Length, second: Length, tol: Length| first - second <= tol && second - first <= tol;
+    if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] = drawings
+        && image.turn.is_none()
+        && image.clip.is_none()
+        && near(image.x, frame.x, tol_x)
+        && near(image.y, frame.y, tol_y)
+        && near(image.x + image.width, frame.x + frame.width, tol_x)
+        && near(image.y + image.height, frame.y + frame.height, tol_y)
+    {
+        image.x = frame.x;
+        image.y = frame.y;
+        image.width = frame.width;
+        image.height = frame.height;
+        return true;
+    }
+    false
 }
 
 /// The share of a WMF file's window, under `WmfShapeEdges::ScreenSteps` drawn on the pixels of

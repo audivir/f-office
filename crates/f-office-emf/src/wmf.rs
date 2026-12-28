@@ -509,6 +509,148 @@ pub fn creates_palette(file: &[u8]) -> bool {
         .is_some_and(|body| records(body).any(|record| record.kind() == codes::META_CREATEPALETTE))
 }
 
+/// Whether `file`'s only drawing record is a single non-NOP bitmap (`META_STRETCHDIB`,
+/// `META_DIBSTRETCHBLT`, or `META_DIBBITBLT`) covering its window within one logical unit on every
+/// edge, without decoding any DIB bytes or allocating a frame. Returns `false` for non-WMF inputs,
+/// files with an active embedded `WMFC` EMF stream (unless `skip_embedded` is `true`), clips,
+/// additional drawing records, or unsupported mapping/state-stack changes.
+#[must_use]
+pub fn single_bitmap_covers_window(file: &[u8], skip_embedded: bool) -> bool {
+    let Some((whole, placeable, wmf_stream, body)) = validate_wmf_header(file) else {
+        return false;
+    };
+    if !skip_embedded && extract_wmfc_emf(wmf_stream, body).is_some() {
+        return false;
+    }
+    let (mut win_org, mut win_ext) = if placeable {
+        let (Some(left), Some(top), Some(right), Some(bottom)) = (
+            whole.i16(6).map(i32::from),
+            whole.i16(8).map(i32::from),
+            whole.i16(10).map(i32::from),
+            whole.i16(12).map(i32::from),
+        ) else {
+            return false;
+        };
+        (Some((left, top)), Some((right - left, bottom - top)))
+    } else {
+        (None, None)
+    };
+    let mut seen_bitmap: Option<BitmapSnapshot> = None;
+    for record in records(body) {
+        let kind = record.kind();
+        if kind == codes::META_EOF {
+            break;
+        }
+        match kind {
+            codes::META_SETWINDOWORG => {
+                let (Some(y), Some(x)) =
+                    (record.i16(6).map(i32::from), record.i16(8).map(i32::from))
+                else {
+                    return false;
+                };
+                win_org = Some((x, y));
+            }
+            codes::META_SETWINDOWEXT => {
+                let (Some(h), Some(w)) =
+                    (record.i16(6).map(i32::from), record.i16(8).map(i32::from))
+                else {
+                    return false;
+                };
+                win_ext = Some((w, h));
+            }
+            codes::META_SETMAPMODE => {
+                if record.u16(6).map(u32::from) != Some(codes::MM_ANISOTROPIC) {
+                    return false;
+                }
+            }
+            codes::META_OFFSETWINDOWORG
+            | codes::META_SCALEWINDOWEXT
+            | codes::META_SETVIEWPORTORG
+            | codes::META_SETVIEWPORTEXT
+            | codes::META_OFFSETVIEWPORTORG
+            | codes::META_SCALEVIEWPORTEXT
+            | codes::META_SAVEDC
+            | codes::META_RESTOREDC => return false,
+            codes::META_STRETCHDIB | codes::META_DIBSTRETCHBLT | codes::META_DIBBITBLT => {
+                match scan_single_bitmap_rect(&record) {
+                    BitmapScan::NoOp => {}
+                    BitmapScan::Rect(rect) => {
+                        let (Some(org), Some(ext)) = (win_org, win_ext) else {
+                            return false;
+                        };
+                        if seen_bitmap.is_some() {
+                            return false;
+                        }
+                        seen_bitmap = Some(BitmapSnapshot { org, ext, rect });
+                    }
+                    BitmapScan::Unsupported => return false,
+                }
+            }
+            _ if draws(&record) => return false,
+            _ => {}
+        }
+    }
+    let Some(BitmapSnapshot {
+        org: (wx, wy),
+        ext: (ww, wh),
+        rect: (bx, by, bw, bh),
+    }) = seen_bitmap
+    else {
+        return false;
+    };
+    ww > 0
+        && wh > 0
+        && (bx - wx).abs() <= 1
+        && (by - wy).abs() <= 1
+        && ((bx + bw) - (wx + ww)).abs() <= 1
+        && ((by + bh) - (wy + wh)).abs() <= 1
+}
+
+struct BitmapSnapshot {
+    org: (i32, i32),
+    ext: (i32, i32),
+    rect: (i32, i32, i32, i32),
+}
+
+enum BitmapScan {
+    NoOp,
+    Rect((i32, i32, i32, i32)),
+    Unsupported,
+}
+
+/// Parses a bitmap record's destination rectangle `(x, y, width, height)` without decoding DIB
+/// bytes.
+fn scan_single_bitmap_rect(record: &Record<'_>) -> BitmapScan {
+    let Some(op) = record.u32(6) else {
+        return BitmapScan::Unsupported;
+    };
+    if op == codes::ROP_NOP {
+        return BitmapScan::NoOp;
+    }
+    if Draw::of(op).is_none() {
+        return BitmapScan::Unsupported;
+    }
+    let [x, y, w, h] = match record.kind() {
+        codes::META_STRETCHDIB => [26, 24, 22, 20],
+        codes::META_DIBSTRETCHBLT => [24, 22, 20, 18],
+        codes::META_DIBBITBLT => [20, 18, 16, 14],
+        _ => return BitmapScan::Unsupported,
+    };
+    let (Some(bx), Some(by), Some(bw), Some(bh)) = (
+        record.i16(x).map(i32::from),
+        record.i16(y).map(i32::from),
+        record.i16(w).map(i32::from),
+        record.i16(h).map(i32::from),
+    ) else {
+        return BitmapScan::Unsupported;
+    };
+    if bw > 0 && bh > 0 {
+        BitmapScan::Rect((bx, by, bw, bh))
+    } else {
+        BitmapScan::Unsupported
+    }
+}
+
 /// The records of a WMF file after its header, up to and with `META_EOF`.
 fn records(file: &[u8]) -> impl Iterator<Item = Record<'_>> {
     let mut offset = 0usize;
