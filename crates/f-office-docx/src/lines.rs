@@ -6982,8 +6982,6 @@ mod tests {
         }
     }
 
-    /// A frame of `width` for Traditional Chinese under the line cap, whose centered marks keep
-    /// their blank halves at a line's end.
     /// `count` blank halves of marks that each give both their blank quarters.
     fn whole_halves(count: usize, em: Length, total_em: Length) -> super::Halves {
         super::Halves {
@@ -6994,6 +6992,8 @@ mod tests {
         }
     }
 
+    /// A frame of `width` for Traditional Chinese under the line cap, whose centered marks keep
+    /// their blank halves at a line's end.
     fn traditional_line_cap_frame(width: i64) -> Frame {
         Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(

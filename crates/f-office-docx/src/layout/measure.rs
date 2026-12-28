@@ -826,18 +826,34 @@ pub(super) fn stack(
     mark: StackMark,
     (face, lead, correction): (Option<FaceIndex>, Length, &SpanCorrection<'_>),
 ) -> Option<Stacked> {
-    let (mark, beyond) = match mark {
-        StackMark::StartAroundFraction(minimum) => (
-            StackMark::Start {
-                bar: Some(minimum),
-                centered: true,
+    let mut push_start = |bar: Option<GapMinimum>, centered: bool, beyond: Length| {
+        let bar = bar.zip(face).map(|(minimum, face)| {
+            pieces.push(Piece::Bar {
+                face,
+                width: Length::ZERO,
+            });
+            (pieces.len() - 1, minimum)
+        });
+        open.push(OpenStack {
+            bar,
+            first: pieces.len(),
+            second: None,
+            align: if centered {
+                StackAlign::Center
+            } else {
+                StackAlign::Left
             },
-            lead,
-        ),
-        mark => (mark, Length::ZERO),
+            lead: Length::ZERO,
+            beyond,
+            barless: None,
+        });
+        pieces.push(Piece::Shift(Length::ZERO));
     };
     match mark {
-        StackMark::StartAroundFraction(_) => None,
+        StackMark::StartAroundFraction(minimum) => {
+            push_start(Some(minimum), true, lead);
+            None
+        }
         StackMark::StartWithoutBar(minimum) => {
             let stack = OpenStack::without_bar(pieces, StackAlign::Center, Length::ZERO);
             open.push(OpenStack {
@@ -847,27 +863,7 @@ pub(super) fn stack(
             None
         }
         StackMark::Start { bar, centered } => {
-            let bar = bar.zip(face).map(|(minimum, face)| {
-                pieces.push(Piece::Bar {
-                    face,
-                    width: Length::ZERO,
-                });
-                (pieces.len() - 1, minimum)
-            });
-            open.push(OpenStack {
-                bar,
-                first: pieces.len(),
-                second: None,
-                align: if centered {
-                    StackAlign::Center
-                } else {
-                    StackAlign::Left
-                },
-                lead: Length::ZERO,
-                beyond,
-                barless: None,
-            });
-            pieces.push(Piece::Shift(Length::ZERO));
+            push_start(bar, centered, Length::ZERO);
             None
         }
         StackMark::StartBeside(_) => {

@@ -105,6 +105,13 @@ fn module(version: u32, request: &[u8]) -> Vec<u8> {
     (call $say (i32.const 2048) (i32.const 42))
     (i32.const 0))
   (func (export "vb_wasm_session_cancel") (param i64) (result i32) (i32.const 1))
+  (func (export "vb_wasm_session_has_listener") (param i64 i64 i32 i32 i32 i32) (result i32)
+    (local $name i32)
+    (local.set $name (i32.load8_u (local.get 4)))
+    (if (i32.eq (local.get $name) (i32.const {y})) (then (return (i32.const 1))))
+    (if (i32.eq (local.get $name) (i32.const {n})) (then (return (i32.const 0))))
+    (if (i32.eq (local.get $name) (i32.const {i})) (then (return (i32.const 3))))
+    (i32.const 99))
   (func (export "vb_wasm_session_close_hosted") (param i64) (result i32)
     (call $say (i32.const 2176) (i32.const 10))
     (i32.const 1))
@@ -113,6 +120,9 @@ fn module(version: u32, request: &[u8]) -> Vec<u8> {
         l = u32::from(b'l'),
         g = u32::from(b'g'),
         p = u32::from(b'p'),
+        y = u32::from(b'y'),
+        n = u32::from(b'n'),
+        i = u32::from(b'i'),
     );
     wat::parse_str(text).unwrap()
 }
@@ -341,4 +351,38 @@ fn an_engine_of_another_interface_or_with_imports_is_refused() {
     assert_eq!(error, MacroError::EngineModule("it has imports".to_owned()));
     let error = Engine::of_module(b"no module").unwrap_err();
     assert!(matches!(error, MacroError::EngineModule(_)));
+}
+
+#[test]
+fn has_listener_surfaces_engine_errors_and_ends_the_session() {
+    let engine = Engine::of_module(&module(ENGINE_INTERFACE, &[])).unwrap();
+    let options = options(Policy::Trusted);
+    let ask = |event: &str| {
+        let mut host = TestHost::default();
+        let mut session = engine.open_office(b"file", &mut host, &options).unwrap();
+        let result = session.has_listener(DOCUMENT, event);
+        let ended = session.has_ended();
+        drop(session);
+        (result, ended, host.released)
+    };
+    assert_eq!(ask("y"), (Ok(true), false, vec![DOCUMENT]));
+    assert_eq!(ask("n"), (Ok(false), false, vec![DOCUMENT]));
+    assert_eq!(
+        ask("i"),
+        (
+            Err(MacroError::Refused {
+                diagnostics: String::new()
+            }),
+            true,
+            vec![DOCUMENT]
+        )
+    );
+    assert_eq!(
+        ask("f"),
+        (
+            Err(MacroError::EngineFault(String::new())),
+            true,
+            vec![DOCUMENT]
+        )
+    );
 }

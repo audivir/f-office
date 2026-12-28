@@ -224,6 +224,7 @@ impl<H: SourceHost> CollabHost<H> {
         version: &[u8],
         docx: &[u8],
     ) -> Result<(AgentBatch, Option<Commit>), CollabError> {
+        self.check_follows()?;
         let batch = self.doc.merge_agent_docx(version, docx)?;
         let taken = self.follow(&batch.change.deltas);
         let commit = self.followed(taken)?;
@@ -237,6 +238,7 @@ impl<H: SourceHost> CollabHost<H> {
     ///
     /// As [`CollabDoc::undo_agent_batch`] and [`Self::apply_update`].
     pub fn undo_agent_batch(&mut self, batch: &BatchId) -> Result<Option<Commit>, CollabError> {
+        self.check_follows()?;
         self.undo.group_end();
         let change = self.doc.undo_agent_batch(batch)?;
         let taken = self.follow(&change.deltas);

@@ -847,3 +847,56 @@ fn iso_projection_rejects_unprojectable_items() {
     ));
     assert!(proj.project_items(&fonts, &[grad]).is_none());
 }
+
+#[test]
+fn soft_masked_group_is_refused_by_iso_projection_and_bevel() {
+    use f_office_paint::{Group, MaskKind, SoftMask};
+    use f_office_warnings::Warnings;
+    use f_office_xml::{Document, Limits};
+
+    let (proj, frame) = sample_iso_projection();
+    let fonts = crate::layout::testing::Fake;
+    let rect = Item::Rect(Rect {
+        x: frame.left,
+        y: frame.top,
+        width: frame.width(),
+        height: frame.height(),
+        color: Rgb::BLACK,
+    });
+    let unmasked = Item::Group(Group {
+        clip: None,
+        items: vec![rect.clone()],
+        places: GroupPlaces::Own,
+        opacity: Opacity::FULL,
+        mask: None,
+    });
+    let masked = Item::Group(Group {
+        clip: None,
+        items: vec![rect.clone()],
+        places: GroupPlaces::Own,
+        opacity: Opacity::FULL,
+        mask: Some(Box::new(SoftMask::new(
+            MaskKind::Alpha,
+            Rgb::BLACK,
+            vec![rect],
+        ))),
+    });
+    assert!(
+        proj.project_items(&fonts, std::slice::from_ref(&unmasked))
+            .is_some()
+    );
+    assert!(
+        proj.project_items(&fonts, std::slice::from_ref(&masked))
+            .is_none()
+    );
+
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{}"><a:sp3d><a:bevelT w="76200" h="76200" prst="circle"/></a:sp3d></a:spPr>"#,
+        crate::ns::A
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let bevel = ShapeBevel::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    assert!(bevel_item_for(&unmasked, bevel).is_some());
+    assert!(bevel_item_for(&masked, bevel).is_none());
+}

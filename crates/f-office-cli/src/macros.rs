@@ -27,9 +27,31 @@ struct InspectReply {
     inspection: Inspection,
 }
 
+/// What kind of item one line of `macros inspect` reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineKind {
+    Module,
+    Macro,
+    Event,
+    Capability,
+    CompileError,
+}
+
+impl LineKind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Module => "module",
+            Self::Macro => "macro",
+            Self::Event => "event",
+            Self::Capability => "capability",
+            Self::CompileError => "compile-error",
+        }
+    }
+}
+
 /// One line of the output: a module, a macro, an event or a remark.
 struct Line {
-    kind: &'static str,
+    kind: LineKind,
     module: String,
     name: String,
     detail: String,
@@ -137,7 +159,7 @@ fn shown(text: &str) -> String {
 fn lines(inspection: &Inspection) -> Vec<Line> {
     let mut lines: Vec<Line> = (inspection.modules.iter())
         .map(|module| Line {
-            kind: "module",
+            kind: LineKind::Module,
             module: module.name.clone(),
             name: String::new(),
             detail: match &module.host_type {
@@ -148,7 +170,7 @@ fn lines(inspection: &Inspection) -> Vec<Line> {
         .collect();
     if let Some(program) = &inspection.program_info {
         lines.extend(program.macros.iter().map(|procedure| Line {
-            kind: "macro",
+            kind: LineKind::Macro,
             module: procedure.module.clone(),
             name: procedure.name.clone(),
             detail: format!(
@@ -162,20 +184,20 @@ fn lines(inspection: &Inspection) -> Vec<Line> {
             ),
         }));
         lines.extend(program.handlers.iter().map(|handler| Line {
-            kind: "event",
+            kind: LineKind::Event,
             module: handler.module.clone(),
             name: handler.proc_name.clone(),
             detail: format!("{} {}", handler.source, handler.event),
         }));
         lines.extend(program.capabilities.iter().map(|capability| Line {
-            kind: "capability",
+            kind: LineKind::Capability,
             module: capability.module.clone(),
             name: capability.kind.clone(),
             detail: format!("line {}: {}", capability.line, capability.detail),
         }));
     }
     lines.extend((inspection.compile_diagnostics.iter()).map(|text| Line {
-        kind: "compile-error",
+        kind: LineKind::CompileError,
         module: String::new(),
         name: String::new(),
         detail: text.clone(),
@@ -198,7 +220,7 @@ fn print(reply: &InspectReply, out: &mut Out<'_>) {
             for line in lines(inspection) {
                 out.data(format_args!(
                     "{}\t{}\t{}\t{}",
-                    line.kind,
+                    line.kind.label(),
                     shown(&line.module),
                     shown(&line.name),
                     shown(&line.detail)
@@ -234,9 +256,10 @@ fn print_human(inspection: &Inspection, out: &mut Out<'_>) {
             .map(|part| shown(part))
             .collect::<Vec<_>>()
             .join(".");
+        let label = line.kind.label();
         let kind = match line.kind {
-            "capability" | "compile-error" => p.warning(line.kind),
-            _ => p.accent(line.kind),
+            LineKind::Capability | LineKind::CompileError => p.warning(label),
+            LineKind::Module | LineKind::Macro | LineKind::Event => p.accent(label),
         };
         let space = if place.is_empty() { "" } else { " " };
         out.data(format_args!(

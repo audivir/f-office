@@ -672,3 +672,33 @@ fn an_undo_that_the_source_cannot_follow_makes_the_copy_join_again() {
     assert_eq!(texts(copy.source()), ["one a"]);
     assert_eq!(copy.take_update(), Err(refused));
 }
+
+#[test]
+fn agent_batch_calls_refuse_once_the_source_no_longer_follows() {
+    let docx = document(&["one"], None);
+    let mut room = Room::new(&docx, &[1]);
+    let snapshot = CollabDoc::from_docx(&docx)
+        .unwrap()
+        .export_snapshot()
+        .unwrap();
+    let mut copy = join_refusing(&snapshot, 2);
+    let version = copy.doc().export_version();
+    let edited = copy.doc().export_docx().unwrap();
+    let (batch, _) = copy.merge_agent_docx(&version, &edited).unwrap();
+    let _ = copy.take_update().unwrap();
+
+    // Diverge the copy so its source stays behind the shared document.
+    type_at(room.client(0), 0, 0, "zero ");
+    let updates = room.take(0);
+    copy.host_mut().refuse = true;
+    let refused = copy.apply_update(&updates[0]).unwrap_err();
+    assert_eq!(copy.failure(), Some(&refused));
+
+    let doc_version_before = copy.doc().export_version();
+    assert_eq!(
+        copy.merge_agent_docx(&version, &edited).unwrap_err(),
+        refused
+    );
+    assert_eq!(copy.undo_agent_batch(&batch.id).unwrap_err(), refused);
+    assert_eq!(copy.doc().export_version(), doc_version_before);
+}

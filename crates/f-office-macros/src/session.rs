@@ -267,8 +267,8 @@ impl<H: Host + ?Sized> Session<'_, H> {
     pub fn has_listener(&mut self, source: HostHandle, event: &str) -> Result<bool, MacroError> {
         let number = self.number;
         self.instance()?.restart_clock();
-        let answer = self.guarded(|instance| {
-            instance.ask(
+        self.guarded(|instance| {
+            let answer = instance.ask(
                 "vb_wasm_session_has_listener",
                 [event.as_bytes()],
                 |[event]| {
@@ -281,9 +281,13 @@ impl<H: Host + ?Sized> Session<'_, H> {
                         event.length,
                     )
                 },
-            )
-        })?;
-        Ok(answer.status == 1)
+            )?;
+            match answer.status {
+                0 => Ok(false),
+                1 => Ok(true),
+                _ => accepted(answer).map(|_| false),
+            }
+        })
     }
 
     /// Whether the session has ended, and runs nothing more.

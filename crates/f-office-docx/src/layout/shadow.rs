@@ -717,6 +717,9 @@ impl IsoProjection {
         for item in items {
             match item {
                 Item::Group(group) => {
+                    if group.mask.is_some() {
+                        return None;
+                    }
                     let projected = self.project_items(fonts, &group.items)?;
                     let clip = group.clip.as_ref().map(|c| f_office_paint::GroupClip {
                         commands: self.map_commands(&c.commands),
@@ -993,7 +996,9 @@ pub(super) fn bevel_item_for(item: &Item, bevel: ShapeBevel) -> Option<Item> {
             &grad.commands,
             grad.fill_rule,
         ),
-        Item::Group(group) if group.clip.is_none() && group.items.len() == 1 => {
+        Item::Group(group)
+            if group.clip.is_none() && group.mask.is_none() && group.items.len() == 1 =>
+        {
             let inner = bevel_item_for(group.items.first()?, bevel)?;
             Some(Item::Group(f_office_paint::Group {
                 clip: None,

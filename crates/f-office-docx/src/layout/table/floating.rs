@@ -211,9 +211,6 @@ impl Layout<'_> {
         self.floating_table_from(table, style, place, Some(TakenPrevStyle(taken)));
     }
 
-    /// Consumes the preceding paragraph's space-after before `table` (unless contextual spacing
-    /// removes it against the first paragraph of the first cell) and returns the preceding style
-    /// for `table_prev_style`.
     /// Whether contextual spacing drops `previous`'s space after before `table`'s first cell
     /// paragraph.
     pub(in crate::layout) fn table_drops_after(
@@ -237,6 +234,9 @@ impl Layout<'_> {
         }
     }
 
+    /// Consumes the preceding paragraph's space-after before `table` (unless contextual spacing
+    /// removes it against the first paragraph of the first cell) and returns the preceding style
+    /// for `table_prev_style`.
     pub(super) fn advance_before_table(&mut self, table: &Table) -> Option<String> {
         let prev = self.previous.take();
         if let Some(previous) = &prev
