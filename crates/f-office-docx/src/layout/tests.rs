@@ -7360,17 +7360,80 @@ fn the_en_spaces_of_a_form_field_blank_size_their_line() {
     assert_eq!(x_after(&in_field(r#"QUOTE "x""#)), alone);
 }
 
-/// A phonetic guide (`w:ruby`) of the guide text `guide` at `guide_size` half-points, raised
-/// `raise` half-points, aligned as `align`, over the base text `base` at `base_size`
-/// half-points.
-fn ruby_xml(
+/// A bare phonetic guide (`w:ruby`, without a surrounding `w:r`) of the guide text `guide` at
+/// `guide_size` half-points, raised `raise` half-points, aligned as `align`, over the base text
+/// `base` at `base_size` half-points.
+fn bare_ruby_xml(
     align: &str,
     (guide, guide_size, raise): (&str, u32, u32),
     (base, base_size): (&str, u32),
 ) -> String {
     format!(
-        r#"<w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="{align}"/><w:hps w:val="{guide_size}"/><w:hpsRaise w:val="{raise}"/><w:hpsBaseText w:val="{base_size}"/></w:rubyPr><w:rt><w:r><w:rPr><w:sz w:val="{guide_size}"/></w:rPr><w:t>{guide}</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:sz w:val="{base_size}"/></w:rPr><w:t>{base}</w:t></w:r></w:rubyBase></w:ruby></w:r>"#
+        r#"<w:ruby><w:rubyPr><w:rubyAlign w:val="{align}"/><w:hps w:val="{guide_size}"/><w:hpsRaise w:val="{raise}"/><w:hpsBaseText w:val="{base_size}"/></w:rubyPr><w:rt><w:r><w:rPr><w:sz w:val="{guide_size}"/></w:rPr><w:t>{guide}</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:sz w:val="{base_size}"/></w:rPr><w:t>{base}</w:t></w:r></w:rubyBase></w:ruby>"#
     )
+}
+
+/// A phonetic guide (`w:ruby`) of the guide text `guide` at `guide_size` half-points, raised
+/// `raise` half-points, aligned as `align`, over the base text `base` at `base_size`
+/// half-points.
+fn ruby_xml(align: &str, guide: (&str, u32, u32), base: (&str, u32)) -> String {
+    format!("<w:r>{}</w:r>", bare_ruby_xml(align, guide, base))
+}
+
+#[test]
+fn a_phonetic_guide_outside_a_run_lays_out_as_inside_one() {
+    use super::testing::{NORMAL, find, lay_out};
+    let bare = bare_ruby_xml("center", ("ghijk", 20, 24), ("AB", 40));
+    let wrapped = format!("<w:r>{bare}</w:r>");
+    for (label, b, w) in [
+        (
+            "paragraph",
+            format!("<w:p>{bare}<w:r><w:t>X</w:t></w:r></w:p>"),
+            format!("<w:p>{wrapped}<w:r><w:t>X</w:t></w:r></w:p>"),
+        ),
+        (
+            "hyperlink",
+            format!("<w:p><w:hyperlink>{bare}</w:hyperlink><w:r><w:t>X</w:t></w:r></w:p>"),
+            format!("<w:p><w:hyperlink>{wrapped}</w:hyperlink><w:r><w:t>X</w:t></w:r></w:p>"),
+        ),
+        (
+            "ins",
+            format!(
+                r#"<w:p><w:ins w:id="1" w:author="A">{bare}</w:ins><w:r><w:t>X</w:t></w:r></w:p>"#
+            ),
+            format!(
+                r#"<w:p><w:ins w:id="1" w:author="A">{wrapped}</w:ins><w:r><w:t>X</w:t></w:r></w:p>"#
+            ),
+        ),
+        (
+            "sdt",
+            format!(
+                "<w:p><w:sdt><w:sdtContent>{bare}</w:sdtContent></w:sdt><w:r><w:t>X</w:t></w:r></w:p>"
+            ),
+            format!(
+                "<w:p><w:sdt><w:sdtContent>{wrapped}</w:sdtContent></w:sdt><w:r><w:t>X</w:t></w:r></w:p>"
+            ),
+        ),
+        (
+            "dir",
+            format!(r#"<w:p><w:dir w:val="ltr">{bare}</w:dir><w:r><w:t>X</w:t></w:r></w:p>"#),
+            format!(r#"<w:p><w:dir w:val="ltr">{wrapped}</w:dir><w:r><w:t>X</w:t></w:r></w:p>"#),
+        ),
+        (
+            "autofit-table",
+            format!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="autofit"/></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:p>{bare}</w:p></w:tc><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+            ),
+            format!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="autofit"/></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:p>{wrapped}</w:p></w:tc><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+            ),
+        ),
+    ] {
+        let (pb, pw) = (lay_out(&b, NORMAL, None), lay_out(&w, NORMAL, None));
+        for ch in ['A', 'B', 'g', 'k', 'X'] {
+            assert_eq!(find(&pb, ch), find(&pw, ch), "{label} {ch}");
+        }
+    }
 }
 
 #[test]

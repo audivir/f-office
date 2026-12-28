@@ -537,3 +537,41 @@ fn maps_the_places_of_phonetic_guides_side_by_side() {
     );
     maps_back(&map, &text, 0);
 }
+
+#[test]
+fn maps_the_places_of_a_bare_phonetic_guide() {
+    let bare = concat!(
+        r#"<w:ruby><w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="10"/>"#,
+        r#"<w:hpsRaise w:val="18"/><w:hpsBaseText w:val="21"/><w:lid w:val="ja-JP"/>"#,
+        "</w:rubyPr><w:rt><w:r><w:t>x</w:t></w:r></w:rt>",
+        "<w:rubyBase><w:r><w:t>y</w:t></w:r></w:rubyBase></w:ruby>",
+    );
+    let (mut bare_engine, _, _) = open(&format!(
+        "<w:p><w:r><w:t>ab</w:t></w:r>{bare}<w:r><w:t>cd</w:t></w:r></w:p>"
+    ));
+    let (mut wrapped_engine, _, _) = open(&format!(
+        "<w:p><w:r><w:t>ab</w:t></w:r><w:r>{bare}</w:r><w:r><w:t>cd</w:t></w:r></w:p>"
+    ));
+    let (bmap, btext, bbody) = map_of(&mut bare_engine, 0);
+    let (wmap, wtext, wbody) = map_of(&mut wrapped_engine, 0);
+    assert_eq!(
+        bare_engine.source().text(bbody[0]).unwrap().text(),
+        wrapped_engine.source().text(wbody[0]).unwrap().text()
+    );
+    assert_eq!(btext, wtext);
+    for (i, shown) in (0..=btext.len()).zip(0u32..) {
+        for aff in [Affinity::Before, Affinity::After] {
+            assert_eq!(
+                bmap.edit_position(shown, aff),
+                wmap.edit_position(shown, aff),
+                "offset {i} {aff:?}"
+            );
+            assert_eq!(
+                bmap.shown_offset(at(bbody[0], i, aff)),
+                wmap.shown_offset(at(wbody[0], i, aff)),
+                "source {i} {aff:?}"
+            );
+        }
+    }
+    maps_back(&bmap, &btext, 0);
+}

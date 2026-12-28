@@ -241,68 +241,71 @@ fn collect_runs_with_autofit_deleted(
     runs: &mut Vec<Run>,
 ) {
     reader.with_xml_space(node, |reader| {
-        let doc = reader.doc;
         let mut alone_segments = None;
-        for (child_index, child) in doc.child_elements(node).enumerate() {
-            if doc
-                .attribute(child, Some(crate::ns::NOTE), "autofit_del")
-                .is_some()
-            {
-                collect_runs_with_autofit_deleted(
-                    reader,
-                    child,
-                    Equations::AsWritten { has_list: false },
-                    runs,
-                );
-                continue;
-            }
-            let local = doc.element(child).map_or("", |e| e.name.local);
-            if RunWrapper::of(local).is_some() {
-                collect_runs_with_autofit_deleted(
-                    reader,
-                    child,
-                    Equations::AsWritten { has_list: false },
-                    runs,
-                );
-                continue;
-            }
-            match local {
-                "r" => runs.extend(read_run(reader, child)),
-                "br" => runs.push(Run {
-                    content: vec![read_break(reader, child)],
-                    ..Run::default()
-                }),
-                "AlternateContent" if doc.is(child, MC, "AlternateContent") => {
-                    if let Some(branch) = shown_branch(reader, child) {
-                        collect_runs_with_autofit_deleted(
-                            reader,
-                            branch,
-                            Equations::AsWritten { has_list: false },
-                            runs,
-                        );
-                    }
-                }
-                "fldSimple" => {
-                    collect_runs_with_autofit_deleted(
-                        reader,
-                        child,
-                        Equations::AsWritten { has_list: false },
-                        runs,
-                    );
-                }
-                _ if read_math_child(
-                    reader,
-                    (node, child, child_index),
-                    local,
-                    equations,
-                    (false, None),
-                    &mut alone_segments,
-                    runs,
-                ) => {}
-                _ => {}
-            }
+        for (child_index, child) in reader.doc.child_elements(node).enumerate() {
+            collect_autofit_deleted_child(
+                reader,
+                (node, child, child_index),
+                equations,
+                &mut alone_segments,
+                runs,
+            );
         }
     });
+}
+
+fn collect_autofit_deleted_child(
+    reader: &mut PartReader,
+    (node, child, child_index): (NodeId, NodeId, usize),
+    equations: Equations,
+    alone_segments: &mut Option<Vec<bool>>,
+    runs: &mut Vec<Run>,
+) {
+    let doc = reader.doc;
+    let local = doc.element(child).map_or("", |e| e.name.local);
+    let recurse = doc
+        .attribute(child, Some(crate::ns::NOTE), "autofit_del")
+        .is_some()
+        || RunWrapper::of(local).is_some()
+        || local == "fldSimple";
+    if recurse {
+        collect_runs_with_autofit_deleted(
+            reader,
+            child,
+            Equations::AsWritten { has_list: false },
+            runs,
+        );
+        return;
+    }
+    match local {
+        "r" => runs.extend(read_run(reader, child)),
+        "ruby" if doc.is(child, W, "ruby") => runs.extend(read_bare_ruby(reader, child)),
+        "br" => runs.push(Run {
+            content: vec![read_break(reader, child)],
+            ..Run::default()
+        }),
+        "AlternateContent" if doc.is(child, MC, "AlternateContent") => {
+            if let Some(branch) = shown_branch(reader, child) {
+                collect_runs_with_autofit_deleted(
+                    reader,
+                    branch,
+                    Equations::AsWritten { has_list: false },
+                    runs,
+                );
+            }
+        }
+        _ => {
+            read_math_child(
+                reader,
+                (node, child, child_index),
+                local,
+                equations,
+                (false, None),
+                alone_segments,
+                runs,
+            );
+        }
+    }
 }
 
 fn read_math_child(
@@ -867,11 +870,12 @@ fn collect_slot_child(
     match local {
         "r" => {
             let runs = read_run(reader, child);
-            let comments = reader.open_comments();
-            slots.extend_runs(runs.into_iter().map(|mut run| {
-                run.comments = comments.to_vec();
-                run
-            }));
+            push_commented_runs(reader, runs, slots);
+        }
+        // Word also reads a phonetic guide placed directly under a paragraph or inline wrapper.
+        "ruby" if doc.is(child, W, "ruby") => {
+            let runs = read_bare_ruby(reader, child);
+            push_commented_runs(reader, runs, slots);
         }
         _ if super::is_comment_range_mark(doc, child) => reader.comment_range_mark(child),
         // A break outside a run still breaks the line.
@@ -1393,6 +1397,29 @@ fn read_run_child(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, r
             _ => warn_of_left_out_run_child(reader, child, local),
         }
     }
+}
+
+/// Attaches currently open comments to `runs` and appends them to `slots`.
+fn push_commented_runs(reader: &PartReader, runs: Vec<Run>, slots: &mut ParagraphSlots) {
+    let comments = reader.open_comments();
+    slots.extend_runs(runs.into_iter().map(|mut run| {
+        run.comments = comments.to_vec();
+        run
+    }));
+}
+
+/// Reads a phonetic guide (`w:ruby`) that stands directly under a paragraph or inline container
+/// rather than inside a run (`w:r`).
+fn read_bare_ruby(reader: &mut PartReader, node: NodeId) -> Vec<Run> {
+    reader.with_xml_space(node, |reader| {
+        let mut runs = Vec::new();
+        let mut carrier = Run {
+            source: SourceSpan::of(reader.doc, node),
+            ..Run::default()
+        };
+        read_ruby(reader, node, &mut runs, &mut carrier);
+        runs
+    })
 }
 
 /// Reads a phonetic guide (`w:ruby`) in `run` into runs of its own after the runs of `run`'s
