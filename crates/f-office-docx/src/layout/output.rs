@@ -44,6 +44,9 @@ pub(super) struct PassOutput {
     /// (`Some(ZERO)` when unshifted, `Some(dy)` for `center`/`bottom`, `None` for non-uniform
     /// `both` justification).
     pub(super) page_vertical_shifts: Vec<Option<Length>>,
+    /// The page move of each finished page, which the next pass lays the page out at
+    /// (**Page moves**).
+    pub(super) page_moves: Vec<Option<super::pages::PageMove>>,
     /// The section and number of each finished page.
     pub(super) page_infos: Vec<PageInfo>,
     /// The formatted page number text of each finished page (respecting section restarts,

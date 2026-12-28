@@ -3979,6 +3979,28 @@ pub enum MergedCellLines {
 }
 quirk!(MergedCellLines: MovedAsBlock, FromAlignedTop);
 
+/// Where the lines of a page whose section aligns its body to the center or the bottom
+/// (`w:vAlign`) take their dots (`layout/pages.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignedPageLines {
+    /// Where they lie when the page is laid out from its top and moves down as one by its
+    /// move, so that every line keeps its place off the dots by the same length.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    MovedAsBlock,
+    /// Where they lie when the page is laid out from its moved top, as the content of a
+    /// centered or bottom-aligned table cell is: each line takes the dot of its own moved place,
+    /// so two lines can lie a dot nearer or further apart than at the page's top. The next pass
+    /// lays the page out at the part of the move past whole dots and then moves it by the
+    /// whole dots.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    FromAlignedTop,
+}
+quirk!(AlignedPageLines: MovedAsBlock, FromAlignedTop);
+
 /// Whether a hidden paragraph mark hides the last empty paragraph of a cell or the document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HiddenLastMark {
@@ -12414,6 +12436,8 @@ pub struct Quirks {
     pub(crate) spaced_outline_pieces: SpacedOutlinePieces,
     /// See [`MergedCellLines`].
     pub(crate) merged_cell_lines: MergedCellLines,
+    /// See [`AlignedPageLines`].
+    pub(crate) aligned_page_lines: AlignedPageLines,
     /// See [`HiddenLastMark`].
     pub(crate) hidden_last_mark: HiddenLastMark,
     /// See [`HiddenHeaderFooterEnd`].
@@ -13327,6 +13351,7 @@ pub const NAMES: &[&str] = &[
     SpacedBoxSides::NAME,
     SpacedOutlinePieces::NAME,
     MergedCellLines::NAME,
+    AlignedPageLines::NAME,
     TableIndent::NAME,
     IndentLineRoom::NAME,
     PercentCellRounding::NAME,
@@ -13881,6 +13906,7 @@ impl Quirks {
             spaced_box_sides: one(variant)?,
             spaced_outline_pieces: one(variant)?,
             merged_cell_lines: one(variant)?,
+            aligned_page_lines: one(variant)?,
             table_indent: one(variant)?,
             indent_line_room: one(variant)?,
             percent_cell_rounding: one(variant)?,
@@ -14403,6 +14429,7 @@ impl Quirks {
             |quirks| chosen(quirks.spaced_box_sides),
             |quirks| chosen(quirks.spaced_outline_pieces),
             |quirks| chosen(quirks.merged_cell_lines),
+            |quirks| chosen(quirks.aligned_page_lines),
             |quirks| chosen(quirks.table_indent),
             |quirks| chosen(quirks.indent_line_room),
             |quirks| chosen(quirks.percent_cell_rounding),

@@ -11,14 +11,14 @@ use crate::art_pictures::ArtPictures;
 use crate::body::{
     ArtSide, Block, BorderPages, NoteId, PageAlign, PageBorders, PageSide, PieceSide, Section,
 };
-use crate::grid::Device;
+use crate::grid::{Device, Rounding};
 use crate::lines::NoteNumber;
 use crate::numbering::ListCounters;
 use crate::props::{ArtStyle, Border, DashStyle, PieceStyle};
 
 use super::dashes::{self, Direction};
 use super::decisions;
-use super::line::height::{REST_PARTS, twips_rest};
+use super::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use super::notes::{Footnote, Separator};
 use super::output::{BodyArea, PassOutput};
 use super::page_items::{BodyPlaces, SourcedItems, painted};
@@ -37,6 +37,130 @@ use crate::item_sources::{Figure, FigureId, ItemSource};
 pub(super) struct StoryItems {
     pub(super) items: SourcedItems,
     pub(super) figures: Vec<Figure>,
+}
+
+/// The move of a centered or bottom-aligned page (`w:vAlign`) down from its top (**Page
+/// move**): its half-EMUs, `at`, and, where the rests of the page's room are known, the height
+/// rest of the move in 1/[`REST_PARTS`] of a half-EMU, `rest`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageMove {
+    at: Length,
+    rest: Option<i64>,
+}
+
+impl PageMove {
+    /// The move of a page aligned to `align` whose room below its content is `room`, where the
+    /// rest at the room's end less the rests at its start is `gap`, when it is known. The page
+    /// moves by its room in whole parts of a point: a page aligned to the bottom by all of it,
+    /// a centered page by half of it, rounded down to a whole part. Where the rests are not
+    /// known, it moves by the room in half-EMUs, or by half of it toward zero. `None` for a
+    /// page that does not move.
+    fn of_room(align: PageAlign, room: Length, gap: Option<i64>) -> Option<Self> {
+        let centered = match align {
+            PageAlign::Center => true,
+            PageAlign::Bottom => false,
+            PageAlign::Top | PageAlign::Both => return None,
+        };
+        let moved = match gap {
+            Some(gap) => {
+                let room = room.units().saturating_mul(REST_PARTS).saturating_add(gap);
+                let moved = if centered {
+                    room.div_euclid(2 * REST_PER_PART) * REST_PER_PART
+                } else {
+                    room
+                };
+                let at = f_office_units::div_round(moved, REST_PARTS);
+                Self {
+                    at: Length::from_units(at),
+                    rest: Some(moved - at * REST_PARTS),
+                }
+            }
+            None => Self {
+                at: if centered {
+                    room.div_toward_zero(2)
+                } else {
+                    room
+                },
+                rest: None,
+            },
+        };
+        (moved.at > Length::ZERO).then_some(moved)
+    }
+
+    /// The part of the move past the whole dots of `device` that it holds, with its height
+    /// rest: the move at which a page is laid out, before it moves down by those whole dots,
+    /// which keep each place's dot.
+    fn past_whole_dots(self, device: &Device) -> Self {
+        let whole = device.dots(device.count(self.at, Rounding::Down));
+        Self {
+            at: self.at - whole,
+            ..self
+        }
+    }
+}
+
+/// One value for each page of a layout pass, in the order of the pages (**Per page**), which
+/// the next pass reads by page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PerPage<T>(Vec<T>);
+
+impl<T: Clone> PerPage<T> {
+    /// The values of the pages of a pass, in the order of the pages.
+    pub(super) const fn of_pages(values: Vec<T>) -> Self {
+        Self(values)
+    }
+
+    /// The value of the page `page`, or `None` for a page that the pass did not fill.
+    pub(super) fn get(&self, page: usize) -> Option<&T> {
+        self.0.get(page)
+    }
+
+    /// The values of the pages from page `first` on, the first of them as page 0.
+    pub(crate) fn seen_from_page(&self, first: usize) -> Self {
+        Self(self.0.get(first..).unwrap_or_default().to_vec())
+    }
+}
+
+/// The page move of each page of a layout pass (**Page moves**), which the next pass lays the
+/// page out at: none for a page that does not move, or that moves as one after its layout.
+pub type PageMoves = PerPage<Option<PageMove>>;
+
+impl PerPage<Option<PageMove>> {
+    /// The move of the page `page`, or `None` for a page that does not move or that the pass
+    /// did not fill.
+    pub(super) fn of(&self, page: usize) -> Option<PageMove> {
+        self.get(page).copied().flatten()
+    }
+
+    /// Whether the moves of `laid`, the pages that a layout laid out from page 0 on, differ
+    /// from these for one of those pages: the layout laid a page out at a move that it did not
+    /// find.
+    pub(crate) fn differ_on(&self, laid: &Self) -> bool {
+        (0..laid.0.len()).any(|page| self.of(page) != laid.of(page))
+    }
+
+    /// Takes the moves of `laid`, the pages that a layout laid out from page 0 on, for those
+    /// pages, and keeps the moves of the pages after them.
+    pub(crate) fn take_laid(&mut self, laid: &Self) {
+        let kept = self.0.get(laid.0.len()..).unwrap_or_default();
+        self.0 = laid.0.iter().chain(kept).copied().collect();
+    }
+
+    /// Puts the moves of `laid`, the pages that a layout laid out from page `first` on, in
+    /// place of the moves of the old pages from `first` to `old_end`, the old page at which the
+    /// old pages stay, or to the last page when none stays; the moves of the pages after them
+    /// follow.
+    pub(crate) fn splice(&mut self, first: usize, old_end: Option<usize>, laid: &Self) {
+        let end = old_end.unwrap_or(self.0.len()).max(first);
+        let before = (0..first).map(|page| self.of(page));
+        let after = self.0.get(end..).unwrap_or_default().iter().copied();
+        self.0 = before.chain(laid.0.iter().copied()).chain(after).collect();
+    }
+
+    /// Whether no page moves.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
+    }
 }
 
 /// Combines the current page's effective vertical alignment with a continuous section that starts
@@ -228,8 +352,37 @@ impl<'a> Layout<'a> {
         self.page_info(index).number
     }
 
+    /// Where the body's first line on the page of `index` starts: the body's top, moved down by
+    /// the part of the page's move at which the page is laid out ([`Self::laid_move`]).
     pub(super) fn page_top(&self, index: usize) -> Length {
-        self.body_top_of(index).at()
+        self.body_top_of(index).at() + self.laid_offset(index)
+    }
+
+    /// How far below the body's top the page of `index` is laid out: the part of its page move
+    /// at which it is laid out ([`Self::laid_move`]), or none.
+    pub(super) fn laid_offset(&self, index: usize) -> Length {
+        self.laid_move(index).map_or(Length::ZERO, |moved| moved.at)
+    }
+
+    /// The part of its page move at which the page of `index` is laid out: the part past whole
+    /// dots ([`PageMove::past_whole_dots`]) of the move that the earlier pass found for the
+    /// page, or `None` for a page that it did not move.
+    fn laid_move(&self, index: usize) -> Option<PageMove> {
+        self.context
+            .earlier
+            .page_moves
+            .of(index)
+            .map(|moved| moved.past_whole_dots(&self.device))
+    }
+
+    /// The body's area on the page of `index` between its top and its end, above the footnotes
+    /// `notes`, as the page's frame gives it, before the page moves for its alignment.
+    pub(super) fn body_area_of(&self, index: usize, notes: Length) -> BodyArea {
+        BodyArea {
+            top: self.body_top_of(index).at(),
+            end: self.body_bottom_of(index),
+            notes,
+        }
     }
 
     /// Where the body starts on the page of `index`, with the twips rest that the cursor takes
@@ -1335,11 +1488,7 @@ impl<'a> Layout<'a> {
             .pending_after(index)
             .map_or(self.section, |pending| pending.section);
         let section = margin_story(&page_section);
-        let body = BodyArea {
-            top: self.page_top(index),
-            end: self.body_bottom_of(index),
-            notes: Length::ZERO,
-        };
+        let body = self.body_area_of(index, Length::ZERO);
         let part = self.section_layout(info.section);
         let (headers, footers) = (part.headers.clone(), part.footers.clone());
         let (mut squares, mut bands) =
@@ -1541,9 +1690,10 @@ impl<'a> Layout<'a> {
         self.active_align_block = None;
     }
 
-    /// Shifts every body item, floating drawing, and placed line on the current page down by `dy`.
+    /// Shifts every body item, floating drawing, and placed line on the current page down by `dy`,
+    /// or up by a negative `dy`.
     fn shift_whole_page(&mut self, dy: Length) {
-        if dy <= Length::ZERO {
+        if dy == Length::ZERO {
             return;
         }
         let page = self.output.pages.len();
@@ -1643,11 +1793,13 @@ impl<'a> Layout<'a> {
     /// Applies vertical page alignment (`w:vAlign`) and places the current page's footnotes in the
     /// order required by the alignment and footnote position (`beneathText` vs `pageBottom`).
     /// Returns the uniform downward shift applied to the page (`Some(ZERO)` when unshifted,
-    /// `None` when `both` justification moved blocks by different distances).
-    fn align_page(&mut self, notes: Length) -> Option<Length> {
+    /// `None` when `both` justification moved blocks by different distances), and the page's
+    /// move that the next pass lays the page out at, where the target lays out a centered or
+    /// bottom-aligned page at its move.
+    fn align_page(&mut self, notes: Length) -> (Option<Length>, Option<PageMove>) {
         if !self.tracks_page_align() || self.page_align == PageAlign::Top {
             self.place_notes();
-            return Some(Length::ZERO);
+            return (Some(Length::ZERO), None);
         }
         let beneath_text = notes > Length::ZERO
             && self
@@ -1668,7 +1820,7 @@ impl<'a> Layout<'a> {
                 self.align_page_both(notes, !modern_notes && beneath_text);
             }
             self.place_notes();
-            return suppressed.then_some(Length::ZERO);
+            return (suppressed.then_some(Length::ZERO), None);
         }
         let after = self.previous.as_ref().map_or(Length::ZERO, |p| p.after);
         let text_bottom = self
@@ -1676,7 +1828,7 @@ impl<'a> Layout<'a> {
             .iter()
             .copied()
             .fold(self.y + after, Length::max);
-        let room = if beneath_text {
+        let (room, gap) = if beneath_text {
             // Beneath-text footnotes sit directly below the body and align together with it. From
             // mode 15 on, Word also reserves `notes` at the page foot when computing available
             // room; earlier modes measure room to `page_bottom()`.
@@ -1692,19 +1844,66 @@ impl<'a> Layout<'a> {
             } else {
                 self.page_bottom()
             };
-            Some(align_limit - content_bottom)
+            (Some(align_limit - content_bottom), None)
         } else {
             let content_bottom = self
                 .page_float_bottom
                 .map_or(text_bottom, |fb| text_bottom.max(fb));
-            let room = self.page_bottom() - notes - content_bottom;
-            decisions::aligned_room(&self.context.quirks, notes > Length::ZERO, room)
+            let bottom = self.page_bottom() - notes;
+            let room = bottom - content_bottom;
+            (
+                decisions::aligned_room(&self.context.quirks, notes > Length::ZERO, room),
+                self.room_gap((content_bottom, after), bottom),
+            )
         };
-        let applied = self.apply_uniform_page_shift(room);
+        let (applied, page_move) =
+            match decisions::page_laid_out_at_move(&self.context.quirks, room) {
+                Some(room) => self.move_laid_out_page(room, gap),
+                None => (self.apply_uniform_page_shift(room), None),
+            };
         if !beneath_text {
             self.place_notes();
         }
-        Some(applied)
+        (Some(applied), page_move)
+    }
+
+    /// The rest at the end `bottom` of the room below the content of the page being filled,
+    /// which ends at `content_bottom`, less the rests at the content's end: the twips rest of
+    /// the end less the twips rest and the height rest of the cursor, where the content ends
+    /// at the cursor below the space after `after` of its last paragraph and each twips rest is
+    /// known. `None` otherwise.
+    fn room_gap(&self, (content_bottom, after): (Length, Length), bottom: Length) -> Option<i64> {
+        if content_bottom != self.y + after {
+            return None;
+        }
+        // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
+        let content = self.twips_here()? + twips_rest(&self.device, after)? + self.y_rest;
+        Some(twips_rest(&self.device, bottom)? - content)
+    }
+
+    /// Moves the page being filled down for its vertical alignment, where the target lays out a
+    /// centered or bottom-aligned page at its move, by the move that its room `room` gives, with
+    /// the rest `gap` of the room where it is known ([`PageMove::of_room`]), less the part of
+    /// the move at which this pass laid out the page ([`Self::laid_move`]): the room and its
+    /// rest count from the page's content before that part. Returns the shift applied and the
+    /// page's move, which the next pass lays the page out at.
+    fn move_laid_out_page(
+        &mut self,
+        room: Option<Length>,
+        gap: Option<i64>,
+    ) -> (Length, Option<PageMove>) {
+        let laid = self.laid_move(self.output.pages.len());
+        let (at, rest) = laid.map_or((Length::ZERO, Some(0)), |moved| (moved.at, moved.rest));
+        let page_move = room.and_then(|room| {
+            PageMove::of_room(
+                self.page_align,
+                room + at,
+                gap.zip(rest).map(|(gap, rest)| gap + rest),
+            )
+        });
+        let dy = page_move.map_or(Length::ZERO, |moved| moved.at) - at;
+        self.shift_whole_page(dy);
+        (dy, page_move)
     }
 
     /// Shifts the current page down by the uniform vertical alignment distance for `room`,
@@ -1755,13 +1954,10 @@ impl<'a> Layout<'a> {
         self.clip_column_pictures();
         let index = self.output.pages.len();
         let notes = self.notes_height();
-        let area = BodyArea {
-            top: self.page_top(index),
-            end: self.body_bottom_of(index),
-            notes,
-        };
-        let vertical_shift = self.align_page(notes);
+        let area = self.body_area_of(index, notes);
+        let (vertical_shift, page_move) = self.align_page(notes);
         self.output.page_vertical_shifts.push(vertical_shift);
+        self.output.page_moves.push(page_move);
         self.page_notes.clear_page_section_state();
         self.align_blocks.clear();
         self.page_float_bottom = None;
@@ -1840,14 +2036,26 @@ impl<'a> Layout<'a> {
     /// margin, a length of whole twips from the page's top, starts the cursor's twips rest; a
     /// body below its header takes the rest at the header's end where the header carries one
     /// (`HeaderTwips::FromDistance`), and otherwise starts none.
+    ///
+    /// A page laid out at a part of its page move ([`Self::laid_move`]) starts the cursor that
+    /// far below the body's top. The moved top keeps the twips rest of the body's top and takes
+    /// the height rest of the move, as a table cell's text top that its vertical alignment
+    /// moves; where the move's rest is not known, the moved top starts the cursor's twips rest
+    /// anew.
     pub(super) fn move_to_body_top(&mut self, index: usize) {
         let top = self.body_top_of(index);
-        self.move_to(top.at());
+        let laid = self.laid_move(index);
+        self.move_to(top.at() + laid.map_or(Length::ZERO, |moved| moved.at));
         match top {
             // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
             BodyTop::Margin(at) => self.start_twips(at),
             // quirk: HeaderTwips::FromDistance (src/quirks.rs)
             BodyTop::BelowHeader(_, twips) => self.set_twips(twips),
+        }
+        match laid.map(|moved| moved.rest) {
+            Some(Some(rest)) => self.y_rest = rest,
+            Some(None) => self.start_twips(self.y),
+            None => {}
         }
     }
 }

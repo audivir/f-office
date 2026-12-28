@@ -64,6 +64,7 @@ pub use line_text::{LineText, LineTextEnd, LineTurn, TextCluster};
 pub(crate) use measure::{label_space_props, list_label_props, mark_run_props};
 pub(crate) use metafile::metafile_props;
 pub use notes::NotePlaces;
+pub use pages::PageMoves;
 pub(crate) use shift_list::{Moved, Shift, ShiftList};
 pub(crate) use table::{CellItems, CellSlot};
 
@@ -204,6 +205,8 @@ pub struct EarlierPass {
     /// The height of the footnotes of each page, which the floating drawings of the body that
     /// count from the body's area keep above its end.
     pub note_heights: NoteHeights,
+    /// The move of each centered or bottom-aligned page, which this pass lays the page out at.
+    pub page_moves: PageMoves,
 }
 
 impl EarlierPass {
@@ -223,6 +226,7 @@ impl EarlierPass {
         Ok(Self {
             wraps: PageWraps::default(),
             note_heights: self.note_heights.seen_from_page(first),
+            page_moves: self.page_moves.seen_from_page(first),
             ..self.clone()
         })
     }
@@ -1204,6 +1208,8 @@ pub struct Pass {
     pub later_anchors: LaterAnchors,
     /// The height of the footnotes of each page.
     pub note_heights: NoteHeights,
+    /// The move of each centered or bottom-aligned page that a next pass lays out at it.
+    pub page_moves: PageMoves,
     /// Whether a floating drawing of the body that counts from the body's area took other
     /// footnotes than its page holds, so that a next pass places it with those of this pass.
     pub notes_missed: bool,
@@ -2573,6 +2579,7 @@ impl<'a> Layout<'a> {
             note_places,
             later_anchors: LaterAnchors::found(&self.output.found_later),
             note_heights,
+            page_moves: PageMoves::of_pages(self.output.page_moves),
             notes_missed,
             lines: self.output.placed,
             tables: last_of_each(self.output.table_columns, |columns| columns.table),

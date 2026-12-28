@@ -1110,6 +1110,18 @@ impl EditableLayoutEngine {
         self.try_fast_update(block_idx, (fonts, art))
     }
 
+    /// An earlier pass that holds only the page moves of the kept earlier pass, from the page
+    /// `first` on, for a layout of one block whose first page is the page `first`: a block on a
+    /// centered or bottom-aligned page is laid out at the page's move, as the last pass of the
+    /// whole layout laid it out.
+    fn page_moves_from(&self, first: usize) -> EarlierPass {
+        EarlierPass {
+            page_moves: (self.kept_earlier.as_ref())
+                .map_or_default(|kept| kept.page_moves.seen_from_page(first)),
+            ..EarlierPass::default()
+        }
+    }
+
     fn try_fast_update(
         &mut self,
         block_idx: usize,
@@ -1139,9 +1151,10 @@ impl EditableLayoutEngine {
         }
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
         let check_earlier_tab = self.doc_flags.table_decimal_tabs;
+        let earlier = self.page_moves_from(slot.start_page);
         let (effective, _, fast) = self.with_layout(
             (fonts, art),
-            EarlierPass::default(),
+            earlier,
             |parsed, ckpts, recorded_notes, _, layout| {
                 let Some(Block::Paragraph(para)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
@@ -1195,10 +1208,9 @@ impl EditableLayoutEngine {
     ) -> Result<IncrementalEditUpdate, FastPathBailout> {
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
         let check_earlier_tab = self.doc_flags.table_decimal_tabs;
-        let (effective, _, fast) = self.with_layout(
-            (fonts, art),
-            EarlierPass::default(),
-            |parsed, ckpts, _, _, layout| {
+        let earlier = self.page_moves_from(slot.start_page);
+        let (effective, _, fast) =
+            self.with_layout((fonts, art), earlier, |parsed, ckpts, _, _, layout| {
                 let Some(Block::Paragraph(para)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
                 };
@@ -1211,8 +1223,7 @@ impl EditableLayoutEngine {
                         pause_after_page,
                     ),
                 )
-            },
-        );
+            });
         let fast = fast?;
         // Only check line boxes on the first page when an earlier block may keep this paragraph
         // attached via `w:keepNext`; untouched pages keep identical line boxes automatically.
@@ -1736,6 +1747,13 @@ impl EditableLayoutEngine {
             if !whole.is_empty() {
                 return Err(whole);
             }
+            // A reflow that changed the room of a centered or bottom-aligned page laid the page
+            // out at its old move: it runs again at the new one, as a pass after it would.
+            if attempt < 2 && earlier.page_moves.differ_on(&reflow.page_moves) {
+                earlier.page_moves.take_laid(&reflow.page_moves);
+                attempt += 1;
+                continue;
+            }
             return Ok((effective, drawn_pages, reflow));
         }
     }
@@ -1759,6 +1777,43 @@ impl EditableLayoutEngine {
                 .unwrap_or_default()
                 .iter()
                 .any(crate::layout::shadow::page_has_effect_picture)
+    }
+
+    /// Keeps in the kept earlier pass what the reflow from page `start_page` found for the next
+    /// reflows: its page moves in place of those of the old pages that it laid out again, and
+    /// `later_anchors`, the later anchors that it updated, if any.
+    fn keep_reflow_finds(
+        &mut self,
+        start_page: usize,
+        reflow: &crate::layout::ReflowResult,
+        later_anchors: Option<crate::layout::LaterAnchors>,
+    ) {
+        match &mut self.kept_earlier {
+            Some(kept) => {
+                kept.page_moves
+                    .splice(start_page, reflow.converged_old_page, &reflow.page_moves);
+            }
+            None if !reflow.page_moves.is_empty() => {
+                let mut page_moves = crate::layout::PageMoves::default();
+                page_moves.splice(start_page, reflow.converged_old_page, &reflow.page_moves);
+                self.kept_earlier = Some(EarlierPass {
+                    page_moves,
+                    ..EarlierPass::default()
+                });
+            }
+            None => {}
+        }
+        let Some(later_anchors) = later_anchors else {
+            return;
+        };
+        if let Some(kept) = &mut self.kept_earlier {
+            kept.later_anchors = later_anchors;
+        } else if !later_anchors.is_empty() {
+            self.kept_earlier = Some(EarlierPass {
+                later_anchors,
+                ..EarlierPass::default()
+            });
+        }
     }
 
     /// Lays out the body again from `start`, the reflow start of page `start_page`, after the
@@ -1806,19 +1861,16 @@ impl EditableLayoutEngine {
                     .run_full_layout(ReflowReason::CheckpointsDisabled(whole), (fonts, art));
             }
         };
-        if self.tail_effect_trim_changed(&reflow) {
+        if self.tail_effect_trim_changed(&reflow)
+            || earlier.page_moves.differ_on(&reflow.page_moves)
+        {
             return self.run_full_layout(ReflowReason::Checkpoint, (fonts, art));
         }
-        if later_anchors_updated {
-            if let Some(kept) = &mut self.kept_earlier {
-                kept.later_anchors = earlier.later_anchors;
-            } else if !earlier.later_anchors.is_empty() {
-                self.kept_earlier = Some(EarlierPass {
-                    later_anchors: earlier.later_anchors,
-                    ..EarlierPass::default()
-                });
-            }
-        }
+        self.keep_reflow_finds(
+            start_page,
+            &reflow,
+            later_anchors_updated.then_some(earlier.later_anchors),
+        );
         let reflowed_pages = drawn_pages.len();
         let converged_early = reflow.converged_old_page.is_some() && reflow.paused.is_none();
         let waiting = self.waiting_paragraphs(reflow.paused.as_ref(), reflow.converged_place);

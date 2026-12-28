@@ -119,13 +119,13 @@ use crate::quirks::{
     VmlBoxOutline, WidowForecast, WordPerfectJustification, WrapEdgeMove,
 };
 use crate::quirks::{
-    AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
-    CantSplitPageRows, CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds, CellEndListSpace,
-    CellFillRows, CellFillSides, CellFrames, CellLineFills, CellPaintOrder, CellTextRoom,
-    CellTopBand, CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
-    ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
-    ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, ColumnStretchShares, CommentFill,
-    ComputedFieldDecorations, ComputedFieldFormat, ControlObjects, DashedTableJoints,
+    AlignedPageLines, AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText,
+    BorderDashes, CantSplitPageRows, CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds,
+    CellEndListSpace, CellFillRows, CellFillSides, CellFrames, CellLineFills, CellPaintOrder,
+    CellTextRoom, CellTopBand, CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom,
+    ChartDataLabels, ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows,
+    ChartSliceOutline, ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, ColumnStretchShares,
+    CommentFill, ComputedFieldDecorations, ComputedFieldFormat, ControlObjects, DashedTableJoints,
     EastAsianUnderline, EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop,
     ExactRowMargin, FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing,
     FloatingBreakTop, FloatingOffsetCodes, FloatingOffsetText, FloatingTableBreaks,
@@ -2916,6 +2916,18 @@ pub(in crate::layout) fn lines_from_aligned_top<T>(quirks: &Quirks, open: T) -> 
         MergedCellLines::MovedAsBlock => None,
         // quirk: MergedCellLines::FromAlignedTop (src/quirks.rs)
         MergedCellLines::FromAlignedTop => Some(open),
+    }
+}
+
+/// The room `room` of a centered or bottom-aligned page, which the next pass lays the page out
+/// at the move of, so that each line takes the dot of its own moved place, where the target
+/// places such a page's lines so (`AlignedPageLines::FromAlignedTop`). `None` where the page,
+/// laid out from its top, moves down as one.
+pub(in crate::layout) fn page_laid_out_at_move<T>(quirks: &Quirks, room: T) -> Option<T> {
+    match quirks.aligned_page_lines {
+        AlignedPageLines::MovedAsBlock => None,
+        // quirk: AlignedPageLines::FromAlignedTop (src/quirks.rs)
+        AlignedPageLines::FromAlignedTop => Some(room),
     }
 }
 

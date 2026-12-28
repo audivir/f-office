@@ -24,6 +24,7 @@ use crate::quirks::Quirks;
 
 use super::decisions::SolidPaint;
 use super::output::BodyArea;
+use super::pages::PerPage;
 use super::table::{DOWN, TurnedImages, UP, turn_item};
 use super::{Layout, PlacedLine, TurnedGlyphs, decisions, text_path};
 
@@ -572,16 +573,21 @@ impl Layout<'_> {
         // A drawing in a story, such as a header, counts from the page that the story is on;
         // there a drawing without wrapping also ends the margins above the page's footnotes,
         // and one that wraps the text does not.
-        let (p, notes, section_bottom) = match self.page {
-            Some(page) if drawing.wrap.is_none() => (page, self.story_notes, self.story_margins.1),
-            Some(page) => (page, Length::ZERO, self.story_margins.1),
+        // A drawing of the body moves down with the part of its page's move at which the page is
+        // laid out, as the text does.
+        let (p, notes, section_bottom, laid) = match self.page {
+            Some(page) if drawing.wrap.is_none() => {
+                (page, self.story_notes, self.story_margins.1, Length::ZERO)
+            }
+            Some(page) => (page, Length::ZERO, self.story_margins.1, Length::ZERO),
             None => {
                 let (frame, notes) = self.body_margins(drawing);
-                (frame, notes, s.bottom)
+                let laid = self.laid_offset(self.output.pages.len());
+                (frame, notes, s.bottom, laid)
             }
         };
         let horizontal = areas(s.width, s.left, s.right);
-        let vertical = areas(p.height, p.top, p.bottom + notes);
+        let vertical = areas(p.height, p.top, p.bottom + notes).moved(laid);
         let size_vertical = Areas {
             end_margin: (p.height - section_bottom, p.height),
             ..vertical
@@ -1227,11 +1233,7 @@ impl Layout<'_> {
             end: s.height - s.bottom,
             notes: Length::ZERO,
         };
-        let body = BodyArea {
-            top: self.page_top(index),
-            end: self.body_bottom_of(index),
-            notes,
-        };
+        let body = self.body_area_of(index, notes);
         let area = decisions::story_margin_area(&self.context.quirks, margins, body);
         if area == body {
             self.output.margin_notes.push((index, notes));
@@ -2938,24 +2940,18 @@ impl Waiting {
 /// The height of the footnotes of each page of a layout pass (**Note heights**), which the
 /// next pass gives the floating drawings of the body that count down the page from the
 /// margins of the body's area, before it knows the footnotes of their page.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NoteHeights(Vec<Length>);
+pub type NoteHeights = PerPage<Length>;
 
-impl NoteHeights {
+impl PerPage<Length> {
     /// The note heights of the pages of `areas`, in the order of the pages.
     pub(super) fn of_areas(areas: &[BodyArea]) -> Self {
-        Self(areas.iter().map(|area| area.notes).collect())
+        Self::of_pages(areas.iter().map(|area| area.notes).collect())
     }
 
     /// The height of the footnotes of the page `page`, or `None` for a page that the pass did
     /// not fill.
     pub(super) fn of(&self, page: usize) -> Option<Length> {
-        self.0.get(page).copied()
-    }
-
-    /// The note heights of the pages from page `first` on, the first of them as page 0.
-    pub(super) fn seen_from_page(&self, first: usize) -> Self {
-        Self(self.0.get(first..).unwrap_or_default().to_vec())
+        self.get(page).copied()
     }
 }
 
@@ -3642,6 +3638,17 @@ struct Areas {
 }
 
 impl Areas {
+    /// These areas moved by `by` along their axis.
+    fn moved(self, by: Length) -> Self {
+        let moved = |(start, end): (Length, Length)| (start + by, end + by);
+        Self {
+            page: moved(self.page),
+            text: moved(self.text),
+            start_margin: moved(self.start_margin),
+            end_margin: moved(self.end_margin),
+        }
+    }
+
     /// The start and the end of the area `area` on this axis, which a position and a relative
     /// size count from alike.
     const fn of(&self, area: PageArea) -> (Length, Length) {

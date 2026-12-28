@@ -3358,13 +3358,16 @@ fn an_earlier_pass_seen_from_a_page_counts_the_pages_from_there() {
         ..PageWraps::default()
     };
     let pass = EarlierPass {
-        note_heights: super::NoteHeights(heights.clone()),
+        note_heights: super::NoteHeights::of_pages(heights.clone()),
         wraps,
         ..EarlierPass::default()
     };
     assert_eq!(pass.wraps.end_page(), 2);
     let seen = pass.seen_from_page(2).unwrap();
-    assert_eq!(seen.note_heights, super::NoteHeights(heights[2..].to_vec()));
+    assert_eq!(
+        seen.note_heights,
+        super::NoteHeights::of_pages(heights[2..].to_vec())
+    );
     assert!(seen.wraps.is_empty() && seen.wraps.end_page() == 0);
     for first in [1, 2] {
         let expected = (first < 2).then_some(CheckpointDisabled::WRAPS);

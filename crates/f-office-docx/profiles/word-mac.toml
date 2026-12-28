@@ -1489,6 +1489,11 @@ value = "WholeLines"
 [quirks.MergedCellLines]
 value = "MovedAsBlock"
 
+# A page whose section centers its body or puts it at the bottom moves down as one, laid out
+# from its top.
+[quirks.AlignedPageLines]
+value = "MovedAsBlock"
+
 [quirks.TableIndent]
 value = "FirstMargin"
 

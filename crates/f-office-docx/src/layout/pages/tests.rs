@@ -1087,6 +1087,62 @@ fn keeps_a_centered_page_with_a_footnote_at_the_top_where_the_target_does() {
     }
 }
 
+/// The baselines in half-EMUs of the characters `a`, `b` and `c`, the three lines of a section
+/// whose `w:vAlign` is `align` on a page whose room below them is not whole dots, under the
+/// variant `variant` of `AlignedPageLines`.
+fn aligned_baselines(align: &str, variant: &str) -> Vec<i64> {
+    let body = format!(
+        r#"{}{}{}<w:sectPr><w:pgSz w:w="12240" w:h="15843"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1441" w:left="1440"/><w:vAlign w:val="{align}"/></w:sectPr>"#,
+        p("a"),
+        p("b"),
+        p("c")
+    );
+    let bytes = docx(&body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        overrides: crate::profile::Overrides::default().with_quirk("AlignedPageLines", variant),
+        ..crate::Options::base()
+    };
+    let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
+        .unwrap()
+        .value;
+    let mut baselines = Vec::new();
+    for item in list.pages().iter().flat_map(f_office_paint::Page::painted) {
+        let f_office_paint::Painted::Glyphs(run) = item else {
+            continue;
+        };
+        for glyph in &run.glyphs {
+            let text = run.glyph_text(glyph).unwrap();
+            if text.starts_with(['a', 'b', 'c']) {
+                baselines.push(glyph.y.units());
+            }
+        }
+    }
+    baselines
+}
+
+/// Asserts that the three lines of a page aligned by `align` keep one place off the dots when
+/// the page moves as one, and that laid out at its move each line takes the dot of its own
+/// moved place, within a dot of its place when the page moves as one.
+fn assert_laid_out_at_move(align: &str) {
+    let dot = crate::grid::DOT;
+    let moved = aligned_baselines(align, "MovedAsBlock");
+    let laid = aligned_baselines(align, "FromAlignedTop");
+    assert_eq!((moved.len(), laid.len()), (3, 3), "{align}");
+    let off = moved[0].rem_euclid(dot);
+    assert_ne!(off, 0, "{align}");
+    assert!(moved.iter().all(|y| y.rem_euclid(dot) == off), "{align}");
+    assert!(laid.iter().all(|y| y.rem_euclid(dot) == 0), "{align}");
+    let near = |(moved, laid): (&i64, &i64)| (moved - laid).abs() < dot;
+    assert!(moved.iter().zip(&laid).all(near), "{align}");
+}
+
+#[test]
+fn lays_out_a_centered_page_at_its_move_where_the_target_does() {
+    assert_laid_out_at_move("center");
+    assert_laid_out_at_move("bottom");
+}
+
 #[test]
 fn centers_a_page_that_breaks_at_a_table_row() {
     let layout = |align: &str, mid: &str| {

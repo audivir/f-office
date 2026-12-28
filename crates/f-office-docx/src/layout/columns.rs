@@ -228,6 +228,7 @@ impl OutputMark {
             page_body_places: _,
             page_sources: _,
             page_vertical_shifts: _,
+            page_moves: _,
             page_numbers: _,
             body_areas: _,
             // A record that the end of the pass compares with the footnotes of each page; an

@@ -996,19 +996,25 @@ pub(super) fn passes_mode_on(
                 wraps: first.wraps,
                 later_anchors: first.later_anchors,
                 note_heights: first.note_heights,
+                page_moves: first.page_moves,
                 ..EarlierPass::default()
             };
             let mut last = pass(&earlier);
             for _ in 0..params::FURTHER_PASSES {
                 let moved = earlier.wraps.after(&last.wraps);
                 let grew = earlier.later_anchors.join(&last.later_anchors);
-                if moved.is_none() && !grew && !last.notes_missed {
+                if moved.is_none()
+                    && !grew
+                    && !last.notes_missed
+                    && last.page_moves == earlier.page_moves
+                {
                     break;
                 }
                 if let Some(next) = moved {
                     earlier.wraps = next;
                 }
                 earlier.note_heights.clone_from(&last.note_heights);
+                earlier.page_moves.clone_from(&last.page_moves);
                 last = pass(&earlier);
             }
             last

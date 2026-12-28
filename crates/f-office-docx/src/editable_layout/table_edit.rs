@@ -13,8 +13,8 @@ use super::{
 };
 use crate::body::{Block, Paragraph};
 use crate::layout::{
-    CellItems, CellSlot, CheckpointDisabled, EarlierPass, FastPathBailout, FlowPlace, Moved,
-    ReflowReason, cell_bailout, cell_keeps_bailout,
+    CellItems, CellSlot, CheckpointDisabled, FastPathBailout, FlowPlace, Moved, ReflowReason,
+    cell_bailout, cell_keeps_bailout,
 };
 use crate::table::{Cell, Row, Table};
 use crate::{ArtPictures, Error, text_addresses};
@@ -359,9 +359,10 @@ impl EditableLayoutEngine {
         if slot.verified {
             return Ok(());
         }
+        let earlier = self.page_moves_from(page);
         let (_, _, replay) = self.with_layout(
             (fonts, art),
-            EarlierPass::default(),
+            earlier,
             |parsed, ckpts, _, font_choice, layout| {
                 let Some(Block::Table(old)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
@@ -427,9 +428,10 @@ impl EditableLayoutEngine {
             return Err(FastPathBailout::BlocksMoved);
         }
         let CellEdit { page, slot } = edit;
+        let earlier = self.page_moves_from(page);
         let (effective, _, laid) = self.with_layout(
             (fonts, art),
-            EarlierPass::default(),
+            earlier,
             |parsed, ckpts, _, font_choice, layout| {
                 let Some(Block::Table(table)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
@@ -553,9 +555,10 @@ impl EditableLayoutEngine {
         if ckpt.first_block_idx != block_idx || ckpt.table_row.is_none() {
             return true;
         }
+        let earlier = self.page_moves_from(page);
         let (_, _, keeps) = self.with_layout(
             (fonts, art),
-            EarlierPass::default(),
+            earlier,
             |parsed, _, recorded_notes, _, layout| match parsed.body.blocks.get(block_idx) {
                 Some(Block::Table(table)) => {
                     layout.table_keeps_columns((&parsed.body, table), (&ckpt, page), recorded_notes)

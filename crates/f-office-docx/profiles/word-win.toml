@@ -1403,6 +1403,11 @@ value = "CornerSquares"
 [quirks.MergedCellLines]
 value = "FromAlignedTop"
 
+# A page whose section centers its body or puts it at the bottom is laid out from its moved
+# top, as a centered table cell is: each line takes the dot of its own moved place.
+[quirks.AlignedPageLines]
+value = "FromAlignedTop"
+
 # A w:framePr of a paragraph in a table cell, other than a drop cap, makes no frame: the
 # paragraph stays in the cell's flow.
 [quirks.CellFrames]

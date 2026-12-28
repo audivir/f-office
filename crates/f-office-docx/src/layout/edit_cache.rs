@@ -969,6 +969,9 @@ pub(crate) struct ReflowResult {
     /// Document-wide `seen_office_art` state after trimming effect pictures across the reflowed
     /// pages (seeded from `ConvergenceTarget::seen_office_art_before`).
     pub(crate) seen_office_art_after: bool,
+    /// The page moves that the reflow found for its pages, the first reflowed page as page 0,
+    /// which a reflow laid out at the moves of its earlier pass.
+    pub(crate) page_moves: super::PageMoves,
 }
 
 /// Internal pre-block snapshot captured before stepping one body paragraph.
@@ -2529,6 +2532,7 @@ impl Layout<'_> {
             found_later,
             dropped_later_anchors,
             seen_office_art_after,
+            page_moves: super::PageMoves::of_pages(std::mem::take(&mut self.output.page_moves)),
         }
     }
 
@@ -2985,11 +2989,7 @@ impl Layout<'_> {
     }
 
     fn current_body_area(&self, local_page: usize) -> BodyArea {
-        BodyArea {
-            top: self.page_top(local_page),
-            end: self.body_bottom_of(local_page),
-            notes: self.notes_height(),
-        }
+        self.body_area_of(local_page, self.notes_height())
     }
 
     /// Whether a later layout may resume at the page that starts now, from the page's
