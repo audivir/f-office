@@ -1,13 +1,14 @@
 //! The dot from which a left-aligned table draws its vertical lines: the lines of a table with
-//! cell spacing (`SpacedLineOrigin`), the dot of a table nested in a cell (`NestedEdgeHalves`)
-//! and the dots of a right-to-left table nested in a cell (`NestedRightToLeftLineDots`).
+//! cell spacing (`SpacedLineOrigin`), the dot of a table nested in a cell (`NestedEdgeHalves`),
+//! the dot of a line on half a dot left of the column edge's dot (`LeftTableHalves`) and the dots
+//! of a right-to-left table nested in a cell (`NestedRightToLeftLineDots`).
 
 use super::rects_600;
 use crate::layout::testing::{NORMAL, p, pass_with, table, target_at};
 use crate::numbering::Numbering;
 use crate::quirks::{
-    NestedEdgeHalves, NestedRightToLeftLineDots, RightToLeftEdge, SpacedLineOrigin,
-    TableEdgeHalves, TableLines,
+    LeftTableHalves, NestedEdgeHalves, NestedRightToLeftLineDots, RightToLeftEdge,
+    SpacedLineOrigin, TableEdgeHalves, TableLines,
 };
 
 /// A single line of `eighths` eighths of a point.
@@ -84,6 +85,51 @@ fn draws_the_lines_of_a_spaced_table_from_its_line_dot_where_the_quirk_says() {
     // From the exact edge the outline and the boxes lie half a dot further right than the
     // lines between the cells, and some of them take another dot.
     assert_ne!(moved(&lines(1446, SpacedLineOrigin::ExactEdge), 2), whole);
+}
+
+/// The vertical lines of the first page of `body` in mode 15 at 600 dots per inch, with Word for
+/// Windows' lines of a left-aligned table and the variant `halves` of a line on half a dot left
+/// of its column edge's dot: the left edge and the width of each, in dots, from the left.
+fn left_lines(body: &str, halves: LeftTableHalves) -> Vec<(i64, i64)> {
+    let target = target_at(600, |configuration| {
+        configuration
+            .with_variant(TableLines::RoundsCenters)
+            .with_variant(TableEdgeHalves::FixedPoint)
+            .with_variant(halves)
+    });
+    let list = pass_with(body, (NORMAL, Some(15)), None, Numbering::default(), target).list;
+    let mut lines: Vec<(i64, i64)> = (rects_600(&list).iter())
+        .filter(|rect| rect.3 > 4 * rect.2)
+        .map(|rect| (rect.0, rect.2))
+        .collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+}
+
+/// A left-aligned table at the indent `indent` twips, with lines of one point and two columns
+/// of 1,200 and 2,400 twips, on a page with a left margin of 1,440 twips.
+fn indented(indent: i64) -> String {
+    let props = format!(r#"<w:tblInd w:w="{indent}" w:type="dxa"/>{}"#, borders());
+    table(&props, &[1200, 2400], &[("", &[&p("a"), &p("b")])]) + &section(1440)
+}
+
+#[test]
+fn rounds_a_left_table_s_line_on_half_a_dot_away_from_its_edge_where_the_quirk_says() {
+    // In mode 15 the left grid line lies half its line, 10 twips, right of the indent. At an
+    // indent of -436 twips it lies 426 twips, 177.5 dots, left of the margin's dot 600: its
+    // center on 422.5 takes 422, away from the edge, and the line of 8 dots starts at 418;
+    // under `Up` the center takes 423. The other two grid lines lie on half a dot right of the
+    // edge, at 922.5 and 1,922.5, and take the dot above under both variants.
+    let away = left_lines(&indented(-436), LeftTableHalves::AwayFromEdge);
+    let up = left_lines(&indented(-436), LeftTableHalves::Up);
+    assert_eq!(away, [(418, 8), (919, 8), (1919, 8)]);
+    assert_eq!(up, [(419, 8), (919, 8), (1919, 8)]);
+    // An indent one twip less puts the line off the half, and both take its nearest dot.
+    assert_eq!(
+        left_lines(&indented(-437), LeftTableHalves::AwayFromEdge),
+        left_lines(&indented(-437), LeftTableHalves::Up)
+    );
 }
 
 /// A table of one cell of 6,000 twips without lines, whose left margin is `margin` twips and

@@ -6,7 +6,7 @@ use f_office_units::Length;
 use super::{Device, FixedPlace, LineRounding, fixed_points};
 use crate::quirks::{
     CenteredTableLines, CenteredTableLinesBefore15, CenteredTablePlace, CenteredTableTextBefore15,
-    CompoundTableLines, EdgeTableText, TableEdgeHalves, TableLines,
+    CompoundTableLines, EdgeTableText, LeftTableHalves, TableEdgeHalves, TableLines,
 };
 
 impl Device {
@@ -140,6 +140,19 @@ impl Device {
                     self.column_edge_half(left, halves).unwrap_or(below)
                 }
             }
+        }
+    }
+
+    /// The dot `edge` from which a left-aligned table draws its lines, as the dot left of which a
+    /// line whose center lies on exactly half a dot takes the dot below, away from it, under
+    /// `LeftTableHalves::AwayFromEdge`. `None` under `LeftTableHalves::Up`, where such a center
+    /// takes the dot above.
+    #[must_use]
+    pub fn left_table_halves_edge(self, edge: Length) -> Option<Length> {
+        match self.quirks.left_table_halves {
+            LeftTableHalves::Up => None,
+            // quirk: LeftTableHalves::AwayFromEdge (src/quirks.rs)
+            LeftTableHalves::AwayFromEdge => Some(edge),
         }
     }
 

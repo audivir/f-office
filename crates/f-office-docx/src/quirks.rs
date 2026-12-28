@@ -2150,6 +2150,29 @@ pub enum TableEdgeHalves {
 }
 quirk!(TableEdgeHalves: BelowOrExact, FixedPoint);
 
+/// Which dot a vertical line of a left-aligned table whose cells run from left to right takes
+/// under [`TableLines::RoundsCenters`] when its center lies on exactly half a dot left of the
+/// dot from which the table draws its lines, its column edge's dot
+/// (`grid::Device::table_line_edge`): each line's center lies as far from that dot as its grid
+/// line lies from the column edge. A center on exactly half a dot right of the dot takes the dot
+/// above under both variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftTableHalves {
+    /// The dot above, as on the right of the edge.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Up,
+    /// The dot below, away from the edge's dot, as a centered table before mode 15 takes it
+    /// under [`CenteredTableLinesBefore15::FromColumnEdge`]: the line's distance from the
+    /// edge's dot is rounded half away from zero.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    AwayFromEdge,
+}
+quirk!(LeftTableHalves: Up, AwayFromEdge);
+
 /// Where the text of a centered table's cells starts before mode 15, where the text of its
 /// first cell and not the outer edge of its left border sits at its place, in a table whose
 /// cells run from left to right. A nested table takes the rules of mode 15.
@@ -12355,6 +12378,8 @@ pub struct Quirks {
     pub(crate) centered_table_lines_before_15: CenteredTableLinesBefore15,
     /// See [`TableEdgeHalves`].
     pub(crate) table_edge_halves: TableEdgeHalves,
+    /// See [`LeftTableHalves`].
+    pub(crate) left_table_halves: LeftTableHalves,
     /// See [`CenteredTableTextBefore15`].
     pub(crate) centered_table_text_before_15: CenteredTableTextBefore15,
     /// See [`EdgeTableText`].
@@ -13363,6 +13388,7 @@ pub const NAMES: &[&str] = &[
     CenteredTablePlace::NAME,
     CenteredTableLinesBefore15::NAME,
     TableEdgeHalves::NAME,
+    LeftTableHalves::NAME,
     CenteredTableTextBefore15::NAME,
     EdgeTableText::NAME,
     TurnedLineRoom::NAME,
@@ -13920,6 +13946,7 @@ impl Quirks {
             centered_table_place: one(variant)?,
             centered_table_lines_before_15: one(variant)?,
             table_edge_halves: one(variant)?,
+            left_table_halves: one(variant)?,
             centered_table_text_before_15: one(variant)?,
             edge_table_text: one(variant)?,
             turned_line_room: one(variant)?,
@@ -14445,6 +14472,7 @@ impl Quirks {
             |quirks| chosen(quirks.centered_table_place),
             |quirks| chosen(quirks.centered_table_lines_before_15),
             |quirks| chosen(quirks.table_edge_halves),
+            |quirks| chosen(quirks.left_table_halves),
             |quirks| chosen(quirks.centered_table_text_before_15),
             |quirks| chosen(quirks.edge_table_text),
             |quirks| chosen(quirks.turned_line_room),

@@ -637,6 +637,12 @@ value = "FromColumnEdge"
 [quirks.TableEdgeHalves]
 value = "FixedPoint"
 
+# A vertical line of a left-aligned table whose center lies on exactly half a dot left of the
+# dot of its column's edge takes the dot below, away from the edge; one on half a dot right of
+# it takes the dot above.
+[quirks.LeftTableHalves]
+value = "AwayFromEdge"
+
 # The text of a centered table's cells before mode 15 starts from the table's place with the
 # half twip of an odd free width dropped toward the left, and then rounds to the device as in
 # any cell. In mode 15 the text keeps the exact place.
