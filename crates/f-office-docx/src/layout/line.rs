@@ -173,6 +173,30 @@ impl LineSteps {
     }
 }
 
+/// Alignment kind recorded on [`Origin`] for drawing rules that distinguish centered or
+/// justified lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum OriginAlignment {
+    /// Non-centered, non-justified line.
+    #[default]
+    Other,
+    /// Centered line.
+    Center,
+    /// Justified line (`Alignment::Both`).
+    Justified,
+}
+
+impl OriginAlignment {
+    /// Maps a line's layout alignment into the variant needed during drawing.
+    const fn of(alignment: Alignment) -> Self {
+        match alignment {
+            Alignment::Center => Self::Center,
+            Alignment::Both => Self::Justified,
+            Alignment::Start | Alignment::End | Alignment::ThaiDistribute => Self::Other,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Origin {
     x: Length,
@@ -253,10 +277,9 @@ struct Origin {
     /// Whether the line starts at its indent, as a left-aligned or a justified line does, so
     /// that its first glyph hands its rounding on to the next segment.
     starts_at_indent: bool,
-    /// Whether the line is centered, so that its right-to-left text before a space at the end
-    /// of its paragraph ends where the device's steps put the space
-    /// ([`crate::grid::Device::ends_right_to_left_before_trailing_space_on_dot`]).
-    centered: bool,
+    /// Alignment of the line, distinguishing centered lines (for right-to-left trailing spaces)
+    /// and justified lines (for compressed-punctuation East Asian right-edge checks).
+    alignment: OriginAlignment,
     /// How far the exact start of a centered or right-aligned line at its indent lies right of
     /// the dot from which its glyphs take their places: the text after a tab or a list label's
     /// gap adds it to its exact place before it lands on a dot. Zero for every other line.
@@ -1635,7 +1658,7 @@ impl Layout<'_> {
             right_to_left: (props.flags().bidi && !props.internal.display_equation())
                 .then(|| self.right_to_left_shift(left)),
             starts_at_indent: alignment.starts_at_indent(),
-            centered: alignment == Alignment::Center,
+            alignment: OriginAlignment::of(alignment),
             segment_rest: Length::ZERO,
             line_steps: LineSteps::for_paragraph(props, last, self.settings.mode_rules),
             rtl_far_edge: None,

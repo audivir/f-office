@@ -1386,9 +1386,12 @@ impl Layout<'_> {
                 }),
             ));
         }
+        let east_asian_filled = origin.gap_extra.width > Length::ZERO
+            || (origin.alignment == super::OriginAlignment::Justified
+                && !origin.mark_shrink.is_zero());
         if !ltr_justified
             || !self.device.aligns_on_dots()
-            || origin.gap_extra.width <= Length::ZERO
+            || !east_asian_filled
             || origin.gap_extra.shares_thai_gaps()
         {
             return None;
@@ -5946,8 +5949,9 @@ impl EdgeGlyphs {
         edge_steps.rtl_far_edge = origin.rtl_far_edge;
         edge_steps.rtl_tab_anchor = origin.rtl_tab_anchor;
         edge_steps.word_steps = WordSteps::of(origin.line_steps, origin.right_to_left.is_none());
-        edge_steps.trailing_space_on_dot =
-            device.ends_right_to_left_before_trailing_space_on_dot(origin.centered);
+        edge_steps.trailing_space_on_dot = device.ends_right_to_left_before_trailing_space_on_dot(
+            origin.alignment == super::OriginAlignment::Center,
+        );
         edge_steps.edge.hands_on_start(origin.starts_at_indent);
         if origin.line_steps != super::LineSteps::Checked {
             // A limit and a segment as long as the longest length of a file: no glyph of the
@@ -8091,7 +8095,7 @@ mod tests {
             mark: false,
             right_to_left: None,
             starts_at_indent: false,
-            centered: false,
+            alignment: super::super::OriginAlignment::Other,
             segment_rest: Length::ZERO,
             line_steps: super::super::LineSteps::Checked,
             rtl_far_edge: None,
