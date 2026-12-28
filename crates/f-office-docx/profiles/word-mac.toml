@@ -716,6 +716,11 @@ value = "CellFlow"
 [quirks.CellUpwardWraps]
 value = "FollowingText"
 
+# A floating table in a table cell placed down from the page or the margin stays in the cell's
+# flow; only one that hangs on the text floats there.
+[quirks.CellTableAnchors]
+value = "TextOnly"
+
 # Only a wrap that covers an inline table's top moves the table; a wrap that starts below its
 # top lies over it.
 [quirks.InlineTableWraps]

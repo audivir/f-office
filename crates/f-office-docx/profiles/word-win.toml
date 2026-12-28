@@ -2118,6 +2118,11 @@ value = "RowFlow"
 [quirks.CellUpwardWraps]
 value = "AnyPlace"
 
+# Word for Windows floats a table in a table cell placed down from the page or the margin as one
+# that hangs on the text, with its offset down counted from the top of the cell's text.
+[quirks.CellTableAnchors]
+value = "CellTop"
+
 # Word for Windows moves an inline table of the body for a square or top and bottom wrap that
 # starts inside the table's height too: before mode 15 the rows that it meets, from mode 15 the
 # whole table.

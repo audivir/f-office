@@ -2164,8 +2164,9 @@ fn last_paragraph_style<'s>(blocks: &'s [Block], styles: &'s Styles) -> Option<&
 
 /// Whether any paragraph or floating nested table directly in `blocks` can place a wrap above its
 /// text anchor, so the cell may need a second pass for earlier lines to wrap around it: a
-/// drawing that wraps text and takes the cell's second pass on the target (`quirks`), or a
-/// floating table that hangs on the text above its anchor.
+/// drawing that wraps text and takes the cell's second pass on the target (`quirks`), a
+/// floating table that hangs on the text above its anchor, or one placed down from the page or
+/// the margin where the target floats it from the top of the cell's text.
 fn blocks_have_floating(blocks: &[Block], quirks: &Quirks) -> bool {
     blocks.iter().any(|block| match block {
         Block::Paragraph(p) => p.runs.iter().any(|r| {
@@ -2178,10 +2179,13 @@ fn blocks_have_floating(blocks: &[Block], quirks: &Quirks) -> bool {
                 )
             })
         }),
-        Block::Table(t) => t
-            .props
-            .placement
-            .is_some_and(|p| p.vertical == crate::props::Anchor::Text && p.y < Length::ZERO),
+        Block::Table(t) => t.props.placement.is_some_and(|p| {
+            if p.vertical == crate::props::Anchor::Text {
+                p.y < Length::ZERO
+            } else {
+                decisions::cell_table_from_top(quirks)
+            }
+        }),
     })
 }
 

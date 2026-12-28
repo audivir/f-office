@@ -46,13 +46,11 @@ impl Layout<'_> {
         place: TablePlacement,
         moved: Option<TakenPrevStyle>,
     ) {
-        let early = place.vertical != Anchor::Text
-            && self.column.cell.is_none()
-            && self.story.is_none()
-            && self.page.is_none();
+        let early = self.takes_early_wrap(place);
         self.advance_held_table(early);
         let rules = self.settings.mode_rules;
         let outer = self.column.clone();
+        let (place, cell_origin) = self.cell_text_place(place);
         let least = self.least_widths_for(table, &style);
         let probe = TableGrid::new(table, style.clone(), &outer, self.shape_context(), &least);
         // The grid of a right-to-left table runs the other way, so its edges are the smallest
@@ -95,12 +93,12 @@ impl Layout<'_> {
         let in_body = outer.cell.is_none() && self.story.is_none() && self.page.is_none();
         let body = in_body.then(|| self.body_table(&shape));
         // A table that hangs on the text wraps the lines before it where its top distance or
-        // its offset reaches above its place: in a cell where its offset lies above it, in the
-        // body as the target says.
+        // its offset reaches above its place: in a cell where its offset lies above it or counts
+        // from the top of the cell's text, in the body as the target says.
         let reaches_up = if in_body {
             decisions::wraps_upward(&quirks, place.y, above, edge_rules.aligns_table_edge())
         } else {
-            outer.cell.is_some() && place.y < Length::ZERO
+            outer.cell.is_some() && (place.y < Length::ZERO || cell_origin.is_some())
         };
         let upward_table = reaches_up && place.vertical == Anchor::Text && self.fragment.is_none();
         if no_side_room && !floats_above && !upward_table {
@@ -127,7 +125,7 @@ impl Layout<'_> {
         let (x, top) = self.resolve_floating_table_top(
             &mut shape,
             place,
-            (flow, outer.cell.is_some()),
+            (cell_origin.unwrap_or(flow), outer.cell.is_some()),
             (outer_left, x, start, total),
             (x - before, x + total + after),
             (no_side_room, pinned.as_ref().map(|u| u.y), body),
@@ -163,6 +161,31 @@ impl Layout<'_> {
             (upward_slot, pinned),
         );
         self.release_parts(held);
+    }
+
+    /// Whether a floating table placed by `place` is one of the body placed from the page or the
+    /// margin, which takes the early wrap of a later pass.
+    fn takes_early_wrap(&self, place: TablePlacement) -> bool {
+        place.vertical != Anchor::Text
+            && self.column.cell.is_none()
+            && self.story.is_none()
+            && self.page.is_none()
+    }
+
+    /// The place of a floating table placed by `place`, with the place that its offset down
+    /// counts from where that is the top of the cell's text: a table of a cell placed down from
+    /// the page or the margin floats as one that hangs on the text, from that top, where the
+    /// target says so ([`decisions::cell_table_from_top`]).
+    fn cell_text_place(&self, place: TablePlacement) -> (TablePlacement, Option<Length>) {
+        let from_cell_top = self.column.cell.is_some()
+            && place.vertical != Anchor::Text
+            && decisions::cell_table_from_top(&self.context.quirks);
+        if !from_cell_top {
+            return (place, None);
+        }
+        let vertical = Anchor::Text;
+        let origin = self.cell_top.unwrap_or(self.y);
+        (TablePlacement { vertical, ..place }, Some(origin))
     }
 
     /// Lays out a floating table of the body on the next page (or next column when
@@ -227,19 +250,19 @@ impl Layout<'_> {
     /// Computes the top of a floating table, reusing `pinned_top` during pass 2 of a cell's
     /// upward-wrap layout and otherwise clamping cell text-anchored tables to `cell_top`, and
     /// where the target says so moves a table of the body, `body`, off the earlier floating
-    /// tables of its page ([`Self::off_earlier_tables`]). Returns the left grid line and the
-    /// top.
+    /// tables of its page ([`Self::off_earlier_tables`]). A table that hangs on the text counts
+    /// its offset down from `origin`. Returns the left grid line and the top.
     fn resolve_floating_table_top(
         &mut self,
         shape: &mut Shape,
         place: TablePlacement,
-        (flow, in_cell): (Length, bool),
+        (origin, in_cell): (Length, bool),
         (outer_left, x, start, total): (Length, Length, Length, Length),
         span: (Length, Length),
         (no_side_room, pinned_top, body): (bool, Option<Length>, Option<BodyTable>),
     ) -> (Length, Length) {
         let top = pinned_top.unwrap_or_else(|| {
-            let raw = self.unpinned_top(shape, place, (flow, in_cell), (outer_left, x, start));
+            let raw = self.unpinned_top(shape, place, (origin, in_cell), (outer_left, x, start));
             self.clear_overlapping_table_wraps(raw, span, no_side_room)
         });
         match body.filter(|_| decisions::moves_overlapping_table(&self.context.quirks)) {
@@ -249,12 +272,12 @@ impl Layout<'_> {
     }
 
     /// The top of a floating table from its anchor down, at least `cell_top` for a table that
-    /// hangs on the text in a cell.
+    /// hangs on the text in a cell. The text anchor is `origin`.
     fn unpinned_top(
         &mut self,
         shape: &mut Shape,
         place: TablePlacement,
-        (flow, in_cell): (Length, bool),
+        (origin, in_cell): (Length, bool),
         (outer_left, x, start): (Length, Length, Length),
     ) -> Length {
         let (page_h, margin_top, margin_bottom) = self.vertical_page_margins();
@@ -262,8 +285,9 @@ impl Layout<'_> {
             Anchor::Page => (Length::ZERO, page_h),
             Anchor::Margin => (margin_top, page_h - margin_top - margin_bottom),
             // The text anchor lies below the space after the paragraph before the table, which
-            // has already been advanced into `flow`.
-            Anchor::Text => (flow, Length::ZERO),
+            // has already been advanced into the flow, or at the top of the cell's text for a
+            // cell's table that the target floats from there.
+            Anchor::Text => (origin, Length::ZERO),
         };
         let mut raw = self.floating_table_top(shape, place, (anchor, room), (outer_left, x, start));
         if in_cell

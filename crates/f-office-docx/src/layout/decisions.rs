@@ -30,6 +30,7 @@ use crate::props::{
 };
 use crate::quirks::AutoSpaceShrink;
 use crate::quirks::BarStructureDots;
+use crate::quirks::CellTableAnchors;
 use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::EmDashCompound;
@@ -3216,6 +3217,18 @@ pub(in crate::layout) const fn cell_upward_wrap(quirks: &Quirks, follows_text: b
         CellUpwardWraps::FollowingText => follows_text,
         // quirk: CellUpwardWraps::AnyPlace (src/quirks.rs)
         CellUpwardWraps::AnyPlace => true,
+    }
+}
+
+/// Whether a floating table in a table cell whose place down counts from the page or the margin,
+/// or names no anchor down, floats in the cell as a table that hangs on the text does, with its
+/// offset down counted from the top of the cell's text (`CellTableAnchors::CellTop`); where not,
+/// it stays in the cell's flow.
+pub(in crate::layout) const fn cell_table_from_top(quirks: &Quirks) -> bool {
+    match quirks.cell_table_anchors {
+        CellTableAnchors::TextOnly => false,
+        // quirk: CellTableAnchors::CellTop (src/quirks.rs)
+        CellTableAnchors::CellTop => true,
     }
 }
 

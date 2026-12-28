@@ -857,9 +857,12 @@ impl Layout<'_> {
         // A floating table lies at its own place, and the text flows around it.
         // In a table cell it floats whenever it hangs on the text down; a negative offset down
         // uses the cell's upward-wrap pass so overlapping earlier lines wrap beside or move below
-        // the table. A table with another anchor down stays in the flow of the cell.
-        let floats =
-            |place: &TablePlacement| self.column.cell.is_none() || place.vertical == Anchor::Text;
+        // the table. A table with another anchor down floats there from the top of the cell's
+        // text where the target says so, and otherwise stays in the flow of the cell.
+        let from_top = decisions::cell_table_from_top(&self.context.quirks);
+        let floats = |place: &TablePlacement| {
+            self.column.cell.is_none() || place.vertical == Anchor::Text || from_top
+        };
         if let Some(placement) = table.props.placement.filter(floats) {
             self.floating_table(table, style, placement);
             return;

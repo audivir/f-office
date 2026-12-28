@@ -22,6 +22,7 @@ use crate::text::{Shaper, ShaperSettings};
 use crate::{ChosenFace, Fonts};
 
 mod cell_drawings;
+mod cell_page_tables;
 mod cell_room;
 mod cell_upward;
 mod clips;
