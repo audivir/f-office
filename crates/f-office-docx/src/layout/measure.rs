@@ -2599,7 +2599,9 @@ impl Layout<'_> {
     /// stretches and shrinks as a plain space, where the target and the document's compatibility
     /// mode and run defaults give it that share (`NoBreakSpaceShare`): the run defaults are Word's
     /// own template's, or their East Asian font is one made for East Asian text. A no-break space
-    /// that is the first glyph of a text object keeps its width.
+    /// that does not continue a non-East-Asian text object in the same face (at the start of a
+    /// text object, after an East Asian glyph, or after a face change:
+    /// [`crate::text::NoBreakSpaceWidth::OwnGlyph`]) keeps its width.
     fn stretching_no_break_spaces(&self, pieces: &mut [Piece]) {
         let defaults = self.styles.template_run_defaults()
             || self
@@ -2618,6 +2620,7 @@ impl Layout<'_> {
                 && glyph.ch == '\u{a0}'
                 && glyph.space == SpaceKind::Free
                 && !glyph.starts_run
+                && glyph.no_break_space_width == crate::text::NoBreakSpaceWidth::PlainSpace
             {
                 glyph.space = SpaceKind::NoBreak;
             }
@@ -6696,6 +6699,54 @@ mod tests {
         let half_em = f_office_units::Length::from_half_points(11).unwrap();
         assert_eq!(space(true), (crate::text::SpaceKind::Balanced, half_em));
         assert_eq!(space(false).0, crate::text::SpaceKind::Free);
+    }
+
+    #[test]
+    fn stretching_no_break_spaces_skips_own_glyph_no_break_spaces() {
+        let settings = Settings {
+            mode_rules: crate::mode::ModeRules::of(crate::mode::CompatibilityMode::Below14),
+            ..Settings::default()
+        };
+        let styles = Styles::without_part();
+        let (theme, table) = (Theme::default(), FontTable::default());
+        let mut context = base_context(&styles, &settings);
+        context.quirks.no_break_space_share = crate::quirks::NoBreakSpaceShare::EastAsianDefaults;
+        let shaper = ShaperSettings::of(&settings, &context.quirks, context.device.dot_size());
+        let stories = context.for_stories();
+        let section = Section::default();
+        let sections = Sections::one(SectionLayout::plain(&section, 1));
+        let layout = Layout::new(
+            (&context, &stories),
+            &sections,
+            Shaper::new(&NarrowSpaceFonts, &theme, &table, &shaper),
+        );
+        let nbsp = |width, starts_run| {
+            let mut g = crate::text::Glyph::plain(crate::text::FaceIndex::nth(0), '\u{00A0}');
+            g.no_break_space_width = width;
+            g.starts_run = starts_run;
+            Piece::Glyph(g)
+        };
+        let mut pieces = vec![
+            nbsp(crate::text::NoBreakSpaceWidth::PlainSpace, false),
+            nbsp(crate::text::NoBreakSpaceWidth::OwnGlyph, false),
+            nbsp(crate::text::NoBreakSpaceWidth::PlainSpace, true),
+        ];
+        layout.stretching_no_break_spaces(&mut pieces);
+        let spaces: Vec<_> = pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Glyph(g) => Some(g.space),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            spaces,
+            [
+                crate::text::SpaceKind::NoBreak,
+                crate::text::SpaceKind::Free,
+                crate::text::SpaceKind::Free,
+            ]
+        );
     }
 
     fn measure_note_mark_case(
