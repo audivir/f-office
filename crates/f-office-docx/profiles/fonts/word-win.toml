@@ -33,8 +33,23 @@ version = "Version 2.505"
 [face."Amatic SC"."Regular"]
 version = "Version 2.505"
 
+[face."Angsana New"."Bold"]
+version = "Version 5.06;O365"
+
 [face."Angsana New"."Regular"]
 version = "Version 5.06;O365"
+
+[face."AngsanaUPC"."Bold"]
+version = "Version 5.06;O365"
+
+[face."AngsanaUPC"."Regular"]
+version = "Version 5.06;O365"
+
+[face."Aparajita"."Bold"]
+version = "Version 6.91;O365"
+
+[face."Aparajita"."Regular"]
+version = "Version 6.91;O365"
 
 [face."Aptos"."Bold"]
 version = "Version 2.01;O365"
@@ -102,6 +117,24 @@ version = "Version 3.04;O365"
 [face."Avenir Next LT Pro"."Regular"]
 version = "Version 3.04;O365"
 
+[face."BIZ UDGothic"."Bold"]
+version = "Version 2.02"
+
+[face."BIZ UDGothic"."Regular"]
+version = "Version 2.02"
+
+[face."BIZ UDMincho"."Medium"]
+version = "Version 2.03"
+
+[face."BIZ UDPGothic"."Bold"]
+version = "Version 2.02"
+
+[face."BIZ UDPGothic"."Regular"]
+version = "Version 2.02"
+
+[face."BIZ UDPMincho"."Medium"]
+version = "Version 2.03"
+
 [face."Barlow"."Bold"]
 version = "Version 1.408"
 
@@ -139,6 +172,9 @@ version = "Version 1.51"
 [face."Berlin Sans FB"."Bold"]
 version = "Version 1.00"
 
+[face."Berlin Sans FB"."Regular"]
+version = "Version 1.00"
+
 [face."Berlin Sans FB Demi"."Bold"]
 version = "Version 1.00"
 
@@ -149,6 +185,12 @@ version = "Version 1.51"
 version = "Version 2.10"
 
 [face."Bodoni MT"."Bold"]
+version = "Version 2.10"
+
+[face."Bodoni MT"."Condensed"]
+version = "Version 2.10"
+
+[face."Bodoni MT"."Condensed Italic"]
 version = "Version 2.10"
 
 [face."Bodoni MT"."Italic"]
@@ -197,6 +239,15 @@ version = "Version 5.05;O365"
 version = "Version 5.05;O365"
 
 [face."Browallia New"."Regular"]
+version = "Version 5.05;O365"
+
+[face."BrowalliaUPC"."Bold"]
+version = "Version 5.05;O365"
+
+[face."BrowalliaUPC"."Italic"]
+version = "Version 5.05;O365"
+
+[face."BrowalliaUPC"."Regular"]
 version = "Version 5.05;O365"
 
 [face."Brush Script MT"."Italic"]
@@ -265,6 +316,9 @@ version = "Version 5.64"
 [face."Candara"."Regular"]
 version = "Version 5.64"
 
+[face."Castellar"."Regular"]
+version = "Version 1.55"
+
 [face."Cavolini"."Bold"]
 version = "Version 1.21;O365"
 
@@ -316,6 +370,9 @@ version = "Version 7.01"
 [face."Consolas"."Regular"]
 version = "Version 7.01"
 
+[face."Constantia"."Bold"]
+version = "Version 5.93"
+
 [face."Constantia"."Regular"]
 version = "Version 5.93"
 
@@ -337,7 +394,16 @@ version = "Version 6.01"
 [face."Corbel"."Regular"]
 version = "Version 6.01"
 
+[face."Cordia New"."Bold"]
+version = "Version 5.06;O365"
+
+[face."Cordia New"."Regular"]
+version = "Version 5.06;O365"
+
 [face."Courier New"."Bold"]
+version = "Version 6.95"
+
+[face."Courier New"."Bold Italic"]
 version = "Version 6.95"
 
 [face."Courier New"."Italic"]
@@ -345,6 +411,9 @@ version = "Version 6.95"
 
 [face."Courier New"."Regular"]
 version = "Version 6.95"
+
+[face."Curlz MT"."Regular"]
+version = "Version 1.02"
 
 [face."DM Sans"."Bold"]
 version = "Version 1.200; ttfautohint (v1.8.3)"
@@ -389,17 +458,29 @@ version = "Version 5.19"
 [face."Edwardian Script ITC"."Regular"]
 version = "Version 1.05"
 
+[face."Elephant"."Regular"]
+version = "Version 1.51"
+
 [face."Eras Demi ITC"."Regular"]
+version = "Version 1.01"
+
+[face."Eras Light ITC"."Regular"]
 version = "Version 1.01"
 
 [face."Eras Medium ITC"."Regular"]
 version = "Version 1.01"
+
+[face."Euphemia"."Regular"]
+version = "Version 6.00;O365"
 
 [face."FZShuTi"."Regular"]
 version = "Version 1.00"
 
 [face."FangSong"."Regular"]
 version = "Version 5.03;O365"
+
+[face."Fira Code"."Regular"]
+version = "Version 1.207; ttfautohint (v1.8.2) -l 8 -r 50 -G 200 -x 14 -D latn -f none -a nnn -X \"\""
 
 [face."Fira Sans"."Bold"]
 version = "Version 4.203"
@@ -416,8 +497,17 @@ version = "Version 2.01"
 [face."Franklin Gothic Book"."Regular"]
 version = "Version 2.01"
 
+[face."Franklin Gothic Demi"."Italic"]
+version = "Version 2.00"
+
+[face."Franklin Gothic Demi"."Regular"]
+version = "Version 2.00"
+
 [face."Franklin Gothic Heavy"."Regular"]
 version = "Version 2.00"
+
+[face."Franklin Gothic Medium"."Italic"]
+version = "Version 5.01"
 
 [face."Franklin Gothic Medium"."Regular"]
 version = "Version 5.02"
@@ -470,14 +560,89 @@ version = "Version 1.65"
 [face."Gill Sans Nova"."Bold"]
 version = "Version 1.03;O365"
 
+[face."Gisha"."Bold"]
+version = "Version 6.01;O365"
+
+[face."Gisha"."Regular"]
+version = "Version 6.01;O365"
+
+[face."Gloucester MT Extra Condensed"."Regular"]
+version = "Version 1.51"
+
+[face."Goudy Stout"."Regular"]
+version = "Version 1.80"
+
 [face."Gulim"."Regular"]
 version = "Version 5.04;O365"
+
+[face."HGGothicM"."Medium"]
+version = "Ver.2.02"
+
+[face."HGGyoshotai"."Medium"]
+version = "Ver.2.03"
 
 [face."HGMaruGothicMPRO"."Regular"]
 version = "Version 6.20;O365"
 
+[face."HGMinchoB"."Bold"]
+version = "Ver.2.02"
+
+[face."HGMinchoE"."Regular"]
+version = "Version 6.20;O365"
+
+[face."HGPGothicE"."Regular"]
+version = "Version 6.20;O365"
+
+[face."HGPGothicM"."Medium"]
+version = "Ver.2.02"
+
+[face."HGPGyoshotai"."Medium"]
+version = "Ver.2.03"
+
+[face."HGPMinchoB"."Bold"]
+version = "Ver.2.02"
+
 [face."HGPMinchoE"."Regular"]
 version = "Version 6.20;O365"
+
+[face."HGPSoeiKakugothicUB"."Regular"]
+version = "Version 6.20;O365"
+
+[face."HGPSoeiKakupoptai"."Regular"]
+version = "Version 5.02"
+
+[face."HGPSoeiPresenceEB"."Extra-Bold"]
+version = "Ver. 2.01"
+
+[face."HGSGothicM"."Medium"]
+version = "Ver.2.02"
+
+[face."HGSGyoshotai"."Medium"]
+version = "Ver.2.03"
+
+[face."HGSMinchoB"."Bold"]
+version = "Ver.2.02"
+
+[face."HGSMinchoE"."Regular"]
+version = "Version 6.20;O365"
+
+[face."HGSSoeiKakugothicUB"."Regular"]
+version = "Version 6.20;O365"
+
+[face."HGSSoeiKakupoptai"."Regular"]
+version = "Version 5.02"
+
+[face."HGSSoeiPresenceEB"."Extra-Bold"]
+version = "Ver. 2.01"
+
+[face."HGSeikaishotaiPRO"."Regular"]
+version = "Version 3.01"
+
+[face."HGSoeiKakugothicUB"."Regular"]
+version = "Version 6.20;O365"
+
+[face."HGSoeiKakupoptai"."Regular"]
+version = "Version 5.02"
 
 [face."Harlow Solid Italic"."Italic"]
 version = "Version 1.66"
@@ -538,6 +703,9 @@ version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
 
 [face."Lato"."Regular"]
 version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Leelawadee"."Regular"]
+version = "Version 5.05"
 
 [face."Leelawadee UI"."Regular"]
 version = "Version 6.00"
@@ -615,10 +783,16 @@ units_per_em = 256
 [face."MT Extra"."Regular"]
 version = "Version 3.01;O365"
 
+[face."Magneto"."Bold"]
+version = "Version 1.00"
+
 [face."Malgun Gothic"."Bold"]
 version = "Version 6.69"
 
 [face."Malgun Gothic"."Regular"]
+version = "Version 6.69"
+
+[face."Malgun Gothic"."Semilight"]
 version = "Version 6.69"
 
 [face."Mangal"."Bold"]
@@ -630,10 +804,22 @@ version = "Version 6.91;O365"
 [face."Marlett"."Regular"]
 version = "Version 5.01"
 
+[face."Matura MT Script Capitals"."Regular"]
+version = "Version 1.51"
+
 [face."Meiryo"."Bold"]
 version = "Version 6.50;O365"
 
 [face."Meiryo"."Regular"]
+version = "Version 6.50;O365"
+
+[face."Meiryo UI"."Bold"]
+version = "Version 6.50;O365"
+
+[face."Meiryo UI"."Italic"]
+version = "Version 6.50;O365"
+
+[face."Meiryo UI"."Regular"]
 version = "Version 6.50;O365"
 
 [face."Microsoft Himalaya"."Regular"]
@@ -644,6 +830,9 @@ version = "Version 6.15"
 
 [face."Microsoft JhengHei"."Regular"]
 version = "Version 6.15"
+
+[face."Microsoft PhagsPa"."Regular"]
+version = "Version 6.00"
 
 [face."Microsoft Sans Serif"."Regular"]
 version = "Version 7.04"
@@ -658,6 +847,9 @@ version = "Version 5.93"
 version = "Version 6.31"
 
 [face."Microsoft YaHei"."Regular"]
+version = "Version 6.31"
+
+[face."Microsoft YaHei UI"."Bold"]
 version = "Version 6.31"
 
 [face."Microsoft YaHei UI"."Regular"]
@@ -681,6 +873,9 @@ version = "Version 7.200"
 
 [face."Montserrat"."Regular"]
 version = "Version 7.200"
+
+[face."Myanmar Text"."Regular"]
+version = "Version 1.23"
 
 [face."NSimSun"."Regular"]
 version = "Version 5.24"
@@ -712,9 +907,18 @@ version = "Version 1.10"
 [face."Open Sans"."Regular"]
 version = "Version 1.10"
 
+[face."Oxygen"."Regular"]
+version = "Version Release 0.2.3 webfont; ttfautohint (v0.93.3-1d66) -l 8 -r 50 -G 200 -x 0 -w \"gGD\" -c"
+
 [face."PMingLiU"."Regular"]
 version = "Version 7.10;O365"
 units_per_em = 1024
+
+[face."PT Sans"."Bold"]
+version = "Version 2.003W OFL"
+
+[face."PT Sans"."Regular"]
+version = "Version 2.003W OFL"
 
 [face."PT Sans Narrow"."Bold"]
 version = "Version 2.003W OFL"
@@ -743,6 +947,9 @@ version = "Version 1.76"
 [face."Perpetua"."Regular"]
 version = "Version 1.76"
 
+[face."Perpetua Titling MT"."Light"]
+version = "Version 1.76"
+
 [face."Poor Richard"."Regular"]
 version = "Version 1.05"
 
@@ -764,6 +971,12 @@ version = "Version 2.000"
 [face."Quattrocento Sans"."Regular"]
 version = "Version 2.000"
 
+[face."Raavi"."Regular"]
+version = "Version 6.90;O365"
+
+[face."Ravie"."Regular"]
+version = "Version 1.00"
+
 [face."Roboto"."Bold"]
 version = "Version 3.004; 2020"
 
@@ -782,16 +995,40 @@ version = "Version 3.004; 2020"
 [face."Roboto Light"."Regular"]
 version = "Version 3.004; 2020"
 
+[face."Roboto Mono"."Bold"]
+version = "Version 3.000"
+
 [face."Roboto Slab"."Bold"]
 version = "Version 2.001"
 
 [face."Roboto Slab"."Regular"]
 version = "Version 2.001"
 
+[face."Rockwell"."Bold"]
+version = "Version 1.65"
+
+[face."Rockwell"."Bold Italic"]
+version = "Version 1.65"
+
+[face."Rockwell"."Italic"]
+version = "Version 1.65"
+
 [face."Rockwell"."Regular"]
 version = "Version 1.65"
 
 [face."STFangsong"."Regular"]
+version = "Version 1.02"
+
+[face."STKaiti"."Regular"]
+version = "Version 1.02"
+
+[face."STXihei"."Regular"]
+version = "Version 1.02"
+
+[face."STXingkai"."Regular"]
+version = "Version 1.02"
+
+[face."STXinwei"."Regular"]
 version = "Version 1.02"
 
 [face."STZhongsong"."Regular"]
@@ -808,6 +1045,9 @@ version = "Version 1.02"
 
 [face."Segoe Print"."Regular"]
 version = "Version 5.04"
+
+[face."Segoe Script"."Regular"]
+version = "Version 5.03"
 
 [face."Segoe UI"."Black"]
 version = "Version 5.71"
@@ -854,6 +1094,9 @@ version = "Version 1.09"
 [face."Segoe UI Symbol"."Regular"]
 version = "Version 6.24"
 
+[face."Showcard Gothic"."Regular"]
+version = "Version 1.00"
+
 [face."SimHei"."Regular"]
 version = "Version 5.05;O365"
 
@@ -867,14 +1110,23 @@ version = "Version 6.99;O365"
 [face."Simplified Arabic"."Regular"]
 version = "Version 6.99;O365"
 
+[face."Source Code Pro"."Regular"]
+version = "Version 2.030;PS 1.000;hotconv 16.6.51;makeotf.lib2.5.65220"
+
 [face."Source Sans Pro"."Bold"]
 version = "Version 2.021;PS 2.000;hotconv 1.0.86;makeotf.lib2.5.63406"
 
 [face."Source Sans Pro"."Regular"]
 version = "Version 2.021;PS 2.000;hotconv 1.0.86;makeotf.lib2.5.63406"
 
+[face."Stencil"."Regular"]
+version = "Version 1.52"
+
 [face."Sylfaen"."Regular"]
 version = "Version 5.08"
+
+[face."Symbol"."Regular"]
+version = "Version 5.01"
 
 [face."TH SarabunPSK"."Bold"]
 version = "Version 1.21;O365"
@@ -893,6 +1145,9 @@ version = "Version 7.05"
 
 [face."Tahoma"."Regular"]
 version = "Version 7.05"
+
+[face."Tempus Sans ITC"."Regular"]
+version = "Version 1.05"
 
 [face."Times"."Bold"]
 version = "Version 7.12"
@@ -954,10 +1209,19 @@ version = "Version 1.02"
 [face."Tw Cen MT"."Regular"]
 version = "Version 1.02"
 
+[face."UD Digi Kyokasho N-B"."Bold"]
+version = "Version 2.00;O365"
+
 [face."UD Digi Kyokasho N-R"."Regular"]
 version = "Version 2.00;O365"
 
+[face."UD Digi Kyokasho NK-B"."Bold"]
+version = "Version 2.00;O365"
+
 [face."UD Digi Kyokasho NK-R"."Regular"]
+version = "Version 2.00;O365"
+
+[face."UD Digi Kyokasho NP-B"."Bold"]
 version = "Version 2.00;O365"
 
 [face."UD Digi Kyokasho NP-R"."Regular"]
@@ -971,6 +1235,9 @@ version = "0.83"
 
 [face."Ubuntu"."Regular"]
 version = "0.83"
+
+[face."Ubuntu Mono"."Regular"]
+version = "Version 0.80"
 
 [face."Univers"."Bold"]
 version = "Version 3.00;FS"
@@ -993,11 +1260,20 @@ version = "Version 5.33"
 [face."Verdana"."Regular"]
 version = "Version 5.33"
 
+[face."Vladimir Script"."Regular"]
+version = "Version 1.05"
+
+[face."Vrinda"."Regular"]
+version = "Version 6.90;O365"
+
 [face."Webdings"."Regular"]
 version = "Version 5.01"
 
 [face."Wide Latin"."Regular"]
 version = "Version 1.51"
+
+[face."Wingdings"."Regular"]
+version = "Version 5.01"
 
 [face."Wingdings 2"."Regular"]
 version = "Version 1.55"
@@ -1021,6 +1297,12 @@ version = "Version 1.95"
 version = "Version 1.95"
 
 [face."Yu Gothic"."Regular"]
+version = "Version 1.95"
+
+[face."Yu Gothic UI"."Regular"]
+version = "Version 1.95"
+
+[face."Yu Gothic UI"."Semibold"]
 version = "Version 1.95"
 
 [face."Yu Mincho"."Regular"]
