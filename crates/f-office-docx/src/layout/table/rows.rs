@@ -408,6 +408,17 @@ impl Layout<'_> {
         true
     }
 
+    /// Undoes vertical-alignment shifts applied to open merged regions during a row trial that
+    /// is being rewound.
+    pub(super) fn undo_aligned_merges(&mut self, merges: &mut Merges) {
+        let aligned = std::mem::take(&mut merges.aligned);
+        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
+            for (items, shift) in aligned {
+                self.shift(items, -shift);
+            }
+        }
+    }
+
     /// Rewinds a failed row layout trial back to `mark`, restoring cursor position, twips rest,
     /// and open merge state.
     fn restore_row_trial(
@@ -420,12 +431,7 @@ impl Layout<'_> {
             &[f_office_paint::Point],
         ),
     ) {
-        let aligned = std::mem::take(&mut merges.aligned);
-        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
-            for (items, shift) in aligned {
-                self.shift(items, -shift);
-            }
-        }
+        self.undo_aligned_merges(merges);
         self.back_to_row_mark(mark);
         self.move_to(top);
         self.set_twips(rest);
@@ -735,24 +741,7 @@ impl Layout<'_> {
         // this page's last row is re-cut at `top` so lines belonging to later rows move onto the
         // next page.
         let recut = self.recut_open_merges(shape, merges, top);
-        // On a target that aligns a merged cell in its part on the page, the content of a
-        // region that stays on this page takes its alignment in the region's rows here, above
-        // the last row's bottom cell margin.
-        if let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) {
-            let pad = index
-                .checked_sub(1)
-                .and_then(|above| shape.slots(above).first())
-                .map_or(Length::ZERO, |slot| slot.margins.bottom);
-            for (idx, open) in open.iter().enumerate() {
-                let is_recut = recut.contains(&idx);
-                if open.items.is_empty() || (open.carried.is_some() && !is_recut) {
-                    continue;
-                }
-                let bottom_limit = if is_recut { top } else { top - pad };
-                let shift = align(open.align, bottom_limit - open.bottom);
-                self.shift(open.items.clone(), self.device.snap(shift));
-            }
-        }
+        self.align_page_part_merges(shape, index, top, merges, &recut);
         self.close_page_part(shape, index, top);
         self.end_turned_regions(shape, merges, top);
         self.move_to(top);
@@ -1166,6 +1155,43 @@ impl Layout<'_> {
                 numbering,
             };
             self.note_cell_slot(shape, place, cell);
+        }
+    }
+
+    /// Aligns open vertically merged regions started on the current page within their rows on
+    /// this page (up to `top`), whether or not content carries onto the next page. Regions
+    /// carried in from an earlier page keep their content at the top of this page's part.
+    pub(super) fn align_page_part_merges(
+        &mut self,
+        shape: &Shape,
+        index: usize,
+        top: Length,
+        merges: &Merges,
+        recut: &[usize],
+    ) {
+        let page = self.area_index(merges);
+        let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) else {
+            return;
+        };
+        let pad = index
+            .checked_sub(1)
+            .and_then(|above| shape.slots(above).first())
+            .map_or(Length::ZERO, |slot| slot.margins.bottom);
+        for (idx, open) in open.iter().enumerate() {
+            let started_here = open.start.as_ref().is_some_and(|s| s.pages == page);
+            if open.items.is_empty() || !started_here {
+                continue;
+            }
+            // Non-carried regions exclude bottom cell margin from `open.bottom`; pre-carried
+            // regions (`open.carried.is_some()` without recut) already include it; re-cut
+            // regions align directly against `top`.
+            let bottom_limit = if recut.contains(&idx) || open.carried.is_some() {
+                top
+            } else {
+                top - pad
+            };
+            let shift = align(open.align, bottom_limit - open.bottom);
+            self.shift(open.items.clone(), self.device.snap(shift));
         }
     }
 

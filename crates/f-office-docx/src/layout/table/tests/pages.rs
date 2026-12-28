@@ -2253,3 +2253,260 @@ fn starts_a_page_after_a_table_whose_header_rows_stay_out_on_its_last_page() {
         );
     }
 }
+
+#[test]
+fn pre_carried_vmerge_aligns_page_part_with_bottom_margin() {
+    use crate::quirks::SplitMergeAlign;
+
+    // 61 filler lines (12,200 twips) leave 760 twips before body_end (12,960 twips).
+    // R0 has trHeight=600 + 120 bottom margin = 720 twips (<= 760); R1 moves whole to page 1.
+    // The vMerge cell has three 240-twip lines (720 + 120 = 840 > 760), so line 3 already
+    // carries during initial layout while lines 1-2 (480 twips) stay on page 0. Free room on
+    // page 0 is 720 - 120 (bottom margin once) - 480 = 120 twips (center: +60, bottom: +120).
+    let line = |ch: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let tbl_pr = r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="120" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#;
+    let r0 = r#"<w:cantSplit/><w:trHeight w:val="600" w:hRule="atLeast"/>"#;
+    let r1 = r#"<w:cantSplit/><w:trHeight w:val="720" w:hRule="atLeast"/>"#;
+    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+
+    for (valign, expected_shift) in [("center", 60), ("bottom", 120)] {
+        let merged = format!(
+            r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/></w:tcPr>{}{}{}"#,
+            line("a"),
+            line("b"),
+            line("c"),
+        );
+        let cont = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+        let body = filler(61)
+            + &table(
+                tbl_pr,
+                &[2000, 2000],
+                &[(r0, &[&merged, &line("x")]), (r1, &[cont, &line("y")])],
+            );
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let (p0_a, p0_b, p1_c, p0_x, p1_y) = (
+            find(&list, 'a'),
+            find(&list, 'b'),
+            find(&list, 'c'),
+            find(&list, 'x'),
+            find(&list, 'y'),
+        );
+        assert_eq!(
+            (p0_a.0, p0_b.0, p1_c.0, p0_x.0, p1_y.0),
+            (0, 0, 1, 0, 1),
+            "{valign}"
+        );
+        assert_eq!(
+            p0_a.2 - p0_x.2,
+            du(expected_shift),
+            "{valign}: a={p0_a:?} x={p0_x:?}"
+        );
+        assert_eq!(p1_c.2, p1_y.2, "{valign}: carried page-1 line stays at top");
+    }
+}
+
+#[test]
+fn continuation_page_of_carried_vmerge_stays_at_top_after_recut() {
+    use crate::quirks::{MergedContentPages, SplitMergeAlign};
+
+    // 3-page vMerge (vAlign=bottom): 62 filler lines (12,400 twips) leave 560 twips on page 0.
+    // Page 0 fits R0 (480 twips) with line 'a' (300 twips -> +180 twips bottom shift); 'b'
+    // carries onto page 1 (300 + 300 > 560). Page 1 fits R1 (12,400 twips) with 41 carried
+    // lines (12,300 twips) and re-cuts the rest ('z') onto page 2 (R2=1,200 twips). Even after
+    // page 1's slice is re-cut at R1's bottom, Word keeps the carried page-1 slice at the top.
+    let line = |ch: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="300" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let mut cell_body = line("a") + &line("b");
+    for _ in 0..45 {
+        cell_body.push_str(&line("m"));
+    }
+    cell_body.push_str(&line("z"));
+    let merged = format!(
+        r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="bottom"/></w:tcPr>{cell_body}"#
+    );
+    let cont = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+    let r0 = r#"<w:cantSplit/><w:trHeight w:val="480" w:hRule="atLeast"/>"#;
+    let r1 = r#"<w:cantSplit/><w:trHeight w:val="12400" w:hRule="atLeast"/>"#;
+    let r2 = r#"<w:cantSplit/><w:trHeight w:val="1200" w:hRule="atLeast"/>"#;
+    let body = filler(62)
+        + &table(
+            "",
+            &[2000, 2000],
+            &[
+                (r0, &[&merged, &line("x")]),
+                (r1, &[cont, &line("y")]),
+                (r2, &[cont, &line("w")]),
+            ],
+        );
+    let target = on_base_with(|p| {
+        p.with_variant(SplitMergeAlign::PagePart)
+            .with_variant(MergedContentPages::EachPage)
+    });
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    )
+    .list;
+    let (p0_a, p1_b, p2_z, p0_x, p1_y) = (
+        find(&list, 'a'),
+        find(&list, 'b'),
+        find(&list, 'z'),
+        find(&list, 'x'),
+        find(&list, 'y'),
+    );
+    assert_eq!((p0_a.0, p1_b.0, p2_z.0, p0_x.0, p1_y.0), (0, 1, 2, 0, 1));
+    assert_eq!(
+        p0_a.2 - p0_x.2,
+        du(180),
+        "page 0 aligns bottom: a={p0_a:?} x={p0_x:?}"
+    );
+    assert_eq!(
+        p1_b.2, p1_y.2,
+        "page 1 continuation stays at top: b={p1_b:?} y={p1_y:?}"
+    );
+}
+
+#[test]
+fn splitting_row_aligns_open_pre_carried_vmerge_with_bottom_margin() {
+    use crate::quirks::SplitMergeAlign;
+
+    // 58 filler lines (11,600 twips) leave 1,360 twips on page 0.
+    // tblCellMar bottom=120: R0 (400 + 120 = 520) fits; R1 splits (3x240=720 + 120 = 840 on
+    // page 0, total 1,360 twips). Col 0 vMerge has 3x480=1,440 > 1,360 so lines 1-2 (960 twips)
+    // stay on page 0 and line 3 carries. Comparing vAlign=bottom against vAlign=top measures the
+    // exact alignment shift: 1,360 - 120 (bottom margin once) - 960 = 280 twips.
+    let line = |ch: &str, h: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="{h}" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let tbl_pr = r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="120" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#;
+    let cont = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+    let r0 = r#"<w:cantSplit/><w:trHeight w:val="400" w:hRule="atLeast"/>"#;
+    let r1_col2 = (0..5).map(|_| line("s", 240)).collect::<String>();
+    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+
+    let run = |valign: &str| {
+        let merged = format!(
+            r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/></w:tcPr>{}{}{}"#,
+            line("a", 480),
+            line("b", 480),
+            line("c", 480),
+        );
+        let body = filler(58)
+            + &table(
+                tbl_pr,
+                &[2000, 2000],
+                &[(r0, &[&merged, &line("x", 240)]), ("", &[cont, &r1_col2])],
+            );
+        pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list
+    };
+    let top_list = run("top");
+    let bot_list = run("bottom");
+    assert_eq!(
+        (
+            find(&bot_list, 'a').0,
+            find(&bot_list, 'b').0,
+            find(&bot_list, 'c').0
+        ),
+        (0, 0, 1)
+    );
+    assert_eq!(
+        find(&bot_list, 'a').2 - find(&top_list, 'a').2,
+        du(280),
+        "bottom shift should equal 280 twips"
+    );
+}
+
+#[test]
+fn nested_table_rewinds_closing_row_alignment_and_aligns_carried_vmerge() {
+    use crate::quirks::SplitMergeAlign;
+
+    // A nested 2-column table inside a splitting outer row has a 2-row vMerge: R0 (640 twips)
+    // fits in 760 twips left on page 0 while closing row R1 (720 twips) moves to page 1.
+    // Rewinding R1's failed trial must undo R1's whole-region alignment (+960 twips), leaving
+    // page 0's kept line aligned within R0 alone (+240 twips vs vAlign=top) for both non-carried
+    // and pre-carried content.
+    let line = |ch: &str, h: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="{h}" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+    for carried in [false, true] {
+        let cell_body = if carried {
+            line("m", 400) + &line("n", 400)
+        } else {
+            line("m", 400)
+        };
+        let run = |valign: &str| {
+            let r0 = format!(
+                r#"<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="640" w:hRule="atLeast"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/><w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/></w:tcPr>{cell_body}</w:tc><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr>"#,
+                line("x", 240)
+            );
+            let r1 = format!(
+                r#"<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="720" w:hRule="atLeast"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr>"#,
+                line("y", 240)
+            );
+            let inner = format!(
+                r#"<w:tbl><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>{r0}{r1}</w:tbl>"#
+            );
+            let outer = table("", &[3600], &[("", &[&(filler(61) + &inner + &p("z"))])]);
+            pass_with(
+                &outer,
+                (NORMAL, Some(15)),
+                None,
+                Numbering::default(),
+                target,
+            )
+            .list
+        };
+        let top_list = run("top");
+        let bot_list = run("bottom");
+        assert_eq!(
+            (
+                find(&bot_list, 'm').0,
+                find(&bot_list, 'x').0,
+                find(&bot_list, 'y').0
+            ),
+            (0, 0, 1),
+            "carried={carried}"
+        );
+        assert_eq!(
+            find(&bot_list, 'm').2 - find(&top_list, 'm').2,
+            du(240),
+            "carried={carried}: bottom shift inside R0 should equal 240 twips"
+        );
+        if carried {
+            assert_eq!(
+                find(&bot_list, 'n').0,
+                1,
+                "carried second line moves to page 1"
+            );
+        }
+    }
+}

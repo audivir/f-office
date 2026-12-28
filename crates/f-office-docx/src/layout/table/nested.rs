@@ -51,6 +51,7 @@ impl Layout<'_> {
             holder.keep_inner_row();
             return;
         }
+        self.undo_aligned_merges(merges);
         self.rewind(&mark);
         merges.open.clone_from(&open);
         // A row at the top of a part for a later page splits also with `w:cantSplit`: it is
@@ -76,6 +77,7 @@ impl Layout<'_> {
         {
             return;
         }
+        self.undo_aligned_merges(merges);
         self.rewind(&mark);
         merges.open = open;
         if new {
@@ -144,15 +146,8 @@ impl Layout<'_> {
         holder: &mut Fragment,
     ) {
         let foot = self.carried_part_foot(shape, index, top);
-        self.recut_open_merges(shape, merges, top);
-        // On a target that aligns a merged cell in its part on the page, the content of a
-        // region that stays on this part takes its alignment in the region's rows here.
-        if let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) {
-            for open in open.iter().filter(|open| open.carried.is_none()) {
-                let shift = align(open.align, top - open.bottom);
-                self.shift(open.items.clone(), self.device.snap(shift));
-            }
-        }
+        let recut = self.recut_open_merges(shape, merges, top);
+        self.align_page_part_merges(shape, index, top, merges, &recut);
         self.end_turned_regions(shape, merges, top);
         self.move_to(foot);
         self.end_part(holder);

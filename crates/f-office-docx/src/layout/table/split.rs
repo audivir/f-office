@@ -1139,15 +1139,13 @@ impl Layout<'_> {
     }
 
     /// Moves the content of each merged region of `open` that a cell of `slots`, a row that
-    /// splits, goes on with, and whose content lies whole on this page, where it was laid out
-    /// (page `area`), for its vertical alignment in the region's part on this page, which ends
-    /// at the row's part's end `end` with the bottom margin of that cell. The content that a
-    /// region carries on from an earlier page stays at the top of its part.
+    /// splits, goes on with, and that started on this page (page `area`), for its vertical
+    /// alignment in the region's part on this page, which ends at the row's part's end `end`
+    /// with the bottom margin of that cell. Content carried on from an earlier page stays at the
+    /// top of its part.
     fn align_open_parts(&mut self, slots: &[Slot], (open, area): (&[Open], usize), end: Length) {
         let laid_here = |open: &&Open| {
-            (open.start.as_ref()).is_some_and(|start| start.pages == area)
-                && open.carried.is_none()
-                && !open.items.is_empty()
+            (open.start.as_ref()).is_some_and(|start| start.pages == area) && !open.items.is_empty()
         };
         for open in open.iter().filter(laid_here) {
             let Some(slot) = slots
@@ -1156,7 +1154,13 @@ impl Layout<'_> {
             else {
                 continue;
             };
-            let shift = align(open.align, end - slot.margins.bottom - open.align_bottom);
+            // Pre-carried regions already include bottom cell margin in `open.align_bottom`.
+            let bottom_limit = if open.carried.is_some() {
+                end
+            } else {
+                end - slot.margins.bottom
+            };
+            let shift = align(open.align, bottom_limit - open.align_bottom);
             self.shift(open.items.clone(), self.device.snap(shift));
         }
     }
