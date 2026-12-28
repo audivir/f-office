@@ -93,6 +93,18 @@ fn a_locked_project_says_so_and_offers_no_source() {
     assert_eq!(next, "");
 }
 
+#[test]
+fn the_names_of_a_file_do_not_steer_a_terminal() {
+    let mut reply = report(false);
+    reply.inspection.project_name = "a\u{1b}[31m".to_owned();
+    reply.inspection.modules[0].name = "b\u{9b}2J".to_owned();
+    for format in [Format::Human, Format::Agent] {
+        let (output, _) = printed(&reply, format);
+        assert!(!output.contains(['\u{1b}', '\u{9b}']), "{output:?}");
+        has(&output, "b\\u{9b}2J");
+    }
+}
+
 /// Runs `foffice` with `args`, where no agent runs it.
 fn foffice(args: &[&str]) -> Ran {
     run_with(&Environment::empty(), args)

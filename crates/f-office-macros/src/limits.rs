@@ -36,7 +36,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             memory_bytes: 32 << 20,
-            engine_time: Duration::from_secs(5),
+            engine_time: Duration::from_secs(30),
             source_bytes: 1 << 20,
             instructions: 1_000_000,
             output_bytes: 64 << 10,

@@ -1,5 +1,7 @@
-//! `foffice macros inspect`: what the macros of a Word or Excel file are (**Macro inspection**),
-//! without running one.
+//! `foffice macros`: `inspect` says what the macros of a Word or Excel file are (**Macro
+//! inspection**), without running one, and [`execution`] runs one on a Word document.
+
+mod execution;
 
 use std::path::{Path, PathBuf};
 
@@ -41,14 +43,12 @@ struct Line {
 pub(crate) fn run(args: &MacrosArgs, context: &Context, out: &mut Out<'_>) -> Result<(), Failure> {
     match &args.command {
         MacrosCommand::Inspect(args) => inspect(args, context, out),
+        MacrosCommand::Run(args) => execution::run(args, context, out),
     }
 }
 
 fn inspect(args: &MacrosInspectArgs, context: &Context, out: &mut Out<'_>) -> Result<(), Failure> {
-    context.files().check_allowed(&args.file)?;
-    // One byte more than the limit, so that the engine refuses a larger file by its size.
-    let limit = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
-    let bytes = document::read_at_most(&args.file, limit, context)?;
+    let bytes = read(&args.file, context)?;
     let inspection = engine(args.engine.as_deref(), context)?
         .inspect_office(&bytes, TypeLibraries::WordAndExcel, &Limits::default())
         .map_err(|error| unread(&args.file, &error))?;
@@ -58,6 +58,14 @@ fn inspect(args: &MacrosInspectArgs, context: &Context, out: &mut Out<'_>) -> Re
     };
     print(&reply, out);
     Ok(())
+}
+
+/// The bytes of `file`, at most one more than the macro engine takes, so that the engine refuses a
+/// larger file by its size.
+fn read(file: &Path, context: &Context) -> Result<Vec<u8>, Failure> {
+    context.files().check_allowed(file)?;
+    let limit = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
+    document::read_at_most(file, limit, context)
 }
 
 /// The macro engine of the file `given`, or of the file beside this program.
@@ -106,8 +114,22 @@ fn unread(file: &Path, error: &MacroError) -> Failure {
     };
     Failure::new(
         ErrorKind::Macros,
-        format!("{}: {error}: {fix}", file.display()),
+        format!("{}: {}: {fix}", file.display(), shown(&error.to_string())),
     )
+}
+
+/// `text` of a macro project on one line, with each control character escaped, so that a file cannot
+/// steer the terminal.
+fn shown(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for character in escaped(text).chars() {
+        if character.is_control() {
+            shown.extend(character.escape_default());
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
 }
 
 /// The lines of `inspection`: its modules, its macros, the procedures that an event starts, the
@@ -177,9 +199,9 @@ fn print(reply: &InspectReply, out: &mut Out<'_>) {
                 out.data(format_args!(
                     "{}\t{}\t{}\t{}",
                     line.kind,
-                    escaped(&line.module),
-                    escaped(&line.name),
-                    escaped(&line.detail)
+                    shown(&line.module),
+                    shown(&line.name),
+                    shown(&line.detail)
                 ));
             }
         }
@@ -203,16 +225,13 @@ fn print_human(inspection: &Inspection, out: &mut Out<'_>) {
     };
     out.data(format_args!(
         "{}{lock}",
-        p.bold(format_args!(
-            "project {}",
-            escaped(&inspection.project_name)
-        ))
+        p.bold(format_args!("project {}", shown(&inspection.project_name)))
     ));
     for line in lines(inspection) {
         let place = [&line.module, &line.name]
             .into_iter()
             .filter(|part| !part.is_empty())
-            .map(|part| escaped(part))
+            .map(|part| shown(part))
             .collect::<Vec<_>>()
             .join(".");
         let kind = match line.kind {
@@ -222,7 +241,7 @@ fn print_human(inspection: &Inspection, out: &mut Out<'_>) {
         let space = if place.is_empty() { "" } else { " " };
         out.data(format_args!(
             "{kind} {place}{space}{}",
-            p.dim(format_args!("({})", escaped(&line.detail)))
+            p.dim(format_args!("({})", shown(&line.detail)))
         ));
     }
 }

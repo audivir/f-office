@@ -2,6 +2,8 @@
 //! names. `macros.bin` holds the test modules `WordMacro`, `WordScenarios`, `HostTests`, and
 //! `WordMembers`; `renamed.bin` holds `Renamed`.
 
+use std::time::Duration;
+
 use serde_json::{Map, Value, json};
 
 use super::recorded::{RECORDED, Recorded, Recorder, SESSION, Scenario};
@@ -14,9 +16,19 @@ fn engine() -> Engine {
     Engine::load(&std::fs::read(file).unwrap()).unwrap()
 }
 
+/// The default limits with a long time, so that a test does not fail on a busy machine; the limit
+/// of the instructions still ends a macro that runs on.
+fn limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.engine_time = Duration::from_secs(300);
+    limits
+}
+
+/// The options of a run under `policy`.
 fn options(policy: Policy) -> RunOptions {
     RunOptions {
         policy,
+        limits: limits(),
         ..RunOptions::default()
     }
 }
@@ -43,6 +55,7 @@ fn record(engine: &Engine, scenario: &Scenario, editor: &mut DocumentEditor) -> 
     };
     let options = SessionOptions {
         policy: Policy::Trusted,
+        limits: limits(),
         ..host.host.session_options()
     };
     let mut session = engine.open_office(PROJECT, &mut host, &options).unwrap();

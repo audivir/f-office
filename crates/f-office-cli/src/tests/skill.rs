@@ -44,6 +44,7 @@ fn holds_each_command_argument_and_option_of_the_tree() {
     ];
     if cfg!(feature = "macros") {
         expected.insert(6, "macros inspect");
+        expected.insert(7, "macros run");
     }
     if cfg!(feature = "mcp") {
         expected.push("mcp");

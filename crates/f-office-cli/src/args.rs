@@ -92,7 +92,8 @@ Exit codes:
   15  limit-exceeded: a call asks for more than a named limit, such as --dpi above 600
   16  path-not-allowed: a path lies outside the folders of --allow
   17  network: a network request, Fidelity Check reply, or release download failed
-  18  macros: the macro engine cannot be loaded, or it cannot read the macros of the file
+  18  macros: the macro engine cannot be loaded, it cannot read the macros of the file, or a
+      macro stopped with an error or at a limit
 
 Configuration:
   The configuration is the setup of Word's machine that changes its pages: the target, the
@@ -271,6 +272,28 @@ Examples:
   foffice macros inspect letter.docm
   foffice macros inspect budget.xlsm --json
   foffice macros inspect letter.docm --engine visualblood.wasm";
+
+/// The text after the help of `foffice macros run`.
+#[cfg(feature = "macros")]
+const MACROS_RUN_AFTER_HELP: &str = "\
+run starts the one public Sub or Function that --entry names, as Name or Module.Name, and gives
+it each --arg as a text. Nothing else starts: opening the file starts no AutoOpen and no
+Document_Open. foffice macros inspect lists the names.
+
+The macro runs in Visual Blood's WebAssembly sandbox, which has no files, no network and no other
+programs. With --policy document-only it reads and changes this document, and with
+--policy safe-read-only it only reads it. It knows a part of Word's objects so far: the text,
+the places, bold and italic of ranges, and the selection. A macro that uses another member stops
+there.
+
+The output is what Debug.Print wrote, and then the value of a Function. --out gets the document
+after the macro, with its macros. When the macro ends with an error or reaches a limit, the exit
+code is 18 and no file is written.
+
+Examples:
+  foffice macros run letter.docm --entry Tidy --out letter-2.docm
+  foffice macros run letter.docm --entry Tools.Count --arg Ann --arg 3 --dry-run
+  foffice macros run letter.docm --entry Report --policy safe-read-only --dry-run --format json";
 
 /// The text after the help of `foffice check`.
 const CHECK_AFTER_HELP: &str = "\
@@ -620,9 +643,10 @@ pub(crate) enum Command {
     /// of its element and its fix.
     #[command(after_help = CHECK_AFTER_HELP)]
     Check(CheckArgs),
-    /// Show the macros of a Word or Excel file without running them
+    /// Show the macros of a Word or Excel file, or run one on a Word document
     ///
-    /// Reads the macro project of a Word or Excel file. No macro runs.
+    /// Reads the macro project of a Word or Excel file, or runs one macro of a Word document in a
+    /// sandbox. A macro runs only when it is named.
     #[cfg(feature = "macros")]
     Macros(MacrosArgs),
     /// Visually diff two DOCX files and render changed regions
@@ -925,6 +949,11 @@ pub(crate) enum MacrosCommand {
     /// Prints what the macros of a Word or Excel file are. It runs none.
     #[command(after_help = MACROS_INSPECT_AFTER_HELP)]
     Inspect(MacrosInspectArgs),
+    /// Run one macro of a Word document in a sandbox
+    ///
+    /// Runs one macro of a Word document in a sandbox, and writes the document that it leaves.
+    #[command(after_help = MACROS_RUN_AFTER_HELP)]
+    Run(MacrosRunArgs),
 }
 
 /// The arguments of `foffice macros inspect`.
@@ -939,6 +968,54 @@ pub(crate) struct MacrosInspectArgs {
     /// Print JSON with the source of each module, as --format json does.
     #[arg(long, conflicts_with = "format")]
     pub(crate) json: bool,
+}
+
+/// The arguments of `foffice macros run`.
+#[cfg(feature = "macros")]
+#[derive(Debug, Args)]
+pub(crate) struct MacrosRunArgs {
+    /// The Word file with the macro (.docm or .dotm).
+    pub(crate) file: PathBuf,
+    /// The public Sub or Function to run, as Name or Module.Name.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) entry: String,
+    /// The Word file to write (.docm or .dotm), in a folder that is made when it does not exist.
+    #[arg(long, value_name = "OUT", required_unless_present = "dry_run")]
+    pub(crate) out: Option<PathBuf>,
+    /// Run the macro and write no file.
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    /// Overwrite --out when it exists.
+    #[arg(long)]
+    pub(crate) overwrite: bool,
+    /// An argument of the macro, as a text. Give it once for each argument, in their order.
+    #[arg(long = "arg", value_name = "TEXT", allow_hyphen_values = true)]
+    pub(crate) arguments: Vec<String>,
+    /// What the macro may do.
+    #[arg(long, value_enum, value_name = "POLICY", default_value_t = RunPolicy::DocumentOnly)]
+    pub(crate) policy: RunPolicy,
+    /// The most seconds that the macro engine may compute.
+    #[arg(long, value_name = "N", default_value_t = f_office_macros::Limits::default().engine_time.as_secs(), value_parser = clap::value_parser!(u64).range(1..))]
+    pub(crate) max_seconds: u64,
+    /// The most VBA instructions that the macro may run.
+    #[arg(long, value_name = "N", default_value_t = f_office_macros::Limits::default().instructions, value_parser = clap::value_parser!(u64).range(1..))]
+    pub(crate) max_instructions: u64,
+    /// The most uses of Word's objects that the macro may make.
+    #[arg(long, value_name = "N", default_value_t = f_office_macros::Limits::default().host_requests, value_parser = clap::value_parser!(u64).range(1..))]
+    pub(crate) max_requests: u64,
+    /// The macro engine's file, in place of visualblood.wasm beside foffice.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) engine: Option<PathBuf>,
+}
+
+/// What a macro of `foffice macros run` may do.
+#[cfg(feature = "macros")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum RunPolicy {
+    /// Read and change this document.
+    DocumentOnly,
+    /// Only read this document.
+    SafeReadOnly,
 }
 
 /// The arguments of `foffice diff`.

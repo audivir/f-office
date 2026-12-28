@@ -77,7 +77,8 @@ pub enum ErrorKind {
     PathNotAllowed,
     /// A network request, remote service reply, or downloaded release check failed.
     Network,
-    /// The macro engine cannot be loaded, or it cannot read the macros of the file.
+    /// The macro engine cannot be loaded, it cannot read the macros of the file, or a macro did
+    /// not run to its end.
     Macros,
 }
 

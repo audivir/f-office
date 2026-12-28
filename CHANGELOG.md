@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Run a macro (`foffice macros run`)**: `foffice macros run FILE.docm --entry NAME --out OUT.docm` runs one public macro of a Word document in a sandbox without files, network or other programs, and writes the document that it leaves. `--arg` gives it arguments, `--policy safe-read-only` lets it only read, and `--dry-run` writes no file. A macro that fails or reaches a limit gives exit code 18 and no file. It needs the Visual Blood engine file `visualblood.wasm` beside `foffice` or in `--engine`, and it knows a part of Word's objects so far.
 - **More of Word's objects for macros (`f-office-macros-word`)**: a macro can now use `Range.InsertBefore`, `InsertAfter`, `Duplicate`, `Collapse`, `SetRange`, `IsEqual` and `InRange`, assign `Range.Start` and `Range.End`, and read and set `Font.Italic`. `wdToggle` works for bold and italic. Each does what Word did in recorded runs.
 - **Ranges of a document editor (`f-office-docs`)**: `insert_at_range`, `move_range`, `collapse_range`, `duplicate_range`, `range_italic` and `set_range_italic` of `DocumentEditor`.
 - **Word's objects for macros (`f-office-macros-word`)**: `run_macro` runs one macro of a Word document on a `DocumentEditor`, with all of its edits in one undo step. The macro sees `ActiveDocument`, `ThisDocument`, `Application` and `Selection`, and the members `Range`, `Content`, `Text`, `Start`, `End`, `Font.Bold` and `Close`. A macro that uses another member stops there. No `foffice` command runs macros yet.
@@ -18,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **Macro engine (`f-office-macros`)**: the crate needs a newer Visual Blood engine file and refuses the earlier one. A host can exchange arrays of rows and columns (`HostValue::Array2D`) and error values (`HostValue::Error`) with a macro.
+- **Time limit of macros (`f-office-macros`)**: the macro engine may compute for 30 seconds by default, where it was 5, so that a busy computer does not stop a good macro.
 - **Bold on an empty range (`f-office-docs`)**: `set_range_bold` leaves an empty range as it is, as Word does, and `UnsupportedRange::EmptyFormat` is gone.
 - **Optional `collab` feature in `f-office-wasm`**: made `f-office-docs-collab` an optional `collab` Cargo feature (enabled by default) so render-only WebAssembly builds can omit collaborative CRDT support with `--no-default-features --features woff2` or `node packages/core/scripts/build.mjs --no-collab`, and recorded the active Cargo features in `dist/wasm/build.json` (thanks @benben-user).
 
