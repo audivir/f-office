@@ -486,6 +486,10 @@ impl<'d> Work<'d> {
             | Edit::SetParagraphProperties { .. }
             | Edit::ClearParagraphProperties { .. }
             | Edit::CopyFormatting { .. } => self.format(edit).map(Some),
+            Edit::SetMarkProperties {
+                paragraph,
+                properties,
+            } => self.format_mark(*paragraph, properties).map(|()| None),
             Edit::AddStyle { style } => self.add_style(*style).map(|()| None),
             Edit::SetList { .. } | Edit::ChangeListLevel { .. } | Edit::NewList { .. } => {
                 self.list(edit).map(Some)

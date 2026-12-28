@@ -31,6 +31,8 @@ pub enum HostValue {
     Currency(i64),
     /// A `Date`, in days from 30 December 1899.
     Date(f64),
+    /// A `Single`, such as the size of a font in Word.
+    Single(f32),
     /// A `Double`.
     Double(f64),
     /// A `String`.

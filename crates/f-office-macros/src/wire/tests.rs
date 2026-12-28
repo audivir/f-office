@@ -58,6 +58,7 @@ fn host_value(json: &Value) -> HostValue {
         "long" => HostValue::Long(integer(value)),
         "currency" => HostValue::Currency(integer(value)),
         "date" => HostValue::Date(value.as_f64().unwrap()),
+        "single" => HostValue::Single(value.to_string().parse().unwrap()),
         "double" => HostValue::Double(value.as_f64().unwrap()),
         "string" => HostValue::Text(text(value)),
         "object" => HostValue::Object(handle(&json["handle"])),
@@ -118,7 +119,7 @@ fn message(json: &Value) -> Message {
 #[test]
 fn a_reply_has_the_bytes_of_the_engines_vectors() {
     let vectors = vectors("host_replies");
-    assert_eq!(vectors.len(), 17);
+    assert_eq!(vectors.len(), 18);
     for vector in vectors {
         let reply = match vector["reply"].get("ok") {
             Some(value) => Ok(host_value(value)),
@@ -295,11 +296,23 @@ fn finished_with(value: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// The engine's vectors have a `Single` in a reply only.
+#[test]
+fn a_single_reads_as_it_is_written() {
+    let bytes = finished_with(&[0x10, 0, 0, 0x50, 0xc0]);
+    let Ok(Message::Finished(finished)) = decode_message(&bytes) else {
+        panic!("no end of a run");
+    };
+    assert_eq!(finished.arguments, [HostValue::Single(-3.25)]);
+    let short = decode_message(&finished_with(&[0x10]));
+    assert_eq!(short, Err(WireError::Truncated));
+}
+
 #[test]
 fn wrong_bytes_are_refused() {
     let error = |value: &[u8]| decode_message(&finished_with(value)).unwrap_err();
     assert_eq!(error(&[0x02, 2]), WireError::UnknownTag(2));
-    assert_eq!(error(&[0x10]), WireError::UnknownTag(0x10));
+    assert_eq!(error(&[0x11]), WireError::UnknownTag(0x11));
     let array = |rows: u8, items: u8| [vec![0x0e, rows, 0, 0, 0], vec![1, 0, items, 0], vec![0; 8]];
     assert_eq!(error(&array(0, 0).concat()), WireError::Dimensions);
     assert_eq!(error(&array(1, 1).concat()), WireError::TooLong);

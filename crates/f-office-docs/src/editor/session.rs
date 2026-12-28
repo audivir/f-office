@@ -13,6 +13,8 @@ mod insert;
 mod review;
 mod text;
 
+pub(super) use format::{font_family, font_size};
+
 use std::fmt;
 use std::sync::Arc;
 

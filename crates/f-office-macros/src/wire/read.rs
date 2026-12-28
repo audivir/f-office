@@ -113,6 +113,7 @@ impl<'b> Reader<'b> {
             tag::LONG => HostValue::Long(self.i32()?),
             tag::CURRENCY => HostValue::Currency(self.array().map(i64::from_le_bytes)?),
             tag::DATE => HostValue::Date(self.array().map(f64::from_le_bytes)?),
+            tag::SINGLE => HostValue::Single(self.array().map(f32::from_le_bytes)?),
             tag::DOUBLE => HostValue::Double(self.array().map(f64::from_le_bytes)?),
             tag::TEXT => HostValue::Text(self.text()?),
             tag::OBJECT => HostValue::Object(self.handle()?),

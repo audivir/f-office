@@ -186,6 +186,15 @@ pub enum Edit {
         /// The properties to set or remove.
         properties: Vec<RunProperty>,
     },
+    /// Sets or removes direct properties of the mark of `paragraph`, in the order of
+    /// `properties`, as [`Self::SetRunProperties`] sets those of the marks of a range. It
+    /// reaches the mark of the last paragraph, which no range holds.
+    SetMarkProperties {
+        /// The paragraph whose mark changes.
+        paragraph: NodeKey,
+        /// The properties to set or remove.
+        properties: Vec<RunProperty>,
+    },
     /// Removes the direct properties of the runs of `range` and of the marks that it holds,
     /// except their character style and their records of tracked changes.
     ClearRunProperties {

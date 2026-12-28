@@ -83,6 +83,11 @@
       "hex": "01000ffa070000"
     },
     {
+      "name": "ok_single_neg3_25",
+      "reply": { "ok": { "kind": "single", "value": -3.25 } },
+      "hex": "010010000050c0"
+    },
+    {
       "name": "ok_array2d_non_square_unequal_bounds",
       "reply": {
         "ok": {

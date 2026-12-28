@@ -88,7 +88,7 @@ fn each_member_says_what_it_reaches() {
     let unknown = [
         (document, "SaveAs2", Method, "Document.SaveAs2"),
         (part, "Duplicate", PropertyLet, "assigning Range.Duplicate"),
-        (font, "Underline", PropertyGet, "Font.Underline"),
+        (font, "Shadow", PropertyGet, "Font.Shadow"),
     ];
     for (receiver, member, kind, name) in unknown {
         let error = HostError::UnknownMember(name.to_owned());
@@ -283,4 +283,148 @@ fn new_text_at_an_end_belongs_to_the_range() {
     assert_eq!(italic, Ok(HostValue::Long(-1)));
     drop(host);
     assert_eq!(content(&mut editor).0, "d-raXYft\r");
+}
+
+/// The font of the range from `start` to `end` of the host's document.
+fn font(
+    host: &mut WordHost<'_, impl f_office_docs::editor::SourceHost>,
+    start: i32,
+    end: i32,
+) -> HostHandle {
+    let part = range(host, start, end);
+    object(use_of(host, part, "Font", PropertyGet, &[]))
+}
+
+#[test]
+fn each_underline_has_the_number_of_word() {
+    let mut editor = document("draft", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let font = font(&mut host, 0, 5);
+    let known = [
+        0, 1, 2, 3, 4, 6, 7, 9, 10, 11, 20, 23, 25, 26, 27, 39, 43, 55,
+    ];
+    for number in known {
+        let value = [HostValue::Long(number)];
+        use_of(&mut host, font, "Underline", PropertyLet, &value).unwrap();
+        let read = use_of(&mut host, font, "Underline", PropertyGet, &[]);
+        assert_eq!(read, Ok(HostValue::Long(number)));
+    }
+    let answer = use_of(
+        &mut host,
+        font,
+        "Underline",
+        PropertyLet,
+        &[HostValue::Long(5)],
+    );
+    assert_eq!(number(&answer), 5843);
+    // What Word does for `wdToggle` and `wdUndefined` here is not known.
+    for unknown in [9_999_998, 9_999_999] {
+        let value = [HostValue::Long(unknown)];
+        let answer = use_of(&mut host, font, "Underline", PropertyLet, &value);
+        assert!(matches!(answer, Err(HostError::InvalidArguments(_))));
+    }
+}
+
+#[test]
+fn a_size_lies_between_the_least_and_the_most_of_word() {
+    let mut editor = document("draft", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let font = font(&mut host, 0, 6);
+    let sizes = [
+        (HostValue::Integer(1), 1.0),
+        (HostValue::Single(14.99), 14.5),
+        (HostValue::Double(1638.0), 1638.0),
+    ];
+    for (points, size) in sizes {
+        let value = [points];
+        use_of(&mut host, font, "Size", PropertyLet, &value).unwrap();
+        let read = use_of(&mut host, font, "Size", PropertyGet, &[]);
+        assert_eq!(read, Ok(HostValue::Single(size)));
+    }
+    for points in [
+        f64::NAN,
+        f64::NEG_INFINITY,
+        -1.0,
+        0.0,
+        1639.0,
+        f64::INFINITY,
+    ] {
+        let value = [HostValue::Double(points)];
+        let answer = use_of(&mut host, font, "Size", PropertyLet, &value);
+        assert_eq!(number(&answer), 5843, "{points}");
+    }
+}
+
+#[test]
+fn the_name_of_a_font_is_empty_only_where_it_differs() {
+    let mut editor = document("draft", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let [first, whole] = [2, 5].map(|end| font(&mut host, 0, end));
+    let name = HostValue::Text("Courier New".to_owned());
+    let value = std::slice::from_ref(&name);
+    use_of(&mut host, first, "Name", PropertyLet, value).unwrap();
+    assert_eq!(use_of(&mut host, first, "Name", PropertyGet, &[]), Ok(name));
+    let mixed = use_of(&mut host, whole, "Name", PropertyGet, &[]);
+    assert_eq!(mixed, Ok(HostValue::Text(String::new())));
+}
+
+#[test]
+fn the_paragraphs_of_a_range_go_with_the_macro() {
+    let mut editor = document("draft\rsecond\rthird", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let part = range(&mut host, 2, 8);
+    let paragraphs = object(use_of(&mut host, part, "Paragraphs", PropertyGet, &[]));
+    let count = use_of(&mut host, paragraphs, "Count", PropertyGet, &[]);
+    assert_eq!(count, Ok(HostValue::Long(2)));
+    let two = [HostValue::Long(2)];
+    let mut found = vec![
+        object(use_of(&mut host, part, "Paragraphs", PropertyGet, &two)),
+        object(use_of(&mut host, paragraphs, "", PropertyGet, &two)),
+        object(use_of(&mut host, paragraphs, "Last", PropertyGet, &[])),
+    ];
+    let Ok(HostValue::Array(items)) = use_of(&mut host, paragraphs, "_NewEnum", PropertyGet, &[])
+    else {
+        panic!("no array");
+    };
+    assert_eq!(items.len(), 2);
+    found.extend(items.into_iter().skip(1).map(|item| object(Ok(item))));
+    for paragraph in &found {
+        let whole = object(use_of(&mut host, *paragraph, "Range", PropertyGet, &[]));
+        let second = [HostValue::Long(6), HostValue::Long(13)];
+        assert_eq!(places(&mut host, whole), second);
+    }
+    // The range, the collection, the four paragraphs and their ranges, and the first item.
+    assert_eq!(host.editor().held_ranges(), 11);
+    drop(host);
+    assert_eq!(editor.held_ranges(), 0);
+}
+
+/// The theme has no font for complex scripts. Word has a name there, which the host does not know.
+#[test]
+fn a_font_without_a_name_ends_the_macro() {
+    let body = r#"<w:p><w:r><w:rPr><w:rFonts w:asciiTheme="minorBidi"/></w:rPr><w:t>draft</w:t></w:r></w:p>"#;
+    let mut editor = DocumentEditor::from_docx_bytes(&docx(body).zip().unwrap()).unwrap();
+    let mut host = WordHost::new(&mut editor, 1);
+    let font = font(&mut host, 0, 5);
+    let answer = use_of(&mut host, font, "Name", PropertyGet, &[]);
+    assert!(
+        matches!(answer, Err(HostError::InvalidArguments(_))),
+        "{answer:?}"
+    );
+}
+
+#[test]
+fn a_paragraph_that_is_not_there_has_the_error_of_word() {
+    let mut editor = document("draft\rsecond\rthird", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let part = range(&mut host, 2, 8);
+    let paragraphs = object(use_of(&mut host, part, "Paragraphs", PropertyGet, &[]));
+    for wrong in [-1, 0, 3] {
+        let index = [HostValue::Long(wrong)];
+        for (receiver, member) in [(paragraphs, "Item"), (part, "Paragraphs")] {
+            let answer = use_of(&mut host, receiver, member, PropertyGet, &index);
+            assert_eq!(number(&answer), 5941);
+        }
+    }
+    assert_eq!(host.editor().held_ranges(), 2);
 }

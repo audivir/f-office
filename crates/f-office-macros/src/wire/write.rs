@@ -91,6 +91,7 @@ fn put_value(
         HostValue::Long(value) => put_number(out, tag::LONG, value.to_le_bytes()),
         HostValue::Currency(value) => put_number(out, tag::CURRENCY, value.to_le_bytes()),
         HostValue::Date(value) => put_number(out, tag::DATE, value.to_le_bytes()),
+        HostValue::Single(value) => put_number(out, tag::SINGLE, value.to_le_bytes()),
         HostValue::Double(value) => put_number(out, tag::DOUBLE, value.to_le_bytes()),
         HostValue::Text(text) => {
             out.push(tag::TEXT);

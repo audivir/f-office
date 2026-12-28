@@ -15,8 +15,6 @@ pub(super) struct Recorded {
     scenarios: &'static str,
     word: &'static str,
     calls: &'static str,
-    /// The macros that use a member which the host does not know yet.
-    unknown: &'static [&'static str],
     len: usize,
 }
 
@@ -26,7 +24,6 @@ pub(super) const RECORDED: [Recorded; 2] = [
         scenarios: include_str!("scenarios/scenarios.json"),
         word: include_str!("scenarios/word.json"),
         calls: include_str!("scenarios/calls.json"),
-        unknown: &[],
         len: 35,
     },
     Recorded {
@@ -34,16 +31,7 @@ pub(super) const RECORDED: [Recorded; 2] = [
         scenarios: include_str!("scenarios/members.json"),
         word: include_str!("scenarios/members-word.json"),
         calls: include_str!("scenarios/members-calls.json"),
-        unknown: &[
-            "other-font",
-            "wrong-size",
-            "size-steps",
-            "paragraphs",
-            "paragraph-ends",
-            "paragraph-ends-before",
-            "paragraph-ends-at-the-end",
-        ],
-        len: 41,
+        len: 48,
     },
 ];
 
@@ -61,7 +49,7 @@ pub(super) struct Scenario {
 }
 
 impl Recorded {
-    /// The macros whose members the host knows.
+    /// The macros of the set.
     pub(super) fn scenarios(&self) -> Vec<Scenario> {
         let scenarios: Value = serde_json::from_str(self.scenarios).unwrap();
         let word: Value = serde_json::from_str(self.word).unwrap();
@@ -76,7 +64,6 @@ impl Recorded {
                 caret: usize::try_from(scenario["selection"].as_u64().unwrap()).unwrap(),
                 mode: text(&scenario["mode"]),
             })
-            .filter(|scenario| !self.unknown.contains(&scenario.name.as_str()))
             .collect()
     }
 
@@ -116,17 +103,23 @@ fn written(value: &HostValue) -> Value {
         HostValue::Bool(on) => json!(on),
         HostValue::Integer(number) => json!(number),
         HostValue::Long(number) => json!(number),
+        HostValue::Single(number) => json!(number),
+        HostValue::Double(number) => json!(number),
         HostValue::Text(text) => json!(text),
+        HostValue::Array(items) => json!({"array": items.iter().map(written).collect::<Vec<_>>()}),
         HostValue::Object(handle) => json!({"object": [handle.object_id, handle.generation]}),
         other => panic!("{other:?}"),
     }
 }
 
-/// The value of the recorded form `value`, whose numbers are all `Long`.
+/// The value of the recorded form `value`, whose whole numbers are all `Long`.
 fn read(value: &Value) -> HostValue {
     match value {
         Value::Bool(on) => HostValue::Bool(*on),
-        Value::Number(number) => HostValue::Long(i32::try_from(number.as_i64().unwrap()).unwrap()),
+        Value::Number(number) => match number.as_i64() {
+            Some(whole) => HostValue::Long(i32::try_from(whole).unwrap()),
+            None => HostValue::Double(number.as_f64().unwrap()),
+        },
         Value::String(text) => HostValue::Text(text.clone()),
         other => HostValue::Object(handle(other)),
     }

@@ -11,10 +11,10 @@ use crate::instance::{Answer, Instance};
 use crate::limits::{CancelToken, Limits};
 
 /// The commit of Visual Blood that the engine is built from.
-pub const ENGINE_COMMIT: &str = "8773bf8e985867ea6cf192fe0fb112a5f30686be";
+pub const ENGINE_COMMIT: &str = "8987d6da46a6916223dfdce91b0872ac1eb40b4b";
 
 /// The checksum of the engine's module, SHA-256 in hexadecimal digits.
-pub const ENGINE_SHA256: &str = "9e2414aaa183547af54f166dc2091990b1b675c7c3171fcbbbc8fb16830a23e0";
+pub const ENGINE_SHA256: &str = "163269062eaaf32a1bbabf01a93e005c79b3483447863f86828810453e5108fb";
 
 /// The version of the engine's interface.
 pub const ENGINE_INTERFACE: u32 = 6;

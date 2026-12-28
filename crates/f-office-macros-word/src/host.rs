@@ -10,11 +10,14 @@ use f_office_macros::{
     SessionOptions, TypeLibraries,
 };
 
-use crate::arguments::{Arguments, is_toggle, place, side, switch, text};
+use crate::arguments::{
+    Arguments, UNDEFINED, half_points, is_toggle, place, side, switch, text, underline,
+    underline_number,
+};
 use crate::members::{Action, Class, Member, find};
 
-/// Word's `wdUndefined`, the value of a property that differs inside a range.
-const UNDEFINED: i32 = 9_999_999;
+/// `wdUndefined` as a font's size, which is a `Single`.
+const UNDEFINED_SIZE: f32 = 9_999_999.0;
 
 /// An object that a macro holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,10 @@ enum Object {
     Range(RangeId),
     /// The font of a range, which follows the range as the macro moves it.
     Font(RangeId),
+    /// The paragraphs that a range touches.
+    Paragraphs(RangeId),
+    /// The paragraph that holds an empty range.
+    Paragraph(RangeId),
 }
 
 impl Object {
@@ -35,13 +42,18 @@ impl Object {
             Self::Selection => Class::Selection,
             Self::Range(_) => Class::Range,
             Self::Font(_) => Class::Font,
+            Self::Paragraphs(_) => Class::Paragraphs,
+            Self::Paragraph(_) => Class::Paragraph,
         }
     }
 
     /// The range of the document that the object needs.
     const fn range(self) -> Option<RangeId> {
         match self {
-            Self::Range(range) | Self::Font(range) => Some(range),
+            Self::Range(range)
+            | Self::Font(range)
+            | Self::Paragraphs(range)
+            | Self::Paragraph(range) => Some(range),
             Self::Application | Self::Document | Self::Selection => None,
         }
     }
@@ -157,6 +169,7 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
             }
             Action::Start => long(self.bounds_of(object)?.start),
             Action::End => long(self.bounds_of(object)?.end),
+            Action::Paragraphs => self.paragraphs(object, arguments.at(0)),
             action => {
                 let range = object.range().ok_or(HostError::StaleHandle)?;
                 self.act_on_range(range, action, arguments)
@@ -178,6 +191,17 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
                 self.editor.set_range_text(range, &text).map_err(error)?;
                 Ok(HostValue::Empty)
             }
+            Action::Count
+            | Action::Item
+            | Action::Last
+            | Action::Items
+            | Action::ParagraphRange => self.act_on_paragraphs(range, action, value),
+            Action::Underline
+            | Action::SetUnderline
+            | Action::Size
+            | Action::SetSize
+            | Action::Name
+            | Action::SetName => self.act_on_font(range, action, value),
             Action::SetBold => {
                 let bold = self.switch_of("Font.Bold", value, range, DocumentEditor::range_bold)?;
                 self.editor.set_range_bold(range, bold).map_err(error)?;
@@ -198,6 +222,8 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
             Action::InsertAfter => {
                 self.insert(range, RangeSide::End, &text("Range.InsertAfter", value)?)
             }
+            Action::InsertParagraphBefore => self.insert(range, RangeSide::Start, "\r"),
+            Action::InsertParagraphAfter => self.insert(range, RangeSide::End, "\r"),
             Action::Duplicate => {
                 let copy = self.editor.duplicate_range(range).map_err(error)?;
                 Ok(self.hold(Object::Range(copy)))
@@ -239,6 +265,124 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
                 Ok(HostValue::Text(String::from_utf16_lossy(&units)))
             }
         }
+    }
+
+    /// Does `action`, a use of the underline, the size or the name of the font of `range`, with
+    /// the new value `value`.
+    fn act_on_font(
+        &mut self,
+        range: RangeId,
+        action: Action,
+        value: &HostValue,
+    ) -> Result<HostValue, HostError> {
+        match action {
+            Action::SetUnderline => {
+                let underline = underline("Font.Underline", value)?;
+                self.editor
+                    .set_range_underline(range, underline)
+                    .map_err(error)?;
+                Ok(HostValue::Empty)
+            }
+            Action::SetSize => {
+                let size = half_points("Font.Size", value)?;
+                self.editor
+                    .set_range_font_size(range, size)
+                    .map_err(error)?;
+                Ok(HostValue::Empty)
+            }
+            Action::SetName => {
+                let name = text("Font.Name", value)?;
+                self.editor.set_range_font(range, &name).map_err(error)?;
+                Ok(HostValue::Empty)
+            }
+            Action::Underline => {
+                let underline = self.editor.range_underline(range).map_err(error)?;
+                let number = underline.map_or(Some(UNDEFINED), underline_number);
+                number.map(HostValue::Long).ok_or_else(|| {
+                    HostError::InvalidArguments("the underline has no number".to_owned())
+                })
+            }
+            Action::Size => match self.editor.range_font_size(range).map_err(error)? {
+                None => Ok(HostValue::Single(UNDEFINED_SIZE)),
+                Some(half_points) => u16::try_from(half_points)
+                    .map(|half_points| HostValue::Single(f32::from(half_points) / 2.0))
+                    .map_err(|_| {
+                        HostError::InvalidArguments("the font is larger than Word's".to_owned())
+                    }),
+            },
+            _ => self.font_name(range),
+        }
+    }
+
+    /// The name of the font of `range`, which is empty when it differs inside the range. Text
+    /// that names no font ends the macro, as the name that Word gives it is not known.
+    fn font_name(&mut self, range: RangeId) -> Result<HostValue, HostError> {
+        if let Some(name) = self.editor.range_font(range).map_err(error)? {
+            return Ok(HostValue::Text(name));
+        }
+        self.at_first_unit(range, DocumentEditor::range_font)?
+            .map(|_| HostValue::Text(String::new()))
+            .ok_or_else(|| HostError::InvalidArguments("the text names no font".to_owned()))
+    }
+
+    /// `Paragraphs` of `object`: the paragraphs that it touches, or with the index `index` one
+    /// of them.
+    fn paragraphs(&mut self, object: Object, index: &HostValue) -> Result<HostValue, HostError> {
+        let range = match object.range() {
+            Some(range) => self.editor.duplicate_range(range),
+            None => self
+                .editor
+                .text_units()
+                .and_then(|end| self.editor.track_range(Utf16Range { start: 0, end })),
+        }
+        .map_err(error)?;
+        if *index == HostValue::Missing {
+            return Ok(self.hold(Object::Paragraphs(range)));
+        }
+        let item = self.act_on_paragraphs(range, Action::Item, index);
+        self.editor.release_range(range);
+        item
+    }
+
+    /// Does `action`, a use of the paragraphs that `range` touches, with the index `index`.
+    fn act_on_paragraphs(
+        &mut self,
+        range: RangeId,
+        action: Action,
+        index: &HostValue,
+    ) -> Result<HostValue, HostError> {
+        let paragraphs = self.editor.range_paragraphs(range).map_err(error)?;
+        let one = match action {
+            Action::Count => return long(paragraphs.len()),
+            Action::Items => {
+                let items = paragraphs.into_iter().map(|bounds| self.paragraph(bounds));
+                return items.collect::<Result<_, _>>().map(HostValue::Array);
+            }
+            Action::Item => place("Paragraphs.Item", index)?
+                .and_then(|number| number.checked_sub(1))
+                .and_then(|index| paragraphs.get(index)),
+            _ => paragraphs.last(),
+        };
+        let bounds = *one.ok_or_else(|| {
+            vba(
+                5941,
+                "The requested member of the collection does not exist.",
+            )
+        })?;
+        match action {
+            Action::ParagraphRange => self.range(bounds),
+            _ => self.paragraph(bounds),
+        }
+    }
+
+    /// A new object of the paragraph at `bounds`.
+    fn paragraph(&mut self, bounds: Utf16Range) -> Result<HostValue, HostError> {
+        let start = Utf16Range {
+            end: bounds.start,
+            ..bounds
+        };
+        let range = self.editor.track_range(start).map_err(error)?;
+        Ok(self.hold(Object::Paragraph(range)))
     }
 
     /// Puts `text` in at the `side` of `range`, which then holds it too.
@@ -304,15 +448,24 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
         if !is_toggle(value) {
             return switch(what, value);
         }
+        Ok(self.at_first_unit(range, state)? != TriState::On)
+    }
+
+    /// What `read` reads of the first character of `range`.
+    fn at_first_unit<V>(
+        &mut self,
+        range: RangeId,
+        read: fn(&DocumentEditor<S>, RangeId) -> Result<V, RangeError>,
+    ) -> Result<V, HostError> {
         let start = self.editor.range_bounds(range).map_err(error)?.start;
         let first = Utf16Range {
             start,
             end: start + 1,
         };
         let first = self.editor.track_range(first).map_err(error)?;
-        let is_on = state(self.editor, first);
+        let value = read(self.editor, first);
         self.editor.release_range(first);
-        Ok(is_on.map_err(error)? != TriState::On)
+        value.map_err(error)
     }
 
     /// Where the range that a macro gives as the argument `value` lies.

@@ -12,12 +12,14 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use f_office::Underline;
 use f_office::transaction::{
     Affinity, Commit, DocumentProtection, Edit, EditPosition, EditRange, HistoryMode, PositionMap,
-    PropertyOwner, RunProperty, SelectionFormat, SourceDocument, TriState,
+    RunProperty, SelectionFormat, SourceDocument, TriState,
 };
 
 use self::index::TextIndex;
+use super::session::{font_family, font_size};
 use super::{DocumentEditor, EditRefusal, Selection, SourceHost};
 
 /// The end of a paragraph in the text of a range.
@@ -488,7 +490,7 @@ impl<H: SourceHost> DocumentEditor<H> {
     ///
     /// Returns [`RangeError::Released`] and the refusal of the source.
     pub fn range_bold(&self, id: RangeId) -> Result<TriState, RangeError> {
-        self.range_switch(id, |format| format.bold)
+        self.range_format(id, |format| format.bold, TriState::Mixed)
     }
 
     /// Whether the text of the range `id` is italic, as [`Self::range_bold`] says it of bold.
@@ -497,15 +499,48 @@ impl<H: SourceHost> DocumentEditor<H> {
     ///
     /// Returns the errors of [`Self::range_bold`].
     pub fn range_italic(&self, id: RangeId) -> Result<TriState, RangeError> {
-        self.range_switch(id, |format| format.italic)
+        self.range_format(id, |format| format.italic, TriState::Mixed)
     }
 
-    /// The switch `of` of the formatting of the range `id`.
-    fn range_switch(
+    /// The underline of the text of the range `id`, read as [`Self::range_bold`] reads bold, or
+    /// `None` when it differs inside the range.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::range_bold`].
+    pub fn range_underline(&self, id: RangeId) -> Result<Option<Underline>, RangeError> {
+        self.range_format(id, |format| format.underline_kind, None)
+    }
+
+    /// The font size of the text of the range `id` in half points, read as [`Self::range_bold`]
+    /// reads bold, or `None` when it differs inside the range.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::range_bold`].
+    pub fn range_font_size(&self, id: RangeId) -> Result<Option<u32>, RangeError> {
+        self.range_format(id, |format| format.font_size_half_pt, None)
+    }
+
+    /// The font that the text of the range `id` asks for in its Latin slot, read as
+    /// [`Self::range_bold`] reads bold, or `None` when it differs inside the range or the text
+    /// names none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::range_bold`].
+    pub fn range_font(&self, id: RangeId) -> Result<Option<String>, RangeError> {
+        self.range_format(id, |format| format.font_family.clone(), None)
+    }
+
+    /// The value `of` of the formatting of the range `id`, or `mixed` when the end of the last
+    /// paragraph has another one than the text before it.
+    fn range_format<V: PartialEq>(
         &self,
         id: RangeId,
-        of: fn(&SelectionFormat) -> TriState,
-    ) -> Result<TriState, RangeError> {
+        of: impl Fn(&SelectionFormat) -> V,
+        mixed: V,
+    ) -> Result<V, RangeError> {
         let [start, end] = self.ranges.ends(id)?;
         let source = self.source();
         let range = EditRange::new(start.at, end.character_end());
@@ -526,7 +561,7 @@ impl<H: SourceHost> DocumentEditor<H> {
             return Ok(mark);
         }
         let text = text()?;
-        Ok(if text == mark { text } else { TriState::Mixed })
+        Ok(if text == mark { text } else { mixed })
     }
 
     /// Makes the text of the range `id` bold or not bold, with the paragraph ends that it
@@ -538,7 +573,7 @@ impl<H: SourceHost> DocumentEditor<H> {
     /// Returns [`UnsupportedRange::HalfCharacter`] for a range that the edit does not take, and
     /// the refusal of the source.
     pub fn set_range_bold(&mut self, id: RangeId, bold: bool) -> Result<(), RangeError> {
-        self.set_range_switch(id, RunProperty::Bold(Some(bold)), "b", bold)
+        self.set_range_format(id, vec![RunProperty::Bold(Some(bold))])
     }
 
     /// Makes the text of the range `id` italic or not italic, as [`Self::set_range_bold`] makes
@@ -548,17 +583,50 @@ impl<H: SourceHost> DocumentEditor<H> {
     ///
     /// Returns the errors of [`Self::set_range_bold`].
     pub fn set_range_italic(&mut self, id: RangeId, italic: bool) -> Result<(), RangeError> {
-        self.set_range_switch(id, RunProperty::Italic(Some(italic)), "i", italic)
+        self.set_range_format(id, vec![RunProperty::Italic(Some(italic))])
     }
 
-    /// Turns `property` of the text of the range `id` on or off, which is the element `w:name`
-    /// of the end of a paragraph.
-    fn set_range_switch(
+    /// Gives the text of the range `id` the underline `underline`, as [`Self::set_range_bold`]
+    /// makes it bold.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_range_bold`].
+    pub fn set_range_underline(
         &mut self,
         id: RangeId,
-        property: RunProperty,
-        name: &str,
-        is_on: bool,
+        underline: Underline,
+    ) -> Result<(), RangeError> {
+        self.set_range_format(id, vec![RunProperty::Underline(Some(underline))])
+    }
+
+    /// Gives the text of the range `id` the size `half_points`, also its complex script text, as
+    /// [`Self::set_range_bold`] makes it bold.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_range_bold`].
+    pub fn set_range_font_size(&mut self, id: RangeId, half_points: u32) -> Result<(), RangeError> {
+        self.set_range_format(id, font_size(half_points))
+    }
+
+    /// Gives the text of the range `id` the font `family` in the slots that a font command of
+    /// the editor sets, as [`Self::set_range_bold`] makes it bold. A font that the host has no
+    /// face for goes in the Latin slots only.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_range_bold`].
+    pub fn set_range_font(&mut self, id: RangeId, family: &str) -> Result<(), RangeError> {
+        let is_east_asian = self.host.east_asian_family(family) == Some(true);
+        self.set_range_format(id, font_family(family, is_east_asian))
+    }
+
+    /// Sets `properties` of the text of the range `id` and of the paragraph ends that it holds.
+    fn set_range_format(
+        &mut self,
+        id: RangeId,
+        properties: Vec<RunProperty>,
     ) -> Result<(), RangeError> {
         let [start, end] = self.ranges.ends(id)?;
         if self.protected()? {
@@ -572,15 +640,13 @@ impl<H: SourceHost> DocumentEditor<H> {
         if !is_empty(range) {
             edits.push(Edit::SetRunProperties {
                 range,
-                properties: vec![property],
+                properties: properties.clone(),
             });
         }
         if end.past_end {
-            let value = if is_on { "" } else { r#" w:val="0""# };
-            edits.push(Edit::SetPropertyElement {
-                owner: PropertyOwner::Mark(end.at.paragraph),
-                name: format!("w:{name}"),
-                xml: Some(format!("<w:{name}{value}/>")),
+            edits.push(Edit::SetMarkProperties {
+                paragraph: end.at.paragraph,
+                properties,
             });
         }
         if edits.is_empty() {
@@ -588,6 +654,17 @@ impl<H: SourceHost> DocumentEditor<H> {
         }
         self.edit_text(&edits)?;
         Ok(())
+    }
+
+    /// Where each paragraph that the range `id` touches lies, with its end: those whose text or
+    /// end the range holds, or for an empty range the one that holds its place.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::range_bounds`].
+    pub fn range_paragraphs(&self, id: RangeId) -> Result<Vec<Utf16Range>, RangeError> {
+        let bounds = self.range_bounds(id)?;
+        self.index(|index, _| Ok(index.paragraphs_of(bounds)))
     }
 
     /// Where the selection lies.

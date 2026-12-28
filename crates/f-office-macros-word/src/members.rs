@@ -10,6 +10,8 @@ pub(crate) enum Class {
     Selection,
     Range,
     Font,
+    Paragraphs,
+    Paragraph,
 }
 
 impl Class {
@@ -21,6 +23,17 @@ impl Class {
             Self::Selection => "Selection",
             Self::Range => "Range",
             Self::Font => "Font",
+            Self::Paragraphs => "Paragraphs",
+            Self::Paragraph => "Paragraph",
+        }
+    }
+
+    /// The member that an object of the class stands for where a macro names none.
+    const fn default_member(self) -> &'static str {
+        match self {
+            Self::Range => "Text",
+            Self::Paragraphs => "Item",
+            _ => "",
         }
     }
 }
@@ -43,6 +56,12 @@ pub(crate) enum Action {
     SetBold,
     Italic,
     SetItalic,
+    Underline,
+    SetUnderline,
+    Size,
+    SetSize,
+    Name,
+    SetName,
     SelectionRange,
     Select,
     Duplicate,
@@ -54,6 +73,14 @@ pub(crate) enum Action {
     IsInside,
     InsertBefore,
     InsertAfter,
+    InsertParagraphBefore,
+    InsertParagraphAfter,
+    Paragraphs,
+    Count,
+    Item,
+    Last,
+    Items,
+    ParagraphRange,
 }
 
 /// How a macro uses a member.
@@ -121,10 +148,19 @@ const fn of_place(
     }
 }
 
+/// The paragraphs of a `class` object, or with an index the one of that number.
+const fn paragraphs_of(class: Class) -> Member {
+    Member {
+        parameters: INDEX,
+        ..member(class, "Paragraphs", Access::Get, Action::Paragraphs)
+    }
+}
+
 const PLACES: &[&str] = &["Start", "End"];
+const INDEX: &[&str] = &["Index"];
 
 /// Every use of a member that the host knows.
-const MEMBERS: [Member; 28] = [
+const MEMBERS: [Member; 43] = [
     member(
         Class::Application,
         "ActiveDocument",
@@ -142,6 +178,7 @@ const MEMBERS: [Member; 28] = [
         ..member(Class::Document, "Range", Access::Get, Action::DocumentRange)
     },
     member(Class::Document, "Content", Access::Get, Action::Content),
+    paragraphs_of(Class::Document),
     member(Class::Document, "ReadOnly", Access::Get, Action::IsReadOnly),
     // The document leaves the application, with every edit that no save kept.
     Member {
@@ -191,14 +228,47 @@ const MEMBERS: [Member; 28] = [
             Action::InsertAfter,
         )
     },
+    member(
+        Class::Range,
+        "InsertParagraphBefore",
+        Access::Call,
+        Action::InsertParagraphBefore,
+    ),
+    member(
+        Class::Range,
+        "InsertParagraphAfter",
+        Access::Call,
+        Action::InsertParagraphAfter,
+    ),
+    paragraphs_of(Class::Range),
+    member(Class::Paragraphs, "Count", Access::Get, Action::Count),
+    Member {
+        parameters: INDEX,
+        ..member(Class::Paragraphs, "Item", Access::Get, Action::Item)
+    },
+    member(Class::Paragraphs, "Last", Access::Get, Action::Last),
+    // What `For Each` goes through.
+    member(Class::Paragraphs, "_NewEnum", Access::Get, Action::Items),
+    member(
+        Class::Paragraph,
+        "Range",
+        Access::Get,
+        Action::ParagraphRange,
+    ),
     member(Class::Font, "Bold", Access::Get, Action::Bold),
     member(Class::Font, "Bold", Access::Let, Action::SetBold),
     member(Class::Font, "Italic", Access::Get, Action::Italic),
     member(Class::Font, "Italic", Access::Let, Action::SetItalic),
+    member(Class::Font, "Underline", Access::Get, Action::Underline),
+    member(Class::Font, "Underline", Access::Let, Action::SetUnderline),
+    member(Class::Font, "Size", Access::Get, Action::Size),
+    member(Class::Font, "Size", Access::Let, Action::SetSize),
+    member(Class::Font, "Name", Access::Get, Action::Name),
+    member(Class::Font, "Name", Access::Let, Action::SetName),
 ];
 
 /// The use of the member `name` of a `class` object as `kind`, whatever the case of its letters.
-/// A range without a member stands for its text.
+/// An object without a member stands for its default member, such as a range for its text.
 ///
 /// # Errors
 ///
@@ -208,8 +278,8 @@ pub(crate) fn find(
     name: &str,
     kind: InvokeKind,
 ) -> Result<&'static Member, HostError> {
-    let name = if name.is_empty() && class == Class::Range {
-        "Text"
+    let name = if name.is_empty() {
+        class.default_member()
     } else {
         name
     };

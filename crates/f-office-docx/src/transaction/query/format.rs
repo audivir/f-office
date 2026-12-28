@@ -113,6 +113,8 @@ pub struct SelectionFormat {
     pub italic: TriState,
     /// An underline of any kind.
     pub underline: TriState,
+    /// The kind of the underline, which can be none (`None` when mixed).
+    pub underline_kind: Option<Underline>,
     /// One or two lines through the text.
     pub strike: TriState,
     /// Superscript, subscript or the baseline (`None` when mixed).
@@ -748,6 +750,7 @@ fn selection_format(
         bold: on(|look| look.bold),
         italic: on(|look| look.italic),
         underline: on(|look| look.underline != Underline::None),
+        underline_kind: uniform(texts, |text| Some(text.look.underline)),
         strike: on(|look| look.strike != Strike::None),
         vertical_align: uniform(texts, |text| Some(text.look.vertical)),
         font_family: uniform(texts, |text| text.look.name.clone()),

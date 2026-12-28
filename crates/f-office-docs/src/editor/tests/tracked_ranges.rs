@@ -460,3 +460,76 @@ fn italic_and_bold_do_not_change_each_other() {
     document.set_range_italic(end, true).unwrap();
     assert_eq!(states(&document, end), (off, on));
 }
+
+/// The underline, the size and the font of `range`.
+fn font_of(
+    document: &DocumentEditor,
+    range: RangeId,
+) -> (Option<Underline>, Option<u32>, Option<String>) {
+    (
+        document.range_underline(range).unwrap(),
+        document.range_font_size(range).unwrap(),
+        document.range_font(range).unwrap(),
+    )
+}
+
+#[test]
+fn a_font_reads_as_it_was_set_and_shows_where_it_differs() {
+    let mut document = editor_of(TWO);
+    let [part, whole] = [at(0, 5), at(0, 19)].map(|place| document.track_range(place).unwrap());
+    assert_eq!(font_of(&document, whole).0, Some(Underline::None));
+    let set = |document: &mut DocumentEditor, range| {
+        document.set_range_underline(range, Underline::Double)?;
+        document.set_range_font_size(range, 29)?;
+        document.set_range_font(range, "Courier New")
+    };
+    set(&mut document, part).unwrap();
+    let new = (
+        Some(Underline::Double),
+        Some(29),
+        Some("Courier New".to_owned()),
+    );
+    assert_eq!(font_of(&document, part), new);
+    assert_eq!(font_of(&document, whole), (None, None, None));
+
+    // The whole text has the end of the last paragraph too.
+    set(&mut document, whole).unwrap();
+    assert_eq!(font_of(&document, whole), new);
+}
+
+/// The font of the end of the last paragraph changes in the Latin slots only.
+#[test]
+fn the_last_end_of_a_paragraph_keeps_its_other_fonts() {
+    let mut document = editor_of(
+        r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="David"/></w:rPr></w:pPr><w:r><w:t>one</w:t></w:r></w:p>"#,
+    );
+    let mark = document.track_range(at(3, 4)).unwrap();
+    document.set_range_font(mark, "Courier New").unwrap();
+    let paragraph = document.source().paragraphs()[0];
+    let format = document.source().mark_format(paragraph).unwrap();
+    assert_eq!(format.font_family.as_deref(), Some("Courier New"));
+    assert_eq!(format.complex_font_family.as_deref(), Some("David"));
+}
+
+#[test]
+fn a_range_touches_the_paragraphs_that_it_holds_a_part_of() {
+    let mut document = editor_of(TWO);
+    let [first, second] = [at(0, 12), at(12, 19)];
+    let cases = [
+        (at(0, 19), vec![first, second]),
+        (at(11, 13), vec![first, second]),
+        (at(3, 12), vec![first]),
+        (at(11, 12), vec![first]),
+        (at(11, 11), vec![first]),
+        (at(12, 12), vec![second]),
+        (at(18, 19), vec![second]),
+    ];
+    for (place, paragraphs) in cases {
+        let range = document.track_range(place).unwrap();
+        assert_eq!(
+            document.range_paragraphs(range),
+            Ok(paragraphs),
+            "{place:?}"
+        );
+    }
+}

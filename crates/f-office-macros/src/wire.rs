@@ -159,4 +159,5 @@ mod tag {
     pub(super) const MISSING: u8 = 0x0d;
     pub(super) const ARRAY_2D: u8 = 0x0e;
     pub(super) const ERROR: u8 = 0x0f;
+    pub(super) const SINGLE: u8 = 0x10;
 }

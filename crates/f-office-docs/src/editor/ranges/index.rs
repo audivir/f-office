@@ -132,6 +132,19 @@ impl TextIndex {
             + usize::from(place.past_end))
     }
 
+    /// The paragraphs that `range`, whose places count, touches, each with its end.
+    pub(super) fn paragraphs_of(&self, range: Utf16Range) -> Vec<Utf16Range> {
+        let starts = self.paragraphs.iter().map(|(_, start)| *start);
+        let ends = starts.clone().skip(1).chain([self.units]);
+        let last = range.end.max(range.start + 1);
+        starts
+            .zip(ends)
+            .map(|(start, end)| Utf16Range { start, end })
+            .skip_while(|paragraph| paragraph.end <= range.start)
+            .take_while(|paragraph| paragraph.start < last)
+            .collect()
+    }
+
     /// The text of `range`, whose places count.
     pub(super) fn text(
         &self,
