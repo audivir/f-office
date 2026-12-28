@@ -1,6 +1,7 @@
 //! The paragraphs and runs of a story: run content, symbols, tracked changes, inline drawings
 //! and breaks.
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use f_office_units::{Edges, Length};
@@ -617,25 +618,171 @@ pub(super) fn bookmark_run(doc: &Document, node: NodeId) -> Option<Run> {
 /// spacing of its parts as it is and a reference still finds them on its line.
 fn push_inner_bookmarks(reader: &mut PartReader, node: NodeId, slots: &mut ParagraphSlots) {
     let doc = reader.doc;
-    let children: Vec<NodeId> = doc.child_elements(node).collect();
-    for (index, &child) in children.iter().enumerate() {
+    for child in doc.child_elements(node) {
         if doc.is(child, W, "bookmarkStart") {
-            let after = children.get(index + 1..).unwrap_or(&[]);
-            slots.extend_runs(bookmark_run_before(reader, child, after));
+            slots.extend_runs(bookmark_run(doc, child));
         } else {
             push_inner_bookmarks(reader, child, slots);
         }
     }
 }
 
-/// [`bookmark_run`] of a bookmark whose start `node` stands before the nodes `after`, with what
-/// it holds.
-fn bookmark_run_before(reader: &mut PartReader, node: NodeId, after: &[NodeId]) -> Option<Run> {
-    let run = bookmark_run(reader.doc, node)?;
-    Some(Run {
-        bookmarked: bookmarked_runs(reader, node, after),
-        ..run
-    })
+/// Collects what the bookmarks named in `wanted` hold inside `root`, stopping once every wanted
+/// bookmark has been found.
+pub(super) fn collect_bookmarked(
+    reader: &mut PartReader,
+    root: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+) -> HashMap<crate::bookmark::BookmarkKey, Bookmarked> {
+    let mut out = HashMap::new();
+    collect_bookmarked_node(reader, root, wanted, &mut out);
+    out
+}
+
+/// Collects what the bookmarks named in `wanted` hold across the body children `nodes`.
+pub(super) fn collect_bookmarked_nodes(
+    reader: &mut PartReader,
+    nodes: &[NodeId],
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+) -> HashMap<crate::bookmark::BookmarkKey, Bookmarked> {
+    let mut out = HashMap::new();
+    for &node in nodes {
+        if out.len() == wanted.len() {
+            break;
+        }
+        collect_bookmarked_node(reader, node, wanted, &mut out);
+    }
+    out
+}
+
+/// Walks a block- or table-level element `node` collecting bookmarked runs for the names in
+/// `wanted`, skipping unchosen alternate-content branches and non-body stories such as textboxes.
+pub(super) fn collect_bookmarked_node(
+    reader: &mut PartReader,
+    node: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    if out.len() == wanted.len() {
+        return;
+    }
+    reader.with_xml_space(node, |reader| {
+        let doc = reader.doc;
+        if doc.is(node, W, "p") {
+            collect_bookmarked_slots(reader, node, wanted, out);
+        } else if doc.is(node, MC, "AlternateContent") {
+            if let Some(branch) = shown_branch(&mut reader.again(), node) {
+                collect_bookmarked_node(reader, branch, wanted, out);
+            }
+        } else if is_bookmarked_container(doc, node) {
+            for child in doc.child_elements(node) {
+                if out.len() == wanted.len() {
+                    break;
+                }
+                collect_bookmarked_node(reader, child, wanted, out);
+            }
+        }
+    });
+}
+
+fn is_bookmarked_container(doc: &Document, node: NodeId) -> bool {
+    ["body", "tbl", "tr", "tc", "sdt", "sdtContent", "customXml"]
+        .iter()
+        .any(|local| doc.is(node, W, local))
+}
+
+fn collect_bookmarked_slots(
+    reader: &mut PartReader,
+    node: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    if out.len() == wanted.len() {
+        return;
+    }
+    reader.with_xml_space(node, |reader| {
+        let doc = reader.doc;
+        let children: Vec<NodeId> = doc.child_elements(node).collect();
+        for (index, &child) in children.iter().enumerate() {
+            if out.len() == wanted.len() {
+                break;
+            }
+            if !is_autofit_deleted(doc, child) && !is_indent_deleted(doc, child) {
+                collect_bookmarked_slot_child(reader, (&children, child, index), wanted, out);
+            }
+        }
+    });
+}
+
+fn collect_bookmarked_slot_child(
+    reader: &mut PartReader,
+    (children, child, index): (&[NodeId], NodeId, usize),
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    let doc = reader.doc;
+    let local = doc.element(child).map_or("", |e| e.name.local);
+    if doc.is(child, W, "bookmarkStart") {
+        let after = children.get(index + 1..).unwrap_or(&[]);
+        record_wanted_bookmark(reader, child, after, wanted, out);
+    } else if doc.is(child, crate::ns::M, "oMath") || doc.is(child, crate::ns::M, "oMathPara") {
+        collect_bookmarked_equation(reader, child, wanted, out);
+    } else if doc.is(child, MC, "AlternateContent") {
+        if let Some(branch) = shown_branch(&mut reader.again(), child) {
+            collect_bookmarked_slots(reader, branch, wanted, out);
+        }
+    } else if RunWrapper::of(local).is_some()
+        || local == "fldSimple"
+        || is_bidi_control(doc, child, local)
+    {
+        collect_bookmarked_slots(reader, child, wanted, out);
+    }
+}
+
+/// Whether `node` (with local name `local`) is a WordprocessingML bidirectional control wrapper.
+fn is_bidi_control(doc: &Document, node: NodeId, local: &str) -> bool {
+    matches!(local, "dir" | "bdo") && doc.is(node, W, local)
+}
+
+fn collect_bookmarked_equation(
+    reader: &mut PartReader,
+    node: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    let doc = reader.doc;
+    let children: Vec<NodeId> = doc.child_elements(node).collect();
+    for (index, &child) in children.iter().enumerate() {
+        if out.len() == wanted.len() {
+            break;
+        }
+        if doc.is(child, W, "bookmarkStart") {
+            let after = children.get(index + 1..).unwrap_or(&[]);
+            record_wanted_bookmark(reader, child, after, wanted, out);
+        } else {
+            collect_bookmarked_equation(reader, child, wanted, out);
+        }
+    }
+}
+
+fn record_wanted_bookmark(
+    reader: &mut PartReader,
+    node: NodeId,
+    after: &[NodeId],
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    let Some(name) = reader.doc.attribute(node, Some(W), "name") else {
+        return;
+    };
+    let key = crate::bookmark::BookmarkKey::new(name);
+    if !wanted.contains(&key) || out.contains_key(&key) {
+        return;
+    }
+    let held = bookmarked_runs(reader, node, after);
+    if !held.runs.is_empty() {
+        out.insert(key, held);
+    }
 }
 
 /// The text and the equation parts between the bookmark start `start` and its end among the nodes
@@ -828,12 +975,11 @@ fn collect_slots(
     reader.with_xml_space(node, |reader| {
         let doc = reader.doc;
         let mut alone_segments = None;
-        let children: Vec<NodeId> = doc.child_elements(node).collect();
-        for (child_index, &child) in children.iter().enumerate() {
+        for (child_index, child) in doc.child_elements(node).enumerate() {
             if !is_autofit_deleted(doc, child) && !is_indent_deleted(doc, child) {
                 collect_slot_child(
                     reader,
-                    (node, &children, child, child_index),
+                    (node, child, child_index),
                     equations,
                     &mut alone_segments,
                     slots,
@@ -845,7 +991,7 @@ fn collect_slots(
 
 fn collect_slot_child(
     reader: &mut PartReader,
-    (parent, children, child, child_index): (NodeId, &[NodeId], NodeId, usize),
+    (parent, child, child_index): (NodeId, NodeId, usize),
     equations: Equations,
     alone_segments: &mut Option<Vec<bool>>,
     slots: &mut ParagraphSlots,
@@ -894,11 +1040,10 @@ fn collect_slot_child(
             }
         }
         "bookmarkStart" => {
-            let after = children.get(child_index + 1..).unwrap_or(&[]);
-            slots.extend_runs(bookmark_run_before(reader, child, after));
+            slots.extend_runs(bookmark_run(doc, child));
         }
         "fldSimple" => collect_simple_field(reader, child, slots),
-        "dir" | "bdo" if doc.is(child, W, local) => {
+        _ if is_bidi_control(doc, child, local) => {
             collect_bidi_control(reader, (child, local), slots);
         }
         // The elements that draw nothing are left out: the properties of a paragraph and of

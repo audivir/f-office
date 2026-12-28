@@ -14,7 +14,8 @@ use super::links::{Hyperlink, LinkMark};
 use super::runs::text_of_runs;
 use super::{
     Block, Bookmarked, CodePart, CodeRun, Content, DateField, DocProperty, DropDownMark,
-    FileNameField, IfField, NumberRef, PageRef, Run, StyleRef, TextCase, paragraphs_mut,
+    FileNameField, IfField, NumberRef, PageRef, Run, StyleRef, TextCase, all_paragraphs,
+    paragraphs_mut,
 };
 use crate::params::{MAX_FIELD_DEPTH, TEXT_BUFFER_MARK_LENGTH};
 use crate::props::{CodeFormat, RunProps};
@@ -376,13 +377,41 @@ impl Updates {
     }
 }
 
+/// The case-folded names of the bookmarks whose text a shown `REF` field in `blocks` will update
+/// under `updates`; empty when `updates` does not update references or no such field exists.
+pub(super) fn referenced_bookmarks(
+    blocks: &[Block],
+    updates: Updates,
+) -> HashSet<crate::bookmark::BookmarkKey> {
+    if updates != Updates::References {
+        return HashSet::new();
+    }
+    let read = read_fields(all_paragraphs(blocks).into_iter().flat_map(|p| &p.runs));
+    read.iter()
+        .filter(|field| field.result && !field.locked && !field.nested)
+        .filter_map(|field| text_bookmark(&field.code))
+        .map(|name| crate::bookmark::BookmarkKey::new(&name))
+        .collect()
+}
+
 /// Replaces each `PAGE` and `NUMPAGES` field with the number that layout computes, and drops
 /// the field's stored result. Other fields keep their stored result. Fields may nest, and a
 /// field may span paragraphs. `updates` says which fields Word updates in the story. A field
 /// that begins while [`MAX_FIELD_DEPTH`] fields are open is read as content of the field around
 /// it, with a warning of `reader`.
 pub(super) fn resolve_fields(reader: &mut PartReader, blocks: &mut [Block], updates: Updates) {
-    resolve_fields_asking(reader, blocks, updates);
+    resolve_fields_asking(reader, blocks, updates, &HashMap::new());
+}
+
+/// [`resolve_fields`] with the pre-collected `bookmarked` runs of the bookmarks referenced by
+/// `REF` fields.
+pub(super) fn resolve_fields_with(
+    reader: &mut PartReader,
+    blocks: &mut [Block],
+    updates: Updates,
+    bookmarked: &HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    resolve_fields_asking(reader, blocks, updates, bookmarked);
 }
 
 /// [`resolve_fields`], and whether the value of a field depended on which bookmarks the story
@@ -392,6 +421,7 @@ pub(super) fn resolve_fields_asking(
     reader: &mut PartReader,
     blocks: &mut [Block],
     updates: Updates,
+    bookmarked: &HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
 ) -> bool {
     let mut bookmarks = BookmarkNames::default();
     any_content(blocks, &mut |content| {
@@ -403,8 +433,8 @@ pub(super) fn resolve_fields_asking(
         false
     });
     let mut paragraphs = paragraphs_mut(blocks);
-    let references = if updates == Updates::References {
-        updated_references(paragraphs.iter().flat_map(|p| &p.runs))
+    let references = if updates == Updates::References && !bookmarked.is_empty() {
+        updated_references(paragraphs.iter().flat_map(|p| &p.runs), bookmarked)
     } else {
         BTreeMap::new()
     };
@@ -672,16 +702,16 @@ impl<'r> ReadField<'r> {
 /// `\* MERGEFORMAT` the text has the formatting of the stored result, and with
 /// `\* CHARFORMAT` that of the field's code. A case switch, such as `\* Upper`, changes the
 /// letters. A field whose stored result is the same, and a locked one, keep that result.
-fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize, Vec<Run>> {
-    let (texts, read) = bookmarks_and_fields(runs);
+fn updated_references<'r>(
+    runs: impl Iterator<Item = &'r Run>,
+    texts: &HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) -> BTreeMap<usize, Vec<Run>> {
+    let read = read_fields(runs);
     let mut updated = BTreeMap::new();
     let shown = |field: &&ReadField<'_>| field.result && !field.locked && !field.nested;
     for field in read.iter().filter(shown) {
-        let held = text_bookmark(&field.code).and_then(|name| {
-            texts
-                .get(&crate::bookmark::BookmarkKey::new(&name))
-                .copied()
-        });
+        let held = text_bookmark(&field.code)
+            .and_then(|name| texts.get(&crate::bookmark::BookmarkKey::new(&name)));
         if let Some(runs) = held.and_then(|held| updated_reference(field, held)) {
             updated.insert(field.index, runs);
         }
@@ -689,26 +719,14 @@ fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize
     updated
 }
 
-/// What the bookmarks of `runs` hold, by their names, and the fields of `runs`, in the order in
-/// which they end.
-fn bookmarks_and_fields<'r>(
-    runs: impl Iterator<Item = &'r Run>,
-) -> (
-    HashMap<crate::bookmark::BookmarkKey, &'r Bookmarked>,
-    Vec<ReadField<'r>>,
-) {
-    let mut texts: HashMap<crate::bookmark::BookmarkKey, &Bookmarked> = HashMap::new();
+/// The fields of `runs`, in the order in which they end.
+fn read_fields<'r>(runs: impl Iterator<Item = &'r Run>) -> Vec<ReadField<'r>> {
     let mut read: Vec<ReadField<'r>> = Vec::new();
     let mut open: Vec<ReadField<'r>> = Vec::new();
     let mut begun = 0usize;
     for run in runs {
         for item in &run.content {
             match item {
-                Content::Bookmark(name) if !run.bookmarked.runs.is_empty() => {
-                    texts
-                        .entry(crate::bookmark::BookmarkKey::new(name))
-                        .or_insert(&run.bookmarked);
-                }
                 Content::FieldBegin => {
                     if let Some(outer) = open.last_mut() {
                         outer.nested = true;
@@ -728,7 +746,7 @@ fn bookmarks_and_fields<'r>(
             }
         }
     }
-    (texts, read)
+    read
 }
 
 /// The bookmark whose text the `REF` field of the code `code` shows, or none for another field and

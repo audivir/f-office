@@ -3678,6 +3678,72 @@ fn streamed_body_unwraps_body_level_custom_xml_identically_to_tree_reader() {
     assert_eq!(stream_warnings, dom_warnings);
 }
 
+#[test]
+fn streamed_and_dom_update_referenced_bookmarks_across_case_and_equations() {
+    use crate::mode::ModeRules;
+    use crate::reader::settings::ReaderSettings;
+
+    let xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+        r#"<w:body>"#,
+        r#"<w:p><w:bookmarkStart w:id="0" w:name="_TocUnused"/><w:r><w:t>Heading</w:t></w:r><w:bookmarkEnd w:id="0"/></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF totalmark </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF übersicht </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF EQVAL </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="TotalMark"/><w:r><w:t>Alpha</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="2" w:name="Übersicht"/><w:r><w:rPr><w:b/></w:rPr><w:t>Beta</w:t></w:r><w:bookmarkEnd w:id="2"/></w:p>"#,
+        r#"<w:p><m:oMath><w:bookmarkStart w:id="3" w:name="eqVal"/><m:r><m:t>42</m:t></m:r><w:bookmarkEnd w:id="3"/></m:oMath></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>"#,
+        r#"</w:body></w:document>"#,
+    );
+    let limits = f_office_xml::Limits::default();
+    let settings =
+        ReaderSettings::base().with_body_results(BodyFieldResults::ComputesFieldsAndReferences);
+    let scan = f_office_xml::scan_body_children(
+        xml.as_bytes(),
+        &[crate::ns::W, crate::ns::W_STRICT],
+        &crate::body::BodyWrapper::LOCALS,
+        &crate::revisions::TRACKED,
+        &limits,
+    )
+    .unwrap()
+    .expect("should scan UTF-8 body");
+    let doc =
+        Document::parse_with_aliases(xml.as_bytes(), &limits, crate::ns::STRICT_ALIASES).unwrap();
+    let body_node = doc
+        .child(doc.root().unwrap(), crate::ns::W, "body")
+        .unwrap();
+    let mut dom_w = crate::Warnings::new();
+    let dom_ids = crate::body::ParagraphIds::default();
+    let mut dom_r = crate::parts::Reading::new(&mut dom_w, &dom_ids, settings);
+    let dom = crate::parts::read_with(
+        &doc,
+        ("word/document.xml", body_node),
+        &mut dom_r,
+        |p, n| Body::read(p, n, (settings, ModeRules::default())),
+    );
+    let mut stream_w = crate::Warnings::new();
+    let stream_ids = crate::body::ParagraphIds::default();
+    let mut stream_r = crate::parts::Reading::new(&mut stream_w, &stream_ids, settings);
+    let streamed = Body::read_streamed(
+        xml.as_bytes(),
+        &scan,
+        ("word/document.xml", &limits),
+        &mut stream_r,
+        (settings, ModeRules::default()),
+    )
+    .unwrap();
+    assert_eq!(streamed.blocks, dom.blocks);
+    let texts: Vec<String> = super::all_paragraphs(&dom.blocks)
+        .into_iter()
+        .skip(1)
+        .take(3)
+        .map(|p| super::runs::text_of_runs(&p.runs))
+        .collect();
+    assert_eq!(texts, ["Alpha", "Beta", "42"]);
+}
+
 /// The body `xml`, read with the reading of the elements that a text element holds of the
 /// quirks `ElementsInText` and `ParagraphsInText` as `elements` and `paragraphs`.
 fn body_with_text_children(

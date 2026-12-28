@@ -20,7 +20,7 @@ pub(crate) use runs::{
 pub(crate) use section::first_column_width;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1183,8 +1183,6 @@ pub struct Run {
     /// The hyperlinks whose text starts or ends at the run, in order (**Link mark**). Only the
     /// text map reads them; layout does not.
     pub links: Vec<links::LinkMark>,
-    /// For the run that starts a bookmark: what an updated reference to it shows.
-    pub(crate) bookmarked: Bookmarked,
     /// Per-line display alignment when this run belongs to an equation standing alone on a
     /// `w:br`-delimited line inside a mixed paragraph.
     pub(crate) display_align: Option<crate::props::DisplayLineAlign>,
@@ -1401,7 +1399,6 @@ impl Run {
             record: self.record.clone(),
             code_format: None,
             links: Vec::new(),
-            bookmarked: Bookmarked::default(),
             display_align: self.display_align,
             format_change: self.format_change.clone(),
             comments: self.comments.clone(),
@@ -1678,7 +1675,14 @@ impl Body {
         let ends = out.sections.iter().map(|p| (p.end, p.start, &p.section));
         keep_section_ends(&mut out.blocks, ends, (settings, mode), 0..count);
         out.table_of_contents = toc::read(&out.blocks);
-        resolve_fields(reader, &mut out.blocks, settings.body_updates());
+        let updates = settings.body_updates();
+        let wanted = fields::referenced_bookmarks(&out.blocks, updates);
+        let bookmarked = if wanted.is_empty() {
+            HashMap::new()
+        } else {
+            runs::collect_bookmarked(reader, body, &wanted)
+        };
+        fields::resolve_fields_with(reader, &mut out.blocks, updates, &bookmarked);
         fields::keep_stored_properties(&mut out.blocks);
         out
     }
@@ -1742,6 +1746,20 @@ impl Body {
         } = children;
         out.finish_streamed_sections(parts);
 
+        let updates = settings.body_updates();
+        let wanted = fields::referenced_bookmarks(&out.blocks, updates);
+        let bookmarked = if wanted.is_empty() {
+            HashMap::new()
+        } else {
+            collect_streamed_bookmarked(
+                main_bytes,
+                streamed,
+                (main_part, xml_limits),
+                reading,
+                &wanted,
+            )?
+        };
+
         // Emit VML text-column warnings and resolve body-level fields using a minimal empty XML
         // document (neither step inspects XML nodes).
         let empty = Document::parse(b"<r/>", xml_limits).map_err(crate::Error::Xml)?;
@@ -1757,7 +1775,7 @@ impl Body {
                 let ends = out.sections.iter().map(|p| (p.end, p.start, &p.section));
                 keep_section_ends(&mut out.blocks, ends, (settings, mode), all);
                 out.table_of_contents = toc::read(&out.blocks);
-                resolve_fields(part_reader, &mut out.blocks, settings.body_updates());
+                fields::resolve_fields_with(part_reader, &mut out.blocks, updates, &bookmarked);
                 fields::keep_stored_properties(&mut out.blocks);
             },
         );
@@ -2023,10 +2041,18 @@ impl ChildBlocks {
     pub(crate) fn resolve_fields(
         &mut self,
         reader: &mut PartReader,
+        nodes: &[NodeId],
         settings: ReaderSettings,
     ) -> bool {
         let blocks = &mut self.body.blocks;
-        let asked = fields::resolve_fields_asking(reader, blocks, settings.body_updates());
+        let updates = settings.body_updates();
+        let wanted = fields::referenced_bookmarks(blocks, updates);
+        let bookmarked = if wanted.is_empty() {
+            HashMap::new()
+        } else {
+            runs::collect_bookmarked_nodes(reader, nodes, &wanted)
+        };
+        let asked = fields::resolve_fields_asking(reader, blocks, updates, &bookmarked);
         fields::keep_stored_properties(blocks);
         asked
     }
@@ -2351,6 +2377,50 @@ pub(crate) fn read_block(reader: &mut PartReader, node: NodeId) -> Option<Elemen
     } else {
         None
     }
+}
+
+/// Re-reads only the streamed body children that contain a `bookmarkStart` marker to gather the
+/// bookmarked runs of the `REF` targets in `wanted`.
+fn collect_streamed_bookmarked(
+    main_bytes: &[u8],
+    streamed: &f_office_xml::StreamedBody,
+    (main_part, xml_limits): (&str, &f_office_xml::Limits),
+    reading: &mut crate::parts::Reading<'_>,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+) -> Result<HashMap<crate::bookmark::BookmarkKey, Bookmarked>, crate::Error> {
+    let mut texts = HashMap::new();
+    for range in &streamed.children {
+        if texts.len() == wanted.len() {
+            break;
+        }
+        let Some(slice) = main_bytes.get(range.clone()).filter(|s| {
+            s.windows(b"bookmarkStart".len())
+                .any(|w| w == b"bookmarkStart")
+        }) else {
+            continue;
+        };
+        let mut frag = Document::parse_fragment_with_aliases_at(
+            slice,
+            &streamed.in_scope,
+            crate::ns::STRICT_ALIASES,
+            u64::try_from(range.start).unwrap_or(u64::MAX),
+            xml_limits,
+        )
+        .map_err(crate::Error::Xml)?;
+        frag.document_mut()
+            .strip_namespace_attributes(crate::ns::NOTE);
+        if let Some(&child) = frag.nodes().first() {
+            crate::parts::read_with(
+                frag.document(),
+                (main_part, child),
+                reading,
+                |part_reader, root_node| {
+                    runs::collect_bookmarked_node(part_reader, root_node, wanted, &mut texts);
+                },
+            );
+        }
+    }
+    Ok(texts)
 }
 
 /// Reads the paragraphs and tables of a story, such as a note or a text box.
