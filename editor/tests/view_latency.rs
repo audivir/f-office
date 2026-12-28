@@ -184,8 +184,7 @@ const CELL_STEPS: [(&str, Step); 4] = [
 const OUTLINE: &str = "the outline finds the page of each heading by a walk of the body's lines";
 
 /// The layout from a page checkpoint searches every checkpoint of the document in order, for the
-/// one to start from and for the place where the new pages meet the old ones (the cause of the
-/// same growth in the tests of the engine's work, `properties/tests/latency_tiers.rs`).
+/// one to start from and for the place where the new pages meet the old ones.
 const CHECKPOINTS: &str = "the layout searches every page checkpoint in order";
 
 /// The growths of today's editor that the test knows: the anchor, the step's name, the counter

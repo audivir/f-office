@@ -6,23 +6,16 @@
 use std::error::Error;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, Instant};
+
+use crate::program_files::{copy_program, write_program};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
-
-/// Keeps every start of a process out of the time in which a test writes a program file. The
-/// tests run on threads of one process, a process that starts holds a copy of each open file of
-/// this process until it runs its own program, and the system refuses to run a file that is open
-/// for writing ("Text file busy"). A write of a program file takes the lock alone; a start of a
-/// process shares it.
-static PROGRAM_FILES: RwLock<()> = RwLock::new(());
 
 /// A new empty folder for one test, in Cargo's folder for the temporary files of the tests. That
 /// folder is on the file system of the built `foffice`, so a test can link the program there
@@ -38,29 +31,12 @@ fn temp_dir(label: &str) -> TestResult<PathBuf> {
     Ok(dir)
 }
 
-/// Runs `command` to its end and gives its output, as [`Command::output`] does, and starts it
-/// while no test writes a program file.
-fn run(command: &mut Command) -> io::Result<Output> {
-    let child = {
-        let _start = PROGRAM_FILES.read().unwrap_or_else(PoisonError::into_inner);
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?
-    };
-    child.wait_with_output()
-}
-
 /// Puts the built `foffice` at `path`: a hard link to it, or a copy where the file system cannot
 /// link it.
 fn place_foffice(path: &Path) -> TestResult {
     let real_foffice = Path::new(env!("CARGO_BIN_EXE_foffice"));
-    let _write = PROGRAM_FILES
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
     if fs::hard_link(real_foffice, path).is_err() {
-        fs::copy(real_foffice, path)?;
+        copy_program(real_foffice, path)?;
     }
     Ok(())
 }
@@ -81,11 +57,7 @@ fn write_fake_desktop(script_path: &Path, marker: &Path, source_label: &str) -> 
          mv \"$tmp\" \"$out\"\n",
         marker = marker.display()
     );
-    let _write = PROGRAM_FILES
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    fs::write(script_path, script)?;
-    fs::set_permissions(script_path, fs::Permissions::from_mode(0o755))?;
+    write_program(script_path, &script)?;
     Ok(())
 }
 
@@ -124,10 +96,11 @@ fn foffice_positional_word_files_launch_desktop_detached_via_path() -> TestResul
     let marker = dir.join("invoked.txt");
     write_fake_desktop(&bin_dir.join("f-office-desktop"), &marker, "path")?;
 
-    let output = run(Command::new(env!("CARGO_BIN_EXE_foffice"))
+    let output = Command::new(env!("CARGO_BIN_EXE_foffice"))
         .args(["a.docx", "b.doc"])
         .env("PATH", &bin_dir)
-        .env("HOME", &home_dir))?;
+        .env("HOME", &home_dir)
+        .output()?;
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -158,10 +131,11 @@ fn foffice_desktop_subcommand_opens_empty_window_and_prefers_home_app_over_path(
         "home-app",
     )?;
 
-    let output = run(Command::new(env!("CARGO_BIN_EXE_foffice"))
+    let output = Command::new(env!("CARGO_BIN_EXE_foffice"))
         .args(["desktop"])
         .env("PATH", &bin_dir)
-        .env("HOME", &home_dir))?;
+        .env("HOME", &home_dir)
+        .output()?;
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -193,10 +167,11 @@ fn foffice_prefers_sibling_desktop_binary_next_to_executable() -> TestResult {
     )?;
     write_fake_desktop(&bin_dir.join("f-office-desktop"), &marker, "path")?;
 
-    let output = run(Command::new(&bundled_foffice)
+    let output = Command::new(&bundled_foffice)
         .args(["report.docx"])
         .env("PATH", &bin_dir)
-        .env("HOME", &home_dir))?;
+        .env("HOME", &home_dir)
+        .output()?;
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -224,9 +199,10 @@ fn bare_foffice_launches_sibling_desktop_binary_detached() -> TestResult {
         "bare-sibling",
     )?;
 
-    let output = run(Command::new(&bundled_foffice)
+    let output = Command::new(&bundled_foffice)
         .env("PATH", "")
-        .env("HOME", &dir))?;
+        .env("HOME", &dir)
+        .output()?;
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -248,9 +224,10 @@ fn bare_foffice_falls_back_to_help_when_desktop_absent() -> TestResult {
     let dir = temp_dir("bare-cli-only")?;
     let empty_home = dir.join("home");
     fs::create_dir_all(&empty_home)?;
-    let bare = run(Command::new(env!("CARGO_BIN_EXE_foffice"))
+    let bare = Command::new(env!("CARGO_BIN_EXE_foffice"))
         .env("PATH", "")
-        .env("HOME", &empty_home))?;
+        .env("HOME", &empty_home)
+        .output()?;
     assert_eq!(bare.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&bare.stderr).contains("Run `foffice --help`"));
     let _ = fs::remove_dir_all(&dir);
@@ -265,10 +242,11 @@ fn foffice_missing_desktop_reports_download_hint() -> TestResult {
     let dir = temp_dir("cli-only")?;
     let empty_home = dir.join("home");
     fs::create_dir_all(&empty_home)?;
-    let missing = run(Command::new(env!("CARGO_BIN_EXE_foffice"))
+    let missing = Command::new(env!("CARGO_BIN_EXE_foffice"))
         .args(["report.docx"])
         .env("PATH", "")
-        .env("HOME", &empty_home))?;
+        .env("HOME", &empty_home)
+        .output()?;
     assert!(!missing.status.success());
     let stderr = String::from_utf8_lossy(&missing.stderr);
     assert!(stderr.contains("https://f-office.org/download"), "{stderr}");
@@ -282,17 +260,17 @@ fn foffice_preserves_help_typos_and_cli_commands() -> TestResult {
     let bin = env!("CARGO_BIN_EXE_foffice");
 
     // Explicit help flags still print help and exit 0.
-    let short_help = run(Command::new(bin).args(["-h"]))?;
+    let short_help = Command::new(bin).args(["-h"]).output()?;
     assert!(short_help.status.success());
     assert!(String::from_utf8_lossy(&short_help.stdout).contains("Run `foffice --help`"));
 
     // Subcommand typos still get clap's usage error (exit 2).
-    let typo = run(Command::new(bin).args(["conver"]))?;
+    let typo = Command::new(bin).args(["conver"]).output()?;
     assert_eq!(typo.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&typo.stderr).contains("convert"));
 
     // Standard CLI commands work unaffected.
-    let ver = run(Command::new(bin).args(["--version"]))?;
+    let ver = Command::new(bin).args(["--version"]).output()?;
     assert!(ver.status.success());
     Ok(())
 }

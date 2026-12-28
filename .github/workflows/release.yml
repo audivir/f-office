@@ -255,7 +255,7 @@ jobs:
         if: matrix.native
         env:
           FOFFICE_RELEASE_BUILD: "1"
-        run: cargo test --release -p f-office-cli --target ${{ matrix.target }} --test updater_integration
+        run: cargo test --release -p f-office-cli --target ${{ matrix.target }} --test integration updater_integration
       - name: Verify packaged archive self-upgrades a previous release over localhost
         if: matrix.native
         shell: bash
@@ -409,7 +409,7 @@ jobs:
             . -> target
             editor -> target
       - name: Run CLI updater integration tests
-        run: cargo test -p f-office-cli --test updater_integration
+        run: cargo test -p f-office-cli --test integration updater_integration
       - name: Run desktop updater interaction & E2E tests
         run: |
           cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --test desktop_updater_interaction --test desktop_updater_e2e

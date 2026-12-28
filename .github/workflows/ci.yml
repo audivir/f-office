@@ -75,7 +75,7 @@ jobs:
             . -> target
             editor -> target
       - name: Run CLI updater integration tests
-        run: cargo test -p f-office-cli --test updater_integration
+        run: cargo test -p f-office-cli --test integration updater_integration
       - name: Run desktop updater interaction & cross-platform E2E tests
         run: |
           cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --test desktop_updater_interaction --test desktop_updater_e2e
