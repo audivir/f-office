@@ -157,10 +157,37 @@ struct TableNodes<'d> {
     /// How many rows at the table's top are head rows.
     head_rows: usize,
     /// The row elements of the head, then those of the body, each in the order of their pages
-    /// and of their rows.
+    /// and of their rows ([`RowNodes::key`]), which holds each key once.
     rows: [Vec<RowNodes>; 2],
     /// Whether each row of the table has an element.
     laid: Vec<bool>,
+    /// The first row without an element, or the count of rows when each has one: every row
+    /// before it has one.
+    first_unlaid: usize,
+}
+
+impl TableNodes<'_> {
+    /// The rows before the row `row`, from 0, that have no element, in their order.
+    fn unlaid_before(&self, row: usize) -> Vec<usize> {
+        (self.first_unlaid..row)
+            .filter(|&earlier| self.laid.get(earlier) == Some(&false))
+            .collect()
+    }
+
+    /// Keeps `laid`, the elements of the part of a row on a page, at the place `at` among the
+    /// rows of the head (`part` 0) or of the body (1), and notes that its row has an element.
+    fn keep(&mut self, part: usize, at: usize, laid: RowNodes) {
+        let row = laid.row;
+        if let Some(rows) = self.rows.get_mut(part) {
+            rows.insert(at.min(rows.len()), laid);
+        }
+        if let Some(flag) = self.laid.get_mut(row) {
+            *flag = true;
+        }
+        while self.laid.get(self.first_unlaid) == Some(&true) {
+            self.first_unlaid += 1;
+        }
+    }
 }
 
 /// The element of the part of one row of a table on one page, with its cells' elements.
@@ -169,6 +196,13 @@ struct RowNodes {
     /// The row, from 0.
     row: usize,
     cells: Vec<usize>,
+}
+
+impl RowNodes {
+    /// The page and the row, by which the rows of a head or a body are in order.
+    const fn key(&self) -> (usize, usize) {
+        (self.page, self.row)
+    }
 }
 
 /// The elements of a hyperlink, with the pages whose annotations it names.
@@ -695,6 +729,7 @@ impl<'d> Builder<'d> {
             head_rows,
             rows: [Vec::new(), Vec::new()],
             laid: vec![false; cells.rows.len()],
+            first_unlaid: 0,
         });
         let place = self.tables.len() - 1;
         self.table_places.insert(key, place);
@@ -705,26 +740,18 @@ impl<'d> Builder<'d> {
     /// place `table` of [`Self::tables`] on the page `page`, which it adds when no item showed
     /// them before, after an element on that page for each earlier row that has none.
     fn row_part(&mut self, table: usize, row: usize, page: usize) -> Option<&[usize]> {
-        let found = |nodes: &TableNodes<'_>| {
-            let part = usize::from(row >= nodes.head_rows);
-            let rows = nodes.rows.get(part)?;
-            rows.iter()
-                .position(|laid| (laid.page, laid.row) == (page, row))
-                .map(|at| (part, at))
-        };
         let nodes = self.tables.get(table)?;
-        if found(nodes).is_none() {
-            let earlier: Vec<usize> = (0..row)
-                .filter(|&earlier| nodes.laid.get(earlier) == Some(&false))
-                .collect();
-            for earlier in earlier {
+        let part = usize::from(row >= nodes.head_rows);
+        let found = (nodes.rows.get(part)?).binary_search_by_key(&(page, row), RowNodes::key);
+        let at = if let Ok(at) = found {
+            at
+        } else {
+            for earlier in nodes.unlaid_before(row) {
                 self.add_row_part(table, earlier, page);
             }
-            self.add_row_part(table, row, page);
-        }
-        let nodes = self.tables.get(table)?;
-        let (part, at) = found(nodes)?;
-        let laid = nodes.rows.get(part)?.get(at)?;
+            self.add_row_part(table, row, page)?
+        };
+        let laid = self.tables.get(table)?.rows.get(part)?.get(at)?;
         Some(&laid.cells)
     }
 
@@ -732,11 +759,10 @@ impl<'d> Builder<'d> {
     /// of [`Self::tables`] on the page `page`, among the rows of its head or body in the order of
     /// their pages and rows, with an element for each of its cells: a header cell in the head,
     /// and in the body for the row's first cell where the table's look gives its first column
-    /// formatting of its own, else a data cell.
-    fn add_row_part(&mut self, table: usize, row: usize, page: usize) {
-        let Some(nodes) = self.tables.get(table) else {
-            return;
-        };
+    /// formatting of its own, else a data cell. Gives the place of the row's element among the
+    /// rows of its head or body; none for a table that it does not hold.
+    fn add_row_part(&mut self, table: usize, row: usize, page: usize) -> Option<usize> {
+        let nodes = self.tables.get(table)?;
         let in_head = row < nodes.head_rows;
         let section = match nodes.head {
             Some(head) if in_head => head,
@@ -745,8 +771,8 @@ impl<'d> Builder<'d> {
         let count = nodes.cells.rows.get(row).map_or(0, Vec::len);
         let first_column = nodes.cells.first_column;
         let part = usize::from(!in_head);
-        let at = nodes.rows.get(part).map_or(0, |rows| {
-            rows.partition_point(|laid| (laid.page, laid.row) <= (page, row))
+        let at = (nodes.rows.get(part)).map_or(0, |rows| {
+            rows.partition_point(|laid| laid.key() <= (page, row))
         });
         let element = self.nodes.len();
         self.nodes
@@ -765,14 +791,9 @@ impl<'d> Builder<'d> {
                 self.add(role, element)
             })
             .collect();
-        if let Some(nodes) = self.tables.get_mut(table) {
-            if let Some(rows) = nodes.rows.get_mut(part) {
-                rows.insert(at.min(rows.len()), RowNodes { page, row, cells });
-            }
-            if let Some(laid) = nodes.laid.get_mut(row) {
-                *laid = true;
-            }
-        }
+        let nodes = self.tables.get_mut(table)?;
+        nodes.keep(part, at, RowNodes { page, row, cells });
+        Some(at)
     }
 
     /// Adds an element for each row of each table that has none, on the last page of the
@@ -786,11 +807,7 @@ impl<'d> Builder<'d> {
                 .map(|laid| laid.page)
                 .max()
                 .unwrap_or_default();
-            let empty: Vec<usize> = (nodes.laid.iter().enumerate())
-                .filter(|(_, laid)| !**laid)
-                .map(|(row, _)| row)
-                .collect();
-            for row in empty {
+            for row in nodes.unlaid_before(nodes.laid.len()) {
                 self.add_row_part(table, row, last_page);
             }
         }
