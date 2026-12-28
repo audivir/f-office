@@ -19,17 +19,18 @@ mod words;
 use super::decisions::{BracketBar, MarkupFit};
 use crate::body::{Block, Content, ParagraphId, Run};
 use crate::comments::Comments;
-use crate::grid::{DOT, Device};
+use crate::grid::{DOT, Device, Rounding};
 use crate::item_sources::{ItemSource, walked};
 use crate::lines::CommentIndex;
 use crate::props::{FontRef, LineSpacing, RunProps};
 use crate::styles::Styles;
+use f_office_fonts::FontId;
 
 use crate::params::{
     BALLOON_BOTTOM, BALLOON_PADDING, BALLOON_SIZE, BALLOON_START, BALLOON_TOP, BALLOON_WIDTH,
-    MARKUP_GRAY_START as GRAY_START, MARKUP_PAPER_MARGIN as PAPER_MARGIN, MARKUP_REACH,
-    MARKUP_SCALE_STEPS as STEPS, MARKUP_TOP_OFFSET as TOP_OFFSET_TENTHS, MARKUP_X_PIVOT as X_PIVOT,
-    MORE_BUTTON_WIDTH,
+    MARKUP_FORM_SCALE_STEPS as FORM_STEPS, MARKUP_GRAY_START as GRAY_START,
+    MARKUP_PAPER_MARGIN as PAPER_MARGIN, MARKUP_REACH, MARKUP_SCALE_STEPS as STEPS,
+    MARKUP_TOP_OFFSET as TOP_OFFSET_TENTHS, MARKUP_X_PIVOT as X_PIVOT, MORE_BUTTON_WIDTH,
 };
 
 /// The style whose size balloon text has.
@@ -206,31 +207,25 @@ impl CommentMarkup<'_> {
     }
 }
 
-/// Where a balloon's connector meets the text: the top and the bottom of the line of its anchor
-/// on the page, the level of its connector there, and the place on the line of what the
+/// Where a balloon and its connector meet the text: the top and the bottom of the line of its
+/// anchor on the page, as a comment's fill takes them, and the place on the line of what the
 /// balloon is for, or none for what has no place on the line, such as a change of a paragraph's
 /// properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct AnchorLine {
-    /// The top of the line, from the top of the page.
+    /// The top of the line's fill of a comment's range (**Comment fill**), from the top of the
+    /// page, where the balloon stands when it has room.
     pub(super) top: Length,
-    /// The bottom of the line's box, from the top of the page.
+    /// The bottom of that fill, where a connector meets an anchor with a place on the line.
     pub(super) bottom: Length,
-    /// The bottom of the line's fill of a comment's range (**Comment fill**), from the top of
-    /// the page, where a connector meets an anchor with a place on the line.
-    pub(super) level: Length,
     /// The place of the anchor across the page.
     pub(super) at: Option<Length>,
 }
 
-/// The places of a body line that its balloons' anchors and its comments' fills take: its top
-/// and its bottom on the page, the top and the bottom of its fills, and the left and right
-/// edges of its pieces in visual order, with the piece at each visual place.
+/// The places of a body line that its balloons' anchors and its comments' fills take: the top
+/// and the bottom of its fills on the page, and the left and right edges of its pieces in visual
+/// order, with the piece at each visual place.
 pub(super) struct LineEdges<'l> {
-    /// The top of the line, from the top of the page.
-    pub(super) top: Length,
-    /// The bottom of the line's box, from the top of the page.
-    pub(super) bottom: Length,
     /// The top and the bottom of the line's fills of comments' ranges, and whether they reach
     /// over the spaces at the line's end.
     pub(super) fill: ((Length, Length), bool),
@@ -244,18 +239,14 @@ pub(super) struct LineEdges<'l> {
 }
 
 impl<'l> LineEdges<'l> {
-    /// The line from `top` down by `height`, whose comments' fills reach as `fill` says and
-    /// whose brackets' bar is `bracket`, of the pieces with the `edges` in visual order and the
-    /// `order` of the places.
+    /// The line whose comments' fills reach as `fill` says and whose brackets' bar is `bracket`,
+    /// of the pieces with the `edges` in visual order and the `order` of the places.
     pub(super) fn new(
-        (top, height): (Length, Length),
         (fill, bracket): (((Length, Length), bool), Option<BracketBar>),
         edges: &'l [(Length, Length)],
         order: &'l [usize],
     ) -> Self {
         Self {
-            top,
-            bottom: top + height,
             fill,
             bracket,
             edges,
@@ -266,9 +257,8 @@ impl<'l> LineEdges<'l> {
     /// The line with the anchor at `at`.
     const fn line(&self, at: Option<Length>) -> AnchorLine {
         AnchorLine {
-            top: self.top,
-            bottom: self.bottom,
-            level: self.fill.0.1,
+            top: self.fill.0.0,
+            bottom: self.fill.0.1,
             at,
         }
     }
@@ -437,7 +427,7 @@ impl<'a> CommentMarkup<'a> {
 /// The map from a page's own points to the paper: x' = x0 + x * scale, and the same for y from
 /// y0, with the scale as a fraction, its numerator and its denominator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Transform {
+pub(super) struct Transform {
     scale: (i64, i64),
     x0: Length,
     y0: Length,
@@ -457,18 +447,20 @@ impl Transform {
         let span = (right + dots(MARKUP_REACH)).units().max(1);
         match fit {
             MarkupFit::PageInSteps => Self::in_steps(device, (width, height), span),
-            // The span fills the form's width at the exact scale, from the paper's left edge,
-            // and the page is centered on the form's height. The top counts in `i128`.
+            // The span fills the form's width at the nearest whole step of the scale, from the
+            // paper's left edge, and the page is centered on the form's height at the unrounded
+            // fit, as `PageInSteps` centers it.
             MarkupFit::FormWidth {
                 form: (across, down),
             } => {
+                let steps = div_round(across.units() * FORM_STEPS, span);
                 let top = div_round_i128(
                     i128::from(down.units()) * i128::from(span)
                         - i128::from(height.units()) * i128::from(across.units()),
                     2 * i128::from(span),
                 );
                 Self {
-                    scale: (across.units(), span),
+                    scale: (steps, FORM_STEPS),
                     x0: Length::ZERO,
                     y0: Length::from_units(i64::try_from(top).unwrap_or(0)),
                 }
@@ -608,7 +600,6 @@ impl Layout<'_> {
         let line = AnchorLine {
             top,
             bottom,
-            level: bottom,
             at: first.map(|line| line.text.left),
         };
         let color = rgb(self.context.authors.markup(&deletion.author).text);
@@ -807,18 +798,20 @@ impl Layout<'_> {
         &mut self,
         (page, by_page, labels): (usize, &PageBalloonsIndex, &[String]),
         column: &crate::body::Section,
-        room: stack::Room,
+        (room, paper): (stack::Room, Option<Transform>),
     ) -> Vec<Stacked> {
         let balloons = self.page_balloons(page, by_page, labels);
         let mut found = Vec::with_capacity(balloons.len());
         let mut needs = Vec::with_capacity(balloons.len());
         let mut bottom: Option<Length> = None;
+        // Comments keep the dots of the page; balloons holding only Word's own words step on paper.
+        let steps = |kind: BalloonKind| paper.filter(|_| kind.holds_words_only());
         for balloon in balloons {
             let anchor = balloon.anchor.top;
+            let story = (self.balloon_story(balloon.kind, paper), steps(balloon.kind));
             let top = bottom.map_or(anchor, |bottom| anchor.max(bottom + room.gap));
             let inside = top + room.above;
-            let (text, end, bottoms) =
-                self.story_lines_in(column, &balloon.blocks, inside, BALLOON);
+            let (text, end, bottoms) = self.story_lines_in(column, &balloon.blocks, inside, story);
             bottom = Some(end + room.below);
             needs.push(stack::Need {
                 anchor,
@@ -839,8 +832,10 @@ impl Layout<'_> {
                 continue;
             }
             let inside = place.top + room.above;
+            let kind = stacked.balloon.kind;
+            let story = (self.balloon_story(kind, paper), steps(kind));
             let (text, end, bottoms) =
-                self.story_lines_again(column, &stacked.balloon.blocks, inside, BALLOON);
+                self.story_lines_again(column, &stacked.balloon.blocks, inside, story);
             let lines = text_lines(&bottoms, inside, end);
             let shown = place
                 .lines
@@ -873,7 +868,7 @@ impl Layout<'_> {
         let mut items = Vec::new();
         let left = right + dots(BALLOON_START);
         let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
-        let column = balloon_column(section, (left, dots(BALLOON_WIDTH)));
+        let column = balloon_column(section, (left, dots(BALLOON_WIDTH - 2 * BALLOON_PADDING)));
         let room = stack::Room {
             top: section.top,
             bottom: section.height - section.bottom,
@@ -887,7 +882,7 @@ impl Layout<'_> {
             text,
             end,
             ..
-        } in self.stacked_balloons((page, by_page, labels), &column, room)
+        } in self.stacked_balloons((page, by_page, labels), &column, (room, None))
         {
             let end = end + room.below;
             let balloon_box = (left, top, dots(BALLOON_WIDTH), end - top);
@@ -926,7 +921,7 @@ impl Layout<'_> {
         let mut items = Vec::new();
         let left = right + round.left;
         let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
-        let column = balloon_column(section, (left, round.width));
+        let column = balloon_column(section, (left, round.text_width));
         let room = stack::Room {
             top: section.top,
             bottom: section.height - section.bottom,
@@ -940,7 +935,7 @@ impl Layout<'_> {
             text,
             end,
             cut,
-        } in self.stacked_balloons((page, by_page, labels), &column, room)
+        } in self.stacked_balloons((page, by_page, labels), &column, (room, Some(t)))
         {
             let Balloon {
                 anchor,
@@ -977,6 +972,83 @@ impl Layout<'_> {
         items
     }
 
+    /// The items `text` of a balloon that holds only Word's own words and that this layout laid
+    /// out, written for the paper that holds the page by `t` under
+    /// [`BalloonShape::Round`](crate::quirks::BalloonShape::Round): each line keeps its start,
+    /// and each glyph follows the one before it by that one's width in whole paper dots.
+    pub(super) fn on_paper(&self, mut text: Vec<Item>, t: Transform) -> Vec<Item> {
+        if super::decisions::round_balloons(&self.context.quirks).is_none() {
+            return text;
+        }
+        let Some(size) = self.balloon_size() else {
+            return text;
+        };
+        // the baseline and the end of the glyph before.
+        let mut before: Option<(Length, Length)> = None;
+        for item in &mut text {
+            let Item::Glyphs(run) = item else { continue };
+            for glyph in &mut run.glyphs {
+                if let Some((baseline, end)) = before
+                    && baseline == glyph.y
+                {
+                    glyph.x = end;
+                }
+                before = (self.width_on_paper((run.font, glyph.id), size, t))
+                    .map(|width| (glyph.y, glyph.x + width));
+            }
+        }
+        text
+    }
+
+    /// The size of the text of a balloon that holds only Word's own words.
+    fn balloon_size(&self) -> Option<Length> {
+        Length::from_half_points(label_props(self.styles, "").size.unwrap_or(BALLOON_SIZE))
+    }
+
+    /// The dots per em of the paper that holds the page by `t` for text of the size `size` on the
+    /// page: the size on the paper counts in whole twips.
+    fn paper_dots(&self, size: Length, t: Transform) -> i64 {
+        let twips = div_round(t.len(size).units(), Length::UNITS_PER_TWIP);
+        let size = Length::from_units(twips * Length::UNITS_PER_TWIP);
+        self.device.count(size, Rounding::HalfUp)
+    }
+
+    /// The width on the page of the glyph `glyph` of the font `font` at the size `size` as
+    /// round balloons step Word's own words on the paper that holds the page by `t`.
+    fn width_on_paper(
+        &self,
+        (font, glyph): (FontId, u32),
+        size: Length,
+        t: Transform,
+    ) -> Option<Length> {
+        let per_em = self.paper_dots(size, t);
+        let dots = self.shaper.width_in_dots(font, glyph, per_em)?;
+        Some(t.page_len(self.device.dots(dots)))
+    }
+
+    /// The story of the balloon of the kind `kind`, with the steps of Word's own words on `paper`.
+    fn balloon_story(&self, kind: BalloonKind, paper: Option<Transform>) -> super::Story {
+        if !kind.holds_words_only() {
+            return BALLOON;
+        }
+        let steps = (paper.zip(self.balloon_size())).map(|(t, size)| {
+            let per_em = self.paper_dots(size, t);
+            let em = t.page_len(self.device.dots(per_em));
+            (
+                per_em,
+                div_round(
+                    em.units() * f_office_units::scale::THOUSANDTHS,
+                    size.units().max(1),
+                ),
+            )
+        });
+        super::Story {
+            list_start: None,
+            kind: super::StoryKind::BalloonWords { steps },
+            numbers: super::StoryNumbers::PAGE_ONE,
+        }
+    }
+
     /// The text "..." of the button of a round balloon that shows only a part of its text, in
     /// the family `face` at the balloon size, its first character's origin at `left` on the
     /// baseline `baseline`, which lies on the device's dots.
@@ -988,7 +1060,10 @@ impl Layout<'_> {
     ) -> Vec<Item> {
         let runs = vec![text_run(button_props(face), "...".to_owned())];
         let blocks = balloon_blocks(&[self.label_paragraph(runs)], BALLOON_SIZE);
-        let mut column = balloon_column(section, (left, MORE_BUTTON_WIDTH));
+        let mut column = balloon_column(
+            section,
+            (left, MORE_BUTTON_WIDTH - dots(2 * BALLOON_PADDING)),
+        );
         column.left = left;
         let (mut items, _) = self.story_in(&column, &blocks, Length::ZERO, BALLOON);
         let origin = items.iter().find_map(|item| match item {
@@ -1190,9 +1265,8 @@ fn balloon_blocks(comment: &[Block], size: i64) -> Vec<Block> {
     blocks
 }
 
-/// The text column of a balloon whose left side is at `left`: a section of one column with
-/// its margins around the balloon's inside.
-/// The text column of a balloon `width` wide from `left`, `BALLOON_PADDING` inside its sides.
+/// The text column of a balloon whose left side is at `left`, `width` wide from
+/// `BALLOON_PADDING` inside that side.
 fn balloon_column(
     section: &crate::body::Section,
     (left, width): (Length, Length),
@@ -1200,7 +1274,7 @@ fn balloon_column(
     let mut column = *section;
     column.left = left + dots(BALLOON_PADDING);
     column.right = Length::ZERO;
-    column.width = left + width - dots(BALLOON_PADDING);
+    column.width = column.left + width;
     column.columns = crate::body::Columns {
         count: 1,
         space: Length::ZERO,
@@ -1271,6 +1345,14 @@ enum BalloonKind {
     /// A deleted table cell, whose anchor has a triangle, and which takes the color
     /// `DELETED_CELL_COLOR` on a page of round balloons.
     DeletedCell,
+}
+
+impl BalloonKind {
+    /// Whether the balloon holds only words that Word writes itself, and no text of the
+    /// document.
+    const fn holds_words_only(self) -> bool {
+        matches!(self, Self::Change | Self::DeletedCell)
+    }
 }
 
 /// The story of a balloon's text, whose fields count no pages.
@@ -1371,7 +1453,6 @@ mod tests {
     const LINE_AT_TOP: AnchorLine = AnchorLine {
         top: Length::ZERO,
         bottom: Length::ZERO,
-        level: Length::ZERO,
         at: None,
     };
 
@@ -1404,18 +1485,21 @@ mod tests {
     #[test]
     fn fills_the_width_of_the_paper_form_and_centers_the_page_on_its_height() {
         let points = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
-        // US Letter with margins of 1 inch on Letter: the page and 266.4 pt right of its text
-        // column fill 612 pt, from the paper's left edge, centered on 792 pt.
+        let mm = |n: i64| Length::from_units(n * 72_000);
+        let a4 = (mm(210), mm(297));
+        // Word's prints on Letter and on A4 with margins of 1 and 0.5 inches: the scale is the
+        // nearest whole number of 1/600, below the exact fit of 455.36 and 452.26 and above that
+        // of 432.55.
         let letter = on_form(12_240, 15_840, 1_440, (points(612), points(792)));
-        assert_eq!(letter.scale, (612 * 25_400, (540 * 25_400) + 1_110 * DOT));
+        assert_eq!(letter.scale, (455, 600));
         assert_eq!(letter.x0, Length::ZERO);
         assert_eq!(letter.y0, Length::from_units(2_424_793));
-        // A page 6 by 11 inches on A4: a scale above Letter's, centered on A4's height.
-        let mm = |n: i64| Length::from_units(n * 72_000);
-        let narrow = on_form(8_640, 15_840, 1_440, (mm(210), mm(297)));
-        assert_eq!(narrow.scale, (210 * 72_000, (360 * 25_400) + 1_110 * DOT));
+        assert_eq!(on_form(11_906, 16_838, 1_440, a4).scale, (452, 600));
+        assert_eq!(on_form(11_906, 16_838, 720, a4).scale, (433, 600));
+        // A page 6 by 11 inches on A4 is centered on A4's height at the unrounded fit.
+        let narrow = on_form(8_640, 15_840, 1_440, a4);
+        assert_eq!(narrow.scale, (570, 600));
         assert_eq!(narrow.y0, Length::from_units(1_133_379));
-        assert_eq!(narrow.len(points(72)), Length::from_units(1_737_931));
     }
 
     #[test]
@@ -1629,7 +1713,6 @@ mod tests {
             line: AnchorLine {
                 top: Length::from_units(top),
                 bottom: Length::from_units(top),
-                level: Length::from_units(top),
                 at: None,
             },
         };

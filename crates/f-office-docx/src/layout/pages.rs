@@ -693,10 +693,10 @@ impl<'a> Layout<'a> {
         section: &Section,
         blocks: &[Block],
         top: Length,
-        story: Story,
+        (story, paper): (Story, Option<super::markup::Transform>),
     ) -> (Vec<Item>, Length, Vec<Length>) {
         let mut layout = self.story_layout(section, blocks, top, story);
-        layout.story_lines()
+        layout.story_lines(paper)
     }
 
     /// Lays out blocks as [`Self::story_lines_in`] does, for blocks that an earlier layout of
@@ -707,21 +707,30 @@ impl<'a> Layout<'a> {
         section: &Section,
         blocks: &[Block],
         top: Length,
-        story: Story,
+        (story, paper): (Story, Option<super::markup::Transform>),
     ) -> (Vec<Item>, Length, Vec<Length>) {
         let inputs = self.story_inputs(section);
         let mut layout = self.story_from(&inputs, blocks, (top, 0), story);
-        layout.story_lines()
+        layout.story_lines(paper)
     }
 
     /// The items of the story that this layout laid out, where it ends, as
-    /// [`Self::end_of_story`] says, and the bottom of each of its lines, from the top down.
-    fn story_lines(&mut self) -> (Vec<Item>, Length, Vec<Length>) {
+    /// [`Self::end_of_story`] says, and the bottom of each of its lines, from the top down. On a
+    /// page that `paper` shrinks, the words of a balloon are written as [`Self::on_paper`] says.
+    fn story_lines(
+        &mut self,
+        paper: Option<super::markup::Transform>,
+    ) -> (Vec<Item>, Length, Vec<Length>) {
         let y = self.end_of_story();
         let bottoms = (self.output.placed.iter())
             .map(|line| line.top + line.height)
             .collect();
-        (self.page_items(), y, bottoms)
+        let items = self.page_items();
+        let items = match paper {
+            Some(paper) => self.on_paper(items, paper),
+            None => items,
+        };
+        (items, y, bottoms)
     }
 
     /// Where the story laid out by this layout ends: below its last line, and for a kind that
@@ -1043,6 +1052,23 @@ impl<'a> Layout<'a> {
         layout
     }
 
+    /// The shaper of a story of the kind `kind`: this layout's fonts and settings, and for a
+    /// balloon that holds only Word's own words lines without the fonts' leading in whole dots,
+    /// where the target writes those words for the paper.
+    fn story_shaper(&self, kind: &StoryKind) -> crate::text::Shaper<'a> {
+        let mut shaper = self.shaper.fork();
+        if let StoryKind::BalloonWords { steps } = *kind
+            && decisions::round_balloons(&self.context.quirks).is_some()
+        {
+            shaper.leave_out_leading();
+            shaper.round_lines_to_device(self.device.dots(1));
+            if let Some((per_em, parts)) = steps {
+                shaper.step_in_dots(per_em, parts);
+            }
+        }
+        shaper
+    }
+
     /// Runs one layout pass of a story with `inputs`, pre-loading `earlier` wraps when running
     /// the second pass of a mode-15+ header or footer.
     fn run_story_pass(
@@ -1073,11 +1099,12 @@ impl<'a> Layout<'a> {
             Some(start) => counters.with_lists_of(start),
             None => counters,
         };
+        let shaper = self.story_shaper(&story.kind);
         let mut layout = Layout::story(
             (self.stories, self.stories),
             &section,
             blocks.len(),
-            self.shaper.fork(),
+            shaper,
             self.numbering.with_counters(counters),
         );
         layout.output = PassOutput::for_story();

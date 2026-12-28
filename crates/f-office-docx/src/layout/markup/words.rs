@@ -47,15 +47,32 @@ impl<P> Clone for Side<'_, P> {
 impl<P> Copy for Side<'_, P> {}
 
 /// Word's description of a change of formatting.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Description {
     /// Whether Word counts it as a change, which a balloon shows.
     pub(super) changed: bool,
     /// Word's words for the properties that it changes, in Word's order.
     pub(super) words: Vec<String>,
+    /// The decimal mark of numbers, from the machine's number separators.
+    pub(super) decimal_mark: char,
+}
+
+impl Default for Description {
+    fn default() -> Self {
+        Self::with_decimal_mark('.')
+    }
 }
 
 impl Description {
+    /// A description without a change yet, formatting decimal numbers with `decimal_mark`.
+    pub(super) const fn with_decimal_mark(decimal_mark: char) -> Self {
+        Self {
+            changed: false,
+            words: Vec::new(),
+            decimal_mark,
+        }
+    }
+
     /// Notes a change, with its words if Word has any for it.
     pub(super) fn note(&mut self, words: Option<String>) {
         self.changed = true;
@@ -87,26 +104,35 @@ fn changed<P, T: PartialEq + Clone>(
     (shown(old) != after).then_some(after)
 }
 
-/// A length in centimetres as Word writes it: to the hundredth below, without trailing zeros.
-fn centimetres(length: Length) -> String {
+/// A length in centimetres as Word writes it: to the nearest hundredth, a half toward zero,
+/// without trailing zeros.
+fn centimetres(decimal_mark: char, length: Length) -> String {
     // A hundredth of a centimetre is a tenth of a millimetre.
     let hundredth = Length::UNITS_PER_INCH / TENTHS_OF_MM_PER_INCH;
-    format!("{} cm", hundredths(length.units() / hundredth))
+    format!(
+        "{} cm",
+        hundredths(decimal_mark, nearest_half_down(length.units(), hundredth))
+    )
+}
+
+/// The whole number of parts of `part` nearest to `units`, a half toward zero.
+fn nearest_half_down(units: i64, part: i64) -> i64 {
+    units.signum() * (2 * units.abs() + part - 1).div_euclid(2 * part)
 }
 
 /// A length in points as Word writes it: to the hundredth, without trailing zeros.
-fn points(length: Length) -> String {
+fn points(decimal_mark: char, length: Length) -> String {
     format!(
         "{} pt",
-        hundredths(f_office_units::div_round(
-            length.units() * PERCENT,
-            Length::UNITS_PER_POINT
-        ))
+        hundredths(
+            decimal_mark,
+            f_office_units::div_round(length.units() * PERCENT, Length::UNITS_PER_POINT)
+        )
     )
 }
 
 /// A count of hundredths as a decimal number without trailing zeros.
-fn hundredths(count: i64) -> String {
+fn hundredths(decimal_mark: char, count: i64) -> String {
     let sign = if count < 0 { "-" } else { "" };
     let hundred = PERCENT.unsigned_abs();
     let (whole, part) = (
@@ -116,17 +142,17 @@ fn hundredths(count: i64) -> String {
     let part = format!("{part:02}");
     match part.trim_end_matches('0') {
         "" => format!("{sign}{whole}"),
-        part => format!("{sign}{whole}.{part}"),
+        part => format!("{sign}{whole}{decimal_mark}{part}"),
     }
 }
 
 /// A font size in half-points as Word writes it.
-fn size(half_points: i64) -> String {
+fn size(decimal_mark: char, half_points: i64) -> String {
     let points = half_points / 2;
     if half_points % 2 == 0 {
         format!("{points} pt")
     } else {
-        format!("{points}.5 pt")
+        format!("{points}{decimal_mark}5 pt")
     }
 }
 
@@ -182,18 +208,18 @@ pub(super) fn run_words(
     mut description: Description,
     family: &dyn Fn(&crate::props::FontRef) -> Option<String>,
 ) -> Description {
-    if let Some(font) = font_words(sides, family) {
+    if let Some(font) = font_words(sides, description.decimal_mark, family) {
         description.note(Some(if font.is_empty() {
             "Font:".to_owned()
         } else {
             format!("Font: {}", font.join(", "))
         }));
     }
-    if let Some(after) = changed(sides, |p| p.color, &Color::Auto) {
-        description.note(Some(format!("Font colour: {}", color(after))));
-    }
     if let Some(after) = changed(sides, |p| p.underline, &Underline::None) {
         description.note(underline(after).map(str::to_owned));
+    }
+    if let Some(after) = changed(sides, |p| p.color, &Color::Auto) {
+        description.note(Some(format!("Font colour: {}", color(after))));
     }
     effect_words(sides, &mut description);
     fill_and_language_words(sides, &mut description);
@@ -206,6 +232,7 @@ pub(super) fn run_words(
 /// it alone gives the group's name without words.
 fn font_words(
     sides: (Side<'_, RunProps>, Side<'_, RunProps>),
+    decimal_mark: char,
     family: &dyn Fn(&crate::props::FontRef) -> Option<String>,
 ) -> Option<Vec<String>> {
     let mut words = Vec::new();
@@ -232,7 +259,7 @@ fn font_words(
         });
     }
     if let Some(after) = changed(sides, |p| p.size, &crate::params::DEFAULT_FONT_SIZE) {
-        words.push(size(after));
+        words.push(size(decimal_mark, after));
     }
     for (get, name) in [
         (
@@ -263,9 +290,10 @@ const fn underline(underline: Underline) -> Option<&'static str> {
     }
 }
 
-/// The words of the effects of a run, after its font group, its color and its underline: the
+/// The words of the effects of a run, after its font group, its underline and its color: the
 /// strikethrough, the capitals, the superscript and the spacing of its characters.
 fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &mut Description) {
+    let mark = description.decimal_mark;
     if let Some(after) = changed(sides, |p| p.strike, &Strike::None) {
         description.note(match after {
             Strike::Single => Some("Strikethrough".to_owned()),
@@ -288,7 +316,8 @@ fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &m
         description.note((after == VerticalAlign::Superscript).then(|| "Superscript".to_owned()));
     }
     if let Some(after) = changed(sides, |p| p.spacing, &Length::ZERO) {
-        description.note((after > Length::ZERO).then(|| format!("Expanded by {}", points(after))));
+        description
+            .note((after > Length::ZERO).then(|| format!("Expanded by  {}", points(mark, after))));
     }
 }
 
@@ -390,6 +419,7 @@ const fn alignment(alignment: Alignment) -> Option<&'static str> {
 /// The words of the indents: "Indent:" with the start of the first line, the first line's or
 /// the hanging indent, and the right indent on its own.
 fn indent_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mut Description) {
+    let mark = description.decimal_mark;
     let first = |p: &ParaProps| p.indent_first.unwrap_or(Length::ZERO);
     let set = |p: &ParaProps| p.indent_left.or(p.indent_first);
     // Word's left indent of a paragraph with a hanging indent is the start of its first line.
@@ -398,48 +428,60 @@ fn indent_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: 
     };
     let mut words = Vec::new();
     if let Some(after) = changed(sides, left, &Length::ZERO) {
-        words.push(format!("Left: {}", centimetres(after)));
+        words.push(format!("Left:  {}", centimetres(mark, after)));
     }
     let line = |p: &ParaProps| set(p).map(|_| first(p).max(Length::ZERO));
     if let Some(after) = changed(sides, line, &Length::ZERO) {
-        words.push(format!("First line: {}", centimetres(after)));
+        words.push(format!("First line:  {}", centimetres(mark, after)));
     }
     let hanging = |p: &ParaProps| set(p).map(|_| (-first(p)).max(Length::ZERO));
     if let Some(after) = changed(sides, hanging, &Length::ZERO) {
-        words.push(format!("Hanging: {}", centimetres(after)));
+        words.push(format!("Hanging:  {}", centimetres(mark, after)));
     }
     if !words.is_empty() {
         description.note(Some(format!("Indent: {}", words.join(", "))));
     }
     if let Some(after) = changed(sides, |p| p.indent_right, &Length::ZERO) {
-        description.note(Some(format!("Right: {}", centimetres(after))));
+        description.note(Some(format!("Right:  {}", centimetres(mark, after))));
     }
 }
 
 /// The words of the space before and after the paragraph and of its line spacing.
 fn spacing_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mut Description) {
-    if let Some(after) = changed(sides, |p| p.before, &Length::ZERO) {
-        description.note(Some(format!("Space Before: {}", points(after))));
+    let mark = description.decimal_mark;
+    let before = changed(sides, |p| p.before, &Length::ZERO);
+    if let Some(before) = before {
+        description.note(Some(format!("Space Before:  {}", points(mark, before))));
     }
     if let Some(after) = changed(sides, |p| p.after, &Length::ZERO) {
-        description.note(Some(format!("Space After: {}", points(after))));
+        // Word names the space once for both sides.
+        let label = if before.is_some() {
+            "After:"
+        } else {
+            "Space After:"
+        };
+        description.note(Some(format!("{label}  {}", points(mark, after))));
     }
     if let Some(after) = changed(sides, |p| p.line, &LineSpacing::SINGLE) {
-        description.note(line_spacing(after).map(|words| format!("Line spacing: {words}")));
+        description.note(Some(format!(
+            "Line spacing:  {}",
+            line_spacing(mark, after)
+        )));
     }
 }
 
-/// Word's words for a line spacing, where it has some.
-fn line_spacing(line: LineSpacing) -> Option<String> {
+/// Word's words for a line spacing.
+fn line_spacing(decimal_mark: char, line: LineSpacing) -> String {
     match line {
-        LineSpacing::Auto(n) if n == LINE + LINE / 2 => Some("1.5 lines".to_owned()),
-        LineSpacing::Auto(n) if n == LINE || n == LINE * 2 => None,
-        LineSpacing::Auto(n) => Some(format!(
+        LineSpacing::Auto(n) if n == LINE + LINE / 2 => format!("1{decimal_mark}5 lines"),
+        LineSpacing::Auto(n) if n == LINE => "single".to_owned(),
+        LineSpacing::Auto(n) if n == LINE * 2 => "Double".to_owned(),
+        LineSpacing::Auto(n) => format!(
             "Multiple {} li",
-            hundredths(f_office_units::div_round(n * PERCENT, LINE))
-        )),
-        LineSpacing::Exact(height) => Some(format!("Exactly {}", points(height))),
-        LineSpacing::AtLeast(height) => Some(format!("At least {}", points(height))),
+            hundredths(decimal_mark, f_office_units::div_round(n * PERCENT, LINE))
+        ),
+        LineSpacing::Exact(height) => format!("Exactly {}", points(decimal_mark, height)),
+        LineSpacing::AtLeast(height) => format!("At least {}", points(decimal_mark, height)),
     }
 }
 
@@ -490,6 +532,7 @@ fn flag_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &m
 /// The words of the tab stops: "Tab stops:" with each stop that the change adds, and "Not at"
 /// each that it removes, joined by "+".
 fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mut Description) {
+    let mark = description.decimal_mark;
     let (old, new) = sides;
     if old.direct.tabs.is_empty() && new.direct.tabs.is_empty() {
         return;
@@ -504,7 +547,7 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
     let mut words = Vec::new();
     let mut known = true;
     for stop in after.iter().filter(|stop| !before.contains(stop)) {
-        match stop_words(*stop) {
+        match stop_words(mark, *stop) {
             Some(text) => words.push(text),
             None => known = false,
         }
@@ -513,7 +556,7 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
         .iter()
         .filter(|stop| !after.iter().any(|s| s.position == stop.position))
     {
-        words.push(format!("Not at {}", centimetres(stop.position)));
+        words.push(format!("Not at  {}", centimetres(mark, stop.position)));
     }
     if words.is_empty() && known {
         return;
@@ -523,7 +566,7 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
 }
 
 /// Word's words for a tab stop, where it has some.
-fn stop_words(stop: TabStop) -> Option<String> {
+fn stop_words(decimal_mark: char, stop: TabStop) -> Option<String> {
     let kind = match stop.kind {
         TabKind::Left => "Left",
         TabKind::Center => "Centred",
@@ -535,19 +578,22 @@ fn stop_words(stop: TabStop) -> Option<String> {
         Some('.') => ",Leader: \u{2026}".to_owned(),
         Some(_) => return None,
     };
-    Some(format!("{}, {kind}{leader}", centimetres(stop.position)))
+    Some(format!(
+        " {}, {kind}{leader}",
+        centimetres(decimal_mark, stop.position)
+    ))
 }
 
 /// The words of a list's level: numbers with their style, their start and their alignment, or
 /// bullets, and where the number and the text start; or none where Word's words for the level
 /// are not known.
-pub(super) fn list_words(level: &Level, index: usize) -> Option<String> {
+pub(super) fn list_words(decimal_mark: char, level: &Level, index: usize) -> Option<String> {
     let left = level.para.indent_left.unwrap_or(Length::ZERO);
     let first = level.para.indent_first.unwrap_or(Length::ZERO);
     let places = format!(
-        "Aligned at: {} + Indent at: {}",
-        centimetres(left + first),
-        centimetres(left)
+        "Aligned at:  {} + Indent at:  {}",
+        centimetres(decimal_mark, left + first),
+        centimetres(decimal_mark, left)
     );
     let level_number = index + 1;
     match level.format {

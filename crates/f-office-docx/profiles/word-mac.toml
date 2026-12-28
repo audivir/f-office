@@ -194,7 +194,7 @@ value = "PageInSteps"
 value = "Hidden"
 
 # A print with markup draws each balloon as a square box of one-dot lines, with a solid line from
-# the text column's right edge to it.
+# the text column's right edge to it, and steps balloon text in page dots.
 [quirks.BalloonShape]
 value = "Square"
 

@@ -2443,6 +2443,43 @@ impl<'a> Shaper<'a> {
         Some(i64::from(self.fonts.device_width(face.font, glyph, ppem)?))
     }
 
+    /// The width of `glyph` of the font `font` at `per_em` dots per em in whole dots: the one
+    /// that the instructions of the target's own face give, else the advance rounded.
+    pub(crate) fn width_in_dots(&self, font: FontId, glyph: u32, per_em: i64) -> Option<i64> {
+        let own = (self.own_faces.contains(&font) || self.fonts.target_face(font).is_some())
+            .then(|| {
+                self.fonts
+                    .device_width(font, glyph, u16::try_from(per_em).ok()?)
+            })
+            .flatten();
+        if let Some(own) = own {
+            return Some(i64::from(own));
+        }
+        let face = self.faces.iter().find(|face| face.font == font)?;
+        let em = i64::from(face.metrics.units_per_em.max(1));
+        let units = i64::from(self.fonts.advance(font, glyph)?);
+        Some(f_office_units::div_round(units * per_em, em))
+    }
+
+    /// Leaves the external leading of the fonts out of the lines of the text that the shaper
+    /// shapes from now on, as `w:noLeading` does.
+    pub(crate) const fn leave_out_leading(&mut self) {
+        self.settings.no_leading = crate::styles::CompatFlag::On;
+    }
+
+    /// Sizes the lines of the text that the shaper shapes from now on in whole dots of the
+    /// layout device of the length `dot` (rounded ascent plus rounded descent at the device
+    /// pixels per em, without external leading).
+    pub(crate) const fn round_lines_to_device(&mut self, dot: Length) {
+        self.settings.line_dot = Some(dot);
+    }
+
+    /// Steps the text that the shaper shapes from now on, all of one size, by whole dots: the
+    /// size takes `per_em` of them, which are as long as `parts` thousandths of the size.
+    pub(crate) const fn step_in_dots(&mut self, per_em: i64, parts: i64) {
+        self.settings.dot_steps = Some((per_em, parts));
+    }
+
     /// The advance that a glyph's font gives it at its face's size, in half-EMUs, which the
     /// shaper takes away from a mark: nothing for a glyph whose font gives none.
     pub(crate) fn own_advance(&self, glyph: &Glyph) -> Option<Length> {
@@ -5108,11 +5145,26 @@ impl<'a> Shaper<'a> {
         })
     }
 
+    /// The advance in font units of the glyph `id` of `font` where the shaper steps in dots
+    /// ([`Self::step_in_dots`]).
+    fn stepped_units(&self, font: f_office_fonts::FontId, id: u32) -> Option<u16> {
+        let (per_em, parts) = self.settings.dot_steps?;
+        let face = self.faces.iter().find(|face| face.font == font)?;
+        let em = i64::from(face.metrics.units_per_em);
+        let dots = self.width_in_dots(font, id, per_em)?;
+        u16::try_from(f_office_units::div_round(
+            dots * parts * em,
+            per_em * f_office_units::scale::THOUSANDTHS,
+        ))
+        .ok()
+    }
+
     /// The advance in font units of the glyph `id` of `font` that draws `ch`, as wide as the
     /// glyph whose widths it takes ([`Self::width_glyph_of`]).
     fn advance_units(&self, font: f_office_fonts::FontId, ch: char, id: u32) -> u16 {
-        self.fonts
-            .advance(font, self.width_glyph_of(font, ch, id))
+        let id = self.width_glyph_of(font, ch, id);
+        self.stepped_units(font, id)
+            .or_else(|| self.fonts.advance(font, id))
             .unwrap_or(0)
     }
 

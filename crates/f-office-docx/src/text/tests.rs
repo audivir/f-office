@@ -5636,6 +5636,50 @@ fn starts_a_piece_at_each_256th_character_of_a_run_or_of_a_page() {
 }
 
 #[test]
+fn sizes_a_line_on_the_layout_device_where_the_shaper_says_so() {
+    // Segoe UI at 9 pt (75 ppem at 600 dpi): round(2210 * 75 / 2048) + round(514 * 75 / 2048)
+    // = 81 + 19 = 100 dots (12.00 pt), while Tahoma at 10 pt (83 ppem) gives 83 + 17 = 100 dots.
+    let dot = Length::from_units(Length::UNITS_PER_INCH / 600);
+    let segoe = crate::FaceMetrics {
+        units_per_em: 2_048,
+        hhea_ascender: 2_210,
+        hhea_descender: -514,
+        line_top: 2_210,
+        script_top: 2_210,
+        descent: 514,
+        ..crate::FaceMetrics::default()
+    };
+    let mut face = plain_face(
+        segoe,
+        Length::from_units(9 * Length::UNITS_PER_POINT),
+        LineHeight::TakesTallerLine,
+    );
+    assert!(face.line_height() < dot * 100);
+    assert!(face.whole_line().is_some());
+    face.single_line = face.single_line.in_dots(dot);
+    assert_eq!(face.line_height(), dot * 100);
+    assert_eq!(face.whole_line(), None);
+
+    let tahoma = crate::FaceMetrics {
+        units_per_em: 2_048,
+        hhea_ascender: 2_049,
+        hhea_descender: -423,
+        line_top: 2_049,
+        script_top: 2_049,
+        descent: 423,
+        ..crate::FaceMetrics::default()
+    };
+    let mut tahoma_face = plain_face(
+        tahoma,
+        Length::from_units(10 * Length::UNITS_PER_POINT),
+        LineHeight::TakesTallerLine,
+    );
+    assert!(tahoma_face.line_height() > dot * 100);
+    tahoma_face.single_line = tahoma_face.single_line.in_dots(dot);
+    assert_eq!(tahoma_face.line_height(), dot * 100);
+}
+
+#[test]
 fn takes_the_hhea_line_or_the_taller_line_as_the_profile_says() {
     // The hhea values 1523, -525 and 425 make a line of 2,473 units. The win line of 1,950
     // and 550 units is 2,500 units, so the line's top lies 1,950 units above the baseline.

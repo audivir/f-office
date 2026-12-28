@@ -127,6 +127,8 @@ pub struct Context<'a> {
     /// The time zone of the machine, in minutes east of UTC, in which a target that writes a
     /// date property as its local date writes it (the last layer's that sets one).
     pub zone_minutes: i32,
+    /// The decimal mark of the numbers of the machine, in the words of balloons.
+    pub decimal_mark: char,
     /// The screen of the machine, on whose pixels a target draws the WMF picture of an inline
     /// VML picture, or none for a target that draws nothing on them.
     pub screen: Option<crate::configuration::ScreenPixels>,
@@ -1291,6 +1293,12 @@ enum StoryKind {
     },
     /// The text of a comment balloon.
     Balloon,
+    /// The text of a balloon that holds only words that Word writes itself.
+    BalloonWords {
+        /// The dots per em on the paper that holds the page, and their length on the page in
+        /// thousandths of the text's size; nothing for a page that keeps its size.
+        steps: Option<(i64, i64)>,
+    },
 }
 
 impl StoryKind {
@@ -1326,7 +1334,8 @@ impl StoryKind {
             | Self::EndnoteContinuationNotice
             | Self::Frame { .. }
             | Self::TextBox { .. }
-            | Self::Balloon => None,
+            | Self::Balloon
+            | Self::BalloonWords { .. } => None,
         }
     }
 
@@ -1364,7 +1373,10 @@ impl StoryKind {
             Self::Footnote { .. } | Self::FootnoteContinuationNotice => Some(LineStory::Footnote),
             Self::TextBox { .. } => Some(LineStory::TextBox),
             Self::Frame { .. } | Self::EndnoteContinuationNotice => Some(LineStory::Body),
-            Self::NoteSeparator(_) | Self::EndnoteContinuation | Self::Balloon => None,
+            Self::NoteSeparator(_)
+            | Self::EndnoteContinuation
+            | Self::Balloon
+            | Self::BalloonWords { .. } => None,
         }
     }
 }

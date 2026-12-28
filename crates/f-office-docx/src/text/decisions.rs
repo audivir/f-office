@@ -154,6 +154,12 @@ pub struct ShaperSettings {
     /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
     /// omitting external leading from single-line metrics and leaded pixel heights.
     pub(crate) no_leading: crate::styles::CompatFlag,
+    /// The dot to which each line's height rounds down, in the balloons that the target writes
+    /// for the paper.
+    pub(crate) line_dot: Option<Length>,
+    /// The dots of the size and their length in thousandths of it, by which the letters of those
+    /// balloons step.
+    pub(crate) dot_steps: Option<(i64, i64)>,
     /// Whether `w:compat/w:suppressTopSpacingWP` is active (option on and compatibility mode
     /// below 15), emulating `WordPerfect` 5.x single-line height (`em + 2 pt` for variable-pitch
     /// non-East-Asian faces, `em` for fixed-pitch, `+ 2 pt` above variable-pitch East Asian
@@ -201,6 +207,8 @@ impl ShaperSettings {
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
             no_leading,
+            line_dot: None,
+            dot_steps: None,
             suppress_top_spacing_wp,
             use_word97_line_break_rules,
         }
@@ -1571,6 +1579,7 @@ impl ShaperSettings {
         SingleLine {
             line_height: self.quirks.line_height,
             no_leading: self.no_leading,
+            dot: self.line_dot,
             wp_line: WpLine::of(self.suppress_top_spacing_wp, self.no_leading),
             room: RoomUnits::of(self.use_word97_line_break_rules),
         }
@@ -1648,6 +1657,8 @@ impl RoomUnits {
 pub struct SingleLine {
     line_height: LineHeight,
     no_leading: crate::styles::CompatFlag,
+    /// The dot to which the line's height rounds down, if it does.
+    dot: Option<Length>,
     wp_line: WpLine,
     room: RoomUnits,
 }
@@ -1659,9 +1670,31 @@ impl SingleLine {
         Self {
             line_height,
             no_leading: crate::styles::CompatFlag::Off,
+            dot: None,
             wp_line: WpLine::Off,
             room: RoomUnits::Whole,
         }
+    }
+
+    /// The rule with the heights of lines rounded down to whole dots `dot`, for tests.
+    #[cfg(test)]
+    pub(crate) const fn in_dots(self, dot: Length) -> Self {
+        Self {
+            dot: Some(dot),
+            ..self
+        }
+    }
+
+    /// The height of a line of a face of `m` at `size`, in whole device dots when this rule
+    /// sizes lines on the layout device (`dot` set): `round(script_top * pels / em) +
+    /// round(descent * pels / em)` dots at `pels = round(size / dot)`.
+    pub(crate) fn device_line_height(self, m: &FaceMetrics, size: Length) -> Option<Length> {
+        let dot = self.dot?;
+        let pels = f_office_units::div_round(size.units(), dot.units().max(1));
+        let em = i64::from(m.units_per_em.max(1));
+        let ascent = f_office_units::div_round(i64::from(m.script_top) * pels, em);
+        let descent = f_office_units::div_round(i64::from(m.descent) * pels, em);
+        Some(dot * (ascent + descent))
     }
 
     /// Specializes this single-line rule for a face whose pitch is fixed when `fixed_pitch` holds.
@@ -1693,6 +1726,9 @@ impl SingleLine {
     /// `params::HEIGHT_PARTS_PER_POINT` of a point, or `None` if it is not an exact whole number
     /// of parts.
     pub(crate) fn whole_line_parts(self, m: &FaceMetrics, size: Length) -> Option<i64> {
+        if self.dot.is_some() {
+            return None;
+        }
         let wp_parts = match self.wp_line {
             WpLine::EmPlusTwoPt => 2 * crate::params::HEIGHT_PARTS_PER_POINT,
             WpLine::Off | WpLine::EmOnly => 0,

@@ -131,9 +131,10 @@ pub enum MarkupPaper {
     /// - status: derived
     PageInSteps,
     /// The paper is the page's paper form by `PAPER_FORM_CLASS_RULE`. The page and the markup
-    /// area, up to `MARKUP_REACH` right of the text column, fill the form's width at the exact
-    /// scale; the page starts at the paper's left edge and is centered on the form's height,
-    /// and the page keeps its own size, so that it shows the form from its top left corner.
+    /// area, up to `MARKUP_REACH` right of the text column, fill the form's width at the
+    /// nearest whole step of 1/`MARKUP_FORM_SCALE_STEPS`; the page starts at the paper's left
+    /// edge and is centered on the form's height, and the page keeps its own size, so that it
+    /// shows the form from its top left corner.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -181,14 +182,14 @@ pub enum BalloonShape {
     /// balloon a box whose line, `ROUND_BALLOON_LINE` steps of `ROUND_BALLOON_LINE_STEPS_PER_INCH`
     /// wide on the page and a whole number of them on the paper, runs from
     /// `ROUND_BALLOON_LEFT` right of the text column, `ROUND_BALLOON_WIDTH` wide, from the
-    /// top of its anchor's line, with corners of radius `ROUND_BALLOON_RADIUS` at the middle of
-    /// the line; a balloon below another starts `ROUND_BALLOON_GAP` below its line. A dotted
-    /// line of squares `CONNECTOR_DOT` wide every `CONNECTOR_STEP` on the paper, in the
-    /// author's color, runs from the balloon's left edge `CONNECTOR_DROP` below its top to
-    /// `CONNECTOR_ELBOW` right of the text column, at the bottom of the anchor line's fill
-    /// ([`CommentFill`]), and on along that bottom to the anchor; for a change of a paragraph's
-    /// properties, which has no place on the line, it ends at the middle of the line's box. A
-    /// change mark, a triangle
+    /// top of the fill of its anchor's line ([`CommentFill`]), with corners of radius
+    /// `ROUND_BALLOON_RADIUS` at the middle of the line; a balloon below another starts
+    /// `ROUND_BALLOON_GAP` below its line. A dotted line of squares `CONNECTOR_DOT` wide every
+    /// `CONNECTOR_STEP` on the paper, in the author's color, runs from the balloon's left edge
+    /// `CONNECTOR_DROP` below its top to `CONNECTOR_ELBOW` right of the text column, at the
+    /// bottom of that fill, and on along that bottom to the anchor; for a change of a
+    /// paragraph's properties, which has no place on the line, it ends at the middle of the
+    /// fill's height. A change mark, a triangle
     /// `CHANGE_MARK_BASE` wide and `CHANGE_MARK_HEIGHT` high, filled and with a line
     /// `CHANGE_MARK_LINE` wide on the paper about it, its base's middle `CHANGE_MARK_DROP` on
     /// the paper below the level line, marks the anchor of a change of formatting and of a
@@ -196,7 +197,10 @@ pub enum BalloonShape {
     /// cell's text; for a change of a paragraph's properties, pointing left with its tip
     /// `PARAGRAPH_CHANGE_MARK_TIP` right of the text column, where a short level line from the
     /// connector's elbow ends at its base. A deleted cell's balloon, its connector and its
-    /// change mark take the color `DELETED_CELL_COLOR`.
+    /// change mark take the color `DELETED_CELL_COLOR`. Balloons that hold only words that Word
+    /// writes itself (formatting changes and deleted cells) step their glyphs in whole dots of the
+    /// paper at the paper size in whole twips, omit external font leading, and size lines to whole
+    /// device pixels on the layout device; comments keep page dots.
     ///
     /// - class: undocumented
     /// - status: measured

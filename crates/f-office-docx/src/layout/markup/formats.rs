@@ -273,7 +273,7 @@ impl Layout<'_> {
             shown(change.old_style.as_deref(), &change.old),
             shown(style, &change.new),
         );
-        let mut description = Description::default();
+        let mut description = Description::with_decimal_mark(self.context.decimal_mark);
         if style != change.old_style.as_deref() {
             description.note(
                 style
@@ -313,16 +313,16 @@ impl Layout<'_> {
             self.styles.paragraph_style_name(original.style.as_deref()),
             self.styles.paragraph_style_name(direct.style.as_deref()),
         );
-        let mut description = Description::default();
+        let mut description = Description::with_decimal_mark(self.context.decimal_mark);
         if old_style != new_style {
             description.note(new_style.map(words::style_name));
         }
         let (before, after) = (old.list_place(), new.list_place());
         if before != after {
             description.note(after.and_then(|(id, level)| {
-                self.numbering
-                    .level(id, level)
-                    .and_then(|definition| words::list_words(definition, level))
+                self.numbering.level(id, level).and_then(|definition| {
+                    words::list_words(self.context.decimal_mark, definition, level)
+                })
             }));
         }
         words::paragraph_words(

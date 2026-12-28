@@ -2726,7 +2726,7 @@ value = "DoubleLinesInGreen"
 value = "Breaks"
 
 # A print with markup fills the width of the page's paper form with the page and its markup
-# area, at the exact scale, and centers the page on the form's height.
+# area, at the nearest scale in whole steps of 1/600, and centers the page on the form's height.
 [quirks.MarkupPaper]
 value = "FormWidth"
 
@@ -2736,8 +2736,10 @@ value = "FormWidth"
 value = "Shown"
 
 # A print with markup draws each balloon with round corners and a line 0.48 pt wide, from 30.87 pt
-# right of the text column, and a dotted line from its anchor in the text to it; the gray markup
-# area starts 7.11 pt right of the text column.
+# right of the text column, a 224.00 pt text width, and a dotted line from its anchor in the text
+# to it; the gray markup area starts 7.11 pt right of the text column. Word's own words in a
+# balloon step by whole dots of the paper without external leading and with 600-DPI device line
+# heights.
 [quirks.BalloonShape]
 value = "Round"
 

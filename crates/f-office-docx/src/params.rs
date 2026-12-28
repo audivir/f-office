@@ -3982,6 +3982,13 @@ pub const ROMAN_LIMIT: i64 = 4_000;
 /// - status: fitted
 pub const MARKUP_SCALE_STEPS: i64 = 300;
 
+/// The steps of the scale by which a print with markup fills a paper form's width: the scale is
+/// the nearest whole number of 1/600.
+///
+/// - unit: steps
+/// - status: measured
+pub const MARKUP_FORM_SCALE_STEPS: i64 = 600;
+
 /// What the printed sheet leaves of the paper's width.
 ///
 /// - unit: device dots
@@ -4050,6 +4057,12 @@ pub const ROUND_BALLOON_LEFT: Length = point_parts(3_087, PERCENT);
 /// - unit: hundredths of a point
 /// - status: measured
 pub const ROUND_BALLOON_WIDTH: Length = point_parts(23_293, PERCENT);
+
+/// The width of the text of a round balloon, on the page: 224.00 pt.
+///
+/// - unit: hundredths of a point
+/// - status: measured
+pub const ROUND_BALLOON_TEXT_WIDTH: Length = point_parts(22_400, PERCENT);
 
 /// The radius of a round balloon's corners at the middle of its line, on the page: 3.00 pt.
 ///
@@ -4272,10 +4285,31 @@ pub const BALLOON_FILL: [u8; 3] = [213, 237, 255];
 ///
 /// - unit: red, green and blue, with the name
 /// - status: measured
-pub const FORMAT_WORD_COLORS: [([u8; 3], &str); 3] = [
+pub const FORMAT_WORD_COLORS: [([u8; 3], &str); 24] = [
     ([0xFF, 0x00, 0x00], "Red"),
     ([0x00, 0x00, 0xFF], "Blue"),
     ([0xFF, 0xFF, 0x00], "Yellow"),
+    ([0xC0, 0x00, 0x00], "Dark Red"),
+    ([0x80, 0x00, 0x00], "Dark Red"),
+    ([0xFF, 0xC0, 0x00], "Orange"),
+    ([0x92, 0xD0, 0x50], "Light Green"),
+    ([0x00, 0xB0, 0x50], "Green"),
+    ([0x00, 0x80, 0x00], "Green"),
+    ([0x00, 0xB0, 0xF0], "Light Blue"),
+    ([0x00, 0x70, 0xC0], "Blue"),
+    ([0x00, 0x20, 0x60], "Dark Blue"),
+    ([0x00, 0x00, 0x80], "Dark Blue"),
+    ([0x70, 0x30, 0xA0], "Purple"),
+    ([0x80, 0x00, 0x80], "Violet"),
+    ([0x00, 0xFF, 0x00], "Bright Green"),
+    ([0x00, 0x00, 0x00], "Black"),
+    ([0xFF, 0xFF, 0xFF], "White"),
+    ([0x00, 0xFF, 0xFF], "Turquoise"),
+    ([0xFF, 0x00, 0xFF], "Pink"),
+    ([0x00, 0x80, 0x80], "Teal"),
+    ([0x80, 0x80, 0x80], "Grey"),
+    ([0xC0, 0xC0, 0xC0], "Light Grey"),
+    ([0x80, 0x80, 0x00], "Dark Yellow"),
 ];
 
 /// The outline of a balloon.
