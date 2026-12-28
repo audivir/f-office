@@ -8,7 +8,7 @@ use f_office_units::{Edges, Length};
 
 use crate::chart::{
     AxisTitle, AxisTitleTurn, Columns, LayoutCorner, LegendPlace, PlotPlace, TitleAlong,
-    TitleParagraph,
+    TitleParagraph, ValueCrossing,
 };
 use crate::layout::Layout;
 use crate::params::{
@@ -39,6 +39,8 @@ pub(super) enum TitleSide {
     Right,
     /// Below.
     Below,
+    /// Above.
+    Above,
 }
 
 impl TitleSide {
@@ -46,8 +48,13 @@ impl TitleSide {
     const fn usual_turn(self) -> AxisTitleTurn {
         match self {
             Self::Left | Self::Right => AxisTitleTurn::Upward,
-            Self::Below => AxisTitleTurn::Level,
+            Self::Below | Self::Above => AxisTitleTurn::Level,
         }
+    }
+
+    /// Whether the side is a level one, below or above the plot area.
+    const fn is_level(self) -> bool {
+        matches!(self, Self::Below | Self::Above)
     }
 }
 
@@ -132,6 +139,37 @@ impl SideTitle {
     }
 }
 
+/// Whether the title of the primary value axis of `chart` stands at the right of the plot area,
+/// where the axis' line does: in a flat chart of categories whose value axis crosses at the
+/// maximum, or whose categories are reversed. A scatter or bubble chart takes its y axis' title to
+/// the right by [`super::y_turns_away`].
+fn value_title_at_right(chart: &Columns) -> bool {
+    !chart.group.is_horizontal_bars()
+        && !chart.group.is_3d()
+        && !chart.group.is_xy_values()
+        && super::primary_value_at_right(chart) != (chart.value_crossing == ValueCrossing::Max)
+}
+
+/// Whether the labels of the primary value axis of `chart` stand beside its title at the right,
+/// `at_right`, or at the left: not when `c:tickLblPos` puts them at the other side, when they stand
+/// inside the plot area, or when there are none.
+fn labels_beside_value_title(chart: &Columns, at_right: bool) -> bool {
+    let side = if at_right {
+        super::ValueLabelSide::RightEdge
+    } else {
+        super::ValueLabelSide::LeftEdge
+    };
+    !chart.axis_forms.value_labels.absent() && super::vertical_value_label_side(chart) == side
+}
+
+/// Whether the title of the axis across the bottom of `chart` stands above the plot area, where
+/// that axis turns its labels and ticks away from it: in a flat chart of vertical values.
+pub(super) fn category_title_above(chart: &Columns, axis: &ValueAxis) -> bool {
+    !chart.group.is_horizontal_bars()
+        && !chart.group.is_3d()
+        && super::turns_away_at_end(chart, axis)
+}
+
 impl Layout<'_> {
     /// The rooms that the chart's axis titles (and any enabled primary left display unit label)
     /// take from the plot area in `frame`, at its left and at its bottom: what each takes across
@@ -145,11 +183,44 @@ impl Layout<'_> {
     ) -> Option<(Length, Length)> {
         let (_, bottom) = chart.axis_titles.sides(&chart.group)?;
         let bars = chart.group.is_horizontal_bars();
-        let value_labels = !chart.axis_forms.value_labels.absent();
+        let (left_labels, bottom_labels) = if bars {
+            (true, !chart.axis_forms.value_labels.absent())
+        } else {
+            let flat = !chart.group.is_3d();
+            let left = if flat {
+                labels_beside_value_title(chart, false)
+            } else {
+                !chart.axis_forms.value_labels.absent()
+            };
+            (left, !(flat && chart.axis_forms.high_labels))
+        };
         Some((
-            self.left_axis_title_room(chart, bars || value_labels, frame)?,
-            self.axis_title_room(bottom, TitleSide::Below, !bars || value_labels, frame)?,
+            self.left_axis_title_room(chart, left_labels, frame)?,
+            self.axis_title_room(bottom, TitleSide::Below, bottom_labels, frame)?,
         ))
+    }
+
+    /// The room of the title of the axis across the bottom of `chart` in `frame` when it stands
+    /// above the plot area ([`category_title_above`]).
+    pub(super) fn above_axis_title_room(
+        &mut self,
+        chart: &Columns,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let (_, title) = chart.axis_titles.sides(&chart.group)?;
+        let has_labels = !chart.axis_forms.low_labels && !chart.axis_forms.category_hidden;
+        self.axis_title_room(title, TitleSide::Above, has_labels, frame)
+    }
+
+    /// The room at the right of the y axis' title of the scatter or bubble chart `chart` in
+    /// `frame`, without the axis' labels, which `c:tickLblPos` puts at one of the sides.
+    pub(super) fn turned_title_room(
+        &mut self,
+        chart: &Columns,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let has_labels = labels_beside_value_title(chart, true);
+        self.value_title_room(chart, (TitleSide::Right, has_labels), frame)
     }
 
     /// The room of the left axis title and any enabled primary display unit label of `chart` in
@@ -160,14 +231,28 @@ impl Layout<'_> {
         has_labels: bool,
         frame: Edges<Length>,
     ) -> Option<Length> {
-        let (left, _) = chart.axis_titles.sides(&chart.group)?;
+        if value_title_at_right(chart) {
+            return Some(Length::ZERO);
+        }
+        self.value_title_room(chart, (TitleSide::Left, has_labels), frame)
+    }
+
+    /// The room of the primary value axis' title and any enabled display unit label of `chart` at
+    /// `side` in `frame`, beside tick labels when `has_labels`.
+    fn value_title_room(
+        &mut self,
+        chart: &Columns,
+        (side, has_labels): (TitleSide, bool),
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let (title, _) = chart.axis_titles.sides(&chart.group)?;
         let unit = chart
             .unit_label
             .as_deref()
             .filter(|_| chart.draw_unit_labels);
         Some(
-            self.axis_title_room(left, TitleSide::Left, has_labels, frame)?
-                + self.unit_label_room(unit, TitleSide::Left, frame)?,
+            self.axis_title_room(title, side, has_labels, frame)?
+                + self.unit_label_room(unit, side, frame)?,
         )
     }
 
@@ -224,13 +309,18 @@ impl Layout<'_> {
         Some(self.side_title(unit, side, frame)?.reach + CHART_AXIS_TITLE_GAP)
     }
 
-    /// The room that the chart's secondary right value-axis title and any enabled display unit
-    /// label take from `plot.right` in `frame`, or zero without either.
+    /// The room that the titles and any enabled display unit labels of the value axes at the right
+    /// ([`value_title_at_right`] and the secondary axis) take from `plot.right` in `frame`, or zero
+    /// without any.
     pub(super) fn secondary_axis_title_room(
         &mut self,
         chart: &Columns,
         frame: Edges<Length>,
     ) -> Option<Length> {
+        if value_title_at_right(chart) {
+            let has_labels = labels_beside_value_title(chart, true);
+            return self.value_title_room(chart, (TitleSide::Right, has_labels), frame);
+        }
         let Some(axis) = chart.secondary_axis.as_deref() else {
             return Some(Length::ZERO);
         };
@@ -257,7 +347,7 @@ impl Layout<'_> {
     ) -> Option<SideTitle> {
         let turn = title.turn.unwrap_or(side.usual_turn());
         let level = turn == AxisTitleTurn::Level;
-        let crosses = level != (side == TitleSide::Below);
+        let crosses = level != side.is_level();
         let chart_length = if level {
             frame.right - frame.left
         } else {
@@ -400,42 +490,100 @@ impl Layout<'_> {
         Some(lines)
     }
 
-    /// The items of the chart's axis titles beside its plot area `plot` in the frame `frame`,
-    /// or `None` when F-Office does not shape or place a title.
+    /// The items of [`Self::axis_title_items_beside`] with the value axis' title at the left, or
+    /// at the right for a chart that has it there ([`value_title_at_right`]).
     pub(super) fn axis_title_items(
         &mut self,
         chart: &Columns,
         (axis, plot): (&ValueAxis, Edges<Length>),
         frame: Edges<Length>,
     ) -> Option<Vec<Item>> {
-        let (left, bottom) = chart.axis_titles.sides(&chart.group)?;
+        self.axis_title_items_beside(chart, (axis, plot, value_title_at_right(chart)), frame)
+    }
+
+    /// The items of the chart's axis titles beside its plot area `plot` in the frame `frame`, the
+    /// title of the values that go up at its right when `at_right`, or `None` when F-Office does
+    /// not shape or place a title.
+    pub(super) fn axis_title_items_beside(
+        &mut self,
+        chart: &Columns,
+        (axis, plot, at_right): (&ValueAxis, Edges<Length>, bool),
+        frame: Edges<Length>,
+    ) -> Option<Vec<Item>> {
+        let (_, bottom) = chart.axis_titles.sides(&chart.group)?;
+        let mut items = self.value_title_items(chart, (axis, plot, at_right), frame)?;
+        if let Some(title) = bottom {
+            let above = title.corner.is_none() && category_title_above(chart, axis);
+            let side = if above {
+                TitleSide::Above
+            } else {
+                TitleSide::Below
+            };
+            let laid = self.side_title(title, side, frame)?;
+            let places = (axis, plot, frame);
+            let (start, corner) = if above {
+                (self.top_axis_title_start(chart, places, laid.size())?, None)
+            } else {
+                self.bottom_axis_title_anchor(chart, title.corner, places, laid.size())?
+            };
+            let lines = laid.lines_at(start, corner, ((plot.left, plot.right), title.along));
+            self.push_side_title(laid, (lines, frame), &mut items)?;
+        }
+        Some(items)
+    }
+
+    /// Computes `(box_left, manual_box_top)` for a title of the primary value axis at the left, or
+    /// at the right when `at_right`, `inset` further from the frame's side unless it has a corner
+    /// of its own.
+    fn value_title_anchor(
+        &mut self,
+        chart: &Columns,
+        corner: Option<LayoutCorner>,
+        (axis, plot, at_right): (&ValueAxis, Edges<Length>, bool),
+        (frame, size, inset): (Edges<Length>, (Length, Length), Length),
+    ) -> Option<(Length, Option<Length>)> {
+        let ((start, corner), inset) = if at_right {
+            let places = (self.left_labels_room(chart, axis)?, plot, frame);
+            let anchor = self.right_axis_title_anchor(chart, corner, places, size)?;
+            (anchor, -inset)
+        } else {
+            let places = (axis, plot, frame);
+            let anchor = self.left_axis_title_anchor(chart, corner, places, size)?;
+            (anchor, inset)
+        };
+        Some((corner.map_or(start + inset, |_| start), corner))
+    }
+
+    /// The items of the primary value axis' title and any enabled display unit label of `chart`
+    /// beside its plot area `plot`, at its right when `at_right`.
+    fn value_title_items(
+        &mut self,
+        chart: &Columns,
+        (axis, plot, at_right): (&ValueAxis, Edges<Length>, bool),
+        frame: Edges<Length>,
+    ) -> Option<Vec<Item>> {
+        let (title, _) = chart.axis_titles.sides(&chart.group)?;
         let mut items = Vec::new();
+        let side = if at_right {
+            TitleSide::Right
+        } else {
+            TitleSide::Left
+        };
         let unit = chart
             .unit_label
             .as_deref()
             .filter(|_| chart.draw_unit_labels);
         let inset = match unit {
-            Some(_) => self.axis_title_room(left, TitleSide::Left, true, frame)?,
+            Some(_) => self.axis_title_room(title, side, true, frame)?,
             None => Length::ZERO,
         };
-        for (title, inset) in [(left, Length::ZERO), (unit, inset)] {
+        for (title, inset) in [(title, Length::ZERO), (unit, inset)] {
             let Some(title) = title else { continue };
-            let laid = self.side_title(title, TitleSide::Left, frame)?;
+            let laid = self.side_title(title, side, frame)?;
+            let places = (axis, plot, at_right);
             let (start, corner) =
-                self.left_axis_title_anchor(chart, title.corner, (axis, plot, frame), laid.size())?;
-            let start = corner.map_or(start + inset, |_| start);
+                self.value_title_anchor(chart, title.corner, places, (frame, laid.size(), inset))?;
             let lines = laid.lines_at(start, corner, ((plot.top, plot.bottom), title.along));
-            self.push_side_title(laid, (lines, frame), &mut items)?;
-        }
-        if let Some(title) = bottom {
-            let laid = self.side_title(title, TitleSide::Below, frame)?;
-            let (start, corner) = self.bottom_axis_title_anchor(
-                chart,
-                title.corner,
-                (axis, plot, frame),
-                laid.size(),
-            )?;
-            let lines = laid.lines_at(start, corner, ((plot.left, plot.right), title.along));
             self.push_side_title(laid, (lines, frame), &mut items)?;
         }
         Some(items)
@@ -462,10 +610,14 @@ impl Layout<'_> {
         for (title, inset) in [(axis.title.as_ref(), Length::ZERO), (unit, inset)] {
             let Some(title) = title else { continue };
             let laid = self.side_title(title, TitleSide::Right, frame)?;
+            let labels = match self.right_labels_room(chart, secondary)? {
+                RightLabels::Shown(room) => room,
+                RightLabels::Absent => Length::ZERO,
+            };
             let (start, corner) = self.right_axis_title_anchor(
                 chart,
                 title.corner,
-                (secondary, plot, frame),
+                (labels, plot, frame),
                 laid.size(),
             )?;
             let start = corner.map_or(start - inset, |_| start);
@@ -552,12 +704,13 @@ impl Layout<'_> {
         }
     }
 
-    /// Computes `(box_left, manual_box_top)` for a secondary right value-axis title.
+    /// Computes `(box_left, manual_box_top)` for the title of a value axis at the right, whose
+    /// labels take `labels` there.
     fn right_axis_title_anchor(
         &mut self,
         chart: &Columns,
         corner: Option<LayoutCorner>,
-        (secondary, plot, frame): (Option<&ValueAxis>, Edges<Length>, Edges<Length>),
+        (labels, plot, frame): (Length, Edges<Length>, Edges<Length>),
         (max_width, block): (Length, Length),
     ) -> Option<(Length, Option<Length>)> {
         if let Some(corner) = corner {
@@ -583,11 +736,7 @@ impl Layout<'_> {
                 frame.right - right_legend - CHART_CATEGORY_TITLE_BOTTOM
             }
             PlotPlace::Manual(_) => {
-                let right_room = match self.right_labels_room(chart, secondary)? {
-                    RightLabels::Shown(room) => room,
-                    RightLabels::Absent => Length::ZERO,
-                };
-                let beside = plot.right + right_room + (block + CHART_AXIS_TITLE_GAP)
+                let beside = plot.right + labels + (block + CHART_AXIS_TITLE_GAP)
                     - (CHART_CATEGORY_TITLE_BOTTOM - CHART_LINES_LABEL_START);
                 beside.min(frame.right - CHART_TITLE_CORNER_TOP)
             }
@@ -638,6 +787,32 @@ impl Layout<'_> {
             PlotPlace::Other => return None,
         };
         Some((box_left, None))
+    }
+
+    /// The top of the box, `size` along and across its side, of the title of the axis that stands
+    /// above the plot area `plot` in `frame`: as far below the frame's top, or the chart's title or
+    /// a legend at the top, as a title below ends above the frame's bottom.
+    fn top_axis_title_start(
+        &mut self,
+        chart: &Columns,
+        (axis, plot, frame): (&ValueAxis, Edges<Length>, Edges<Length>),
+        (_, block): (Length, Length),
+    ) -> Option<Length> {
+        match chart.plot_place {
+            PlotPlace::Automatic => {
+                let bare = self.top_beyond_axis_title(chart, frame)?;
+                Some(frame.top + bare + CHART_CATEGORY_TITLE_BOTTOM)
+            }
+            PlotPlace::Manual(_) => {
+                let labels = if super::category_labels_above(chart, axis) {
+                    self.below_base(chart)? - self.label_lines(chart)?.legend_room()?
+                } else {
+                    Length::ZERO
+                };
+                Some((plot.top - labels - block).max(frame.top + CHART_TITLE_CORNER_TOP))
+            }
+            PlotPlace::Other => None,
+        }
     }
 
     /// Computes `(box_top, manual_box_left)` for a bottom upright axis title.

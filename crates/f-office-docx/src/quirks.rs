@@ -9887,7 +9887,8 @@ pub enum ChartAxisCrossings {
     /// The category axis' `c:crosses` (`autoZero`, `min`) or `c:crossesAt` places the category
     /// axis (and bar baseline) along the value axis clamped to `[low, high]`, and a value axis
     /// crossing of `autoZero`, `min`, or `c:crossesAt <= 1` keeps the value axis at category 1
-    /// (the plot area's start edge).
+    /// (the plot area's start edge). Each axis of a scatter or bubble chart crosses the other one
+    /// where the category axis would.
     ///
     /// - class: undocumented
     /// - status: measured

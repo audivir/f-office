@@ -14982,6 +14982,7 @@ fn lays_out_negative_x_scatter_charts() {
     scatter.scatter_cross_between = ScatterCrossBetween {
         x_between: true,
         y_between: true,
+        ..ScatterCrossBetween::default()
     };
     let mut scatter_low = scatter.clone();
     scatter_low.axis_forms.value_labels = ValueLabels::Low;
@@ -16537,4 +16538,115 @@ fn inverts_the_bars_that_run_down_from_the_category_axis() {
             [false; 3],
         ]
     );
+}
+
+#[test]
+fn between_shifts_a_set_crossing_by_half_a_unit_of_value() {
+    use crate::chart::CategoryCrossing;
+    let axis = |crossing, between| {
+        let values = ["-4", "6"].map(decimal).into_iter();
+        let mut axis = ValueAxis::over(values, SetScale::default(), 10).unwrap();
+        axis.cross(crossing, between);
+        all_digits(axis.crossing)
+    };
+    let at = |value| CategoryCrossing::At(decimal(value));
+    assert_eq!(
+        [
+            axis(at("3"), false),
+            axis(at("3"), true),
+            axis(at("100"), true),
+            axis(CategoryCrossing::AutoZero, true),
+            axis(CategoryCrossing::Min, true),
+        ],
+        ["3", "2.5", "8", "-0.5", "-6"]
+    );
+}
+
+/// The plot area of `chart` in [`axis_title_frame`] and the places of its value and category
+/// titles, or of the only one.
+fn titled_plot(chart: &Columns) -> (Edges<Length>, Vec<(Length, Length)>) {
+    let mut found = None;
+    crate::layout::testing::with_layout_of(
+        &crate::layout::testing::Fake,
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let frame = axis_title_frame();
+            let axis = ValueAxis::of(chart).unwrap();
+            let plot = layout.font_line_plot(chart, &axis, frame).unwrap();
+            let items = layout.axis_title_items(chart, (&axis, plot), frame);
+            let places = (items.unwrap().iter())
+                .map(|item| match item {
+                    Item::Glyphs(run) => (run.glyphs[0].x, run.glyphs[0].y),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            found = Some((plot, places));
+        },
+    );
+    found.unwrap()
+}
+
+#[test]
+fn a_title_stands_on_the_side_of_its_axis_and_not_of_the_labels() {
+    use crate::chart::{CategoryCrossing, ValueCrossing, ValueLabels};
+    let (_, titled, _) = axis_title_charts();
+    let (usual, _) = titled_plot(&titled);
+    let at_max = Columns {
+        value_crossing: ValueCrossing::Max,
+        ..titled.clone()
+    };
+    let mut low = at_max.clone();
+    low.axis_forms.value_labels = ValueLabels::Low;
+    let mut high = titled.clone();
+    high.axis_forms.value_labels = ValueLabels::High;
+    let right = [&at_max, &low, &high].map(|chart| {
+        let (plot, places) = titled_plot(chart);
+        (places[0].0 > plot.right, plot.left < usual.left)
+    });
+    // Labels at the other side leave the title its own insets only.
+    assert_eq!(right, [(true, true), (true, true), (false, true)]);
+    let top = Columns {
+        category_crossing: Some(CategoryCrossing::Max),
+        ..titled
+    };
+    let (plot, places) = titled_plot(&top);
+    assert!(places[1].1 < plot.top && plot.bottom > usual.bottom);
+}
+
+#[test]
+fn moves_a_placed_scatter_plot_area_left_until_its_last_x_label_fits() {
+    use crate::chart::PlotLayout;
+    let mut chart = five_points(ChartGroup::Scatter {
+        looks: vec![plain_look()],
+        x_values: quarter_x_values(),
+        x_scale: SetScale::default(),
+    });
+    chart.plot_place = PlotPlace::Manual(PlotLayout {
+        inner: true,
+        edges: plot_box(),
+    });
+    let mut hidden = chart.clone();
+    hidden.axis_forms.category_hidden = true;
+    let frame = axis_title_frame();
+    let ends = (points(100), points(432));
+    let mut found = None;
+    crate::layout::testing::with_layout_of(
+        &crate::layout::testing::Fake,
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let axis = ValueAxis::of(&chart).unwrap();
+            let mut placed = |chart: &Columns, ends| {
+                (layout.placed_ends(chart, (&axis, &axis), frame, ends)).unwrap()
+            };
+            found = Some((
+                placed(&chart, ends),
+                placed(&chart, (points(100), points(300))),
+                placed(&hidden, ends),
+            ));
+        },
+    );
+    let ((left, right), roomy, without) = found.unwrap();
+    assert!(right < points(426));
+    assert_eq!(right - left, points(332));
+    assert_eq!((roomy, without), ((points(100), points(300)), ends));
 }

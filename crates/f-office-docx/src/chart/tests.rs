@@ -9861,7 +9861,7 @@ fn reads_extended_scatter_charts() {
             super::BlankSpan::Span,
             super::ScatterCrossBetween {
                 x_between: true,
-                y_between: false,
+                ..super::ScatterCrossBetween::default()
             },
             2,
             3,
@@ -10664,4 +10664,71 @@ fn reads_the_look_of_inverted_bars() {
     // A point with properties of its own takes neither the color nor the line of its series.
     let width = f_office_units::Length::from_emus(28_575);
     assert_eq!(look(2), (true, None, width));
+}
+
+/// The scatter chart of one series over the axes `axes`, as its rules draw it.
+fn crossed_scatter(axes: &str) -> Part {
+    let points = r#"<c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt></c:numCache></c:numRef>"#;
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:xVal>{points}</c:xVal><c:yVal>{points}</c:yVal></c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>{axes}</c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let doc = parse(&xml);
+    let rules = xy_chart_rules()
+        .with_axis_crossings(crate::quirks::ChartAxisCrossings::Set)
+        .with_deleted_axis(crate::quirks::ChartDeletedAxis::PlotRoom)
+        .with_low_labels(crate::quirks::ChartLowLabels::BelowPlot);
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).expect("a scatter chart")
+}
+
+#[test]
+fn reads_where_each_axis_of_a_scatter_chart_crosses_the_other() {
+    use super::CategoryCrossing::{At, AutoZero, Max, Min};
+    let crossings = |x: &str, y: &str| {
+        let axes = xy_chart_axes("", "")
+            .replacen(r#"<c:crosses val="autoZero"/>"#, x, 1)
+            .replacen(r#"<c:crossAx val="1"/><c:crosses val="autoZero"/>"#, y, 1);
+        let columns = crossed_scatter(&axes).columns;
+        (
+            columns.category_crossing,
+            columns.scatter_cross_between.y_crossing,
+        )
+    };
+    let at = |value: &str| At(Decimal::parse(value).unwrap());
+    assert_eq!(
+        [
+            crossings("", ""),
+            crossings(r#"<c:crossesAt val="2"/>"#, r#"<c:crosses val="max"/>"#),
+            crossings(r#"<c:crosses val="min"/>"#, r#"<c:crossesAt val="0.01"/>"#),
+        ],
+        [
+            (Some(AutoZero), AutoZero),
+            (Some(at("2")), Max),
+            (Some(Min), at("0.01")),
+        ]
+    );
+}
+
+#[test]
+fn a_reversed_axis_exchanges_the_ends_that_the_other_axis_labels_name() {
+    let next_to = r#"<c:tickLblPos val="nextTo"/>"#;
+    let sides = |axes: &str| crossed_scatter(axes).columns.axis_forms;
+    // The first axis of the file is the x axis, and the last one the y axis.
+    let axes = xy_chart_axes("", "");
+    let y_high = axes.replace(
+        &format!(r#"<c:axPos val="l"/>{next_to}"#),
+        r#"<c:axPos val="l"/><c:tickLblPos val="high"/>"#,
+    );
+    let x_low = axes.replacen(next_to, r#"<c:tickLblPos val="low"/>"#, 1);
+    let (head, tail) = x_low.rsplit_once("minMax").unwrap();
+    let y_reversed = format!("{head}maxMin{tail}");
+    assert_eq!(sides(&y_high).value_labels, super::ValueLabels::High);
+    assert_eq!(
+        sides(&y_high.replacen("minMax", "maxMin", 1)).value_labels,
+        super::ValueLabels::Low
+    );
+    let level = [&x_low, &y_reversed].map(|axes| {
+        let forms = sides(axes);
+        (forms.low_labels, forms.high_labels)
+    });
+    assert_eq!(level, [(true, false), (false, true)]);
 }

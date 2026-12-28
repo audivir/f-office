@@ -167,6 +167,13 @@ pub(super) struct ValueAxis {
     pub(super) reversed: bool,
 }
 
+/// How far `c:crossBetween val="between"` shifts an axis of a scatter or bubble chart along the
+/// axis that it crosses.
+const HALF_UNIT_BELOW: Decimal = Decimal {
+    digits: CHART_SCATTER_CROSS_BETWEEN_TENTHS,
+    exponent: -1,
+};
+
 /// The digits that [`ValueAxis::of`] adds below the lowest power of ten of the chart's numbers:
 /// those of a thousandth, the unit of [`CHART_AXIS_HEADROOM`], so that the headroom counts in
 /// whole units.
@@ -217,14 +224,10 @@ impl ValueAxis {
     /// series values.
     pub(super) fn for_chart(chart: &Columns, most: i64) -> Option<Self> {
         let mut axis = Self::unadjusted_for_chart(chart, most)?;
-        match chart.category_crossing {
-            Some(CategoryCrossing::AutoZero) | None => {
-                axis.apply_cross_between(chart.scatter_cross_between.x_between);
-            }
-            Some(CategoryCrossing::Min) => axis.crossing = axis.low,
-            Some(CategoryCrossing::Max) => axis.crossing = axis.high,
-            Some(CategoryCrossing::At(value)) => axis.crossing = value.clamp(axis.low, axis.high),
-        }
+        axis.cross(
+            chart.category_crossing.unwrap_or_default(),
+            chart.scatter_cross_between.x_between,
+        );
         Some(axis)
     }
 
@@ -321,15 +324,29 @@ impl ValueAxis {
         }
     }
 
+    /// Lets the other axis cross at `crossing`, and an automatic crossing shift by `between`
+    /// ([`Self::apply_cross_between`]). A crossing at a set value shifts as far.
+    pub(super) fn cross(&mut self, crossing: CategoryCrossing, between: bool) {
+        match crossing {
+            CategoryCrossing::AutoZero => self.apply_cross_between(between),
+            CategoryCrossing::Min => self.crossing = self.low,
+            CategoryCrossing::Max => self.crossing = self.high,
+            CategoryCrossing::At(value) => {
+                let place = if between && self.log_base.is_none() {
+                    sum(value, HALF_UNIT_BELOW).unwrap_or(value)
+                } else {
+                    value
+                };
+                self.crossing = place.clamp(self.low, self.high);
+            }
+        }
+    }
+
     /// Shifts the axis crossing to `clamp(-0.5, low, high)` when `between` is set on a linear
     /// scatter or bubble axis whose minimum is negative.
-    pub(super) fn apply_cross_between(&mut self, between: bool) {
+    fn apply_cross_between(&mut self, between: bool) {
         if self.log_base.is_none() && between && self.low.digits.is_negative() {
-            let half_neg = Decimal {
-                digits: CHART_SCATTER_CROSS_BETWEEN_TENTHS,
-                exponent: -1,
-            };
-            self.crossing = half_neg.clamp(self.low, self.high);
+            self.crossing = HALF_UNIT_BELOW.clamp(self.low, self.high);
         }
     }
 
@@ -352,12 +369,7 @@ impl ValueAxis {
         }
         let mut axis =
             Self::over_combo_group(chart, chart.group.bars_on_secondary(), (sec.scale, most))?;
-        match sec.category_crossing {
-            CategoryCrossing::AutoZero => {}
-            CategoryCrossing::Min => axis.crossing = axis.low,
-            CategoryCrossing::Max => axis.crossing = axis.high,
-            CategoryCrossing::At(value) => axis.crossing = value.clamp(axis.low, axis.high),
-        }
+        axis.cross(sec.category_crossing, false);
         Some(axis)
     }
 
@@ -893,8 +905,8 @@ fn hangs_in_flat_chart(chart: &Columns) -> bool {
         && !chart.group.is_horizontal_bars()
 }
 
-/// Whether a title of its category axis stands below the plot area of `chart` while the labels of
-/// that axis hang inside. The plot area then keeps [`CHART_LINES_UNTITLED_LABEL_TOP`] beyond the
+/// Whether a title of the axis across the bottom stands below the plot area of `chart`, a flat one
+/// of vertical values with an automatic plot area, while the labels of that axis hang inside. The plot area then keeps [`CHART_LINES_UNTITLED_LABEL_TOP`] beyond the
 /// title's room, without half a line of the value labels.
 fn titled_below_inner_labels(chart: &Columns) -> bool {
     let titled = chart
@@ -903,7 +915,10 @@ fn titled_below_inner_labels(chart: &Columns) -> bool {
         .and_then(|(_, bottom)| bottom)
         .is_some_and(|title| !title.overlay);
     titled
-        && hangs_inside(chart)
+        && (hangs_inside(chart)
+            || (chart.group.is_xy_values()
+                && chart.plot_place == PlotPlace::Automatic
+                && !chart.axis_forms.category_hidden))
         && !chart.axis_forms.high_labels
         && chart.category_crossing != Some(CategoryCrossing::Max)
 }
@@ -945,14 +960,22 @@ pub(super) fn turns_away_at_end(chart: &Columns, axis: &ValueAxis) -> bool {
         && (axis.reversed || chart.category_crossing == Some(CategoryCrossing::Max))
 }
 
+/// Whether the y axis of the scatter or bubble chart `chart` turns its labels, ticks and title to
+/// the right of the plot area, at the far end of the x axis `x_axis`: where the file crosses the
+/// axes at the maximum, or a reversed x axis at its lowest value, as [`turns_away_at_end`] says of
+/// the other axis.
+pub(super) fn y_turns_away(chart: &Columns, x_axis: &ValueAxis) -> bool {
+    x_axis.crossing_at_end()
+        && (x_axis.reversed || chart.scatter_cross_between.y_crossing == CategoryCrossing::Max)
+}
+
 /// Whether a vertical 2-D chart's category labels stand above `plot.top` (`catAx crosses="max"`
 /// with `nextTo` labels, or `catAx tickLblPos="high"`).
 pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
     chart.data_table.is_none()
         && !chart.axis_forms.category_hidden
         && !chart.axis_forms.low_labels
-        && ((!chart.group.is_xy_values() && chart.axis_forms.high_labels)
-            || turns_away_at_end(chart, axis))
+        && (chart.axis_forms.high_labels || turns_away_at_end(chart, axis))
 }
 
 /// Exact position of the primary value axis line along the category run of `plot`.
@@ -3019,7 +3042,7 @@ impl Layout<'_> {
             PlotRule::FontLines => self.font_line_axes_and_plot(chart, frame)?,
         };
         let legend_plot = self.legend_plot_for(chart, (&axis, secondary.as_ref()), plot, frame)?;
-        let across = self.axis_across(chart, frame, &mut plot)?;
+        let across = self.axis_across(chart, (&axis, frame), &mut plot)?;
         if plot.right <= plot.left || plot.bottom <= plot.top {
             return None;
         }
@@ -3456,11 +3479,12 @@ impl Layout<'_> {
 
     /// What stands across the bottom of the plot area `plot` of a chart in its frame `frame`:
     /// the bands of its categories, or a scatter/bubble chart's x axis ([`Self::x_axis`]),
-    /// adjusting `plot.left` and `plot.right` for outer X labels and interior Y labels.
+    /// adjusting `plot.left` and `plot.right` for outer X labels and interior Y labels beside the
+    /// value axis `axis`.
     fn axis_across<'a>(
         &mut self,
         chart: &'a Columns,
-        frame: Edges<Length>,
+        (axis, frame): (&ValueAxis, Edges<Length>),
         plot: &mut Edges<Length>,
     ) -> Option<Across<'a>> {
         match &chart.group {
@@ -3469,8 +3493,8 @@ impl Layout<'_> {
             } => {
                 let (x_axis, left, right) =
                     self.x_axis(chart, (x_values, *x_scale, None), (frame, *plot))?;
-                plot.left = left;
-                plot.right = right;
+                let ends = (left, right);
+                (plot.left, plot.right) = self.placed_ends(chart, (axis, &x_axis), frame, ends)?;
                 Some(Across::Values(x_axis, x_values))
             }
             ChartGroup::Bubble(b) => {
@@ -3479,8 +3503,8 @@ impl Layout<'_> {
                     (&b.x_values, b.x_scale, Some(b.bubble_scale)),
                     (frame, *plot),
                 )?;
-                plot.left = left;
-                plot.right = right;
+                let ends = (left, right);
+                (plot.left, plot.right) = self.placed_ends(chart, (axis, &x_axis), frame, ends)?;
                 Some(Across::Values(x_axis, &b.x_values))
             }
             ChartGroup::Columns { .. }
@@ -3743,6 +3767,7 @@ impl Layout<'_> {
             (labels_below, below),
             frame,
         )?;
+        self.move_category_title(chart, (axis, labels_below), frame, &mut plot)?;
         if labels_above {
             self.apply_top_category_room(chart, right_room.is_some(), frame, &mut plot)?;
         } else if below == BelowLines::Drawn && !labels_below && hangs_inside(chart) {
@@ -3816,6 +3841,47 @@ impl Layout<'_> {
         let bottom = bottom_for_inner_labels(axis, lowest, (whole, edge), frame)?;
         let moved = Edges { bottom, ..lowest };
         Some(moved)
+    }
+
+    /// Moves the room of the category axis' title in the automatic plot area `plot` from below it
+    /// to above it for an axis whose title stands there ([`axis_title::category_title_above`]), and
+    /// with it the bottom edge of a plot area without a title or labels below, `labels_below`.
+    fn move_category_title(
+        &mut self,
+        chart: &Columns,
+        (axis, labels_below): (&ValueAxis, bool),
+        frame: Edges<Length>,
+        plot: &mut Edges<Length>,
+    ) -> Option<()> {
+        if chart.plot_place == PlotPlace::Automatic && axis_title::category_title_above(chart, axis)
+        {
+            let (_, below) = self.axis_title_rooms(chart, frame)?;
+            plot.bottom += below;
+            if !labels_below && titled_below_inner_labels(chart) {
+                let lines = self.label_lines(chart)?;
+                let edge = self.plot_side_lines(chart, lines)?.untitled_edge();
+                plot.bottom -= edge - CHART_LINES_UNTITLED_LABEL_TOP;
+            }
+            plot.top += self.above_axis_title_room(chart, frame)?;
+        }
+        Some(())
+    }
+
+    /// How far a chart title and a legend at the top of `chart` push down what stands below them in
+    /// `frame`.
+    pub(super) fn top_beyond_axis_title(
+        &mut self,
+        chart: &Columns,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let lines = self.label_lines(chart)?;
+        let sides = self.plot_side_lines(chart, lines)?;
+        let title = self.title_room(chart, sides, frame)? - sides.untitled_edge();
+        if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Top) {
+            let legend = self.legend_lines(chart)?;
+            return Some(title + self.horizontal_legend_room(chart, legend, frame)?);
+        }
+        Some(title)
     }
 
     fn side_label_rooms(
@@ -5517,7 +5583,7 @@ impl Layout<'_> {
     ) -> Vec<Item> {
         let base_reversed = match direction {
             BarDirection::Up => {
-                primary_value_at_right(chart) || x_axis.is_some_and(ValueAxis::crossing_at_end)
+                primary_value_at_right(chart) || x_axis.is_some_and(|x| y_turns_away(chart, x))
             }
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };

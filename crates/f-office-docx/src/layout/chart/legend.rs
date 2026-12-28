@@ -224,9 +224,13 @@ impl Layout<'_> {
             self.chart_title(title, frame)
                 .map(|lines| items.extend(lines))
         });
-        let axis_titles = self
-            .axis_title_items(chart, (axis, plot), frame)
-            .map(|titles| items.extend(titles));
+        let turned = matches!(&across, Across::Values(x, _) if super::y_turns_away(chart, x));
+        let axis_titles = if turned {
+            self.axis_title_items_beside(chart, (axis, plot, true), frame)
+        } else {
+            self.axis_title_items(chart, (axis, plot), frame)
+        }
+        .map(|titles| items.extend(titles));
         let secondary_title = self
             .secondary_axis_title_items(chart, secondary, plot, frame)
             .map(|titles| items.extend(titles));

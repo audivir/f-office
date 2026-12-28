@@ -177,7 +177,7 @@ impl Layout<'_> {
             && chart.axis_forms.value_labels == crate::chart::ValueLabels::Shown
             && let Some(axis_x) = x_ax.along((plot.left, plot.right), x_ax.crossing)
         {
-            if x_ax.crossing_at_end() {
+            if super::y_turns_away(chart, x_ax) {
                 (axis_x + gap, true)
             } else {
                 (axis_x - gap, false)

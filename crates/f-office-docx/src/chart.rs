@@ -394,14 +394,18 @@ impl BlankSpan {
     }
 }
 
-/// Which `<c:valAx>` axes of a scatter or bubble chart write `<c:crossBetween val="between"/>`
-/// (shifting that axis's own crossing along the perpendicular axis by `-0.5` when crossing 0).
+/// How the axes of a scatter or bubble chart cross: which `<c:valAx>` axes write
+/// `<c:crossBetween val="between"/>` (shifting that axis's own crossing along the perpendicular
+/// axis by `-0.5` when crossing 0), and where the y axis crosses the x axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScatterCrossBetween {
     /// X-axis (`axPos="b"`) wrote `crossBetween="between"`, shifting the horizontal axis along Y.
     pub x_between: bool,
     /// Y-axis (`axPos="l"`) wrote `crossBetween="between"`, shifting the vertical axis along X.
     pub y_between: bool,
+    /// Where the y axis crosses the x axis; [`Columns::category_crossing`] is where the x axis
+    /// crosses the y axis.
+    pub y_crossing: CategoryCrossing,
 }
 
 impl Columns {
@@ -801,10 +805,12 @@ impl AxisForms {
     }
 }
 
-/// Where the category axis crosses the value axis on a target that draws explicit crossings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where the category axis crosses the value axis on a target that draws explicit crossings, and
+/// where each axis of a scatter or bubble chart crosses the other one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CategoryCrossing {
     /// At zero, clamped to `[low, high]` (`c:crosses val="autoZero"`).
+    #[default]
     AutoZero,
     /// At the value axis' lowest value (`c:crosses val="min"`).
     Min,
@@ -5899,8 +5905,13 @@ impl Axis {
             major_unit: self.major_unit,
             minor_unit: self.minor_unit,
             log_base: self.scaling.log_base,
-            reversed: matches!(self.scaling.orientation, Orientation::MaxMin),
+            reversed: self.is_reversed(),
         }
+    }
+
+    /// Whether the values or categories of this axis run in reverse.
+    const fn is_reversed(&self) -> bool {
+        matches!(self.scaling.orientation, Orientation::MaxMin)
     }
 }
 
@@ -6005,6 +6016,18 @@ enum LabelPosition {
     NextTo,
     /// Not shown (`none`).
     None,
+}
+
+impl LabelPosition {
+    /// The side of the plot area that the position names, as the position on an axis that is not
+    /// reversed: the ends of the other axis are exchanged when that is `reversed`.
+    const fn beside(self, reversed: bool) -> Self {
+        match (self, reversed) {
+            (Self::High, true) => Self::Low,
+            (Self::Low, true) => Self::High,
+            (place, _) => place,
+        }
+    }
 }
 
 /// `ST_TickLblPos` (ECMA-376 Part 1, 21.2.3.48).
@@ -8019,7 +8042,7 @@ impl Part {
             &mut warnings,
         )?;
         let (scale, display_units) = (value_axis.set_scale(), value_axis.display_units);
-        let scatter_cross_between = xy_cross_between(&group, &category_axis, &value_axis);
+        let scatter_cross_between = xy_cross_between(&group, &category_axis, &value_axis, rules);
         let span_blanks = BlankSpan::from_blanks(chart.blanks);
         let lines = drawn_lines(
             doc,
@@ -8181,6 +8204,7 @@ fn xy_cross_between(
     group: &ChartGroup,
     category_axis: &Axis,
     value_axis: &Axis,
+    rules: PlotRules,
 ) -> ScatterCrossBetween {
     if !group.is_xy_values() {
         return ScatterCrossBetween::default();
@@ -8188,6 +8212,7 @@ fn xy_cross_between(
     ScatterCrossBetween {
         x_between: category_axis.cross_between == Some(false),
         y_between: value_axis.cross_between == Some(false),
+        y_crossing: xy_crossing(value_axis.crosses, rules).unwrap_or_default(),
     }
 }
 
@@ -8896,19 +8921,28 @@ fn set_scatter_x_scale(group: &mut ChartGroup, axis: &Axis) {
 }
 
 /// Resolves `(category_crossing, value_crossing)` for `group` from the written `(category, value)`
-/// axis crossings. Scatter and bubble charts use two numeric value axes and keep only automatic
-/// crossings; 3-D columns keep only the start value crossing and non-`max` category crossings.
+/// axis crossings. Scatter and bubble charts use two numeric value axes, and the crossing of
+/// their y axis is in [`ScatterCrossBetween::y_crossing`]; 3-D columns keep only the start value crossing and non-`max` category crossings.
 fn axis_crossings(
     group: &ChartGroup,
     (category, value): (Crossing, Crossing),
     rules: PlotRules,
 ) -> Option<(CategoryCrossing, ValueCrossing)> {
     if group.is_xy_values() {
-        return matches!((category, value), (Crossing::AutoZero, Crossing::AutoZero))
-            .then_some((CategoryCrossing::AutoZero, ValueCrossing::Start));
+        return xy_crossing(category, rules)
+            .filter(|_| xy_crossing(value, rules).is_some())
+            .map(|x_crossing| (x_crossing, ValueCrossing::Start));
     }
     let allow_extended = !group.is_3d();
     rules.axis_crossings(category, value, allow_extended)
+}
+
+/// Where an axis of a scatter or bubble chart that writes `crossing` crosses the other axis, a
+/// value axis too, or `None` when the target does not draw it.
+fn xy_crossing(crossing: Crossing, rules: PlotRules) -> Option<CategoryCrossing> {
+    rules
+        .axis_crossings(crossing, Crossing::AutoZero, true)
+        .map(|(crossing, _)| crossing)
 }
 
 /// The chart's own title as a drawn case holds it, with its fill warnings added to `warnings`,
@@ -10466,11 +10500,15 @@ fn category_cross(
 /// stand elsewhere than next to it, besides deleted or `none`-labeled axes under
 /// [`PlotRules::draws_deleted_axis`] and `low` category labels under
 /// [`PlotRules::draws_low_labels`].
-fn resolved_value_labels(value: &Axis, allow_hidden: bool, allow_edges: bool) -> ValueLabels {
+fn resolved_value_labels(
+    value: &Axis,
+    place: LabelPosition,
+    (allow_hidden, allow_edges): (bool, bool),
+) -> ValueLabels {
     if !allow_hidden {
         return ValueLabels::Shown;
     }
-    match (value.deleted, value.labels) {
+    match (value.deleted, place) {
         (true, _) => ValueLabels::Deleted,
         (false, LabelPosition::None) => ValueLabels::Hidden,
         (false, LabelPosition::Low) if allow_edges => ValueLabels::Low,
@@ -10496,19 +10534,24 @@ fn axis_forms(
             | ChartGroup::Combo { .. }
     );
     let allow_edges = is_2d_category && rules.draws_low_labels();
-    let reversed = category.scaling.orientation == Orientation::MaxMin
+    let reversed = category.is_reversed()
         && rules.draws_style_look()
         && !matches!(group, ChartGroup::Scatter { .. } | ChartGroup::Bubble(_))
         && !group.is_3d();
+    // In a flat chart of vertical values with two axes, a reversed axis exchanges the ends that
+    // the other axis' labels name.
+    let upright = allow_edges && secondary.is_none() && !matches!(group, ChartGroup::Bars { .. });
+    let value_place = (value.labels).beside(upright && category.is_reversed());
+    let category_place = (category.labels).beside(upright && value.is_reversed());
     let forms = AxisForms {
-        value_labels: resolved_value_labels(value, allow_hidden, allow_edges),
+        value_labels: resolved_value_labels(value, value_place, (allow_hidden, allow_edges)),
         category_hidden: (category.deleted || category.labels == LabelPosition::None)
             && allow_hidden,
         low_labels: !category.deleted
-            && category.labels == LabelPosition::Low
+            && category_place == LabelPosition::Low
             && (is_2d_category || group.is_3d())
             && rules.draws_low_labels(),
-        high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
+        high_labels: !category.deleted && category_place == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
         category_kind: CategoryKind::Other,
         category_rotation: category.label_turn.rotation,
@@ -10527,6 +10570,7 @@ fn axis_forms(
     let value_shown = forms.value_labels.absent()
         || (!value.deleted
             && (value.labels == LabelPosition::NextTo
+                || matches!(group, ChartGroup::Radar(_))
                 || matches!(forms.value_labels, ValueLabels::Low | ValueLabels::High)));
     meets([(category_shown && value_shown, ChartReason::AxisNotShown)])?;
     Ok(forms)
