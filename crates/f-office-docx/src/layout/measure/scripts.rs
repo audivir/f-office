@@ -29,6 +29,7 @@ pub(in crate::layout) struct OpenScripts {
     base: Option<usize>,
     held: Length,
     stacked: bool,
+    aligned: bool,
     script: Option<(ScriptSide, usize)>,
     subscript: Option<Range<usize>>,
     superscript: Option<Range<usize>>,
@@ -45,6 +46,7 @@ impl OpenScripts {
             base,
             held: Length::ZERO,
             stacked,
+            aligned: false,
             script: None,
             subscript: None,
             superscript: None,
@@ -95,8 +97,9 @@ pub(in crate::layout) fn mark(
             stacked,
             followed: _,
             boxed,
+            aligned,
         } => {
-            end_base(shaper, (open, pieces), (stacked, boxed), props);
+            end_base(shaper, (open, pieces), (stacked, boxed, aligned), props);
             if let (Some(scripts), Some(ended)) = (open.last_mut(), ended) {
                 on_bar(shaper, (pieces, scripts), ended, props);
             }
@@ -257,7 +260,7 @@ fn after(
 fn end_base(
     shaper: &mut Shaper,
     (open, pieces): (&mut Vec<OpenScripts>, &[Piece]),
-    (stacked, boxed): (bool, bool),
+    (stacked, boxed, aligned): (bool, bool, bool),
     props: &RunProps,
 ) {
     let raw_base = ending_glyph(pieces);
@@ -276,11 +279,13 @@ fn end_base(
     if let Some(scripts) = open.last_mut().filter(|_| boxed) {
         *scripts = OpenScripts {
             base_box: opened.or(sized),
+            aligned,
             ..OpenScripts::new(base, stacked)
         };
     } else {
         let mut scripts = OpenScripts::new(base, stacked);
         scripts.base_box = sized;
+        scripts.aligned = aligned;
         open.push(scripts);
     }
 }
@@ -410,13 +415,33 @@ fn end_superscript(
         ];
         let moved = if attached { &both[..] } else { &[] };
         kerned_where_they_end((shaper, device), pieces, (scripts, moved), |by, pieces| {
-            keep_apart(by, pieces, (subscript, superscript), props);
+            keep_apart(by, pieces, (subscript.clone(), superscript.clone()), props);
         });
+        if scripts.aligned {
+            align_script_starts(pieces, &subscript, &superscript);
+        }
     } else if !scripts.stacked && attached {
         let moved = [(ScriptSide::Sup, superscript.clone())];
         kerned_where_they_end((shaper, device), pieces, (scripts, &moved), |by, pieces| {
             keep_above(by, pieces, superscript, props);
         });
+    }
+}
+
+/// Aligns the leading horizontal shifts of a sub-superscript's subscript and superscript
+/// (`m:sSubSupPr/m:alnScr="1"`), moving the further-left script right to match the other.
+fn align_script_starts(pieces: &mut [Piece], subscript: &Range<usize>, superscript: &Range<usize>) {
+    let (Some(Piece::Shift(sub)), Some(Piece::Shift(sup))) =
+        (pieces.get(subscript.start), pieces.get(superscript.start))
+    else {
+        return;
+    };
+    let target = (*sub).max(*sup);
+    if let Some(Piece::Shift(s)) = pieces.get_mut(subscript.start) {
+        *s = target;
+    }
+    if let Some(Piece::Shift(s)) = pieces.get_mut(superscript.start) {
+        *s = target;
     }
 }
 
@@ -785,5 +810,26 @@ fn add_space(pieces: &mut Vec<Piece>, space: Length) {
     match pieces.last_mut() {
         Some(Piece::Shift(shift)) => *shift += space,
         _ => pieces.push(Piece::Shift(space)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn align_script_starts_moves_the_further_left_script_to_the_larger_lead() {
+        let shift = |piece: &Piece| match piece {
+            Piece::Shift(s) => s.units(),
+            _ => panic!("expected shift"),
+        };
+        for (sub, sup, expected) in [(100, 250, 250), (300, 120, 300)] {
+            let mut pieces = [
+                Piece::Shift(Length::from_units(sub)),
+                Piece::Shift(Length::from_units(sup)),
+            ];
+            align_script_starts(&mut pieces, &(0..1), &(1..2));
+            assert_eq!([shift(&pieces[0]), shift(&pieces[1])], [expected, expected]);
+        }
     }
 }

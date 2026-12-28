@@ -784,6 +784,9 @@ pub enum ScriptMark {
         /// Whether the base is a box, which [`ScriptMark::BoxStart`] started: the scripts keep
         /// the math font's drops from it.
         boxed: bool,
+        /// Whether the subscript and superscript of a stacked sub-superscript align their left
+        /// edges (`m:sSubSupPr/m:alnScr="1"`).
+        aligned: bool,
     },
     /// The start of a base that is a box, or may be one, whose scripts keep the math font's drops
     /// from its top and its bottom.

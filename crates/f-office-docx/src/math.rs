@@ -1855,6 +1855,7 @@ fn parse_sub_superscript(
     let doc = reader.doc;
     let settings = doc.child(node, M, "sSubSupPr");
     let control = make_control(reader, settings, script);
+    let align_scripts = flag(doc, settings, "alnScr").unwrap_or(false);
     let step = steps_in(reader, settings, script);
     let start = base_box(doc, node).map(ScriptMark::BoxStart);
     let base = doc
@@ -1886,7 +1887,12 @@ fn parse_sub_superscript(
         control,
         kind: StructureKind::Script(ScriptAtom {
             box_start: start,
-            parts: ScriptParts::SubSup(Box::new(SubSupParts { base, sub, sup })),
+            parts: ScriptParts::SubSup(Box::new(SubSupParts {
+                base,
+                sub,
+                sup,
+                align_scripts,
+            })),
         }),
     }
 }

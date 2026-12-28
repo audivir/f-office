@@ -2486,6 +2486,7 @@ fn push_amp_parts(
 enum ScriptBlockKind {
     Base {
         boxed: bool,
+        aligned: bool,
     },
     Operator {
         operator: char,
@@ -2498,10 +2499,11 @@ impl ScriptBlockKind {
     const fn start(self, stacked: bool, followed: bool) -> ScriptMark {
         match self {
             Self::Operator { drops, .. } => ScriptMark::Operator { stacked, drops },
-            Self::Base { boxed } => ScriptMark::Base {
+            Self::Base { boxed, aligned } => ScriptMark::Base {
                 stacked,
                 followed,
                 boxed,
+                aligned: stacked && aligned,
             },
         }
     }
@@ -2641,7 +2643,13 @@ fn emit_script(
             emit_scripts_block(
                 control,
                 (parts.sub.as_ref(), parts.sup.as_ref()),
-                (ScriptBlockKind::Base { boxed }, followed),
+                (
+                    ScriptBlockKind::Base {
+                        boxed,
+                        aligned: parts.align_scripts,
+                    },
+                    followed,
+                ),
                 state,
                 runs,
             );
@@ -2698,6 +2706,7 @@ fn emit_single_script_child(
         stacked: false,
         followed,
         boxed,
+        aligned: false,
     })));
     runs.push(control.mark(Content::Scripts(ScriptMark::Start(side))));
     state.operand = OperandState::None;

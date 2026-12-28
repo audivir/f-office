@@ -1568,6 +1568,7 @@ fn marks_the_base_and_each_script_of_a_structure_of_scripts() {
                 stacked: false,
                 followed: true,
                 boxed: false,
+                aligned: false,
             },
             start(ScriptSide::Sub),
             end,
@@ -1576,6 +1577,7 @@ fn marks_the_base_and_each_script_of_a_structure_of_scripts() {
                 stacked: true,
                 followed: false,
                 boxed: false,
+                aligned: false,
             },
             start(ScriptSide::Sub),
             end,
@@ -1622,6 +1624,7 @@ fn marks_a_base_that_holds_a_radical_or_ends_in_delimiters_or_normal_text_as_a_b
         stacked: false,
         followed,
         boxed,
+        aligned: false,
     };
     let start = ScriptMark::BoxStart;
     assert_eq!(
@@ -4228,13 +4231,39 @@ fn boxes_nested_script_bases_and_marks_inner_scripts_followed() {
                 stacked: false,
                 followed: true,
                 boxed: false,
+                aligned: false,
             },
             ScriptMark::Base {
                 stacked: false,
                 followed: false,
                 boxed: true,
+                aligned: false,
             },
         ]
+    );
+}
+
+#[test]
+fn reads_alnscr_on_sub_superscripts() {
+    let aln = |pr: &str| {
+        let xml = format!(
+            "<m:sSubSup>{pr}<m:e><m:r><m:t>T</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSubSup>"
+        );
+        marked_runs(&xml)
+            .into_iter()
+            .find_map(|r| match r.content.first() {
+                Some(Content::Scripts(ScriptMark::Base { aligned, .. })) => Some(*aligned),
+                _ => None,
+            })
+    };
+    assert_eq!(aln(""), Some(false));
+    assert_eq!(
+        aln(r#"<m:sSubSupPr><m:alnScr m:val="0"/></m:sSubSupPr>"#),
+        Some(false)
+    );
+    assert_eq!(
+        aln(r#"<m:sSubSupPr><m:alnScr m:val="1"/></m:sSubSupPr>"#),
+        Some(true)
     );
 }
 

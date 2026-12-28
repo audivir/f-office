@@ -220,7 +220,12 @@ impl StructureKind {
                     })
                     .collect(),
                 ScriptParts::SubSup(parts) => {
-                    let SubSupParts { base, sub, sup } = &mut **parts;
+                    let SubSupParts {
+                        base,
+                        sub,
+                        sup,
+                        align_scripts: _,
+                    } = &mut **parts;
                     [
                         base.as_mut(),
                         sub.as_mut().map(|s| &mut s.part),
@@ -393,6 +398,7 @@ pub(super) struct SubSupParts {
     pub(super) base: Option<MathPart>,
     pub(super) sub: Option<ScriptedPart>,
     pub(super) sup: Option<ScriptedPart>,
+    pub(super) align_scripts: bool,
 }
 
 /// Parts of a script structure (`m:sSub`, `m:sSup`, or `m:sSubSup`).
