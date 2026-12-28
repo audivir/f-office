@@ -124,10 +124,10 @@ pub(super) struct PassOutput {
 /// ([`super::columns::RowMark`]). A bookmark keeps the value of its first record in the
 /// layout that the pass keeps.
 pub(super) struct BookmarkRecord<V> {
-    /// The value of each bookmark, by its name.
-    values: HashMap<String, V>,
-    /// The names, in the order of their first record.
-    names: Vec<String>,
+    /// The value of each bookmark, by its case-folded name.
+    values: HashMap<crate::bookmark::BookmarkKey, V>,
+    /// The keys, in the order of their first record.
+    names: Vec<crate::bookmark::BookmarkKey>,
 }
 
 impl<V> Default for BookmarkRecord<V> {
@@ -143,11 +143,12 @@ impl<V> BookmarkRecord<V> {
     /// Records the value that `value` gives for the bookmark `name`, unless the bookmark has
     /// one.
     pub(super) fn record(&mut self, name: &str, value: impl FnOnce() -> V) {
-        if self.values.contains_key(name) {
+        let key = crate::bookmark::BookmarkKey::new(name);
+        if self.values.contains_key(&key) {
             return;
         }
-        self.values.insert(name.to_owned(), value());
-        self.names.push(name.to_owned());
+        self.values.insert(key.clone(), value());
+        self.names.push(key);
     }
 
     /// The number of the bookmarks recorded, which a mark keeps.
@@ -158,14 +159,14 @@ impl<V> BookmarkRecord<V> {
     /// Takes back the records after the first `count`.
     pub(super) fn take_back(&mut self, count: usize) {
         while self.names.len() > count {
-            if let Some(name) = self.names.pop() {
-                self.values.remove(&name);
+            if let Some(key) = self.names.pop() {
+                self.values.remove(&key);
             }
         }
     }
 
-    /// The value of each bookmark, by its name, for the next pass.
-    pub(super) fn into_values(self) -> HashMap<String, V> {
+    /// The value of each bookmark, by its case-folded name, for the next pass.
+    pub(super) fn into_values(self) -> HashMap<crate::bookmark::BookmarkKey, V> {
         self.values
     }
 }
@@ -293,14 +294,18 @@ mod tests {
     fn keeps_the_first_record_of_a_bookmark_and_takes_back_the_later_ones() {
         let mut record = BookmarkRecord::default();
         record.record("a", || 1);
-        record.record("a", || 2);
+        record.record("A", || 2);
         let count = record.count();
         record.record("b", || 3);
         record.record("a", || 4);
         assert_eq!(record.count(), 2);
         record.take_back(count);
         record.record("c", || 5);
-        let mut values: Vec<(String, i32)> = record.into_values().into_iter().collect();
+        let mut values: Vec<(String, i32)> = record
+            .into_values()
+            .into_iter()
+            .map(|(key, value)| (key.into_original(), value))
+            .collect();
         values.sort_unstable();
         assert_eq!(values, [("a".to_owned(), 1), ("c".to_owned(), 5)]);
     }

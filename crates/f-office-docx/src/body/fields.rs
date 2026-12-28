@@ -1,7 +1,7 @@
 //! Fields (`w:fldChar`, `w:instrText`, `w:fldSimple`): the stored results that layout shows,
 //! and the fields that layout computes itself, such as page numbers and dates.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::contents::{any_content, visit_contents_mut};
 use super::eq_field::{self, StyledChunk};
@@ -396,7 +396,9 @@ pub(super) fn resolve_fields_asking(
     let mut bookmarks = BookmarkNames::default();
     any_content(blocks, &mut |content| {
         if let Content::Bookmark(name) = content {
-            bookmarks.names.insert(name.clone());
+            bookmarks
+                .names
+                .insert(crate::bookmark::BookmarkKey::new(name));
         }
         false
     });
@@ -452,7 +454,7 @@ pub(super) fn resolve_fields_asking(
 /// The names of the bookmarks of a story, with whether the value of a field asked for one.
 #[derive(Default)]
 struct BookmarkNames {
-    names: BTreeSet<String>,
+    names: HashSet<crate::bookmark::BookmarkKey>,
     asked: std::cell::Cell<bool>,
 }
 
@@ -460,7 +462,8 @@ impl BookmarkNames {
     /// Whether the story has a bookmark named `name`; notes that a value asked.
     fn contains(&self, name: &str) -> bool {
         self.asked.set(true);
-        self.names.contains(name)
+        self.names
+            .contains(&crate::bookmark::BookmarkKey::new(name))
     }
 }
 
@@ -674,7 +677,11 @@ fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize
     let mut updated = BTreeMap::new();
     let shown = |field: &&ReadField<'_>| field.result && !field.locked && !field.nested;
     for field in read.iter().filter(shown) {
-        let held = text_bookmark(&field.code).and_then(|name| texts.get(name.as_str()).copied());
+        let held = text_bookmark(&field.code).and_then(|name| {
+            texts
+                .get(&crate::bookmark::BookmarkKey::new(&name))
+                .copied()
+        });
         if let Some(runs) = held.and_then(|held| updated_reference(field, held)) {
             updated.insert(field.index, runs);
         }
@@ -686,8 +693,11 @@ fn updated_references<'r>(runs: impl Iterator<Item = &'r Run>) -> BTreeMap<usize
 /// which they end.
 fn bookmarks_and_fields<'r>(
     runs: impl Iterator<Item = &'r Run>,
-) -> (BTreeMap<&'r str, &'r Bookmarked>, Vec<ReadField<'r>>) {
-    let mut texts: BTreeMap<&str, &Bookmarked> = BTreeMap::new();
+) -> (
+    HashMap<crate::bookmark::BookmarkKey, &'r Bookmarked>,
+    Vec<ReadField<'r>>,
+) {
+    let mut texts: HashMap<crate::bookmark::BookmarkKey, &Bookmarked> = HashMap::new();
     let mut read: Vec<ReadField<'r>> = Vec::new();
     let mut open: Vec<ReadField<'r>> = Vec::new();
     let mut begun = 0usize;
@@ -695,7 +705,9 @@ fn bookmarks_and_fields<'r>(
         for item in &run.content {
             match item {
                 Content::Bookmark(name) if !run.bookmarked.runs.is_empty() => {
-                    texts.entry(name).or_insert(&run.bookmarked);
+                    texts
+                        .entry(crate::bookmark::BookmarkKey::new(name))
+                        .or_insert(&run.bookmarked);
                 }
                 Content::FieldBegin => {
                     if let Some(outer) = open.last_mut() {

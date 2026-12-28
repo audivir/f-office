@@ -118,7 +118,7 @@ fn note_destinations(
 fn covered(
     paragraph: &StoryParagraph,
     (bookmarks, notes): (
-        &HashMap<&str, PdfDestination>,
+        &HashMap<String, PdfDestination>,
         &HashMap<AddressStep, PdfDestination>,
     ),
 ) -> Vec<Covered> {
@@ -144,13 +144,13 @@ fn covered(
     out
 }
 
-/// Maps every bookmark name in the document to the page and top-left offset of the line holding
-/// its start byte.
-fn resolve_bookmarks<'a>(
+/// Maps every bookmark name in the document (folded to Unicode lowercase) to the page and
+/// top-left offset of the line holding its start byte.
+fn resolve_bookmarks(
     stories: &[TextStory],
-    story_paragraphs: &'a HashMap<TextStory, Vec<StoryParagraph>>,
+    story_paragraphs: &HashMap<TextStory, Vec<StoryParagraph>>,
     page_lines: &[Vec<TextLine>],
-) -> HashMap<&'a str, PdfDestination> {
+) -> HashMap<String, PdfDestination> {
     let mut out = HashMap::new();
     for &story in stories {
         let Some(paragraphs) = story_paragraphs.get(&story) else {
@@ -158,13 +158,14 @@ fn resolve_bookmarks<'a>(
         };
         for (para_idx, paragraph) in paragraphs.iter().enumerate() {
             for bookmark in &paragraph.bookmarks {
-                if out.contains_key(bookmark.name.as_str()) {
+                let key = bookmark.name.to_lowercase();
+                if out.contains_key(&key) {
                     continue;
                 }
                 if let Some(dest) =
                     find_offset_destination(page_lines, story, para_idx, bookmark.offset_byte)
                 {
-                    out.insert(bookmark.name.as_str(), dest);
+                    out.insert(key, dest);
                 }
             }
         }
@@ -207,12 +208,12 @@ fn find_offset_destination(
 /// `bookmarks` lacks or another kind of target.
 fn annotation_target(
     target: &LinkTarget,
-    bookmarks: &HashMap<&str, PdfDestination>,
+    bookmarks: &HashMap<String, PdfDestination>,
 ) -> Option<PdfLinkTarget> {
     match target {
         LinkTarget::External(uri) if !uri.is_empty() => Some(PdfLinkTarget::Uri(uri.clone())),
         LinkTarget::Bookmark(name) => bookmarks
-            .get(name.as_str())
+            .get(&name.to_lowercase())
             .copied()
             .map(PdfLinkTarget::Destination),
         _ => None,
@@ -227,7 +228,7 @@ fn collect_links(
     page_lines: &[Vec<TextLine>],
     story_paragraphs: &HashMap<TextStory, Vec<StoryParagraph>>,
     destinations: (
-        &HashMap<&str, PdfDestination>,
+        &HashMap<String, PdfDestination>,
         &HashMap<AddressStep, PdfDestination>,
     ),
 ) -> (Vec<PdfLink>, ParagraphLinks) {

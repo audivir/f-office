@@ -5340,7 +5340,7 @@ impl Layout<'_> {
             // pages yet, shows the stored result.
             Content::PageRef(field) => match &self.context.earlier.bookmarks {
                 Some(pages) => pages
-                    .get(&field.bookmark)
+                    .get(&crate::bookmark::BookmarkKey::new(&field.bookmark))
                     .cloned()
                     .unwrap_or_else(|| MISSING_BOOKMARK.to_owned()),
                 None => field.stored.clone(),
@@ -5365,24 +5365,21 @@ impl Layout<'_> {
         else {
             return field.stored.clone();
         };
-        if !bookmarks.contains_key(&field.bookmark) {
+        let key = crate::bookmark::BookmarkKey::new(&field.bookmark);
+        if !bookmarks.contains_key(&key) {
             return MISSING_REFERENCE.to_owned();
         }
         let Some(kind) = field.kind else {
             return field.stored.clone();
         };
-        self.context
-            .earlier
-            .bookmark_numbers
-            .get(&field.bookmark)
-            .map_or_else(
-                || "0".to_owned(),
-                |number| {
-                    number
-                        .reference(kind, self.number_context.as_ref())
-                        .unwrap_or_else(|| field.stored.clone())
-                },
-            )
+        self.context.earlier.bookmark_numbers.get(&key).map_or_else(
+            || "0".to_owned(),
+            |number| {
+                number
+                    .reference(kind, self.number_context.as_ref())
+                    .unwrap_or_else(|| field.stored.clone())
+            },
+        )
     }
 }
 

@@ -214,3 +214,41 @@ fn gives_each_note_reference_the_bytes_of_its_mark_and_the_story_of_its_note() {
         ]
     );
 }
+
+#[test]
+fn resolves_pdf_bookmark_destinations_across_ascii_and_unicode_case() {
+    let body = [
+        paragraph(&format!(
+            r#"<w:hyperlink w:anchor="totalmark">{}</w:hyperlink>"#,
+            text("Jump ASCII"),
+        )),
+        paragraph(&format!(
+            r#"<w:hyperlink w:anchor="übersicht">{}</w:hyperlink>"#,
+            text("Jump Unicode"),
+        )),
+        paragraph(&run(r#"<w:br w:type="page"/>"#)),
+        paragraph(&format!(
+            r#"<w:bookmarkStart w:id="0" w:name="TotalMark"/>{}<w:bookmarkEnd w:id="0"/>"#,
+            text("Target ASCII"),
+        )),
+        paragraph(&format!(
+            r#"<w:bookmarkStart w:id="1" w:name="Übersicht"/>{}<w:bookmarkEnd w:id="1"/>"#,
+            text("Target Unicode"),
+        )),
+    ]
+    .concat();
+    let docx = testing::docx(&body).plain_styles().zip().unwrap();
+    let document = Document::open(&docx, &carlito(), &Options::base())
+        .unwrap()
+        .value;
+    let nav = crate::pdf_nav::build(&document).0;
+    let pages: Vec<(usize, usize)> = nav
+        .links
+        .iter()
+        .filter_map(|link| match link.target {
+            f_office_pdf::PdfLinkTarget::Destination(dest) => Some((link.page, dest.page)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pages, [(0, 1), (0, 1)]);
+}

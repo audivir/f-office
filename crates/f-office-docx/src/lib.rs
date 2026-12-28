@@ -10,6 +10,7 @@ mod authors;
 pub mod blank;
 mod block_formats;
 mod body;
+mod bookmark;
 mod box_lists;
 mod buffers;
 mod cascade;
@@ -1339,7 +1340,11 @@ impl LaidOut {
         let revisions = revisions::resolve(raw_revisions, &text_blocks, &text_map, markup_mode);
         let comments = comments::resolve(raw_comments, &text_blocks, &text_map);
         let list = pass.list;
-        let bookmark_pages = pass.bookmarks.into_iter().collect();
+        let bookmark_pages = pass
+            .bookmarks
+            .into_iter()
+            .map(|(key, page)| (key.into_original(), page))
+            .collect();
         let laid_out = Self {
             text_blocks,
             text_map,

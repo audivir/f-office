@@ -468,3 +468,20 @@ fn deep_table_formula_chain_evaluates_iteratively_and_enforces_depth_cap() {
         Err(FormulaError::DepthLimit)
     );
 }
+
+#[test]
+fn bookmark_context_matches_ascii_and_unicode_case_insensitively() {
+    let mut bm = BookmarkContext::new();
+    bm.insert("TotalMark", FormulaDecimal::from_i64(42));
+    bm.insert("Übersicht", FormulaDecimal::from_i64(7));
+    bm.insert("Раздел", FormulaDecimal::from_i64(10));
+    for (expr, expected) in [
+        ("=totalmark+1", "43"),
+        ("=TOTALMARK+1", "43"),
+        ("=übersicht+3", "10"),
+        ("=ÜBERSICHT+3", "10"),
+        ("=раздел*2", "20"),
+    ] {
+        assert_eq!(eval_str(expr, &bm), expected, "{expr}");
+    }
+}

@@ -385,11 +385,12 @@ impl ResolvedReuse {
     }
 }
 
-/// The page number text of each bookmark, by its name.
-pub type BookmarkPages = std::collections::HashMap<String, String>;
+/// The page number text of each bookmark, by its case-folded name.
+pub(crate) type BookmarkPages = std::collections::HashMap<crate::bookmark::BookmarkKey, String>;
 
-/// The number context of each bookmark's paragraph.
-pub type BookmarkNumbers = std::collections::HashMap<String, NumberContext>;
+/// The number context of each bookmark's paragraph, by its case-folded name.
+pub(crate) type BookmarkNumbers =
+    std::collections::HashMap<crate::bookmark::BookmarkKey, NumberContext>;
 
 /// A band that a `wrapTopAndBottom` floating drawing or `notBeside` frame keeps free of text,
 /// with its vertical extent (`top` to `bottom`) and horizontal extent (`left` to `right`).

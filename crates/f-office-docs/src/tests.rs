@@ -642,4 +642,31 @@ fn scrolls_to_page_rect_and_clears_highlights_by_kind() {
     assert_eq!(viewer.frame().highlights, []);
 }
 
+#[test]
+fn finds_bookmarks_without_regard_to_ascii_or_unicode_case() {
+    use f_office_docx::testing::{self, WordParts as _};
+
+    let body = r#"<w:p><w:bookmarkStart w:id="0" w:name="TotalMark"/><w:r><w:t>Hello</w:t></w:r><w:bookmarkEnd w:id="0"/></w:p><w:p><w:bookmarkStart w:id="1" w:name="Übersicht"/><w:r><w:t>world</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#;
+    let bytes = testing::docx(body).plain_styles().zip().unwrap();
+    let document = f_office::Document::open(
+        &bytes,
+        &f_office::FontDatabase::new(),
+        &f_office::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let mut viewer = viewer(1);
+    viewer.set_story_text(TextStory::Body, document.story_text(TextStory::Body));
+    for (query, expected) in [
+        ("totalmark", Some(0)),
+        ("TOTALMARK", Some(0)),
+        ("übersicht", Some(1)),
+        ("ÜBERSICHT", Some(1)),
+        ("missing", None),
+    ] {
+        let got = viewer.bookmark(query).map(|(place, _)| place.at.paragraph);
+        assert_eq!(got, expected, "{query}");
+    }
+}
+
 mod input;
