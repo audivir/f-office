@@ -9617,4 +9617,136 @@ mod tests {
             assert_eq!(DrawnBefore::of(math, whitespace, typed), expected);
         }
     }
+
+    /// Proportional East Asian test font: ideographs and `「` are 1000 UPM while `の` (`U+306E`)
+    /// is 900 UPM, so `takes_half_cell` is true for `の` and false for ideographs (`漢`).
+    struct ProportionalEa;
+
+    impl crate::Fonts for ProportionalEa {
+        fn face(
+            &self,
+            family: &f_office_fonts::FamilyName,
+            bold: bool,
+            italic: bool,
+        ) -> Option<crate::ChosenFace> {
+            let mut chosen = crate::layout::testing::Fake.face(family, bold, italic)?;
+            chosen.metrics.east_asian = true;
+            Some(chosen)
+        }
+        fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            match char::from_u32(glyph) {
+                Some('\u{306E}') => Some(900),
+                Some(ch) if ch > '\u{00FF}' => Some(1000),
+                _ => Some(500),
+            }
+        }
+    }
+
+    #[test]
+    fn half_cell_proportional_kana_steps_grid_pitch_once_not_doubled() {
+        use crate::body::Body;
+        use crate::grid::{Advances, Device};
+        use crate::layout::testing::{NORMAL, base_context, on_base_with, parse, sections_of};
+        use crate::layout::{Context, Layout, Stories};
+        use crate::mode::{CompatibilityMode, ModeRules};
+        use crate::ns::W;
+        use crate::quirks::DeviceAdvance;
+        use crate::reader::PartReader;
+        use crate::styles::{FontTable, FullWidthSpacing, Settings, Styles, Theme};
+        use crate::text::{Shaper, ShaperSettings};
+        use f_office_paint::{Item, WriterOffset};
+
+        let (base_device, quirks) =
+            on_base_with(|p| p.with_variant(DeviceAdvance::ExtrasOnTheirOwn));
+        let device =
+            Device::per_inch_with(600, |p| p.with_variant(DeviceAdvance::ExtrasOnTheirOwn))
+                .with_advances(Advances::RightEdge {
+                    bias: Length::ZERO,
+                    limit: Length::from_units(Length::FILE_LIMIT),
+                    segment: base_device.dots(1_024),
+                    point_steps: None,
+                    start: WriterOffset::NONE,
+                });
+        let dot = device.dots(1);
+        let mode_rules = ModeRules::of(CompatibilityMode::read(Some(15)));
+        let settings = Settings {
+            mode_rules,
+            full_width_spacing: FullWidthSpacing::Twice,
+            ..Settings::default()
+        };
+        let shaper_settings = ShaperSettings::of(&settings, &quirks, device.dot_size());
+        let styles_doc = parse(&format!(
+            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
+        ));
+        let styles = Styles::read(
+            &mut PartReader::new(&styles_doc),
+            styles_doc.root().unwrap(),
+        );
+        let (theme, table) = (Theme::default(), FontTable::default());
+
+        let first_step = |text: &str, char_space: i32| -> i64 {
+            let body_doc = parse(&format!(
+                concat!(
+                    r#"<w:body xmlns:w="{W}">"#,
+                    r#"<w:p><w:pPr><w:snapToGrid w:val="0"/><w:jc w:val="left"/></w:pPr>"#,
+                    r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#,
+                    r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+                    r#"<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/>"#,
+                    r#"<w:docGrid w:type="linesAndChars" w:linePitch="286" w:charSpace="{char_space}"/>"#,
+                    r#"</w:sectPr></w:body>"#,
+                ),
+                W = W,
+                text = text,
+                char_space = char_space
+            ));
+            let body = Body::read(
+                &mut PartReader::new(&body_doc),
+                body_doc.root().unwrap(),
+                (
+                    crate::reader::settings::ReaderSettings::of(&quirks),
+                    mode_rules,
+                ),
+            );
+            let sections = sections_of(&body, &Stories::default());
+            let context = Context {
+                device,
+                quirks,
+                ..base_context(&styles, &settings)
+            };
+            let stories = context.for_stories();
+            let list = Layout::new(
+                (&context, &stories),
+                &sections,
+                Shaper::new(&ProportionalEa, &theme, &table, &shaper_settings),
+            )
+            .run_with_wraps(&body)
+            .list;
+            let xs: Vec<Length> = list.pages()[0]
+                .items()
+                .iter()
+                .flat_map(|item| match item {
+                    Item::Glyphs(run) => run.glyphs.iter().map(|g| g.x).collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            assert_eq!(xs.len(), 2);
+            (xs[1] - xs[0]).units() / dot.units()
+        };
+
+        // 10 pt at 600 DPI: 漢 = 83.33d (own step 83d), の = 75.00d (own step 75d).
+        // charSpace = +3686 (+0.90 pt = +7.50d full, +0.45 pt = +3.75d half):
+        //   の (half cell, single):  75 + trunc(3.75)     = 78d (not 75 + 2*trunc(1.875) = 77d!)
+        //   漢 (full cell, doubled): 83 + 2 * trunc(3.75) = 89d
+        assert_eq!(first_step("のの", 3686), 78);
+        assert_eq!(first_step("漢の", 3686), 89);
+
+        // charSpace = -1434 (-0.35 pt = -2.92d full, -0.175 pt = -1.46d half):
+        //   の (half cell, single):  75 + trunc(-1.46)     = 74d (not 75 + 2*trunc(-0.73) = 75d!)
+        //   漢 (full cell, doubled): 83 + 2 * trunc(-1.46) = 81d
+        assert_eq!(first_step("のの", -1434), 74);
+        assert_eq!(first_step("漢の", -1434), 81);
+    }
 }
