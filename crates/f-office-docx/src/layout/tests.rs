@@ -8427,3 +8427,73 @@ fn residual_overrun_after_suff_nothing_narrows_text_and_suff_space_excludes_gap_
         (3, false, None)
     );
 }
+
+#[test]
+fn compressed_mark_sides_follow_glyph_east_asian_language() {
+    use super::line::shift::has_centered_end_mark;
+    use crate::props::{EastAsianLanguage, EastAsianScript};
+    let u = Length::from_units;
+    let glyph = |ch, lang, half| {
+        let mut g = crate::text::Glyph::plain(crate::text::FaceIndex::nth(0), ch);
+        g.advance = u(10);
+        g.east_asian_language = lang;
+        g.punctuation_half = half;
+        Placed {
+            piece: Piece::Glyph(g),
+            x: Length::ZERO,
+            advance: u(10),
+            tab: None,
+            leader: None,
+        }
+    };
+    let open = crate::text::PunctuationHalf::Open;
+    let absent = crate::text::PunctuationHalf::Absent;
+    let tw = Some(EastAsianLanguage::Script(EastAsianScript::Traditional));
+    let cn = Some(EastAsianLanguage::Script(EastAsianScript::Simplified));
+    let ja = Some(EastAsianLanguage::Script(EastAsianScript::Japanese));
+    let ko = Some(EastAsianLanguage::Script(EastAsianScript::Korean));
+    let non_ea = Some(EastAsianLanguage::NonEastAsian);
+    let line = Line {
+        placed: vec![
+            glyph('甲', tw, open),
+            glyph('，', tw, open),
+            glyph('乙', cn, open),
+            glyph('，', cn, open),
+            glyph('丙', non_ea, open),
+            glyph('）', non_ea, open),
+            glyph('，', non_ea, absent),
+            glyph('）', ko, open),
+            glyph('丁', ja, open),
+            glyph('、', ja, open),
+        ],
+        ..Line::default()
+    };
+    let marks = MarkShares::whole(MarkSides::Korean);
+    let shrink = MarkShrink::Uniform(u(-4));
+    assert_eq!(
+        (
+            inner_mark_shrink_leading(&line, 1, shrink, marks),
+            inner_mark_shrink_trailing(&line, 1, shrink, marks),
+            inner_mark_shrink_leading(&line, 3, shrink, marks),
+            inner_mark_shrink_trailing(&line, 3, shrink, marks),
+            inner_mark_shrink_leading(&line, 5, shrink, marks),
+            inner_mark_shrink_trailing(&line, 5, shrink, marks),
+            inner_mark_shrink_trailing(&line, 6, shrink, marks),
+            inner_mark_shrink_trailing(&line, 7, shrink, marks),
+            has_centered_end_mark(&line, MarkSides::Centered),
+            end_mark_blank(&line, MarkSides::Centered),
+        ),
+        (
+            u(-2),
+            u(-2),
+            Length::ZERO,
+            u(-4),
+            Length::ZERO,
+            u(-4),
+            Length::ZERO,
+            Length::ZERO,
+            false,
+            u(5),
+        )
+    );
+}

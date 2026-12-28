@@ -460,23 +460,22 @@ pub(super) fn line_alignment(props: &ParaProps, last: bool) -> Alignment {
     }
 }
 
-/// The character and blank-half width (half an em) of the glyph at `index` of `line` when it is
-/// not part of a list label and its blank punctuation half has not already been closed up by East
+/// The glyph and blank-half width (half an em) of the glyph at `index` of `line` when it is not
+/// part of a list label and its blank punctuation half has not already been closed up by East
 /// Asian punctuation kerning.
-fn open_glyph_half(line: &Line, index: usize) -> Option<(char, Length)> {
-    match line.placed.get(index).map(|p| p.piece) {
-        Some(Piece::Glyph(g)) if !g.label && g.punctuation_half.is_open() => Some((
-            g.ch,
-            g.punctuation_half.full_em(g.advance).div_toward_zero(2),
-        )),
+fn open_glyph_half(line: &Line, index: usize) -> Option<(&crate::text::Glyph, Length)> {
+    match line.placed.get(index).map(|p| &p.piece) {
+        Some(Piece::Glyph(g)) if !g.label && g.punctuation_half.is_open() => {
+            Some((g, g.punctuation_half.full_em(g.advance).div_toward_zero(2)))
+        }
         _ => None,
     }
 }
 
-/// The character of the glyph at `index` of `line` when it is not part of a list label and its
-/// blank punctuation half has not already been closed up by East Asian punctuation kerning.
-fn open_glyph(line: &Line, index: usize) -> Option<char> {
-    open_glyph_half(line, index).map(|(ch, _)| ch)
+/// The glyph at `index` of `line` when it is not part of a list label and its blank punctuation
+/// half has not already been closed up by East Asian punctuation kerning.
+fn open_glyph(line: &Line, index: usize) -> Option<&crate::text::Glyph> {
+    open_glyph_half(line, index).map(|(g, _)| g)
 }
 
 /// The blank halves of punctuation right before the piece at `index` of `line`: that of a
@@ -485,10 +484,10 @@ fn open_glyph(line: &Line, index: usize) -> Option<char> {
 /// centered mark its two blank quarters. Marks already closed by punctuation kerning carry no
 /// remaining blank half.
 fn blank_halves_before(line: &Line, index: usize, sides: MarkSides) -> i64 {
-    let closing =
-        index > 0 && open_glyph(line, index - 1).is_some_and(|ch| sides.has_trailing_half(ch));
+    let closing = index > 0
+        && open_glyph(line, index - 1).is_some_and(|g| sides.for_glyph(g).has_trailing_half(g.ch));
     let opening = index > line.text_start()
-        && open_glyph(line, index).is_some_and(|ch| sides.has_leading_half(ch));
+        && open_glyph(line, index).is_some_and(|g| sides.for_glyph(g).has_leading_half(g.ch));
     i64::from(closing) + i64::from(opening)
 }
 
@@ -497,7 +496,7 @@ fn blank_halves_before(line: &Line, index: usize, sides: MarkSides) -> i64 {
 pub(in crate::layout) fn has_centered_end_mark(line: &Line, sides: MarkSides) -> bool {
     line.last_visible()
         .and_then(|at| open_glyph(line, at))
-        .is_some_and(|ch| sides.splits(ch))
+        .is_some_and(|g| sides.for_glyph(g).splits(g.ch))
 }
 
 /// The blank part after the ink of the mark that ends `line`, when its last visible piece is a
@@ -517,12 +516,14 @@ pub(in crate::layout) fn end_mark_blank(line: &Line, sides: MarkSides) -> Length
 /// the mark stands in the middle of its em; `None` when the line ends otherwise.
 fn end_mark_half(line: &Line, sides: MarkSides) -> Option<(Length, bool)> {
     let last = line.last_visible().and_then(|last| line.placed.get(last));
-    match last.map(|placed| placed.piece) {
+    match last.map(|placed| &placed.piece) {
         Some(Piece::Glyph(g))
-            if !g.label && g.punctuation_half.is_open() && sides.has_trailing_half(g.ch) =>
+            if !g.label
+                && g.punctuation_half.is_open()
+                && sides.for_glyph(g).has_trailing_half(g.ch) =>
         {
             let half = g.punctuation_half.full_em(g.advance).div_toward_zero(2);
-            Some((half, sides.splits(g.ch)))
+            Some((half, sides.for_glyph(g).splits(g.ch)))
         }
         _ => None,
     }
@@ -615,7 +616,7 @@ pub(in crate::layout) fn end_mark_share(
     (end, dot): (CenteredEnd, Length),
 ) -> Option<(MarkShrink, AutoSpaceSpread, EndMarkShare)> {
     let at = line.last_visible()?;
-    let centered = open_glyph(line, at).is_some_and(|ch| sides.splits(ch));
+    let centered = open_glyph(line, at).is_some_and(|g| sides.for_glyph(g).splits(g.ch));
     let quarter = end_mark_blank(line, sides);
     if !centered || quarter <= Length::ZERO || over <= quarter {
         return None;
@@ -798,8 +799,8 @@ pub(in crate::layout) fn narrow_unshrunk_start_overrun(
     {
         return None;
     }
-    let (ch, start_half) = open_glyph_half(line, start)?;
-    if !marks.sides.has_leading_half(ch) {
+    let (g, start_half) = open_glyph_half(line, start)?;
+    if !marks.sides.for_glyph(g).has_leading_half(g.ch) {
         return None;
     }
     let rest = -remaining - (inner_blank_half_capacity(line, marks) - auto_space.taken);
@@ -828,7 +829,7 @@ pub(in crate::layout) fn centered_end_mode15(
 ) -> Option<(MarkShrink, AutoSpaceSpread, EndMarkShare)> {
     let sides = marks.sides;
     let at = line.last_visible()?;
-    let centered = open_glyph(line, at).is_some_and(|ch| sides.splits(ch));
+    let centered = open_glyph(line, at).is_some_and(|g| sides.for_glyph(g).splits(g.ch));
     let quarter = end_mark_blank(line, sides);
     if !centered || quarter <= Length::ZERO || over <= Length::ZERO {
         return None;
@@ -936,16 +937,40 @@ pub(in crate::layout) enum MarkSides {
     /// half of its share on each side (Traditional Chinese); the other marks give it up on their
     /// blank half.
     Centered,
+    /// Compression is active for non-Korean runs, with Korean as the document fallback (no sides
+    /// for Korean or unset runs).
+    Korean,
     /// No mark gives up anything: the marks keep their width, and only the line's automatic
     /// spaces shrink.
     None,
 }
 
 impl MarkSides {
+    /// The sides for `glyph`, resolving `glyph.east_asian_language` when set and falling back to
+    /// `self` when unset. Explicit non-East-Asian runs (`en-US`, `x-none`) use [`Self::BlankHalf`]
+    /// so universal brackets compress on their blank half (even in a Korean document), while stops
+    /// and script-specific marks already carry [`crate::text::PunctuationHalf::Absent`]. When mark
+    /// compression is disabled ([`Self::None`]), every glyph stays [`Self::None`].
+    fn for_glyph(self, glyph: &crate::text::Glyph) -> Self {
+        if self == Self::None {
+            return Self::None;
+        }
+        match glyph.east_asian_language {
+            Some(crate::props::EastAsianLanguage::Script(script)) => match script {
+                crate::props::EastAsianScript::Traditional => Self::Centered,
+                crate::props::EastAsianScript::Japanese => Self::Japanese,
+                crate::props::EastAsianScript::Korean => Self::Korean,
+                crate::props::EastAsianScript::Simplified => Self::BlankHalf,
+            },
+            Some(crate::props::EastAsianLanguage::NonEastAsian) => Self::BlankHalf,
+            None => self,
+        }
+    }
+
     /// Whether `ch` splits its compression shrink equally on its left and right sides.
     const fn splits(self, ch: char) -> bool {
         match self {
-            Self::BlankHalf | Self::None => false,
+            Self::BlankHalf | Self::Korean | Self::None => false,
             Self::Japanese => crate::lines::japanese_centered_mark(ch),
             Self::Centered => crate::lines::centered_mark(ch),
         }
@@ -957,6 +982,7 @@ impl MarkSides {
             Self::BlankHalf => crate::lines::BlankMarks::All,
             Self::Japanese => crate::lines::BlankMarks::Japanese,
             Self::Centered => crate::lines::BlankMarks::Traditional,
+            Self::Korean => crate::lines::BlankMarks::Korean,
             Self::None => crate::lines::BlankMarks::None,
         }
     }
@@ -1027,11 +1053,12 @@ impl MarkShares {
     /// that its share counts: half its em, or a quarter where the mark starts the line's text and
     /// its sides split it under [`StartShare::RightQuarter`].
     fn trailing_blank(self, line: &Line, index: usize) -> Option<Length> {
-        let (ch, half) = open_glyph_half(line, index)?;
+        let (g, half) = open_glyph_half(line, index)?;
+        let sides = self.sides.for_glyph(g);
         let quarter = self.start == StartShare::RightQuarter
-            && self.sides.splits(ch)
+            && sides.splits(g.ch)
             && index == line.text_start();
-        self.sides.has_trailing_half(ch).then(|| {
+        sides.has_trailing_half(g.ch).then(|| {
             if quarter {
                 half.div_toward_zero(2)
             } else {
@@ -1053,7 +1080,7 @@ fn split_mark_shrink(
     (marks.start.splits_at(line, index) && inner_piece(line, index + 1))
         .then(|| open_glyph_half(line, index))
         .flatten()
-        .filter(|&(ch, _)| marks.sides.splits(ch))
+        .filter(|&(g, _)| marks.sides.for_glyph(g).splits(g.ch))
         .map(|(_, half)| shrink.for_half(half))
 }
 
@@ -1073,8 +1100,8 @@ pub(in crate::layout) fn inner_mark_shrink_leading(
         s.div_toward_zero(2)
     } else if inner_piece(line, index)
         && index > line.text_start()
-        && let Some((ch, half)) = open_glyph_half(line, index)
-        && marks.sides.has_leading_half(ch)
+        && let Some((g, half)) = open_glyph_half(line, index)
+        && marks.sides.for_glyph(g).has_leading_half(g.ch)
     {
         shrink.for_half(half)
     } else {
@@ -1777,8 +1804,8 @@ fn inner_blank_half_capacity(line: &Line, marks: MarkShares) -> Length {
             cap += blank;
         }
         if index > line.text_start()
-            && let Some((ch, half)) = open_glyph_half(line, index)
-            && marks.sides.has_leading_half(ch)
+            && let Some((g, half)) = open_glyph_half(line, index)
+            && marks.sides.for_glyph(g).has_leading_half(g.ch)
         {
             cap += half;
         }

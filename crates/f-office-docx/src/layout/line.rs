@@ -529,16 +529,16 @@ impl Layout<'_> {
 
     /// Whether East Asian punctuation and automatic-space compression (`compressPunctuation`) is
     /// active for this document: `w:characterSpacingControl` is compressed, with `w:useFELayout`
-    /// where the target asks for it ([`decisions::shrinks_marks`]), its justified lines justify
-    /// as lines of East Asian text ([`Self::justifies_east_asian`]), and the document's East
-    /// Asian script is not Korean (`ko-KR`).
+    /// where the target asks for it ([`decisions::shrinks_marks`]), and its justified lines
+    /// justify as lines of East Asian text ([`Self::justifies_east_asian`]). Individual Korean
+    /// runs carry no compressible marks (`BlankMarks::Korean`), while non-Korean East Asian runs
+    /// and universal brackets in non-East-Asian runs still compress even in a Korean document.
     pub(super) fn compresses_punctuation(&self) -> bool {
         decisions::shrinks_marks(
             &self.context.quirks,
             self.settings.punctuation,
             self.settings.character_spacing,
         ) && self.justifies_east_asian()
-            && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
     }
 
     /// Whether a justified line of this document shrinks its East Asian automatic spaces so that
@@ -582,10 +582,12 @@ impl Layout<'_> {
             )
     }
 
-    /// Which sides of the document's compressed marks give up their share: none where only the
-    /// automatic spaces shrink ([`Self::compresses_auto_space_alone`]); in Traditional Chinese,
-    /// `，、。；：` split equally on both sides; in Japanese, `：；・` split equally on both sides
-    /// (and `・` counts as a compressible blank half); other scripts use each mark's blank half.
+    /// Which sides of the document's compressed marks give up their share as the paragraph's
+    /// fallback (individual glyphs override this from their own `east_asian_language`): none where
+    /// only the automatic spaces shrink ([`Self::compresses_auto_space_alone`]); in Traditional
+    /// Chinese, `，、。；：` split equally on both sides; in Japanese, `：；・` split equally on
+    /// both sides (and `・` counts as a compressible blank half); in Korean, unset runs carry no
+    /// compressible marks; other scripts use each mark's blank half.
     fn mark_sides(&self) -> MarkSides {
         if self.compresses_auto_space_alone() {
             return MarkSides::None;
@@ -593,7 +595,8 @@ impl Layout<'_> {
         match self.east_asian_punctuation_script() {
             Some(EastAsianScript::Traditional) => MarkSides::Centered,
             Some(EastAsianScript::Japanese) => MarkSides::Japanese,
-            _ => MarkSides::BlankHalf,
+            Some(EastAsianScript::Korean) => MarkSides::Korean,
+            Some(EastAsianScript::Simplified) | None => MarkSides::BlankHalf,
         }
     }
 

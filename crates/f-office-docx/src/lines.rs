@@ -1341,6 +1341,9 @@ pub enum TrailingTrim {
     /// The closing marks of [`BlankMarks::Traditional`] except those centered in Traditional
     /// Chinese ([`centered_mark`]).
     NonTraditionalCentered,
+    /// Trimming is active for non-Korean runs, with Korean as the document fallback (no trim for
+    /// Korean or unset runs).
+    Korean,
 }
 
 /// Which full-width punctuation marks carry a blank half that compressed punctuation shrinks or
@@ -1355,6 +1358,9 @@ pub enum BlankMarks {
     Japanese,
     /// The closing and opening marks but the exclamation mark: Traditional Chinese.
     Traditional,
+    /// Compression is active for non-Korean runs, with Korean as the document fallback (no blank
+    /// halves for Korean or unset runs).
+    Korean,
     /// No mark: the marks keep their width, and only the line's automatic spaces shrink.
     None,
 }
@@ -1366,14 +1372,31 @@ impl BlankMarks {
         match script {
             Some(crate::props::EastAsianScript::Japanese) => Self::Japanese,
             Some(crate::props::EastAsianScript::Traditional) => Self::Traditional,
-            _ => Self::All,
+            Some(crate::props::EastAsianScript::Korean) => Self::Korean,
+            Some(crate::props::EastAsianScript::Simplified) | None => Self::All,
         }
+    }
+
+    /// The marks for `glyph`, resolving `glyph.east_asian_language` when set and falling back to
+    /// the paragraph's `self` when unset. Explicit non-East-Asian runs (`en-US`, `x-none`) use
+    /// [`Self::All`] so universal brackets compress (even in a Korean document), while stops and
+    /// script-specific marks already carry [`crate::text::PunctuationHalf::Absent`]. When the
+    /// paragraph disables mark compression ([`Self::None`]), every glyph stays [`Self::None`].
+    #[must_use]
+    pub(crate) fn for_glyph(self, glyph: &Glyph) -> Self {
+        if self == Self::None {
+            return Self::None;
+        }
+        glyph
+            .east_asian_language
+            .map_or(self, |lang| Self::of(lang.script()))
     }
 
     /// Whether `ch` carries a blank half after it: a closing mark, the Latin-1 middle dot (`·`)
     /// in Simplified Chinese, the Katakana middle dot (`・`) in Japanese, and the Traditional
     /// Chinese small form variants (`﹐`, `﹑`, `﹒`, `﹚`). The exclamation mark has none in
-    /// Japanese and Traditional Chinese, and no mark has one under [`Self::None`].
+    /// Japanese and Traditional Chinese, and no mark has one under [`Self::Korean`] or
+    /// [`Self::None`].
     #[must_use]
     pub fn closing(self, ch: char) -> bool {
         match self {
@@ -1383,16 +1406,16 @@ impl BlankMarks {
                 (closing_mark(ch) && ch != EXCLAMATION_MARK)
                     || matches!(ch, '\u{FE50}' | '\u{FE51}' | '\u{FE52}' | '\u{FE5A}')
             }
-            Self::None => false,
+            Self::Korean | Self::None => false,
         }
     }
 
     /// Whether `ch` carries a blank half before it: an opening mark, plus the Traditional Chinese
-    /// small left parenthesis (`﹙`), except under [`Self::None`].
+    /// small left parenthesis (`﹙`), except under [`Self::Korean`] or [`Self::None`].
     #[must_use]
     pub fn opening(self, ch: char) -> bool {
         match self {
-            Self::None => false,
+            Self::Korean | Self::None => false,
             Self::Traditional => opening_mark(ch) || ch == '\u{FE59}',
             Self::All | Self::Japanese => opening_mark(ch),
         }
@@ -1403,7 +1426,7 @@ impl BlankMarks {
         match self {
             Self::Japanese => japanese_centered_mark(ch),
             Self::Traditional => centered_mark(ch),
-            Self::All | Self::None => false,
+            Self::All | Self::Korean | Self::None => false,
         }
     }
 
@@ -1420,8 +1443,25 @@ impl TrailingTrim {
         match script {
             crate::props::EastAsianScript::Japanese => Self::NonJapaneseCentered,
             crate::props::EastAsianScript::Traditional => Self::NonTraditionalCentered,
-            crate::props::EastAsianScript::Korean => Self::None,
+            crate::props::EastAsianScript::Korean => Self::Korean,
             crate::props::EastAsianScript::Simplified => Self::Closing,
+        }
+    }
+
+    /// The trailing trim rule for `glyph`, resolving `glyph.east_asian_language` when set and
+    /// falling back to `self` when unset. Explicit non-East-Asian runs (`en-US`, `x-none`) use
+    /// [`Self::Closing`] so universal closing brackets trim in pre-mode-15 documents while stops
+    /// and script-specific marks stay excluded via [`crate::text::PunctuationHalf::Absent`]. When
+    /// trimming is inactive ([`Self::None`]), stays [`Self::None`].
+    #[must_use]
+    pub(crate) fn for_glyph(self, glyph: &Glyph) -> Self {
+        if self == Self::None {
+            return Self::None;
+        }
+        match glyph.east_asian_language {
+            Some(EastAsianLanguage::Script(script)) => Self::of(script),
+            Some(EastAsianLanguage::NonEastAsian) => Self::Closing,
+            None => self,
         }
     }
 
@@ -1429,7 +1469,7 @@ impl TrailingTrim {
     #[must_use]
     pub fn trims(self, ch: char) -> bool {
         match self {
-            Self::None => false,
+            Self::None | Self::Korean => false,
             Self::Closing => BlankMarks::All.closing(ch),
             Self::NonJapaneseCentered => {
                 BlankMarks::Japanese.closing(ch) && !japanese_centered_mark(ch)
@@ -1658,8 +1698,8 @@ impl ShrinkCap {
         ) {
             (Self::Line, Some((end, Piece::Glyph(mark))))
                 if mark.punctuation_half.unshorten_at_line_end(false).is_open()
-                    && marks.has_half(mark.ch)
-                    && !gives_quarters(mark.ch, marks, place) =>
+                    && marks.for_glyph(mark).has_half(mark.ch)
+                    && !gives_quarters(mark.ch, marks.for_glyph(mark), place) =>
             {
                 word.get(..end).unwrap_or(&[])
             }
@@ -1715,7 +1755,7 @@ fn gives_quarters(ch: char, marks: BlankMarks, place: WordPlace) -> bool {
                 WordPlace::ParagraphEnd | WordPlace::HangingParagraphEnd
             ) && japanese_centered_mark(ch)
         }
-        BlankMarks::All | BlankMarks::None => false,
+        BlankMarks::All | BlankMarks::Korean | BlankMarks::None => false,
     }
 }
 
@@ -1759,9 +1799,7 @@ impl Halves {
                             _ => g.punctuation_half,
                         })
                         .is_open()
-                        && marks.has_half(g.ch)
-                        && g.east_asian_language
-                            != Some(EastAsianLanguage::Script(EastAsianScript::Korean)) =>
+                        && marks.for_glyph(g).has_half(g.ch) =>
                 {
                     let em = g.punctuation_half.full_em(g.advance);
                     Self {
@@ -1998,19 +2036,24 @@ fn word_nbsp_shrink(word: &[Piece]) -> Length {
         .sum()
 }
 
-/// Whether `g` carries a compressible East Asian automatic space: Korean (`ko-KR`) runs do not
-/// compress automatic spaces under `compressPunctuation`.
-fn compressible_auto_space(g: &Glyph) -> bool {
+/// Whether `g` carries a compressible East Asian automatic space: Korean (`ko-KR`) runs (or unset
+/// runs in a Korean document, `marks == BlankMarks::Korean`) do not compress automatic spaces
+/// under `compressPunctuation`.
+fn compressible_auto_space(g: &Glyph, marks: BlankMarks) -> bool {
     !g.label
         && g.trailing_auto_space > Length::ZERO
-        && g.east_asian_language != Some(EastAsianLanguage::Script(EastAsianScript::Korean))
+        && match g.east_asian_language {
+            Some(EastAsianLanguage::Script(EastAsianScript::Korean)) => false,
+            None => marks != BlankMarks::Korean,
+            _ => true,
+        }
 }
 
 /// Summed width of East Asian automatic spaces inside `word`: under [`ShrinkCap::Line`], only
 /// inner automatic spaces before the last non-space piece; under [`ShrinkCap::EachHalf`], all
 /// compressible automatic spaces carried by pieces of `word`, including the trailing gap of its
 /// last non-space piece unless that gap gives nothing ([`AutoSpaceAtEnd::GivesNothing`]).
-fn word_auto_space(word: &[Piece], cap: ShrinkCap) -> (Length, usize) {
+fn word_auto_space(word: &[Piece], cap: ShrinkCap, marks: BlankMarks) -> (Length, usize) {
     let Some(end) = word.iter().rposition(|piece| !is_trailing_space(piece)) else {
         return (Length::ZERO, 0);
     };
@@ -2025,7 +2068,7 @@ fn word_auto_space(word: &[Piece], cap: ShrinkCap) -> (Length, usize) {
     slice
         .iter()
         .fold((Length::ZERO, 0), |(sum, count), piece| match piece {
-            Piece::Glyph(g) if compressible_auto_space(g) => {
+            Piece::Glyph(g) if compressible_auto_space(g, marks) => {
                 (sum + g.trailing_auto_space, count + 1)
             }
             _ => (sum, count),
@@ -2590,9 +2633,10 @@ fn tail_mark_max_over(last_non_space: &Piece, frame: &Frame, last_hangs: bool) -
     let Piece::Glyph(mark) = last_non_space else {
         return Length::ZERO;
     };
-    let trims = frame
-        .punctuation
-        .is_some_and(|c| c.trailing_trim != TrailingTrim::None && c.trailing_trim.trims(mark.ch));
+    let trims = mark.punctuation_half.unshorten_at_line_end(false).is_open()
+        && frame
+            .punctuation
+            .is_some_and(|c| c.trailing_trim.for_glyph(mark).trims(mark.ch));
     if !last_hangs && !trims {
         return Length::ZERO;
     }
@@ -2647,7 +2691,7 @@ fn piece_max_over(piece: &Piece, frame: &Frame) -> Length {
     if frame.ea_space_shrink == EastAsianSpaceShrink::QuarterFace && g.space == SpaceKind::NoBreak {
         over += g.ea_space_shrink.max(Length::ZERO);
     }
-    if frame.punctuation.is_some() {
+    if let Some(compression) = frame.punctuation {
         if !g.label {
             let em = g
                 .punctuation_half
@@ -2659,7 +2703,7 @@ fn piece_max_over(piece: &Piece, frame: &Frame) -> Length {
                 .max(Length::ZERO);
             over += em.div_toward_zero(2) + Length::from_units(1);
         }
-        if compressible_auto_space(g) {
+        if compressible_auto_space(g, compression.marks) {
             over += g.trailing_auto_space.div_toward_zero(2) + Length::from_units(1);
         }
     }
@@ -3991,8 +4035,7 @@ impl Breaker<'_> {
             .full_em(mark.advance - mark.trailing_auto_space);
         let mark_blank_half = if !mark.label
             && mark.punctuation_half.unshorten_at_line_end(true).is_open()
-            && compression.marks.has_half(mark.ch)
-            && mark.east_asian_language != Some(EastAsianLanguage::Script(EastAsianScript::Korean))
+            && compression.marks.for_glyph(mark).has_half(mark.ch)
         {
             mark_em.div_toward_zero(2)
         } else {
@@ -4002,7 +4045,7 @@ impl Breaker<'_> {
             .blank
             .and(Halves::of_with_end(rest, compression.marks, None));
         let (auto_short, auto_short_count) = self.auto_space_before_end();
-        let (word_auto, _) = word_auto_space(word, compression.cap);
+        let (word_auto, _) = word_auto_space(word, compression.cap, compression.marks);
         let auto_cap = (self.auto_space + word_auto).div_toward_zero(2);
         let inner_punct_cap = inner_halves.total_em.div_toward_zero(2);
         let inside_cap = inner_punct_cap + auto_cap + mark_blank_half;
@@ -4120,7 +4163,8 @@ impl Breaker<'_> {
     /// keep it ([`Self::stays_within`]).
     fn shrinks_instead_of_hanging(&self, mark: &Glyph) -> bool {
         self.frame.punctuation.is_some_and(|compression| {
-            compression.cap == ShrinkCap::Line && compression.marks == BlankMarks::Traditional
+            compression.cap == ShrinkCap::Line
+                && compression.marks.for_glyph(mark) == BlankMarks::Traditional
         }) && mark.punctuation_half.unshorten_at_line_end(false).is_open()
             && centered_mark(mark.ch)
     }
@@ -4215,7 +4259,7 @@ impl Breaker<'_> {
     fn after_line_start<'p>(&self, word: &'p [Piece], marks: BlankMarks) -> &'p [Piece] {
         match word.split_first() {
             Some((Piece::Glyph(g), after))
-                if self.line.placed.is_empty() && marks.opening(g.ch) =>
+                if self.line.placed.is_empty() && marks.for_glyph(g).opening(g.ch) =>
             {
                 after
             }
@@ -4251,7 +4295,8 @@ impl Breaker<'_> {
             .blank
             .and(self.start_halves(word_halves, rest, self.line.placed.len()));
         let (auto_short, auto_short_count) = self.auto_space_before_end();
-        let (word_auto, word_auto_count) = word_auto_space(word, compression.cap);
+        let (word_auto, word_auto_count) =
+            word_auto_space(word, compression.cap, compression.marks);
         let auto_long = self.auto_space + word_auto;
         let auto_long_count = self.auto_space_count + word_auto_count;
         let line_em = self.compression_line_em(word);
@@ -4657,8 +4702,9 @@ impl Breaker<'_> {
     /// The sum and the count of the line's automatic spaces but for one after its last glyph,
     /// which the line drops when it ends there.
     fn auto_space_before_end(&self) -> (Length, usize) {
+        let marks = self.frame.punctuation.map_or(BlankMarks::All, |c| c.marks);
         let end_gap = match self.line.placed.last().map(|p| &p.piece) {
-            Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
+            Some(Piece::Glyph(g)) if compressible_auto_space(g, marks) => g.trailing_auto_space,
             _ => Length::ZERO,
         };
         (
@@ -5002,7 +5048,7 @@ impl Breaker<'_> {
                     && halves.count > 0
                     && !mark.label
                     && mark.punctuation_half.is_open()
-                    && compression.marks.centered(mark.ch)
+                    && compression.marks.for_glyph(mark).centered(mark.ch)
                     && self.line.text_start() == at =>
             {
                 halves.without_quarter(mark.punctuation_half.full_em(mark.advance))
@@ -5040,7 +5086,8 @@ impl Breaker<'_> {
                 .full_em(glyph.advance - glyph.trailing_auto_space);
             self.line_em = self.line_em.max(em);
         }
-        if compressible_auto_space(glyph) {
+        let marks = self.frame.punctuation.map_or(BlankMarks::All, |c| c.marks);
+        if compressible_auto_space(glyph, marks) {
             self.auto_space += glyph.trailing_auto_space;
             self.auto_space_count += 1;
         }
@@ -5051,10 +5098,9 @@ impl Breaker<'_> {
     /// half, and under [`OpeningWithoutHalf::LineOrTabStart`] neither does one that stands first
     /// after the line's last tab or list-label space/legacy gap.
     fn blank_counts(&self, piece: &Piece) -> bool {
-        let is_opening = self
-            .frame
-            .punctuation
-            .is_some_and(|c| matches!(piece, Piece::Glyph(g) if c.marks.opening(g.ch)));
+        let is_opening = self.frame.punctuation.is_some_and(
+            |c| matches!(piece, Piece::Glyph(g) if c.marks.for_glyph(g).opening(g.ch)),
+        );
         if !is_opening {
             return true;
         }
@@ -6204,7 +6250,7 @@ fn trailing_closing_half(word: &[Piece], trim: TrailingTrim) -> Option<(usize, L
     match word.get(last) {
         Some(Piece::Glyph(mark))
             if mark.punctuation_half.unshorten_at_line_end(false).is_open()
-                && trim.trims(mark.ch) =>
+                && trim.for_glyph(mark).trims(mark.ch) =>
         {
             Some((
                 last,
@@ -8812,11 +8858,11 @@ mod tests {
         };
         let word = [glyph('1', 700, 0), glyph('2', 700, 300)];
         assert_eq!(
-            super::word_auto_space(&word, super::ShrinkCap::Line),
+            super::word_auto_space(&word, super::ShrinkCap::Line, super::BlankMarks::All),
             (u(0), 0)
         );
         assert_eq!(
-            super::word_auto_space(&word, super::ShrinkCap::EachHalf),
+            super::word_auto_space(&word, super::ShrinkCap::EachHalf, super::BlankMarks::All),
             (u(300), 1)
         );
         // A GPOS-kerned end keeps its own gap, and the gap inside the word still counts.
@@ -8829,7 +8875,7 @@ mod tests {
             })
         });
         assert_eq!(
-            super::word_auto_space(&kerned, super::ShrinkCap::EachHalf),
+            super::word_auto_space(&kerned, super::ShrinkCap::EachHalf, super::BlankMarks::All),
             (u(200), 1)
         );
     }
@@ -8994,11 +9040,19 @@ mod tests {
             1
         );
         assert_eq!(
-            super::word_auto_space(&[ko_pieces[1], ko_pieces[0]], super::ShrinkCap::Line),
+            super::word_auto_space(
+                &[ko_pieces[1], ko_pieces[0]],
+                super::ShrinkCap::Line,
+                super::BlankMarks::All
+            ),
             (u(0), 0)
         );
         assert_eq!(
-            super::word_auto_space(&[cn_pieces[1], cn_pieces[0]], super::ShrinkCap::Line),
+            super::word_auto_space(
+                &[cn_pieces[1], cn_pieces[0]],
+                super::ShrinkCap::Line,
+                super::BlankMarks::All
+            ),
             (u(300), 1)
         );
     }
@@ -11750,6 +11804,62 @@ mod tests {
             assert!(!Japanese.closing(ch) && !Japanese.opening(ch), "{ch}");
             assert!(!NoMarks.closing(ch) && !NoMarks.opening(ch), "{ch}");
         }
+    }
+
+    #[test]
+    fn blank_marks_and_trailing_trim_follow_glyph_east_asian_language() {
+        use crate::props::{EastAsianLanguage, EastAsianScript};
+        let glyph = |lang| {
+            let mut g = crate::text::Glyph::plain(FaceIndex::nth(0), '，');
+            g.east_asian_language = lang;
+            g
+        };
+        let cn = glyph(Some(EastAsianLanguage::Script(EastAsianScript::Simplified)));
+        let tw = glyph(Some(EastAsianLanguage::Script(
+            EastAsianScript::Traditional,
+        )));
+        let ja = glyph(Some(EastAsianLanguage::Script(EastAsianScript::Japanese)));
+        let ko = glyph(Some(EastAsianLanguage::Script(EastAsianScript::Korean)));
+        let non_ea = glyph(Some(EastAsianLanguage::NonEastAsian));
+        let unset = glyph(None);
+        assert_eq!(
+            [
+                super::BlankMarks::All.for_glyph(&tw),
+                super::BlankMarks::Traditional.for_glyph(&ja),
+                super::BlankMarks::Korean.for_glyph(&cn),
+                super::BlankMarks::All.for_glyph(&ko),
+                super::BlankMarks::Korean.for_glyph(&non_ea),
+                super::BlankMarks::Traditional.for_glyph(&unset),
+                super::BlankMarks::None.for_glyph(&tw),
+            ],
+            [
+                super::BlankMarks::Traditional,
+                super::BlankMarks::Japanese,
+                super::BlankMarks::All,
+                super::BlankMarks::Korean,
+                super::BlankMarks::All,
+                super::BlankMarks::Traditional,
+                super::BlankMarks::None,
+            ]
+        );
+        assert_eq!(
+            [
+                super::TrailingTrim::Closing.for_glyph(&tw),
+                super::TrailingTrim::NonTraditionalCentered.for_glyph(&ja),
+                super::TrailingTrim::Korean.for_glyph(&cn),
+                super::TrailingTrim::Korean.for_glyph(&non_ea),
+                super::TrailingTrim::Closing.for_glyph(&ko),
+                super::TrailingTrim::None.for_glyph(&cn),
+            ],
+            [
+                super::TrailingTrim::NonTraditionalCentered,
+                super::TrailingTrim::NonJapaneseCentered,
+                super::TrailingTrim::Closing,
+                super::TrailingTrim::Closing,
+                super::TrailingTrim::Korean,
+                super::TrailingTrim::None,
+            ]
+        );
     }
 
     #[test]
