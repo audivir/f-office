@@ -2837,40 +2837,34 @@ impl<'a> Shaper<'a> {
         glyph.counted = self.bold_counted_length(glyph);
     }
 
-    /// Whether the font of `chosen`, an East Asian font, gives some hiragana (`U+3041`..=`U+3093`)
-    /// an advance other than its em: the faces that draw kana at their own widths, such as
-    /// `MS PGothic`, `MS PMincho`, `BIZ UDPGothic` and `UD Digi Kyokasho NK-R`, against the faces
-    /// whose kana all fill the em, such as `MS Gothic`, `Yu Gothic` or `UD Digi Kyokasho NP-R`.
-    fn draws_proportional_kana(&self, chosen: &ChosenFace) -> bool {
-        let em = chosen.metrics.units_per_em;
-        chosen.metrics.east_asian
-            && em > 0
-            && ('\u{3041}'..='\u{3093}').any(|ch| {
-                self.fonts
-                    .glyph(chosen.font, ch)
-                    .and_then(|id| self.fonts.advance(chosen.font, id))
-                    .is_some_and(|advance| advance != em)
-            })
+    /// The advance of the corner bracket `「` in the face `chosen`, in font units, where the face
+    /// is an East Asian one that has it (`Face::corner_bracket`).
+    fn corner_bracket(&self, chosen: &ChosenFace) -> Option<u16> {
+        let id = self
+            .fonts
+            .glyph(chosen.font, '\u{300C}')
+            .filter(|_| chosen.metrics.east_asian)?;
+        self.fonts.advance(chosen.font, id)
     }
 
-    /// Whether a character grid gives `glyph` half of its pitch, and character spacing
-    /// (`w:spacing`) under `w:balanceSingleByteDoubleByteWidth` takes it once and not twice, in a
-    /// face that draws its kana at their own widths (`Face::proportional_kana`), whatever the
-    /// glyph's own advance: true for
-    /// the kana letters (hiragana `U+3041`..=`U+3096`, katakana `U+30A1`..=`U+30FA`, the
-    /// prolonged sound mark `U+30FC`), the ideographic space, comma and full stop
-    /// (`U+3000`..=`U+3002`), and every character outside [`CharacterClass::FullWidthCell`] such
-    /// as the reference mark, geometric shapes and the horizontal bar; the ideographs, the
-    /// full-width forms (`U+FF01`..=`U+FF5E`) and the corner and lenticular brackets keep the
-    /// whole pitch.
-    pub(crate) fn kana_grid_half(&self, glyph: &Glyph) -> bool {
-        self.faces()
-            .get(glyph.face)
-            .is_some_and(|face| face.proportional_kana)
-            && (matches!(
-                glyph.ch,
-                '\u{3000}'..='\u{3002}' | '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{30FC}'
-            ) || !CharacterClass::FullWidthCell.contains(glyph.ch))
+    /// Whether `glyph` takes half of the pitch of a character grid, and character spacing
+    /// (`w:spacing`) under `w:balanceSingleByteDoubleByteWidth` once and not twice, although its
+    /// character may be of [`CharacterClass::FullWidthCell`]: it does where its advance is not
+    /// that of the corner bracket `「` of its face (`Face::corner_bracket`). So the kana, the
+    /// iteration marks and the wider or narrower punctuation of a proportional face take half a
+    /// cell, and in a face whose kana and brackets are all one em wide nothing changes. The
+    /// ideographs, Hangul and the full-width forms take the whole cell at any advance, and a Latin-1
+    /// character, such as a balanced space, is none that this decides about.
+    pub(crate) fn takes_half_cell(&self, glyph: &Glyph) -> bool {
+        let letter = CharacterClass::FullWidthCell.contains(glyph.ch)
+            && !('\u{3000}'..='\u{33FF}').contains(&glyph.ch);
+        let face = self.faces().get(glyph.face);
+        !letter
+            && glyph.ch > '\u{00FF}'
+            && face.is_some_and(|face| {
+                face.corner_bracket
+                    .is_some_and(|own| own != self.advance_units(face.font, glyph.ch, glyph.id))
+            })
     }
 
     /// Whether `glyph` occupies a full East Asian cell based on its character class and unscaled
@@ -3704,7 +3698,7 @@ impl<'a> Shaper<'a> {
             border_room: Length::ZERO,
             border_spec: None,
             balance_width,
-            proportional_kana: self.draws_proportional_kana(&chosen),
+            corner_bracket: self.corner_bracket(&chosen),
             balance_bold_upm,
             math_symbol: (props.math == Some(true))
                 .then(|| self.symbol_font(props))
@@ -4555,7 +4549,7 @@ impl<'a> Shaper<'a> {
         self.scale_glyphs(measured, props.scale);
         self.count_fit_roundings(measured, self.uses_word97_em_fit(props));
         spread(measured, props.spacing, &self.settings, |glyph| {
-            self.is_full_width_cell(glyph) && !self.kana_grid_half(glyph)
+            self.is_full_width_cell(glyph) && !self.takes_half_cell(glyph)
         });
     }
 

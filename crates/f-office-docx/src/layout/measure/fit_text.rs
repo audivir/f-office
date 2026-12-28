@@ -643,7 +643,7 @@ fn expand_span(
 fn saved_spacing_cells(shaper: &Shaper<'_>, glyph: &crate::text::Glyph, full_width: bool) -> i64 {
     let twice = shaper.settings().full_width_spacing == FullWidthSpacing::Twice
         && full_width
-        && !shaper.kana_grid_half(glyph);
+        && !shaper.takes_half_cell(glyph);
     if twice { 2 } else { 1 }
 }
 

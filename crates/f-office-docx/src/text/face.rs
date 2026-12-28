@@ -18,10 +18,6 @@ use f_office_units::div_round;
 
 /// One font face at one size with the run settings that painting needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each boolean is one independent property of the face that layout or painting reads"
-)]
 pub struct Face {
     /// The font in the database.
     pub font: FontId,
@@ -103,11 +99,11 @@ pub struct Face {
     pub(crate) border_spec: Option<RunBorderIndex>,
     /// Which unit balanced spaces and East Asian auto-space use for this face.
     pub(crate) balance_width: BalanceWidth,
-    /// Whether the face's font gives some hiragana an advance other than its em, as the
-    /// proportional faces such as `MS PGothic` do, so that a character grid gives its kana half
-    /// of its pitch and balanced character spacing gives them the spacing once
-    /// ([`super::Shaper::kana_grid_half`]).
-    pub(crate) proportional_kana: bool,
+    /// The advance of the corner bracket `「` in an East Asian face that has it, in font units:
+    /// the characters of this advance take a whole cell of a character grid and balanced
+    /// character spacing twice, and the kana and signs of another take half
+    /// ([`super::Shaper::takes_half_cell`]).
+    pub(crate) corner_bracket: Option<u16>,
     /// Layout units per em of the synthetic bold face (own face if synthetic bold, else the run's
     /// East Asian face if synthetic bold) whose half font unit widens half-em balanced spaces
     /// under `w:balanceSingleByteDoubleByteWidth`, or `None` when neither is synthetic bold.
@@ -2075,7 +2071,7 @@ impl Face {
             border_spec: None,
             emphasis: None,
             balance_width: BalanceWidth::AverageWidth,
-            proportional_kana: false,
+            corner_bracket: None,
             balance_bold_upm: None,
             math_symbol: None,
             color_emoji: ColorEmojiMode::Color,

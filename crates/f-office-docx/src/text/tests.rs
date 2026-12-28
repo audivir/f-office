@@ -75,7 +75,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         border_room: Length::ZERO,
         border_spec: None,
         balance_width: crate::text::BalanceWidth::AverageWidth,
-        proportional_kana: false,
+        corner_bracket: None,
         balance_bold_upm: None,
         math_symbol: None,
         color_emoji: super::ColorEmojiMode::Color,
@@ -10996,6 +10996,68 @@ fn cross_run_punctuation_kerning_classifies_each_glyph_under_its_own_script() {
     let before = left_ja[0].advance;
     shaper.kern_across(&mut left_ja[0], &mut right_tw[0], None);
     assert_eq!(before, left_ja[0].advance);
+}
+
+#[test]
+fn a_character_as_wide_as_the_corner_bracket_takes_a_whole_cell() {
+    /// Two East Asian faces: "Own" with a corner bracket of half an em, and "Even" with one of an
+    /// em. In both, the letter A of hiragana is 0.9 em wide and the double bracket 0.65 em.
+    struct Brackets;
+    impl crate::Fonts for Brackets {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            chosen.metrics.east_asian = true;
+            chosen.font = f_office_fonts::FontId::from_index(u32::from(family.is("Even")));
+            Some(chosen)
+        }
+
+        fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            let even = font == f_office_fonts::FontId::from_index(1);
+            Some(match char::from_u32(glyph)? {
+                '「' | '（' if even => 1000,
+                '「' | '（' | '！' => 500,
+                'あ' => 900,
+                '『' => 650,
+                _ => 1000,
+            })
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base();
+    settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    let mut shaper = super::Shaper::new(&Brackets, &theme, &table, &settings);
+    let mut added = |family: &str, spacing| {
+        let mut glyphs = Vec::new();
+        let name = || crate::props::FontRef::Name(family.into());
+        let props = RunProps {
+            font_ascii: Some(name()),
+            font_east_asia: Some(Box::new(name())),
+            size: Some(24),
+            spacing: Some(Length::from_points(spacing).unwrap()),
+            ..RunProps::default()
+        };
+        shaper.measure(&props, "「（漢！あ『々〇", &mut glyphs);
+        glyphs.iter().map(|g| g.advance.units()).collect::<Vec<_>>()
+    };
+    let mut times = |family: &str| {
+        let (plain, spaced) = (added(family, 0), added(family, 1));
+        let gained = plain.iter().zip(&spaced).map(|(a, b)| b - a);
+        gained
+            .map(|units| units / Length::UNITS_PER_POINT)
+            .collect::<Vec<_>>()
+    };
+    // Twice for the brackets of the corner bracket's width, the ideograph and the full-width
+    // form; once for the kana, the double bracket, and the marks of one em in the first face.
+    assert_eq!(times("Own"), [2, 2, 2, 2, 1, 1, 1, 1]);
+    assert_eq!(times("Even"), [2, 2, 2, 2, 1, 1, 2, 2]);
 }
 
 #[test]
