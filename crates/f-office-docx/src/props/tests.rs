@@ -1246,15 +1246,18 @@ fn warns_of_an_underline_or_a_double_strike_only_where_the_target_draws_another_
     use crate::quirks::UnderlineForms::{AllSingle, ByKind};
     let double = r#"<w:u w:val="double"/>"#;
     let cases = [
-        // A target that draws each kind in its own form draws a double underline and a double
-        // strike as they are, and a wave as a single underline.
+        // A target that draws each kind in its own form draws a double underline, dashed kinds,
+        // waves and a double strike as they are.
         (double, ByKind, (0, 0)),
         (r#"<w:u w:val="dotDash"/>"#, ByKind, (0, 0)),
-        (r#"<w:u w:val="wave"/>"#, ByKind, (1, 0)),
+        (r#"<w:u w:val="wave"/>"#, ByKind, (0, 0)),
+        (r#"<w:u w:val="wavyHeavy"/>"#, ByKind, (0, 0)),
+        (r#"<w:u w:val="wavyDouble"/>"#, ByKind, (0, 0)),
         ("<w:dstrike/>", ByKind, (0, 0)),
         // A target that draws every line as a single one warns of each other kind and of the
         // double strike, and of neither a single underline nor none.
         (double, AllSingle, (1, 0)),
+        (r#"<w:u w:val="wave"/>"#, AllSingle, (1, 0)),
         (r#"<w:u w:val="single"/>"#, AllSingle, (0, 0)),
         (r#"<w:u w:val="none"/>"#, AllSingle, (0, 0)),
         ("<w:dstrike/>", AllSingle, (0, 1)),

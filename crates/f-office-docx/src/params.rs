@@ -2677,6 +2677,35 @@ pub const UNDERLINE_DOT_DOT_DASH: [Length; 6] = [
     point_parts(72, PERCENT),
 ];
 
+/// The horizontal half-period between an adjacent crest and trough of a wavy underline
+/// (`wave`, `wavyHeavy`, `wavyDouble`): 1.20 pt (10 dots at 600 dpi), phase-locked to the page
+/// origin with crests at even multiples and troughs at odd multiples.
+///
+/// - unit: points
+/// - status: measured
+pub const UNDERLINE_WAVE_HALF_PERIOD: Length = point_parts(120, PERCENT);
+
+/// The stroke width of a `wave` and each wave of a `wavyDouble` underline: 0.24 pt (2 dots at
+/// 600 dpi).
+///
+/// - unit: points
+/// - status: measured
+pub const UNDERLINE_WAVE_WIDTH: Length = point_parts(24, PERCENT);
+
+/// The stroke width of a `wavyHeavy` underline: 0.96 pt (8 dots at 600 dpi).
+///
+/// - unit: points
+/// - status: measured
+pub const UNDERLINE_WAVY_HEAVY_WIDTH: Length = point_parts(96, PERCENT);
+
+/// The denominator of the cardinal-spline tangent along a wavy underline's clipped zigzag:
+/// each inner vertex's tangent is `(next - prev) / 4`, and each end vertex's tangent is
+/// `(neighbor - end) / 4`.
+///
+/// - unit: parts of the vertex difference
+/// - status: measured
+pub const UNDERLINE_WAVE_SPLINE_PARTS: i64 = 4;
+
 /// The share of a face's depth below the baseline in whole pixels of the device at which the
 /// top of the single underline of a face made for East Asian text lies, before
 /// [`EAST_ASIAN_UNDERLINE_DROP`] (quirk `EastAsianUnderline::PixelDescent`): a numerator and a

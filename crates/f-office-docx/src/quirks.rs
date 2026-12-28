@@ -1228,9 +1228,12 @@ pub enum UnderlineForms {
     /// lines `ceil(s / 2)` dots thick, the upper one's top `ceil(p / 2)` dots below the
     /// baseline and the lower one's bottom at the single line's bottom or, where that leaves
     /// less than `params::UNDERLINE_DOUBLE_GAP` between them, that gap below the upper line;
-    /// a `thick` underline as the band from the double's upper top to its lower top; and a
-    /// double line through the text as two lines as thick as the single one, one its thickness
-    /// above it and one its thickness below. The waves stay single underlines.
+    /// a `thick` underline as the band from the double's upper top to its lower top; `wave`,
+    /// `wavyHeavy` and `wavyDouble` underlines as page-phase-locked cubic splines inside the
+    /// double underline's box (`params::UNDERLINE_WAVE_HALF_PERIOD`,
+    /// `params::UNDERLINE_WAVE_WIDTH`, `params::UNDERLINE_WAVY_HEAVY_WIDTH`,
+    /// `params::UNDERLINE_WAVE_SPLINE_PARTS`); and a double line through the text as two lines
+    /// as thick as the single one, one its thickness above it and one its thickness below.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -1240,12 +1243,10 @@ quirk!(UnderlineForms: AllSingle, ByKind);
 
 impl UnderlineForms {
     /// The underline that the target draws for a run whose underline is `kind`: none for none,
-    /// and for each other kind a single underline, or the kind itself under `ByKind` but a wave,
-    /// which stays a single underline.
+    /// and for each other kind a single underline, or the kind itself under `ByKind`.
     pub(crate) const fn under(self, kind: Underline) -> Underline {
         match kind {
             Underline::None => Underline::None,
-            Underline::Wave | Underline::WavyHeavy | Underline::WavyDouble => Underline::Single,
             _ => match self {
                 Self::AllSingle => Underline::Single,
                 // quirk: UnderlineForms::ByKind (src/quirks.rs)

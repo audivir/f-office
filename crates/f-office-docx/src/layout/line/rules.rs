@@ -2,7 +2,7 @@
 //! of fractions and radicals, a check box, and a tab's fill, underline and line through.
 
 use f_office_paint::{
-    FillRule, Group, GroupPlaces, Item, Opacity, PathCommand, PathItem, Point, Rect, Rgb,
+    FillRule, Group, GroupPlaces, Item, Opacity, PathCommand, PathItem, Point, Rect, Rgb, stroke,
 };
 use f_office_units::{Length, div_round, div_round_i128, saturated};
 
@@ -569,9 +569,9 @@ impl LineMarks {
         rects
     }
 
-    /// Emits unified underline rectangles for every contiguous same-style, same-baseline span.
+    /// Emits unified underline items for every contiguous same-style, same-baseline span.
     pub(super) fn take_underlines(&mut self, device: &Device, quirks: &Quirks) -> Vec<Item> {
-        let mut rects = Vec::new();
+        let mut items = Vec::new();
         let mut group: Vec<UnderlineSeg> = Vec::new();
         for item in self.underlines.drain(..) {
             match item {
@@ -583,19 +583,19 @@ impl LineMarks {
                                 || prev.rise == seg.rise)
                     });
                     if !joins && !group.is_empty() {
-                        flush_underline_group((device, quirks), &group, &mut rects);
+                        flush_underline_group((device, quirks), &group, &mut items);
                         group.clear();
                     }
                     group.push(seg);
                 }
                 UnderlineItem::Break => {
-                    flush_underline_group((device, quirks), &group, &mut rects);
+                    flush_underline_group((device, quirks), &group, &mut items);
                     group.clear();
                 }
             }
         }
-        flush_underline_group((device, quirks), &group, &mut rects);
-        rects.into_iter().map(Item::Rect).collect()
+        flush_underline_group((device, quirks), &group, &mut items);
+        items
     }
 
     /// Merges contiguous same-border segments into closed outer boxes.
@@ -790,16 +790,60 @@ fn unified_double(
     }
 }
 
+/// The wave underline geometry of a contiguous group of segments sharing a baseline, from each
+/// segment's own [`DoubleLines`] box weighted by segment width at `min_rise` and snapped to the
+/// nearest dot.
+fn unified_wave(
+    device: &Device,
+    group: &[UnderlineSeg],
+    (min_rise, baseline): (Length, Length),
+) -> WaveLines {
+    let own = |seg: &UnderlineSeg| {
+        let single = span_rect(device, seg.color, (seg.span, baseline), seg.single.line);
+        let double = DoubleLines::of_run(device, &single, (baseline, seg.single, seg.room));
+        WaveLines::from_double(device, double)
+    };
+    let Some((first, rest)) = group.split_first() else {
+        return WaveLines::default();
+    };
+    if rest.is_empty() {
+        return own(first);
+    }
+    let (mut sum_w, mut sums) = (0_i128, [0_i128; 4]);
+    for seg in group.iter().filter(|seg| seg.rise == min_rise) {
+        let w = seg_weight(seg);
+        sum_w += w;
+        let wave = own(seg);
+        for (sum, value) in
+            sums.iter_mut()
+                .zip([wave.top, wave.amp, wave.double_amp, wave.double_gap])
+        {
+            *sum += w * i128::from(value.units());
+        }
+    }
+    if sum_w <= 0 {
+        return own(first);
+    }
+    let [top, amp, double_amp, double_gap] =
+        sums.map(|sum| device.snap(Length::from_units(saturated(div_round_i128(sum, sum_w)))));
+    WaveLines {
+        top,
+        amp: amp.max(device.dots(1)),
+        double_amp: double_amp.max(device.dots(1)),
+        double_gap: double_gap.max(device.dots(1)),
+    }
+}
+
 /// Emits underlines for one contiguous same-style, same-baseline `group`, sharing one unified
-/// single line ([`unified_single`]) and one double underline at `baseline - min_rise` across the
-/// whole group, and merging contiguous same-color sub-spans. The double underline comes from the
-/// segments' own lines ([`unified_double`]), or from the unified single line with the unified
-/// room ([`unified_room`]), as the target draws a line across runs
-/// ([`decisions::joined_underline`]).
+/// single line ([`unified_single`]), one double underline and one wave box at
+/// `baseline - min_rise` across the whole group, and merging contiguous same-color sub-spans.
+/// The double and wave underlines come from the segments' own lines ([`unified_double`],
+/// [`unified_wave`]), or from the unified single line with the unified room
+/// ([`unified_room`]), as the target draws a line across runs ([`decisions::joined_underline`]).
 fn flush_underline_group(
     (device, quirks): (&Device, &Quirks),
     group: &[UnderlineSeg],
-    out: &mut Vec<Rect>,
+    out: &mut Vec<Item>,
 ) {
     let Some((first, rest)) = group.split_first() else {
         return;
@@ -807,14 +851,24 @@ fn flush_underline_group(
     let (min_rise, single) = unified_single(device, group);
     let kind = first.kind;
     let baseline = first.baseline - min_rise;
-    let double = decisions::joined_underline(
+    let (double, wave) = decisions::joined_underline(
         quirks,
         (
-            || unified_double(device, group, (min_rise, baseline)),
+            || {
+                let double = unified_double(device, group, (min_rise, baseline));
+                let wave = if is_wave(kind) {
+                    unified_wave(device, group, (min_rise, baseline))
+                } else {
+                    WaveLines::default()
+                };
+                (double, wave)
+            },
             || {
                 let room = unified_room(device, group, min_rise);
                 let line = span_rect(device, first.color, (first.span, baseline), single.line);
-                DoubleLines::of_run(device, &line, (baseline, single, room))
+                let double = DoubleLines::of_run(device, &line, (baseline, single, room));
+                let wave = WaveLines::from_double(device, double);
+                (double, wave)
             },
         ),
     );
@@ -829,7 +883,7 @@ fn flush_underline_group(
             out.extend(underline_lines(
                 device,
                 (kind, color),
-                (single, double),
+                (single, double, wave),
                 span,
                 baseline,
             ));
@@ -840,7 +894,7 @@ fn flush_underline_group(
     out.extend(underline_lines(
         device,
         (kind, color),
-        (single, double),
+        (single, double, wave),
         span,
         baseline,
     ));
@@ -882,30 +936,36 @@ impl Layout<'_> {
     }
 }
 
-/// The rectangles of an underline of `kind` and `color` over `span` on `baseline`, from its
-/// single line in whole dots, its top above the baseline and its thickness, and its double
-/// underline ([`DoubleLines`]).
+/// Whether `kind` is one of the three wavy underline forms.
+const fn is_wave(kind: Underline) -> bool {
+    matches!(
+        kind,
+        Underline::Wave | Underline::WavyHeavy | Underline::WavyDouble
+    )
+}
+
+/// The items of an underline of `kind` and `color` over `span` on `baseline`, from its single
+/// line in whole dots, its double underline ([`DoubleLines`]) and its wave box ([`WaveLines`]).
 fn underline_lines(
     device: &Device,
     (kind, color): (Underline, Rgb),
-    (single, double): ((Length, Length), DoubleLines),
+    (single, double, wave): ((Length, Length), DoubleLines, WaveLines),
     span: (Length, Length),
     baseline: Length,
-) -> Vec<Rect> {
+) -> Vec<Item> {
     let single = span_rect(device, color, (span, baseline), single);
-    let mut rects = Vec::new();
+    let mut items = Vec::new();
     // quirk: UnderlineForms (src/quirks.rs), which gives the kinds that reach here.
     match kind {
         Underline::None => {}
-        Underline::Single
-        | Underline::Words
-        | Underline::Wave
-        | Underline::WavyHeavy
-        | Underline::WavyDouble => {
-            rects.push(single);
+        Underline::Single | Underline::Words => {
+            items.push(Item::Rect(single));
         }
-        Underline::Double => rects.extend(double.lines(&single, baseline)),
-        Underline::Thick => rects.push(double.band(&single, baseline)),
+        Underline::Double => items.extend(double.lines(&single, baseline).map(Item::Rect)),
+        Underline::Thick => items.push(Item::Rect(double.band(&single, baseline))),
+        Underline::Wave | Underline::WavyHeavy | Underline::WavyDouble => {
+            items.extend(wave_items(device, (kind, color), wave, span, baseline));
+        }
         kind => {
             let (pattern, heavy) = dashes(kind);
             let band = if heavy {
@@ -913,10 +973,14 @@ fn underline_lines(
             } else {
                 single
             };
-            rects.extend(dashed(device, &band, span, pattern));
+            items.extend(
+                dashed(device, &band, span, pattern)
+                    .into_iter()
+                    .map(Item::Rect),
+            );
         }
     }
-    rects
+    items
 }
 
 /// The strikethrough rectangles of a run of `face` over `span` on `baseline`.
@@ -959,6 +1023,11 @@ pub(super) fn strike_lines(
 /// thickness and the gap rounded up to whole dots, less a slack of a part of a dot
 /// ([`params::UNDERLINE_GAP_SLACK`]). Every other line gives them the box that
 /// [`double_box`] places from its form ([`SingleUnderline::form`]).
+/// Counts whole device dots in `length`, rounding toward zero.
+fn dots_of(device: &Device, length: Length) -> i64 {
+    device.count(length, Rounding::TowardZero)
+}
+
 fn double_lines(
     device: &Device,
     single: &Rect,
@@ -974,11 +1043,14 @@ fn double_lines(
         return (single.clone(), lower);
     }
     let form = line.form;
-    let in_dots = |length: Length| device.count(length, Rounding::TowardZero);
-    let below = in_dots(single.y - baseline);
-    let thick = in_dots(single.height);
-    let gap = in_dots(device.snap(params::UNDERLINE_DOUBLE_GAP));
-    let (upper, each, bottom) = double_box((in_dots(-form), below, thick), gap, room.map(in_dots));
+    let below = dots_of(device, single.y - baseline);
+    let thick = dots_of(device, single.height);
+    let gap = dots_of(device, device.snap(params::UNDERLINE_DOUBLE_GAP));
+    let (upper, each, bottom) = double_box(
+        (dots_of(device, -form), below, thick),
+        gap,
+        room.map(|r| dots_of(device, r)),
+    );
     let at = |dots: i64| baseline + device.dots(dots);
     (
         Rect {
@@ -1078,6 +1150,267 @@ impl DoubleLines {
             ..*single
         }
     }
+}
+
+/// The vertical centerline geometry of a wavy underline below the baseline, derived from the
+/// run's [`DoubleLines`] box `[upper, lower + each]` of height `box_h` in whole dots:
+///
+/// - `top` is `double.upper`;
+/// - `amp` is `max(1, floor(box_h / 2) - 1)` for `wave` and `wavyHeavy`, so the centerline
+///   oscillates between `top` and `top + amp`;
+/// - for `wavyDouble`, two in-phase waves share the band: each has amplitude
+///   `double_amp = max(1, floor(amp / 2) - 1)`, separated by
+///   `double_gap = max(1, amp - 2 * double_amp)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WaveLines {
+    top: Length,
+    amp: Length,
+    double_amp: Length,
+    double_gap: Length,
+}
+
+impl WaveLines {
+    /// Derives the wave centerline geometry of one run from its double-underline box `double`.
+    fn from_double(device: &Device, double: DoubleLines) -> Self {
+        let box_h = dots_of(device, double.lower + double.each - double.upper);
+        let amp = (box_h.div_euclid(2) - 1).max(1);
+        let double_amp = (amp.div_euclid(2) - 1).max(1);
+        let double_gap = (amp - 2 * double_amp).max(1);
+        Self {
+            top: double.upper,
+            amp: device.dots(amp),
+            double_amp: device.dots(double_amp),
+            double_gap: device.dots(double_gap),
+        }
+    }
+}
+
+/// Emits the stroked cubic-spline path items for a wavy underline of `kind` and `color` over
+/// `span` on `baseline`.
+fn wave_items(
+    device: &Device,
+    (kind, color): (Underline, Rgb),
+    wave: WaveLines,
+    span: (Length, Length),
+    baseline: Length,
+) -> Vec<Item> {
+    let x0 = device.snap(span.0);
+    let x1 = device.snap(span.1);
+    if x1 <= x0 {
+        return Vec::new();
+    }
+    let width = match kind {
+        Underline::WavyHeavy => device.snap(params::UNDERLINE_WAVY_HEAVY_WIDTH),
+        _ => device.snap(params::UNDERLINE_WAVE_WIDTH),
+    };
+    let half = width.div_toward_zero(2).max(Length::from_units(1));
+    let mut items = Vec::new();
+    match kind {
+        Underline::WavyDouble => {
+            let upper_top = baseline + wave.top;
+            let upper_bot = upper_top + wave.double_amp;
+            let lower_top = upper_bot + wave.double_gap;
+            let lower_bot = lower_top + wave.double_amp;
+            for band in [(upper_top, upper_bot), (lower_top, lower_bot)] {
+                if let Some(item) = wave_stroke(device, (x0, x1), band, half, color) {
+                    items.push(item);
+                }
+            }
+        }
+        Underline::Wave | Underline::WavyHeavy => {
+            let top = baseline + wave.top;
+            let bot = top + wave.amp;
+            if let Some(item) = wave_stroke(device, (x0, x1), (top, bot), half, color) {
+                items.push(item);
+            }
+        }
+        _ => {}
+    }
+    items
+}
+
+/// Builds one page-phase-locked wavy underline path over snapped `[x0, x1]` oscillating between
+/// `(top, bot)` with half-stroke-width `half`.
+///
+/// Zigzag vertices lie at `x_k = k * UNDERLINE_WAVE_HALF_PERIOD` in whole dots (even `k` at
+/// `top`, odd `k` at `bot`), linearly clipped at `x0` and `x1`, smoothed by a cardinal spline
+/// (`UNDERLINE_WAVE_SPLINE_PARTS`), and expanded with flat caps and round joins.
+fn wave_stroke(
+    device: &Device,
+    (x0, x1): (Length, Length),
+    (top, bot): (Length, Length),
+    half: Length,
+    color: Rgb,
+) -> Option<Item> {
+    let hp_dots = dots_of(device, device.snap(params::UNDERLINE_WAVE_HALF_PERIOD)).max(1);
+    let x0_dots = dots_of(device, x0);
+    let x1_dots = dots_of(device, x1);
+    if x1_dots <= x0_dots {
+        return None;
+    }
+    let top_dots = dots_of(device, top);
+    let bot_dots = dots_of(device, bot);
+    let grid_y = |k: i64| {
+        if k.rem_euclid(2) == 0 {
+            top_dots
+        } else {
+            bot_dots
+        }
+    };
+    let interp_y = |x_dots: i64| {
+        let k = x_dots.div_euclid(hp_dots);
+        let rem = x_dots.rem_euclid(hp_dots);
+        let y0 = grid_y(k);
+        let y1 = grid_y(k + 1);
+        y0 + div_round((y1 - y0) * rem, hp_dots)
+    };
+
+    let first_k = x0_dots.div_euclid(hp_dots) + 1;
+    let last_k = (x1_dots - 1).div_euclid(hp_dots);
+    let mut vertices = Vec::new();
+    vertices.push(Point {
+        x: x0,
+        y: device.dots(interp_y(x0_dots)),
+    });
+    for k in first_k..=last_k {
+        vertices.push(Point {
+            x: device.dots(k * hp_dots),
+            y: device.dots(grid_y(k)),
+        });
+    }
+    vertices.push(Point {
+        x: x1,
+        y: device.dots(interp_y(x1_dots)),
+    });
+
+    let parts = params::UNDERLINE_WAVE_SPLINE_PARTS;
+    let last = vertices.len().saturating_sub(1);
+    let mut polyline = Vec::new();
+    let &first = vertices.first()?;
+    polyline.push(first);
+    for i in 0..last {
+        let (Some(&prev), Some(&start), Some(&end), Some(&next)) = (
+            vertices.get(i.saturating_sub(1)),
+            vertices.get(i),
+            vertices.get(i + 1),
+            vertices.get((i + 2).min(last)),
+        ) else {
+            break;
+        };
+        let c1 = Point {
+            x: start.x + (end.x - prev.x).div_round(parts),
+            y: start.y + (end.y - prev.y).div_round(parts),
+        };
+        let c2 = Point {
+            x: end.x - (next.x - start.x).div_round(parts),
+            y: end.y - (next.y - start.y).div_round(parts),
+        };
+        polyline.extend(stroke::cubic_points([start, c1, c2, end]));
+    }
+    let commands = wave_ribbon(&polyline, half);
+    if commands.is_empty() {
+        return None;
+    }
+    Some(Item::Path(PathItem {
+        commands,
+        color,
+        fill_rule: FillRule::NonZero,
+    }))
+}
+
+/// Expands a left-to-right curve `points` into a single simple closed outline `half` wide on
+/// each side, with flat ends perpendicular to the start and end tangents.
+///
+/// Using one simple outline rather than overlapping per-segment quads and discs avoids
+/// multi-winding over-darkening under analytical anti-aliasing for thin (`0.24 pt`) waves.
+/// Inner-side cusp loops on steep heavy waves (`half > radius of curvature`) are trimmed by
+/// keeping each side's x-coordinate non-decreasing at crossing points.
+fn wave_ribbon(points: &[Point], half: Length) -> Vec<PathCommand> {
+    if points.len() < 2 {
+        return Vec::new();
+    }
+    let last = points.len() - 1;
+    let mut upper = Vec::with_capacity(points.len());
+    let mut lower = Vec::with_capacity(points.len());
+    for (i, &p) in points.iter().enumerate() {
+        let (Some(&from), Some(&to)) = (
+            points.get(i.saturating_sub(1)),
+            points.get((i + 1).min(last)),
+        ) else {
+            continue;
+        };
+        let dx = i128::from((to.x - from.x).units());
+        let dy = i128::from((to.y - from.y).units());
+        let len = (dx * dx + dy * dy).isqrt();
+        if len == 0 {
+            continue;
+        }
+        let h = i128::from(half.units());
+        // Upward normal (smaller y on the page) for left-to-right tangent (dx, dy): (+dy, -dx).
+        let nx = Length::from_units(saturated(div_round_i128(dy * h, len)));
+        let ny = Length::from_units(saturated(div_round_i128(-dx * h, len)));
+        upper.push(Point {
+            x: p.x + nx,
+            y: p.y + ny,
+        });
+        lower.push(Point {
+            x: p.x - nx,
+            y: p.y - ny,
+        });
+    }
+    let upper = trim_cusps(upper, true);
+    let lower = trim_cusps(lower, false);
+    let Some((&first, rest)) = upper.split_first() else {
+        return Vec::new();
+    };
+    if rest.is_empty() || lower.len() < 2 {
+        return Vec::new();
+    }
+    let mut commands = Vec::with_capacity(upper.len() + lower.len() + 1);
+    commands.push(PathCommand::MoveTo(first));
+    for &p in rest {
+        commands.push(PathCommand::LineTo(p));
+    }
+    for &p in lower.iter().rev() {
+        commands.push(PathCommand::LineTo(p));
+    }
+    commands.push(PathCommand::Close);
+    commands
+}
+
+/// Removes inner-side offset cusp loops along a left-to-right offset curve. When `keep_min_y`
+/// is true (the upper boundary, where cusps poke downward at troughs), points folded backward in
+/// `x` are replaced by the envelope with smaller `y`; when false (the lower boundary, where
+/// cusps poke upward at crests), larger `y` is kept.
+fn trim_cusps(points: Vec<Point>, keep_min_y: bool) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(points.len());
+    for p in points {
+        while let Some(&prev) = out.last() {
+            if p.x >= prev.x {
+                break;
+            }
+            if let Some(&before) = out.len().checked_sub(2).and_then(|idx| out.get(idx)) {
+                // Replace a backward fold with its outer-envelope y at the shared x.
+                if (keep_min_y && p.y <= prev.y) || (!keep_min_y && p.y >= prev.y) {
+                    out.pop();
+                    if before.x <= p.x {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        if let Some(&prev) = out.last()
+            && p.x < prev.x
+        {
+            continue;
+        }
+        out.push(p);
+    }
+    out
 }
 
 /// The row of dots and dashes of a dotted or dashed kind of underline, as lengths that are on
@@ -1247,11 +1580,12 @@ fn stroke_outline((from, to): (Point, Point), thick: Length) -> Option<Vec<PathC
 
 #[cfg(test)]
 mod tests {
-    use f_office_paint::{Rect, Rgb};
+    use f_office_paint::{Item, Rect, Rgb};
     use f_office_units::Length;
 
     use super::{
-        DoubleLines, UnderlineSeg, dashed, double_box, double_lines, pixel_line, unified_double,
+        DoubleLines, UnderlineSeg, WaveLines, dashed, double_box, double_lines, pixel_line,
+        unified_double, unified_wave, wave_items,
     };
     use crate::grid::Device;
     use crate::layout::decisions::SingleUnderline;
@@ -1523,14 +1857,165 @@ mod tests {
             (by_kind.under, by_kind.through),
             (Underline::DotDash, Strike::Double)
         );
-        // The waves stay single lines, and no line stays none.
+        // Waves keep their own kind under ByKind and stay single under AllSingle; no line stays none.
+        assert_eq!(
+            lines(Underline::Wave, UnderlineForms::ByKind).under,
+            Underline::Wave
+        );
+        assert_eq!(
+            lines(Underline::WavyHeavy, UnderlineForms::ByKind).under,
+            Underline::WavyHeavy
+        );
         assert_eq!(
             lines(Underline::WavyDouble, UnderlineForms::ByKind).under,
+            Underline::WavyDouble
+        );
+        assert_eq!(
+            lines(Underline::WavyDouble, UnderlineForms::AllSingle).under,
             Underline::Single
         );
         assert_eq!(
             drawn((None, Some(Strike::None)), UnderlineForms::ByKind),
             RunLines::default()
+        );
+    }
+
+    #[test]
+    fn derives_wave_and_wavy_double_bands_from_double_box() {
+        let dev = device();
+        let dot = dev.dots(1).units();
+        let dots_of = |l: Length| l.units() / dot;
+        let check = |upper: i64, box_h: i64, exp: (i64, i64, i64, i64)| {
+            let dbl = DoubleLines {
+                upper: dev.dots(upper),
+                lower: dev.dots(upper + box_h - 2),
+                each: dev.dots(2),
+                band: dev.dots(box_h - 2),
+            };
+            let w = WaveLines::from_double(&dev, dbl);
+            assert_eq!(
+                (
+                    dots_of(w.top),
+                    dots_of(w.amp),
+                    dots_of(w.double_amp),
+                    dots_of(w.double_gap),
+                ),
+                exp,
+                "upper={upper} box_h={box_h}"
+            );
+        };
+        // Small boxes clamp double_amp and double_gap to 1 dot:
+        check(0, 7, (0, 2, 1, 1));
+        check(9, 9, (9, 3, 1, 1));
+        // Typical Latin and East Asian boxes (8 to 72 pt):
+        check(4, 12, (4, 5, 1, 3));
+        check(5, 14, (5, 6, 2, 2));
+        check(12, 15, (12, 6, 2, 2));
+        check(6, 16, (6, 7, 2, 3));
+        check(22, 28, (22, 13, 5, 3));
+        check(27, 56, (27, 27, 12, 3));
+    }
+
+    fn path_y_bounds_in_dots(item: &Item, dot: i64) -> (i64, i64) {
+        let Item::Path(path) = item else {
+            panic!("expected path item");
+        };
+        let mut min_y = i64::MAX;
+        let mut max_y = i64::MIN;
+        for cmd in &path.commands {
+            for p in cmd.points() {
+                min_y = min_y.min(p.y.units());
+                max_y = max_y.max(p.y.units());
+            }
+        }
+        (min_y / dot, max_y / dot)
+    }
+
+    #[test]
+    fn emits_one_or_two_paths_for_wave_kinds_locked_to_page_grid() {
+        let dev = device();
+        let wave = WaveLines {
+            top: dev.dots(5),
+            amp: dev.dots(6),
+            double_amp: dev.dots(2),
+            double_gap: dev.dots(2),
+        };
+        let baseline = dev.dots(100);
+        let span = (dev.dots(600), dev.dots(650));
+        let single_wave = wave_items(&dev, (Underline::Wave, Rgb::BLACK), wave, span, baseline);
+        assert_eq!(single_wave.len(), 1);
+        assert_eq!(
+            wave_items(
+                &dev,
+                (Underline::WavyHeavy, Rgb::BLACK),
+                wave,
+                span,
+                baseline
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            wave_items(
+                &dev,
+                (Underline::WavyDouble, Rgb::BLACK),
+                wave,
+                span,
+                baseline
+            )
+            .len(),
+            2
+        );
+        // Centerline [105..111] +/- 1 dot = [104..112].
+        assert_eq!(
+            path_y_bounds_in_dots(&single_wave[0], dev.dots(1).units()),
+            (104, 112)
+        );
+    }
+
+    #[test]
+    fn emits_steep_heavy_wave_within_stroke_bounds() {
+        let dev = device();
+        let steep = WaveLines {
+            top: dev.dots(27),
+            amp: dev.dots(27),
+            double_amp: dev.dots(12),
+            double_gap: dev.dots(3),
+        };
+        let items = wave_items(
+            &dev,
+            (Underline::WavyHeavy, Rgb::BLACK),
+            steep,
+            (dev.dots(600), dev.dots(650)),
+            dev.dots(100),
+        );
+        assert_eq!(items.len(), 1);
+        // Centerline [127..154] +/- 4 dots = [123..158].
+        assert_eq!(
+            path_y_bounds_in_dots(&items[0], dev.dots(1).units()),
+            (123, 158)
+        );
+    }
+
+    #[test]
+    fn unifies_joined_wave_segments_by_width_weight() {
+        let dev = device();
+        let dot = dev.dots(1).units();
+        let dots_of = |l: Length| l.units() / dot;
+        // Two segments on the same baseline:
+        // - seg A (width 40 pt): single (7, 3) -> double box [4..16] (h=12) -> wave (4, amp=5, a2=1, gap=3)
+        // - seg B (width 80 pt): single (13, 9) -> double box [7..25] (h=18) -> wave (7, amp=8, a2=3, gap=2)
+        // Width-weighted: top=6, amp=7, double_amp=2, double_gap=2 (not gap=3 from amp=7 alone).
+        let joined = [seg(40, (7, 3), 7, None), seg(80, (13, 9), 13, None)];
+        let joined = unified_wave(&dev, &joined, (Length::ZERO, Length::ZERO));
+        assert_eq!(
+            (
+                dots_of(joined.top),
+                dots_of(joined.amp),
+                dots_of(joined.double_amp),
+                dots_of(joined.double_gap),
+            ),
+            (6, 7, 2, 2)
         );
     }
 }
