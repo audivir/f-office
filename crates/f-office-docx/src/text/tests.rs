@@ -4243,25 +4243,169 @@ fn draws_the_operators_and_joins_the_selectors_where_the_target_does() {
     assert_eq!(selectors, [true, false, false]);
 }
 
+/// The glyphs of `text` in a run of a face that has every character, on a target that draws
+/// the invisible operators and joins the variation selectors.
+fn measured_with_selectors_joined(text: &str) -> Vec<super::Glyph> {
+    use crate::quirks::InvisibleCharacters;
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(InvisibleCharacters::OperatorsDrawnSelectorsJoined)
+    });
+    let mut shaper = super::Shaper::new(&Joining, &theme, &table, &settings);
+    let props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Any".into())),
+        ..RunProps::default()
+    };
+    let mut glyphs = Vec::new();
+    shaper.measure(&props, text, &mut glyphs);
+    glyphs
+}
+
+#[test]
+fn joins_the_other_selectors_and_draws_the_blank_characters_where_the_target_does() {
+    let measured = measured_with_selectors_joined;
+    let shown = |glyphs: &[super::Glyph]| glyphs.iter().map(|g| g.ch).collect::<String>();
+    // A supplementary variation selector and a free variation selector inside their run join
+    // the character before them as the selectors of U+FE00..=U+FE0F do.
+    assert_eq!(shown(&measured("a\u{E0100}b\u{180C}c")), "abc");
+    // A free variation selector that opens its run is the face's blank space glyph, without
+    // an advance, for the layout to join or keep.
+    let free = measured("\u{180B}d");
+    assert_eq!(shown(&free), "\u{180B}d");
+    let selectors: Vec<bool> = free.iter().map(super::is_selector).collect();
+    assert_eq!(selectors, [true, false]);
+    let space = u32::from(' ');
+    assert_eq!(
+        free.first().map(|g| (g.id, g.advance)),
+        Some((space, Length::ZERO))
+    );
+    // The combining grapheme joiner and the Arabic letter mark stay in the text as the
+    // face's blank space glyph without an advance.
+    let blank = measured("a\u{034F}b\u{061C}c");
+    assert_eq!(shown(&blank), "a\u{034F}b\u{061C}c");
+    let blanks: Vec<_> = blank
+        .iter()
+        .filter(|g| matches!(g.ch, '\u{034F}' | '\u{061C}'))
+        .map(|g| (g.id, g.advance))
+        .collect();
+    assert_eq!(blanks, [(space, Length::ZERO), (space, Length::ZERO)]);
+}
+
+/// The fonts of [`Shaping`] without a glyph of the Arabic letter mark, whose shaper gives the
+/// missing glyph for it, as a face that lacks the character does.
+struct LacksLetterMark;
+
+impl crate::Fonts for LacksLetterMark {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Shaping.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        (ch != '\u{061C}')
+            .then(|| Shaping.glyph(font, ch))
+            .flatten()
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Shaping.advance(font, glyph)
+    }
+
+    fn shape(
+        &self,
+        font: f_office_fonts::FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, f_office_fonts::ShapeFailure> {
+        let letter_mark = u32::from('\u{061C}');
+        let mut glyphs = Shaping.shape(font, request)?;
+        for glyph in &mut glyphs {
+            if glyph.glyph == letter_mark {
+                glyph.glyph = 0;
+            }
+        }
+        Ok(glyphs)
+    }
+}
+
+/// Numbers that a browser formats for Arabic locales carry the Arabic letter mark, after a
+/// percent sign (`ar-SA`) and before a minus sign (`ar-EG`). In a face without the mark, the
+/// target that draws the mark as a blank glyph gives no missing glyph for it, in a stretch of
+/// Arabic-Indic digits and in one of European digits alike.
+#[test]
+fn draws_no_missing_glyph_for_the_arabic_letter_mark_of_a_number() {
+    use crate::quirks::InvisibleCharacters;
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(InvisibleCharacters::OperatorsDrawnSelectorsJoined)
+    });
+    let mut shaper = super::Shaper::new(&LacksLetterMark, &theme, &table, &settings);
+    let props = RunProps {
+        size: Some(20),
+        size_cs: Some(20),
+        ..RunProps::default()
+    };
+    let numbers = [
+        "\u{0661}\u{0668}\u{066A}\u{061C}",
+        "\u{061C}-\u{0661}\u{0668}",
+        "18%\u{061C}",
+        "\u{061C}-18",
+    ];
+    for number in numbers {
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, number, &mut glyphs);
+        assert!(glyphs.iter().all(|g| g.id != 0), "{number:?}");
+        let marks: Vec<_> = glyphs
+            .iter()
+            .filter(|g| g.ch == '\u{061C}')
+            .map(|g| (g.id, g.advance))
+            .collect();
+        assert_eq!(marks, [(u32::from(' '), Length::ZERO)], "{number:?}");
+    }
+}
+
 #[test]
 fn decides_what_each_kind_of_invisible_character_does() {
     use super::decisions::Invisible;
     use crate::quirks::InvisibleCharacters;
     let chars = [
-        'x', '\u{200C}', '\u{202E}', '\u{FEFF}', '\u{2060}', '\u{2064}', '\u{FE0F}',
+        'x',
+        '\u{200C}',
+        '\u{202E}',
+        '\u{FEFF}',
+        '\u{2060}',
+        '\u{2064}',
+        '\u{FE0F}',
+        '\u{034F}',
+        '\u{061C}',
+        '\u{E0100}',
+        '\u{180B}',
     ];
     let decided = |variant, math| {
         let settings = super::ShaperSettings::base_with(|p| p.with_variant(variant));
         chars.map(|ch| settings.invisible(ch, math))
     };
-    let (drawn, left, joined) = (Invisible::Drawn, Invisible::Left, Invisible::Joined);
-    let none_drawn = [drawn, left, left, left, left, left, left];
+    let (drawn, left, joined, blank) = (
+        Invisible::Drawn,
+        Invisible::Left,
+        Invisible::Joined,
+        Invisible::Blank,
+    );
+    let none_drawn = [
+        drawn, left, left, left, left, left, left, left, left, left, left,
+    ];
     for math in [false, true] {
         assert_eq!(decided(InvisibleCharacters::TakeNoRoom, math), none_drawn);
     }
     assert_eq!(
         decided(InvisibleCharacters::OperatorsDrawnSelectorsJoined, false),
-        [drawn, left, left, left, drawn, drawn, joined]
+        [
+            drawn, left, left, left, drawn, drawn, joined, blank, blank, joined, joined
+        ]
     );
     // Text of an equation leaves every invisible character out.
     assert_eq!(

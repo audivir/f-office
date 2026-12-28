@@ -5600,7 +5600,8 @@ quirk!(AlignmentWithNotes: AlignsPage, TopWithNotes);
 
 /// What the characters that F-Office takes as invisible do: the zero width space, joiners and
 /// marks, the bidirectional controls, the word joiner and the invisible operators, the
-/// variation selectors and the byte order mark.
+/// combining grapheme joiner and the Arabic letter mark, the variation selectors, the
+/// Mongolian free variation selectors and the byte order mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvisibleCharacters {
     /// Every one of them takes no room, draws nothing and does not size its line.
@@ -5610,11 +5611,16 @@ pub enum InvisibleCharacters {
     TakeNoRoom,
     /// The format characters (U+200B to U+200F, U+202A to U+202E and U+FEFF) take no room,
     /// draw nothing and do not size their line. The word joiner and the invisible operators
-    /// (U+2060 to U+2064) are drawn as any character: their font's glyph with its advance. A
-    /// variation selector (U+FE00 to U+FE0F) joins the character before it in its paragraph,
-    /// takes no room and draws nothing, while its run sizes the line; as the first character
-    /// of its paragraph it is drawn as its font's missing glyph with that glyph's advance.
-    /// Text of an equation leaves every one of them out, under both variants.
+    /// (U+2060 to U+2064) are drawn as any character: their font's glyph with its advance. The
+    /// combining grapheme joiner (U+034F) and the Arabic letter mark (U+061C) take the font
+    /// that any character takes and are drawn as that font's blank space glyph with no
+    /// advance, so that they size their line. A variation selector (U+FE00 to U+FE0F and
+    /// U+E0100 to U+E01EF) joins the character before it in its paragraph, takes no room and
+    /// draws nothing, while its run sizes the line; as the first character of its paragraph it
+    /// is drawn as its font's missing glyph with that glyph's advance. A Mongolian free
+    /// variation selector (U+180B to U+180D) does the same, except that as the first character
+    /// of its paragraph it is drawn as its run font's blank space glyph with no advance. Text
+    /// of an equation leaves every one of them out, under both variants.
     ///
     /// - class: undocumented
     /// - status: measured

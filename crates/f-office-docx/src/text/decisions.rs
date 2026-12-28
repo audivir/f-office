@@ -53,10 +53,15 @@ pub(crate) enum Invisible {
     /// The character takes no room, draws nothing and does not size its line.
     Left,
     /// A variation selector that joins the character before it in its paragraph: none inside
-    /// its run, and one that opens its run is drawn as its font's missing glyph, which the
-    /// layout makes a mark without width that sizes the line when a character comes before
-    /// it in the paragraph.
+    /// its run, and one that opens its run is drawn as its font's missing glyph, or for a free
+    /// variation selector as its font's blank space glyph without an advance, which the layout
+    /// makes a mark without width that sizes the line when a character comes before it in the
+    /// paragraph.
     Joined,
+    /// The character takes the face that any other character takes, and is drawn as that
+    /// face's blank space glyph without an advance, so that it draws nothing and its face
+    /// sizes its line.
+    Blank,
 }
 
 /// The resolved outline and optional vector-path fill color of a run with a solid
@@ -879,17 +884,24 @@ impl ShaperSettings {
             (InvisibleCharacters::OperatorsDrawnSelectorsJoined, InvisibleKind::Operator) => {
                 Invisible::Drawn
             }
-            (InvisibleCharacters::OperatorsDrawnSelectorsJoined, InvisibleKind::Selector) => {
-                Invisible::Joined
+            (InvisibleCharacters::OperatorsDrawnSelectorsJoined, InvisibleKind::Blank) => {
+                Invisible::Blank
             }
+            (
+                InvisibleCharacters::OperatorsDrawnSelectorsJoined,
+                InvisibleKind::Selector | InvisibleKind::FreeSelector,
+            ) => Invisible::Joined,
         }
     }
 
     /// Whether the shaper leaves `ch` out of a text whose glyphs come from the font's layout
     /// tables, in text of an equation when `math` holds: every character that it does not
-    /// draw as any other.
+    /// draw, as any other or as a blank glyph.
     pub(crate) const fn leaves_out(self, ch: char, math: bool) -> bool {
-        !matches!(self.invisible(ch, math), Invisible::Drawn)
+        matches!(
+            self.invisible(ch, math),
+            Invisible::Left | Invisible::Joined
+        )
     }
 
     /// What a synthetic bold adds to the advance of each of its glyphs of a face of the size

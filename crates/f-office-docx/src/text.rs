@@ -978,12 +978,13 @@ pub(crate) use substitute::PanoseClass;
 
 /// Whether `glyph` is a variation selector's, which the shaper writes only for one that opens
 /// its run where the target joins a selector to the character before it: the face's missing
-/// glyph, which the layout makes a mark without width when a character comes before it in
-/// its paragraph.
+/// glyph for a selector of the variation selector blocks and the face's blank space glyph for
+/// a free selector, which the layout makes a mark without width when a character comes before
+/// it in its paragraph.
 pub(crate) fn is_selector(glyph: &Glyph) -> bool {
     matches!(
         script::invisible_kind(glyph.ch),
-        Some(script::InvisibleKind::Selector)
+        Some(script::InvisibleKind::Selector | script::InvisibleKind::FreeSelector)
     )
 }
 
@@ -5067,7 +5068,12 @@ impl<'a> Shaper<'a> {
             None
         };
         let whole = len == 1 && written.is_some();
-        if let Some(mut glyph) = self.shaped_glyph(face, written.unwrap_or(ch), shaped) {
+        let glyph = if settings.invisible(ch, math) == Invisible::Blank {
+            self.blank_glyph(face, ch)
+        } else {
+            self.shaped_glyph(face, written.unwrap_or(ch), shaped)
+        };
+        if let Some(mut glyph) = glyph {
             if decomposed {
                 glyph.source = GlyphSource::Decomposed;
             }
@@ -5896,7 +5902,10 @@ impl<'a> Shaper<'a> {
     /// and gives whether it does not: a character that it leaves out adds nothing, and a
     /// variation selector joins the character before it, so that one inside its run adds
     /// nothing and one that opens its run, whose glyphs start at `start` of `out`, adds its
-    /// face's missing glyph. `format_characters` notes a format character that it leaves out.
+    /// face's missing glyph, or a free variation selector its face's blank glyph
+    /// ([`Shaper::selector_glyph`]). A blank character takes its face as any other character
+    /// does, so this adds nothing for it and gives `false`. `format_characters` notes a format
+    /// character that it leaves out.
     fn push_invisible(
         &mut self,
         faces: &RunFaces,
@@ -5906,7 +5915,7 @@ impl<'a> Shaper<'a> {
         (out, format_characters): (&mut Vec<Glyph>, &mut FormatCharacters),
     ) -> bool {
         match self.settings.invisible(ch, props.math == Some(true)) {
-            Invisible::Drawn => false,
+            Invisible::Drawn | Invisible::Blank => false,
             Invisible::Left => {
                 format_characters.note(Some(ch), out.len());
                 true
@@ -5920,15 +5929,36 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    /// The glyph of a variation selector that opens its run: the missing glyph of the face of
-    /// its slot, without a substitute face, with that glyph's advance.
+    /// The glyph of a variation selector that opens its run, in the face of its slot without a
+    /// substitute face: that face's missing glyph with its advance, and for a free variation
+    /// selector the face's blank glyph ([`Shaper::blank_glyph`]).
     fn selector_glyph(&mut self, faces: &RunFaces, ch: char, props: &RunProps) -> Option<Glyph> {
         let slot = face_slot(ch, false, (props.uses_complex_formatting(), faces.hinted));
         let Some(face) = faces.of(slot, ch) else {
             self.note_slot_not_drawn(faces, props, slot);
             return None;
         };
+        if script::invisible_kind(ch) == Some(script::InvisibleKind::FreeSelector) {
+            return self.blank_glyph(face, ch);
+        }
         self.glyph(face, ch)
+    }
+
+    /// The blank glyph of the character `ch` in the face `face`: the face's space glyph without
+    /// an advance, which draws nothing while the face sizes the line, written with the space's
+    /// width as the target's PDF writer writes it. `None` where the face has no space glyph.
+    fn blank_glyph(&self, face: FaceIndex, ch: char) -> Option<Glyph> {
+        let f = self.faces().get(face)?;
+        let id = self.fonts.glyph(f.font, ' ')?;
+        let written = self.written_width(f, id);
+        let mut glyph = text_glyph(
+            (face, ch),
+            (id, Length::ZERO),
+            (Length::ZERO, Length::ZERO),
+            written,
+        );
+        glyph.fit_rounding = self.fit_rounding(&glyph, false);
+        Some(glyph)
     }
 
     /// Measures one character in a face.
@@ -6358,6 +6388,10 @@ impl<'a> Shaper<'a> {
     }
 
     pub fn glyph(&self, face: FaceIndex, ch: char) -> Option<Glyph> {
+        // A character that the target draws as a blank glyph draws the face's space glyph.
+        if self.settings.invisible(ch, false) == Invisible::Blank {
+            return self.blank_glyph(face, ch);
+        }
         let f = self.faces().get(face)?;
         // A soft hyphen shows the hyphen-minus when a line ends there.
         // A non-breaking hyphen shows the font's U+2011, or else its hyphen-minus, or the
