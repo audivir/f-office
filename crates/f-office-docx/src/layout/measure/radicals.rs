@@ -33,8 +33,9 @@ pub(in crate::layout) struct OpenRadical {
 /// sign. At the radical's end, the sign draws its glyph for the ink of the element, with the
 /// white space that each radical in it holds above its bar ([`Shaper::root_sign`]), the bar runs over the element's width and the italic correction of
 /// its last glyph with its top at the top of the sign's ink, `rule` thick, what comes after the
-/// radical starts at the bar's end, and the degree's baseline rises to `degree_raise_percent` of the
-/// sign's ink height above the bottom of the sign's ink, to the nearest dot. A radical in a
+/// radical starts at the bar's end, and the bottom of the degree (the lowest of each glyph's
+/// baseline and its box bottom with bar-structure extra descenders) rises to `degree_raise_percent`
+/// of the sign's ink height above the bottom of the sign's ink, to the nearest dot. A radical in a
 /// font without the radical's constants of a `MATH` table keeps its glyph and has no bar.
 pub(in crate::layout) fn mark(
     (shaper, device, quirks): (&mut Shaper, Device, &Quirks),
@@ -147,20 +148,8 @@ fn end(
     let Some(degree) = radical.degree.clone() else {
         return;
     };
-    let baseline = pieces
-        .get(degree.clone())
-        .unwrap_or(&[])
-        .iter()
-        .find_map(|piece| {
-            let Piece::Glyph(glyph) = piece else {
-                return None;
-            };
-            shaper
-                .faces()
-                .get(glyph.face)
-                .map(|face| device.shift_dots(face.rise))
-        });
-    let Some(baseline) = baseline else {
+    let Some(baseline) = degree_bottom(shaper, &device, pieces.get(degree.clone()).unwrap_or(&[]))
+    else {
         return;
     };
     let height = drawn.high - drawn.low;
@@ -168,5 +157,30 @@ fn end(
     let leading = lengths.room_above - lengths.extra_ascender;
     if let Some(part) = pieces.get_mut(degree) {
         gap_minimums::lift_part_with_leading((shaper, device), part, rise - baseline, leading);
+    }
+}
+
+/// The bottom from which a radical's degree rises to `degree_raise_percent` of the root sign's
+/// ink height: the lowest of each glyph's baseline and the degree's box bottom with bar-structure
+/// extra descenders ([`gap_minimums::with_bar_boxes`]); none when the degree has no glyph or box.
+fn degree_bottom(shaper: &Shaper, device: &Device, part: &[Piece]) -> Option<Length> {
+    let box_low = gap_minimums::with_bar_boxes(shaper, device, part).map(|(low, _)| low);
+    let min_base = part
+        .iter()
+        .filter_map(|piece| {
+            let Piece::Glyph(glyph) = piece else {
+                return None;
+            };
+            shaper
+                .faces()
+                .get(glyph.face)
+                .map(|face| device.shift_dots(face.rise))
+        })
+        .min();
+    match (box_low, min_base) {
+        (Some(low), Some(base)) => Some(low.min(base)),
+        (Some(low), None) => Some(low),
+        (None, Some(base)) => Some(base),
+        (None, None) => None,
     }
 }

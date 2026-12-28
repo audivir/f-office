@@ -6132,6 +6132,28 @@ fn draws_a_taller_root_sign_over_a_fraction_and_raises_a_degree() {
 }
 
 #[test]
+fn fraction_degree_aligns_its_bottom_rather_than_numerator_baseline() {
+    let num = math_run("n");
+    let den = math_run("2");
+    let x = math_run("x");
+    let frac = format!("<m:f><m:num>{num}</m:num><m:den>{den}</m:den></m:f>");
+    let rad = format!("<m:rad><m:deg>{frac}</m:deg><m:e>{x}</m:e></m:rad>");
+    let list = equation_list(&rad, &FakeMath);
+    let (_, _, num_line) = find(&list, '\u{1D45B}');
+    let (_, _, den_line) = find(&list, '2');
+    let (_, _, sign_line) = find(&list, '\u{221A}');
+    // The denominator (not the numerator) sits at 60 % of the sign's ink height above its bottom.
+    let low = sign_line + nearest_dots(points(10) / 4);
+    let high = sign_line - nearest_dots(points(15) / 2);
+    let degree_line = low - (low - high) * 60 / 100;
+    assert!(
+        (den_line - degree_line).abs() <= 2,
+        "den={den_line} num={num_line} target={degree_line}"
+    );
+    assert!(num_line < den_line, "num={num_line} den={den_line}");
+}
+
+#[test]
 fn keeps_the_root_sign_in_a_font_without_the_radical_constants() {
     let root = format!("<m:rad><m:e>{}</m:e></m:rad>", math_run("x"));
     let plain = equation_list(&root, &testing::Fake);

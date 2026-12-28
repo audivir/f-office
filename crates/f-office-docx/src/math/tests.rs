@@ -2109,6 +2109,37 @@ fn moves_the_content_of_both_hidden_limits_in_their_order_to_the_start_of_the_el
 }
 
 #[test]
+fn moves_the_content_of_a_hidden_degree_to_the_start_of_the_element() {
+    let read = display_runs_with(
+        r#"<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg><m:r><m:t>9</m:t></m:r></m:deg><m:e><m:r><m:t>z</m:t></m:r></m:e></m:rad>"#,
+        crate::reader::settings::NaryLimits::with(
+            crate::quirks::NaryLimitDefaults::Fixed,
+            crate::quirks::HiddenLimits::NextPart,
+        ),
+        crate::props::MathDisplaySettings::default(),
+    );
+    let script_with = |ch: char| {
+        read.iter()
+            .find(|r| text(std::slice::from_ref(r)).contains(ch))
+            .map(|r| r.props.math_script)
+            .expect("run containing char")
+    };
+    assert_eq!(letters(&read), "\u{221A}9\u{1D467}");
+    assert_eq!(script_with('9'), script_with('\u{1D467}'));
+    assert_eq!(script_with('9'), None);
+
+    let no_elem = display_runs_with(
+        r#"<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg><m:r><m:t>9</m:t></m:r></m:deg></m:rad>"#,
+        crate::reader::settings::NaryLimits::with(
+            crate::quirks::NaryLimitDefaults::Fixed,
+            crate::quirks::HiddenLimits::NextPart,
+        ),
+        crate::props::MathDisplaySettings::default(),
+    );
+    assert_eq!(letters(&no_elem), "\u{221A}9");
+}
+
+#[test]
 fn draws_a_display_sum_without_limits_large() {
     let bare = nary("&#8721;", r#"<m:subHide m:val="1"/><m:supHide m:val="1"/>"#);
     let read = display_runs(&bare);

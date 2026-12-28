@@ -1036,16 +1036,25 @@ fn parse_radical(reader: &mut PartReader, node: NodeId, script: MathScript) -> S
     let control = make_control(reader, settings, script);
     let step = steps_in(reader, settings, script);
     let degree_script = step(MathStep::Degree);
-    let degree = if has_degree {
-        doc.child(node, M, "deg")
-            .map(|d| parse_part(reader, d, degree_script, None, false))
-    } else {
-        None
-    };
+    let degree_node = doc.child(node, M, "deg");
+    let degree = has_degree
+        .then_some(degree_node)
+        .flatten()
+        .map(|d| parse_part(reader, d, degree_script, None, false));
     let element_script = script.cramped();
-    let element = doc
-        .child(node, M, "e")
-        .map(|e| parse_part(reader, e, element_script, None, false));
+    let hidden_degree = (!has_degree).then_some(degree_node).flatten().filter(|_| {
+        reader
+            .nary_limits()
+            .hidden_content((false, true), false)
+            .1
+            .is_some()
+    });
+    let element = parse_part_after(
+        reader,
+        &[hidden_degree],
+        doc.child(node, M, "e"),
+        (element_script, false),
+    );
     StructureAtom {
         control,
         kind: StructureKind::Radical(RadicalAtom {
