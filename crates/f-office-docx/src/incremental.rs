@@ -25,7 +25,7 @@ use crate::revisions::RevisionKind;
 use crate::sources::SourceIndex;
 use crate::styles::{Styles, TableStyle};
 use crate::table::Table;
-use crate::text::{ScannedNeed, Shaper, ShaperSettings};
+use crate::text::{ScannedNeed, Shaper};
 use crate::text_addresses::StoryParagraphs;
 use crate::text_blocks::{IncrementalTextBlocks, TextBlock};
 use crate::text_map::{TextMap, TextMapDelta};
@@ -158,9 +158,7 @@ pub(crate) fn scan_parsed_font_needs(
         .map(|embedded| fonts.with_embedded(embedded));
     let db = merged.as_ref().unwrap_or(fonts);
     let font_choice = FontChoice::of(db, profile);
-    let shaper_settings =
-        ShaperSettings::of(&parsed.settings, &parsed.quirks, parsed.device.dot_size())
-            .with_template_run_defaults(parsed.styles.template_run_defaults());
+    let shaper_settings = parsed.shaper_settings(profile);
     let shaper = Shaper::new(&font_choice, &parsed.theme, &parsed.table, &shaper_settings);
     let scan = Scan {
         styles: &parsed.styles,
@@ -682,10 +680,7 @@ impl IncrementalLayout {
             hyphenation_patterns: &parsed.hyphenation_patterns,
         };
         let stories = context.for_stories();
-        let shaper_settings =
-            ShaperSettings::of(&parsed.settings, &parsed.quirks, parsed.device.dot_size())
-                .with_sea_line_break(self.prepared.profile.sea_line_break())
-                .with_template_run_defaults(parsed.styles.template_run_defaults());
+        let shaper_settings = parsed.shaper_settings(&self.prepared.profile);
         let mut layout = if let Some(state) = self.state.take() {
             Layout::from_state(
                 (&context, &stories),
@@ -848,6 +843,8 @@ impl IncrementalLayout {
             warnings: std::mem::take(&mut pass.warnings),
             font_notes: std::mem::take(&mut pass.font_notes),
             item_sources: std::mem::take(&mut pass.item_sources),
+            languages: std::mem::take(&mut pass.languages),
+            figures: std::mem::take(&mut pass.figures),
         };
         self.pass_loop.merge_final_font_notes(&mut taken);
         let parsed = &mut self.prepared.parsed;

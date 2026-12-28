@@ -9,6 +9,7 @@ use f_office_paint::{Item, Page};
 use f_office_units::Length;
 
 use crate::body::{ParagraphId, Section, Sections};
+use crate::item_sources::ItemSource;
 use crate::note_setup::NoteLabel;
 use crate::numbering::{NumberContext, Numbering};
 use crate::text::{Shaper, ShaperState};
@@ -66,8 +67,8 @@ pub(crate) struct LayoutState {
     frame_places: Vec<(usize, Length)>,
     same_baseline: Vec<floating::NarrowedPiece>,
     line_floor: Option<Length>,
-    behind: Vec<(u64, Item)>,
-    front: Vec<(u64, Item)>,
+    behind: Vec<(u64, Item, ItemSource)>,
+    front: Vec<(u64, Item, ItemSource)>,
     page_align: crate::body::PageAlign,
     align_blocks: Vec<super::pages::AlignBlock>,
     active_align_block: Option<super::pages::ActiveAlignBlock>,

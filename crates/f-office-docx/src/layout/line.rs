@@ -70,6 +70,8 @@ pub(super) struct LinePlace {
     /// Where the line lies among the lines of a display equation that wraps.
     pub(super) equation_line: EquationLine,
     pub(super) paragraph: crate::body::ParagraphId,
+    /// The language of its paragraph.
+    pub(super) language: Option<crate::item_sources::LanguageId>,
 }
 
 /// Where a line lies among the lines of a display equation that wraps ([display
@@ -1511,7 +1513,8 @@ impl Layout<'_> {
         align: (Alignment, Length),
         place: &LinePlace,
     ) -> draw::DrawnSteps {
-        let shown = ShownParagraph::text_of(place.paragraph, props, self.cell_place);
+        let shown =
+            ShownParagraph::text_of(place.paragraph, (props, place.language), self.cell_place);
         let outside = self.items.set_source(ItemSource::Paragraph(shown));
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
         self.centered_middle = self.centered_line(line, props).map(|c| c.middle);

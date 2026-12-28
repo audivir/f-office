@@ -241,6 +241,9 @@ impl OutputMark {
             // trial starts again wins.
             table_columns: _,
             table_cells: _,
+            // A record for the tagged PDF, which the items name by place, so that a figure
+            // that a trial drew stays, named by no item when the trial is rewound.
+            figures: _,
             // A count that only numbers story parts, so a number that a trial took stays taken,
             // and the current part, set around the endnotes as `endnote` is.
             story_parts: _,

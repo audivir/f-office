@@ -8,10 +8,12 @@ use f_office_units::Length;
 
 use super::SingleLine;
 use crate::FaceMetrics;
+use crate::item_sources::LanguageId;
 use crate::props::{
     BidiLanguageClass, EastAsianLanguage, EastAsianScript, ShadingFill, ShadingPattern, Strike,
     Underline,
 };
+use crate::table_slot::TableSlot;
 use f_office_units::div_round;
 
 /// One font face at one size with the run settings that painting needs.
@@ -270,18 +272,17 @@ pub(crate) enum BalanceWidth {
 
 /// Index of an interned inline character border (`w:rPr/w:bdr`) in [`super::Shaper`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RunBorderIndex(NonZeroU16);
+pub(crate) struct RunBorderIndex(TableSlot);
 
 impl RunBorderIndex {
     /// Creates an index for slot `slot` (0-based), returning `None` if it exceeds `u16::MAX - 1`.
     pub(crate) fn from_slot(slot: usize) -> Option<Self> {
-        let one_based = u16::try_from(slot.checked_add(1)?).ok()?;
-        NonZeroU16::new(one_based).map(Self)
+        TableSlot::of(slot).map(Self)
     }
 
     /// The 0-based slot in [`super::Shaper`].
     pub(crate) const fn slot(self) -> usize {
-        (self.0.get() - 1) as usize
+        self.0.index()
     }
 }
 
@@ -1989,6 +1990,11 @@ pub struct TextPlace {
     /// The index of its run among the runs of its paragraph, from 0; none for a glyph of a list
     /// label. Only the text map reads it, to find where a hyperlink's text and a bookmark lie.
     pub run: Option<u32>,
+    /// The language that its run gives the character, in the layout's language table: the
+    /// run's language for the kind of the character (Latin, East Asian or complex script), or
+    /// the region's language where the run names none; none for a glyph that no run's text
+    /// gives.
+    pub language: Option<LanguageId>,
 }
 
 impl TextPlace {

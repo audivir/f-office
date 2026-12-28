@@ -72,6 +72,7 @@ mod sources;
 mod story_lists;
 mod styles;
 mod table;
+mod table_slot;
 mod tabs;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -694,7 +695,9 @@ pub use configuration::{
 pub use dates::DateTime;
 pub(crate) use font_choice::FontChoice;
 pub use grid::{EdgeCheck, FixedPlace, ObjectStart};
-pub use item_sources::{ItemSource, ListPlace, ParagraphPart, RunRange, ShownParagraph};
+pub use item_sources::{
+    Figure, FigureId, ItemSource, LanguageId, ListPlace, ParagraphPart, RunRange, ShownParagraph,
+};
 pub use layout::{
     AlignedParts, BaselineForm, CellEdgeParts, CellFrame, CellPlace, CheckpointDisabled,
     ContentKind, DrawnGlyph, FastPathBailout, FirstItem, LineArea, LineStory, LineText,
@@ -715,7 +718,8 @@ pub use sources::{
 pub use table::Merge;
 pub use text_blocks::{Address, AddressError, AddressStep, TextBlock, TextBlockKind};
 pub use text_map::{
-    ParagraphHead, StoryBookmark, StoryLink, StoryParagraph, TextLine, TextMap, TextStory,
+    ParagraphHead, StoryBookmark, StoryLink, StoryNoteReference, StoryParagraph, TextLine, TextMap,
+    TextStory,
 };
 pub use text_source::{Affinity, SourcePosition, TextSourceMap};
 pub use warnings::{
@@ -845,6 +849,14 @@ pub struct LaidOut {
     /// goes into each group: what each item shows of the document. Right after the source of a
     /// group that is [`ItemSource::Group`] come the sources of the group's items.
     pub item_sources: Vec<Vec<ItemSource>>,
+    /// The language tags that the item sources and their glyphs name by their
+    /// [`LanguageId`], in the order of the identifiers: each tag as the markup writes it, or
+    /// the tag of the region of Word's machine for text whose runs name none.
+    pub languages: Vec<String>,
+    /// The figures that the item sources name by their [`FigureId`], in the order of the
+    /// identifiers: the pictures and charts of the body's paragraphs, each with the text that
+    /// describes it.
+    pub figures: Vec<Figure>,
     /// The document language: the language of the document's text that its styles name, as a
     /// BCP 47 language tag in its canonical case, such as `en-US` (`w:lang` of the default
     /// paragraph style over the document defaults); none when they name none.
@@ -997,6 +1009,18 @@ pub(crate) struct ParsedDocx {
 }
 
 impl ParsedDocx {
+    /// The settings of the shaper that lays out the document for `profile`: those of its
+    /// settings part, its quirks and its device, with the profile's rule for breaking South East
+    /// Asian text, the run defaults of its template, and the machine region that gives text which
+    /// names no language its language. The cold layout, the editor's layouts and the scan of the
+    /// fonts that a document needs all take these, so that their pages agree.
+    pub(crate) fn shaper_settings(&self, profile: &profile::Profile) -> text::ShaperSettings {
+        text::ShaperSettings::of(&self.settings, &self.quirks, self.device.dot_size())
+            .with_sea_line_break(profile.sea_line_break())
+            .with_template_run_defaults(self.styles.template_run_defaults())
+            .with_region(self.reader.plot_rules().region())
+    }
+
     /// The text blocks of the body, in the order of the document, as a reader of the document
     /// lists them, without the pages of their lines.
     pub(crate) fn text_blocks(&self) -> Vec<text_blocks::TextBlock> {
@@ -1192,6 +1216,7 @@ fn lay_out_parsed(
     (fonts, art): (&dyn Fonts, &ArtPictures),
     profile: &profile::Profile,
 ) -> Result<Warned<LaidOut>, Error> {
+    let shaper_settings = parsed.shaper_settings(profile);
     let ParsedDocx {
         reader,
         quirks,
@@ -1227,9 +1252,6 @@ fn lay_out_parsed(
         metafile_inspections: _,
         image_loader: _,
     } = parsed;
-    let shaper_settings = text::ShaperSettings::of(&settings, &quirks, device.dot_size())
-        .with_sea_line_break(profile.sea_line_break())
-        .with_template_run_defaults(styles.template_run_defaults());
     let shaper = Shaper::new(fonts, &theme, &table, &shaper_settings);
     let html_divs = web_settings::HtmlDivs::of_part(package, web_part, (&paragraph_ids, reader));
     let context = Context {
@@ -1333,6 +1355,8 @@ impl LaidOut {
             page_numbers: pass.page_numbers,
             bookmark_pages,
             item_sources: pass.item_sources,
+            languages: pass.languages,
+            figures: pass.figures,
             language: styles.document_language(),
         };
         Ok(Warned::new(laid_out, warnings))

@@ -30,7 +30,7 @@ use crate::props::{
 };
 use crate::styles::Justification;
 use crate::tabs::Tabs;
-use crate::text::{BalancedAs, FaceIndex, SpaceKind};
+use crate::text::{BalancedAs, FaceIndex, RunTags, SpaceKind};
 use crate::warnings::Feature;
 
 use super::decisions::{self, RevisionReading};
@@ -266,6 +266,11 @@ struct Pending {
     classes: Vec<(usize, Option<BidiLanguageClass>)>,
     /// The class of the bidi language of the last run.
     class: Option<BidiLanguageClass>,
+    /// Where a run starts in the text, in bytes, whose East Asian or complex script language
+    /// tags differ from those of the run before, with its tags.
+    languages: Vec<(usize, JoinedTags)>,
+    /// The East Asian and complex script language tags of the last run.
+    language: JoinedTags,
     /// Where the text of each run starts in the text, in bytes, with the index of the run
     /// among the runs of its paragraph; empty for the value of a field that layout computes,
     /// whose glyphs take the index of the run that shows it.
@@ -624,6 +629,17 @@ impl Pending {
         }
     }
 
+    /// Notes, before [`Self::join`] adds the text of a run of the properties `props`, the run's
+    /// East Asian and complex script language tags: the runs are measured as one text, and
+    /// each run's text keeps its own languages.
+    fn start_languages(&mut self, props: &RunProps) {
+        if !self.language.names(props) {
+            self.language = JoinedTags::of(props);
+            self.languages
+                .push((self.text.len(), self.language.clone()));
+        }
+    }
+
     /// The text `text` of a first run `run`, with the properties `props`, which is the run of
     /// index `index` among the runs of its paragraph.
     fn new(props: &RunProps, text: &str, (run, index): (&Run, u32)) -> Self {
@@ -687,12 +703,37 @@ impl Pending {
             record: RunRecord::default(),
             classes: Vec::new(),
             class: props.bidi_class,
+            languages: Vec::new(),
+            language: JoinedTags::of(props),
             runs: Vec::new(),
             starts_at_run_head: true,
             in_run_start: 0,
             before: String::new(),
             after: String::new(),
         }
+    }
+}
+
+/// The East Asian and complex script language tags of a run (`w:lang w:eastAsia` and
+/// `w:bidi`), in which runs whose text is measured as one can differ.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct JoinedTags {
+    east_asian: Option<Box<str>>,
+    complex: Option<Box<str>>,
+}
+
+impl JoinedTags {
+    /// The tags of a run of the properties `props`.
+    fn of(props: &RunProps) -> Self {
+        Self {
+            east_asian: props.east_asian_lang.clone(),
+            complex: props.bidi_lang.clone(),
+        }
+    }
+
+    /// Whether a run of the properties `props` names these tags.
+    fn names(&self, props: &RunProps) -> bool {
+        self.east_asian == props.east_asian_lang && self.complex == props.bidi_lang
     }
 }
 
@@ -1560,6 +1601,7 @@ impl Layout<'_> {
                 label: None,
                 label_shift: Length::ZERO,
                 run_on: super::paragraph::RunOn::Alone,
+                language: reuse.language,
             };
         }
         let (resolved, reusable) = self.resolve_cascade(paragraph);
@@ -1570,6 +1612,7 @@ impl Layout<'_> {
                 line_pitch,
                 props: Rc::clone(&resolved.props),
                 run: Rc::clone(&resolved.run),
+                language: resolved.language,
             });
         }
         resolved
@@ -1620,12 +1663,16 @@ impl Layout<'_> {
         let label_shift = label
             .as_ref()
             .map_or(Length::ZERO, |label| self.label_shift(label, &run, &props));
+        let language = self
+            .shaper
+            .paragraph_language(&self.mark_props(&run, &props));
         let resolved = Resolved {
             props: Rc::new(props),
             run: Rc::new(run),
             label: label.map(Box::new),
             label_shift,
             run_on: super::paragraph::RunOn::Alone,
+            language,
         };
         let reusable = numbered.is_none()
             && paragraph.props.original.is_none()
@@ -3717,6 +3764,7 @@ impl Layout<'_> {
         if let Some(joined) = pending.as_mut().filter(|joined| joined.props.joins(props)) {
             *tab_prefix = None;
             joined.start_class(props.bidi_class);
+            joined.start_languages(props);
             if first {
                 joined.start_run(index);
             }
@@ -4399,6 +4447,31 @@ impl Layout<'_> {
         })
     }
 
+    /// Gives the glyphs of each run of the batch of the properties `props` whose East Asian or
+    /// complex script language tags differ from those of the run before, from the run's first
+    /// glyph on, the languages of that run: `languages` holds where each such run starts in the
+    /// text, in bytes, which `offsets` turns into glyphs, with its tags.
+    fn set_languages(
+        &self,
+        pieces: &mut [Piece],
+        (offsets, props): (&ByteToGlyph, &RunProps),
+        languages: Vec<(usize, JoinedTags)>,
+    ) {
+        let all_complex = props.uses_complex_formatting();
+        for (at, tags) in languages {
+            let languages = self.shaper.run_languages(RunTags {
+                latin: props.lang.as_deref(),
+                east_asian: tags.east_asian.as_deref(),
+                complex: tags.complex.as_deref(),
+            });
+            for piece in pieces.iter_mut().skip(offsets.at(at)) {
+                if let Piece::Glyph(glyph) = piece {
+                    glyph.place.language = languages.of_side(glyph.side, all_complex);
+                }
+            }
+        }
+    }
+
     /// Measures text that waits for the runs after it, and marks the first glyph of each run in
     /// it.
     fn measure_pending(&mut self, pending: Option<Pending>, pieces: &mut Vec<Piece>) {
@@ -4409,6 +4482,7 @@ impl Layout<'_> {
             joins,
             buffer_starts,
             classes,
+            languages,
             runs,
             starts_at_run_head,
             in_run_start,
@@ -4432,7 +4506,8 @@ impl Layout<'_> {
             .chain(&joins)
             .any(|&at| at > 0)
             || runs.iter().any(|&(at, _)| at > 0)
-            || classes.iter().any(|&(at, _)| at > 0);
+            || classes.iter().any(|&(at, _)| at > 0)
+            || languages.iter().any(|&(at, _)| at > 0);
         let char_offsets = if needs_offsets {
             self.measure_text_with_offsets((&text, context), &props, pieces)
         } else {
@@ -4464,6 +4539,7 @@ impl Layout<'_> {
         if props.field_rtl.is_none() {
             set_classes(pieces, &classes);
         }
+        self.set_languages(pieces, (&offsets, &props), languages);
         let split_east_asia = self.shaper.has_non_default_east_asia(&props);
         if split_east_asia {
             add_east_asian_leading_splits(pieces, &mut firsts, starts_at_run_head);

@@ -105,6 +105,9 @@ pub(super) struct PassOutput {
     /// The cells of the rows of each table whose rows the layout of this story started, as
     /// [`Self::table_columns`] keeps their widths.
     pub(super) table_cells: Vec<super::TableCells>,
+    /// The figures that the items of this story's paragraphs showed, which their item sources
+    /// name by their places here. A figure that a rewound trial drew stays, named by no item.
+    pub(super) figures: Vec<crate::item_sources::Figure>,
     /// The footnotes numbered so far.
     pub(super) notes: super::notes::NoteNumbers,
     /// The warnings of this layout and of the stories that it holds.
@@ -266,6 +269,17 @@ impl PassOutput {
     /// The inline drawing that an object piece names.
     pub(super) fn drawing(&self, index: DrawingIndex) -> Option<&Rc<InlineDrawing>> {
         self.drawings.get(index.get())
+    }
+
+    /// Keeps the figure `figure`, and gives the identifier that an item source names it by;
+    /// none when the figures are more than an identifier counts.
+    pub(super) fn add_figure(
+        &mut self,
+        figure: crate::item_sources::Figure,
+    ) -> Option<crate::item_sources::FigureId> {
+        let id = crate::item_sources::FigureId::new(self.figures.len())?;
+        self.figures.push(figure);
+        Some(id)
     }
 }
 

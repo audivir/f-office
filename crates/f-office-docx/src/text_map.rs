@@ -18,7 +18,7 @@ use crate::layout::{
 };
 use crate::lines::EndHyphen;
 use crate::source_span::ParagraphSpans;
-use crate::text_blocks::Address;
+use crate::text_blocks::{Address, AddressStep};
 use crate::text_links::RunMarks;
 use crate::work::{self, Counter};
 
@@ -128,6 +128,8 @@ pub struct StoryParagraph {
     pub links: Vec<StoryLink>,
     /// The bookmarks that start in it, in order.
     pub bookmarks: Vec<StoryBookmark>,
+    /// The references to footnotes and endnotes in its text, in order.
+    pub note_references: Vec<StoryNoteReference>,
 }
 
 /// What a paragraph of a story's text shows of the paragraph of the document that it lays out,
@@ -240,6 +242,40 @@ impl StoryLink {
             runs,
             target,
             tooltip,
+        }
+    }
+}
+
+/// A reference to a footnote or an endnote in a paragraph's story text (**Story note
+/// reference**): the bytes of the text that show the run that holds it, from its first to its
+/// last glyph, and the story of its note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StoryNoteReference {
+    /// The first byte of the paragraph's text that shows it.
+    pub start_byte: u32,
+    /// The byte after the last that shows it.
+    pub end_byte: u32,
+    /// The run of the paragraph that holds it.
+    pub run: u32,
+    /// The story of its note: [`AddressStep::Footnote`] or [`AddressStep::Endnote`], the first
+    /// step of the addresses of the note's paragraphs.
+    pub note: AddressStep,
+}
+
+impl StoryNoteReference {
+    /// The reference of the run `run` of a paragraph, whose glyphs the bytes `start_byte` to
+    /// `end_byte` of its text show, to the note of the story `note`.
+    pub(crate) const fn new(
+        (start_byte, end_byte): (u32, u32),
+        run: u32,
+        note: AddressStep,
+    ) -> Self {
+        Self {
+            start_byte,
+            end_byte,
+            run,
+            note,
         }
     }
 }
@@ -1008,8 +1044,9 @@ impl TextMap {
             .flatten()
             .map(|mut item| {
                 if let Some(marks) = self.marks.get(&item.id) {
-                    (item.paragraph.links, item.paragraph.bookmarks) =
-                        marks.placed(&item.spans, text_offset(item.paragraph.text.len()));
+                    let own = &mut item.paragraph;
+                    (own.links, own.bookmarks, own.note_references) =
+                        marks.placed(&item.spans, text_offset(own.text.len()));
                 }
                 item.paragraph.head.source_spans = self.source_spans(item.id);
                 item.paragraph.head.run_spans = item.spans;
@@ -1339,7 +1376,8 @@ impl TextMap {
         }
         for ((id, own_spans), own) in spans.into_iter().zip(&mut read.paragraphs) {
             if let Some(marks) = self.marks.get(&id) {
-                (own.links, own.bookmarks) = marks.placed(&own_spans, text_offset(own.text.len()));
+                (own.links, own.bookmarks, own.note_references) =
+                    marks.placed(&own_spans, text_offset(own.text.len()));
             }
             own.head.run_spans = own_spans;
             own.head.source_spans = self.source_spans(id);

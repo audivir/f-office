@@ -352,6 +352,9 @@ pub struct Floating {
     /// pixel bounding rectangle for `w10:wrap type="topAndBottom"` (suppressed under
     /// `w:shapeLayoutLikeWW8` before compatibility mode 15).
     pub(crate) vml_wrap_pad: (Length, Length),
+    /// The text that describes a DrawingML drawing (`wp:docPr/@descr` of `wp:anchor` or
+    /// `wp:inline`), when it is not empty.
+    pub(crate) alt: Option<Box<str>>,
 }
 
 /// The markup that a floating drawing comes from, whose rules its alignment takes.
@@ -551,7 +554,20 @@ impl Floating {
             vml_shadow: None,
             written_in: DrawingMarkup::DrawingMl,
             vml_wrap_pad: (Length::ZERO, Length::ZERO),
+            alt: None,
         }
+    }
+}
+
+impl Floating {
+    /// The figure that a tagged PDF shows for the drawing: a DrawingML picture's or chart's,
+    /// alone and not in a group, with the text that describes the drawing; none for another
+    /// drawing.
+    pub(crate) fn figure(&self) -> Option<crate::item_sources::Figure> {
+        let picture = (self.picture.as_ref()).is_some_and(|picture| !picture.from_vml);
+        let shown = (picture || self.chart.is_some()) && self.parts.is_empty();
+        (shown && self.written_in == DrawingMarkup::DrawingMl)
+            .then(|| crate::item_sources::Figure::described_by(self.alt.as_deref()))
     }
 }
 
@@ -732,6 +748,7 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
             .attribute(anchor, None, "relativeHeight")
             .and_then(|value| value.parse().ok())
             .unwrap_or(0),
+        alt: crate::picture::alternative_text(doc, anchor),
         ..Floating::in_part(reader.part())
     };
     if let Some(picture) = Picture::read(reader, anchor, Edges::sized(raw_width, raw_height)) {
@@ -1160,6 +1177,7 @@ pub(crate) fn read_inline_shape(
     let mut floating = Floating {
         width,
         height,
+        alt: crate::picture::alternative_text(doc, inline),
         ..Floating::in_part(reader.part())
     };
     if let Some(diagram) = crate::smartart::diagram(doc, data) {

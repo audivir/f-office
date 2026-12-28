@@ -327,9 +327,15 @@ pub struct RunProps {
     /// that script and governs per-run kinsoku and hanging punctuation. An explicit non-East-Asian
     /// language (such as `en-US`) clears an inherited East Asian script.
     pub east_asian_language: Option<EastAsianLanguage>,
+    /// The language tag of the run's East Asian text as the markup writes it
+    /// (`w:lang w:eastAsia`), which the PDF's structure names for that text.
+    pub east_asian_lang: Option<Box<str>>,
     /// The language of the run's Latin text (`w:lang w:val`). Runs of different languages are
     /// different text objects in Word's PDFs.
     pub lang: Option<Box<str>>,
+    /// The language tag of the run's complex script text as the markup writes it
+    /// (`w:lang w:bidi`), which the PDF's structure names for that text.
+    pub bidi_lang: Option<Box<str>>,
     /// The script of the language of the run's complex script text (`w:lang w:bidi`), which
     /// decides the face of the digits of a run with `w:rtl`.
     pub bidi_script: Option<BidiScript>,
@@ -1803,9 +1809,11 @@ impl RunProps {
             font_east_asia,
             east_asian_hint,
             east_asian_language,
+            east_asian_lang,
             lang,
             bidi_script,
             bidi_class,
+            bidi_lang,
             snap_to_grid,
             border,
             emphasis,
@@ -1974,6 +1982,8 @@ impl RunProps {
         };
         Self {
             bidi_class: self.bidi_class,
+            east_asian_lang: self.east_asian_lang.clone(),
+            bidi_lang: self.bidi_lang.clone(),
             unsupported: self.unsupported.clone(),
             math,
             east_asian_hint,
@@ -1986,8 +1996,9 @@ impl RunProps {
 
     /// Whether the text of a run with the properties `other` is measured as one text with
     /// the text of a run with these, so that their letters join: the properties are the
-    /// same, but for the class of the bidi language and the unsupported properties, which change
-    /// no glyph that F-Office draws, for normal text (`Some(false)`) that follows a math run
+    /// same, but for the class of the bidi language, the East Asian and complex script language
+    /// tags and the unsupported properties, which change no glyph that F-Office draws (each
+    /// joined run keeps its own languages), for normal text (`Some(false)`) that follows a math run
     /// (`Some(true)`) inside an equation when neither asks for italic, and for a missing hint
     /// against the default hint, which every face choice reads alike.
     #[must_use]
@@ -2158,6 +2169,7 @@ impl RunProps {
     fn read_language(&mut self, doc: &f_office_xml::Document, child: NodeId) {
         if let Some(lang) = doc.attribute(child, Some(W), "eastAsia") {
             self.east_asian_language = Some(EastAsianLanguage::of(lang));
+            self.east_asian_lang = Some(lang.into());
         }
         if let Some(lang) = doc.attribute(child, Some(W), "val") {
             self.lang = Some(lang.into());
@@ -2165,6 +2177,7 @@ impl RunProps {
         if let Some(lang) = doc.attribute(child, Some(W), "bidi") {
             self.bidi_script = Some(BidiScript::of(lang));
             self.bidi_class = Some(BidiLanguageClass::of(lang));
+            self.bidi_lang = Some(lang.into());
         }
     }
 

@@ -46,8 +46,8 @@ use crate::page::{DocState, PageMarks, PagePlace};
 use crate::stream::{CatalogEntries, StreamPdf};
 use crate::structure::Tagging;
 pub use crate::structure::{
-    PdfArtifactKind, PdfItemTag, PdfStructChild, PdfStructId, PdfStructNode, PdfStructRole,
-    PdfStructure, PdfStructureFault,
+    PdfArtifactKind, PdfBox, PdfItemTag, PdfSequence, PdfSequenceTag, PdfStructChild, PdfStructId,
+    PdfStructNode, PdfStructRole, PdfStructure, PdfStructureFault,
 };
 
 /// Why a display list could not be written as PDF.

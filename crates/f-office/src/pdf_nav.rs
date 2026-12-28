@@ -11,37 +11,53 @@ use f_office_pdf::{
 use f_office_units::Length;
 
 use crate::{
-    Address, Document, LineTurn, LinkTarget, StoryParagraph, TextCluster, TextLine, TextStory,
+    Address, AddressStep, Document, LineTurn, LinkTarget, StoryParagraph, TextCluster, TextLine,
+    TextStory,
 };
 
 /// Adjacent horizontal clusters within 0.05 pt on the same line merge into one link rectangle.
 const MERGE_GAP_UNITS: i64 = Length::UNITS_PER_POINT / 20;
 
-/// The hyperlinks of the body's paragraphs, with the annotations of the PDF that cover their
-/// text, by the address of each paragraph: what the structure of a tagged PDF needs to name
-/// each annotation by the element of its text.
+/// The hyperlinks and the note references of the paragraphs of the body and of the notes, with
+/// the annotations of the PDF that cover their text, by the address of each paragraph: what
+/// the structure of a tagged PDF needs to name each annotation by the element of its text.
 #[derive(Debug, Default)]
 pub(crate) struct ParagraphLinks(HashMap<Address, Vec<ParagraphLink>>);
 
-/// One hyperlink of a paragraph: the runs of the paragraph that its text spans, and each of its
-/// annotations as its page and its place among the links of the navigation.
+/// One hyperlink or note reference of a paragraph: the runs of the paragraph that its text
+/// spans, each of its annotations as its page and its place among the links of the navigation,
+/// and for a note reference the story of its note.
 #[derive(Debug)]
 pub(crate) struct ParagraphLink {
     pub(crate) runs: RunRange,
     pub(crate) annotations: Vec<(usize, usize)>,
+    pub(crate) note: Option<AddressStep>,
 }
 
 impl ParagraphLinks {
-    /// The hyperlinks of the paragraph at `address`, in the order of their starts, a link
-    /// before the links inside it; none for a paragraph without one.
+    /// The hyperlinks and the note references of the paragraph at `address`, in the order of
+    /// their starts, a link before what lies inside it; none for a paragraph without one.
     pub(crate) fn of(&self, address: &Address) -> &[ParagraphLink] {
         self.0.get(address).map_or(&[], Vec::as_slice)
     }
 }
 
-/// Builds [`PdfNavigation`] (external URI links, internal bookmark destinations, and heading
-/// outlines) from `document`'s laid-out text map and outline, with the hyperlinks of the
-/// body's paragraphs that its links cover.
+/// What the link annotations of a paragraph's text cover, a hyperlink or a reference to a note:
+/// the bytes of the text that show it, the runs of the paragraph that it spans, where its
+/// annotations go, none for a link that goes nowhere that the PDF has, and for a note
+/// reference the story of its note.
+struct Covered {
+    start_byte: u32,
+    end_byte: u32,
+    runs: RunRange,
+    target: Option<PdfLinkTarget>,
+    note: Option<AddressStep>,
+}
+
+/// Builds [`PdfNavigation`] (external URI links, internal bookmark destinations, the links of
+/// note references to their notes, and heading outlines) from `document`'s laid-out text map
+/// and outline, with the hyperlinks and the note references of the paragraphs of the body and
+/// of the notes that its links cover.
 pub(crate) fn build(document: &Document) -> (PdfNavigation, ParagraphLinks) {
     let page_count = document.page_count();
     if page_count == 0 {
@@ -63,10 +79,69 @@ pub(crate) fn build(document: &Document) -> (PdfNavigation, ParagraphLinks) {
     }
 
     let bookmarks = resolve_bookmarks(&stories, &story_paragraphs, &page_lines);
-    let (links, paragraph_links) = collect_links(&page_lines, &story_paragraphs, &bookmarks);
+    let notes = note_destinations(&story_paragraphs, &page_lines);
+    let (links, paragraph_links) =
+        collect_links(&page_lines, &story_paragraphs, (&bookmarks, &notes));
     let outlines = collect_outlines(document, &story_paragraphs, &page_lines);
 
     (PdfNavigation::new(links, outlines), paragraph_links)
+}
+
+/// The destination of each footnote and endnote that a page shows, by the story of the note:
+/// the start of the first line of its first paragraph.
+fn note_destinations(
+    story_paragraphs: &HashMap<TextStory, Vec<StoryParagraph>>,
+    page_lines: &[Vec<TextLine>],
+) -> HashMap<AddressStep, PdfDestination> {
+    let mut out = HashMap::new();
+    for story in [TextStory::Footnotes, TextStory::Endnotes] {
+        let Some(paragraphs) = story_paragraphs.get(&story) else {
+            continue;
+        };
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            let note = (paragraph.head.address.as_ref())
+                .and_then(|address| address.steps().first().copied())
+                .filter(|step| matches!(step, AddressStep::Footnote(_) | AddressStep::Endnote(_)));
+            if let Some(note) = note.filter(|note| !out.contains_key(note))
+                && let Some(destination) = find_offset_destination(page_lines, story, index, 0)
+            {
+                out.insert(note, destination);
+            }
+        }
+    }
+    out
+}
+
+/// What the link annotations of `paragraph` cover: its hyperlinks, which go to their targets
+/// with the destinations of `bookmarks`, and its note references, which go to their notes'
+/// destinations `notes`, in the order of their starts, a link before what lies inside it.
+fn covered(
+    paragraph: &StoryParagraph,
+    (bookmarks, notes): (
+        &HashMap<&str, PdfDestination>,
+        &HashMap<AddressStep, PdfDestination>,
+    ),
+) -> Vec<Covered> {
+    let links = paragraph.links.iter().map(|link| Covered {
+        start_byte: link.start_byte,
+        end_byte: link.end_byte,
+        runs: link.runs,
+        target: annotation_target(&link.target, bookmarks),
+        note: None,
+    });
+    let references = paragraph.note_references.iter().map(|reference| Covered {
+        start_byte: reference.start_byte,
+        end_byte: reference.end_byte,
+        runs: RunRange::new(reference.run, reference.run),
+        target: notes
+            .get(&reference.note)
+            .copied()
+            .map(PdfLinkTarget::Destination),
+        note: Some(reference.note),
+    });
+    let mut out: Vec<Covered> = links.chain(references).collect();
+    out.sort_by_key(|covered| (covered.start_byte, std::cmp::Reverse(covered.end_byte)));
+    out
 }
 
 /// Maps every bookmark name in the document to the page and top-left offset of the line holding
@@ -144,15 +219,22 @@ fn annotation_target(
     }
 }
 
-/// Collects clickable link annotations on every page in deterministic reading order, with the
-/// hyperlinks of the body's paragraphs that they cover.
+/// Collects clickable link annotations on every page in deterministic reading order, of the
+/// hyperlinks, which go to their targets with the destinations of `bookmarks`, and of the note
+/// references, which go to their notes' destinations `notes`; with the hyperlinks and the note
+/// references of the paragraphs of the body and of the notes that they cover.
 fn collect_links(
     page_lines: &[Vec<TextLine>],
     story_paragraphs: &HashMap<TextStory, Vec<StoryParagraph>>,
-    bookmarks: &HashMap<&str, PdfDestination>,
+    destinations: (
+        &HashMap<&str, PdfDestination>,
+        &HashMap<AddressStep, PdfDestination>,
+    ),
 ) -> (Vec<PdfLink>, ParagraphLinks) {
     let mut links = Vec::new();
     let mut paragraph_links = ParagraphLinks::default();
+    // What the annotations of each paragraph cover, by its story and its place there.
+    let mut covers: HashMap<(TextStory, usize), Vec<Covered>> = HashMap::new();
     for (page_idx, lines) in page_lines.iter().enumerate() {
         for line in lines {
             let Some(paragraph) = story_paragraphs
@@ -161,27 +243,33 @@ fn collect_links(
             else {
                 continue;
             };
-            // The hyperlinks of a paragraph of the body, whose text the structure tags.
-            let mut own = paragraph
-                .head
-                .address
-                .as_ref()
-                .filter(|_| line.story == TextStory::Body)
+            let paragraph_covers = covers
+                .entry((line.story, line.paragraph))
+                .or_insert_with(|| covered(paragraph, destinations));
+            // The hyperlinks and note references of a paragraph of the body or of a note, whose
+            // text the structure tags.
+            let tagged = matches!(
+                line.story,
+                TextStory::Body | TextStory::Footnotes | TextStory::Endnotes
+            );
+            let mut own = (paragraph.head.address.as_ref())
+                .filter(|_| tagged)
                 .map(|address| {
                     paragraph_links.0.entry(address.clone()).or_insert_with(|| {
-                        (paragraph.links.iter())
-                            .map(|link| ParagraphLink {
-                                runs: link.runs,
+                        (paragraph_covers.iter())
+                            .map(|covered| ParagraphLink {
+                                runs: covered.runs,
                                 annotations: Vec::new(),
+                                note: covered.note,
                             })
                             .collect()
                     })
                 });
-            for (index, link) in paragraph.links.iter().enumerate() {
+            for (index, link) in paragraph_covers.iter().enumerate() {
                 if link.start_byte >= line.end || line.start >= link.end_byte {
                     continue;
                 }
-                let Some(target) = annotation_target(&link.target, bookmarks) else {
+                let Some(target) = &link.target else {
                     continue;
                 };
                 for rect in link_line_rects(line, link.start_byte, link.end_byte) {

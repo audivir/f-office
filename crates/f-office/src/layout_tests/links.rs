@@ -1,11 +1,13 @@
-//! Layout tests of the hyperlinks and bookmarks of the story text: a `w:hyperlink` with an
-//! external address or a bookmark, a field that links, a link inside a link, and where a
-//! bookmark lies in the text.
+//! Layout tests of the hyperlinks, bookmarks and note references of the story text: a
+//! `w:hyperlink` with an external address or a bookmark, a field that links, a link inside a
+//! link, where a bookmark lies in the text, and the note that a reference finds.
+
+use std::num::NonZeroUsize;
 
 use f_office_docx::testing::{self, RELATIONSHIPS, WordParts as _};
 
 use super::{CARLITO_RUN, Document, Options, carlito};
-use crate::{LinkTarget, StoryLink, StoryParagraph, TextStory};
+use crate::{AddressStep, LinkTarget, StoryLink, StoryParagraph, TextStory};
 
 /// The body paragraphs of the DOCX file with the body `body`, whose part has the external
 /// hyperlink relationship `rIdWeb` to `https://example.com/page`.
@@ -138,4 +140,77 @@ fn places_a_bookmark_at_the_first_glyph_after_its_start() {
     let story = body_text(&body);
     assert_eq!(bookmarks(&story[0]), [("here", 7)]);
     assert_eq!(story[0].links, Vec::<StoryLink>::new());
+}
+
+/// A note of the kind `kind` (`footnote` or `endnote`) with the ID `id`, whose one paragraph
+/// holds a word.
+fn note(kind: &str, id: u32) -> String {
+    format!(
+        r#"<w:{kind} w:id="{id}"><w:p>{}</w:p></w:{kind}>"#,
+        text("Note")
+    )
+}
+
+/// A run of a reference to the note of the kind `kind` with the ID `id`.
+fn reference(kind: &str, id: u32) -> String {
+    run(&format!(r#"<w:{kind}Reference w:id="{id}"/>"#))
+}
+
+#[test]
+fn gives_each_note_reference_the_bytes_of_its_mark_and_the_story_of_its_note() {
+    // The part's order numbers the notes' stories: the footnote 5 is the first.
+    let footnotes = note("footnote", 5) + &note("footnote", 2);
+    let body = paragraph(
+        &[
+            text("A"),
+            reference("footnote", 2),
+            text(" B"),
+            reference("footnote", 5),
+            reference("endnote", 1),
+            // No note has this ID: the reference finds none.
+            reference("footnote", 9),
+        ]
+        .concat(),
+    );
+    let docx = testing::docx(&body)
+        .plain_styles()
+        .word_part(
+            "rFootnotes",
+            "footnotes",
+            "footnotes.xml",
+            "footnotes",
+            &footnotes,
+        )
+        .word_part(
+            "rEndnotes",
+            "endnotes",
+            "endnotes.xml",
+            "endnotes",
+            &note("endnote", 1),
+        )
+        .zip()
+        .unwrap();
+    let document = Document::open(&docx, &carlito(), &Options::base())
+        .unwrap()
+        .value;
+    let story = document.story_text(TextStory::Body);
+    let references: Vec<(&str, u32, AddressStep)> = (story[0].note_references.iter())
+        .map(|reference| {
+            let bytes = reference.start_byte as usize..reference.end_byte as usize;
+            (
+                story[0].text.get(bytes).unwrap(),
+                reference.run,
+                reference.note,
+            )
+        })
+        .collect();
+    let number = |number| NonZeroUsize::new(number).unwrap();
+    assert_eq!(
+        references,
+        [
+            ("1", 1, AddressStep::Footnote(number(2))),
+            ("2", 3, AddressStep::Footnote(number(1))),
+            ("i", 4, AddressStep::Endnote(number(1))),
+        ]
+    );
 }

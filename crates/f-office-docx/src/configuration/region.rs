@@ -17,3 +17,15 @@ pub enum Region {
     #[serde(rename = "en-SG")]
     EnSg,
 }
+
+impl Region {
+    /// The region's language tag, which Word gives the text of a run or a paragraph mark that
+    /// names no language.
+    #[must_use]
+    pub(crate) const fn tag(self) -> &'static str {
+        match self {
+            Self::EnUs => "en-US",
+            Self::EnSg => "en-SG",
+        }
+    }
+}

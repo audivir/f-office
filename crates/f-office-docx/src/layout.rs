@@ -348,6 +348,9 @@ struct Resolved {
     label_shift: Length,
     /// Whether the paragraph is a run-on lead or a run-on paragraph.
     run_on: paragraph::RunOn,
+    /// The language of the paragraph: its mark's Latin language, or the region's where the
+    /// mark names none.
+    language: Option<crate::item_sources::LanguageId>,
 }
 
 /// The properties that the cascade gave the last paragraph whose cascade another paragraph may
@@ -360,6 +363,7 @@ struct ResolvedReuse {
     line_pitch: Option<Length>,
     props: Rc<ParaProps>,
     run: Rc<RunProps>,
+    language: Option<crate::item_sources::LanguageId>,
 }
 
 impl ResolvedReuse {
@@ -1215,6 +1219,10 @@ pub struct Pass {
     /// The item sources of each page, in the order of a walk through its items that goes into
     /// each group whose source is [`ItemSource::Group`].
     pub item_sources: Vec<Vec<ItemSource>>,
+    /// The language tags that the item sources name, in the order of their identifiers.
+    pub languages: Vec<String>,
+    /// The figures that the item sources name, in the order of their identifiers.
+    pub figures: Vec<crate::item_sources::Figure>,
 }
 
 /// How a line that holds nothing meets the floating drawings of its story.
@@ -1805,11 +1813,12 @@ pub struct Layout<'a> {
     /// The bottom of the first piece of such a line, below which the next line starts.
     line_floor: Option<Length>,
     /// The items of the floating drawings of the page being filled that lie behind the text,
-    /// each with its drawing's place in the stack ([`crate::floating::Floating::stack`]).
-    behind: Vec<(u64, Item)>,
+    /// each with its drawing's place in the stack ([`crate::floating::Floating::stack`]) and
+    /// its item source.
+    behind: Vec<(u64, Item, ItemSource)>,
     /// The items of the floating drawings of the page being filled that lie in front of the
-    /// text, each with its drawing's place in the stack.
-    front: Vec<(u64, Item)>,
+    /// text, each with its drawing's place in the stack and its item source.
+    front: Vec<(u64, Item, ItemSource)>,
     /// The effective vertical alignment of the page being filled, joined across continuous
     /// sections on the page (`pages::join_page_align`).
     page_align: crate::body::PageAlign,
@@ -2565,6 +2574,8 @@ impl<'a> Layout<'a> {
             warnings: self.output.warnings,
             font_notes: self.shaper.take_notes(),
             item_sources: self.output.page_sources,
+            languages: self.shaper.language_tags(),
+            figures: self.output.figures,
         };
         (
             pass,

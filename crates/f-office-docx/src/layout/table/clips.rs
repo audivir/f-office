@@ -381,11 +381,10 @@ impl CellClips {
     /// cell-clip page offset). The list names places of entries, and `starts` gives the index in
     /// `items` of the first item of each entry, and last the count of the items. Gives the
     /// page's items with the **item places** of `items` and the **item sources** of the page's
-    /// items, from `sources`, those of `items`: each item takes its own, but the items of a
-    /// floating drawing, which take [`ItemSource::Other`], and each group that the walk makes
-    /// takes [`ItemSource::Group`] before those of its items when it paints on the page, or else
-    /// the source of its items as a whole ([`ItemSource::of_group`]). An item past the end of
-    /// `sources` takes [`ItemSource::Other`].
+    /// items, from `sources`, those of `items`: each item takes its own, and each group that
+    /// the walk makes takes [`ItemSource::Group`] before those of its items when it paints on
+    /// the page, or else the source of its items as a whole ([`ItemSource::of_group`]). An item
+    /// past the end of `sources` takes [`ItemSource::Other`].
     pub(in crate::layout) fn apply(
         &mut self,
         items: Vec<Item>,
@@ -565,9 +564,9 @@ impl Walk {
     /// it or not; an item of a floating drawing behind the text in the innermost open cell
     /// stands alone in its place; an inline picture inside open cells stands alone wrapped in a
     /// `GroupPlaces::Page` clip equal to the intersection of the open cells' picture
-    /// rectangles; and any other item joins the innermost open cell with a text/fill clip. The
-    /// items of a floating drawing show no paragraph of the body and take
-    /// [`ItemSource::Other`].
+    /// rectangles; and any other item joins the innermost open cell with a text/fill clip. Each
+    /// item keeps its source: that of a floating drawing's item is the one that the layout gave
+    /// the drawing.
     fn take(&mut self, at: usize, item: Item, source: ItemSource) {
         self.taken_alone = false;
         if at >= self.alone_to {
@@ -589,7 +588,7 @@ impl Walk {
                 return;
             }
         }
-        self.stand_alone(item, &[ItemSource::Other]);
+        self.stand_alone(item, &[source]);
     }
 
     /// Notes the place `at` among the **item places** when it lies outside every cell group
@@ -1028,11 +1027,11 @@ mod tests {
     }
 
     /// Each item keeps its source, each group that paints on the page has a group source before
-    /// those of its items, nested groups too, and a floating drawing's items take another
-    /// source, behind the text and in front of it.
+    /// those of its items, nested groups too, and a floating drawing's items, which stand
+    /// alone, keep theirs too, behind the text and in front of it.
     #[test]
     fn gives_the_items_of_each_group_their_own_sources_after_the_group_s() {
-        use ItemSource::{Decoration as D, Footer as F, Group as G, Header as H, Other as O};
+        use ItemSource::{Decoration as D, Footer as F, Group as G, Header as H};
         let items: Vec<Item> = (0..10).map(fill).collect();
         let mut clips = CellClips::new();
         clips.push(3..5, Some(rect(3)), rect(3));
@@ -1040,14 +1039,14 @@ mod tests {
         clips.push(1..9, Some(rect(1)), rect(1));
         clips.push(9..10, Some(rect(9)), rect(9));
         // "0 [1 2 [3 4] 5] 6 [7 8] [9]"
-        let nested = [H, G, F, D, G, H, F, D, O, G, F, D, G, H];
+        let nested = [H, G, F, D, G, H, F, D, H, G, F, D, G, H];
         assert_eq!(sources_after(&mut clips, items), nested);
         let items = vec![fill(0), fill(1), picture(2), fill(3), fill(4), picture(5)];
         clips.push(1..4, Some(rect(1)), rect(1));
         clips.push(4..6, Some(rect(4)), rect(4));
         clips.drawing(5..6, true);
         // "0 [1] (p2) [3] [4] p5"
-        let parted = [H, G, F, G, D, G, H, G, F, O];
+        let parted = [H, G, F, G, D, G, H, G, F, D];
         assert_eq!(sources_after(&mut clips, items), parted);
     }
 

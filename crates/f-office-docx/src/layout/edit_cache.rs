@@ -2070,6 +2070,7 @@ impl Layout<'_> {
                     super::line::EquationLine::Whole
                 },
                 paragraph: para.id,
+                language: resolved.language,
             };
             place.lead_by(line.lead);
             let spaced =
@@ -4058,7 +4059,10 @@ fn glyph_equivalent(
     (old_from, new_from): ((u32, u32), (u32, u32)),
     piece_len: Option<usize>,
 ) -> bool {
-    if a.place.run != b.place.run || a.place.starts_buffer != b.place.starts_buffer {
+    if a.place.run != b.place.run
+        || a.place.starts_buffer != b.place.starts_buffer
+        || a.place.language != b.place.language
+    {
         return false;
     }
     if let Some(len) = piece_len

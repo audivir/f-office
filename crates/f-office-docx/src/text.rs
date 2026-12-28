@@ -9,6 +9,7 @@ use f_office_fonts::{
 use f_office_units::Length;
 
 use crate::character_class::{CharacterClass, in_code_page_1252};
+use crate::item_sources::LanguageId;
 use crate::props::{
     BidiLanguageClass, EastAsianScript, FontRef, Highlight, RunProps, SmallCapsForm, Strike,
     Underline,
@@ -944,6 +945,8 @@ mod bar;
 mod decisions;
 mod face;
 pub(crate) use face::DrawnEmphasis;
+mod language;
+pub(crate) use language::{LanguageTable, RunLanguages, RunTags};
 mod look;
 mod radical;
 mod script;
@@ -2034,6 +2037,9 @@ pub struct Shaper<'a> {
     sticky_block_substitute: Option<(FaceIndex, FaceIndex)>,
     /// Memoized [`Self::find_noted`] lookups keyed by `(asked_family, style, script)`.
     found_faces: std::collections::HashMap<FindKey, FoundFace>,
+    /// The language tags of the text measured so far, which the shaper and its forks share,
+    /// so that a glyph's language means one tag in every pass of a layout.
+    languages: std::rc::Rc<std::cell::RefCell<LanguageTable>>,
 }
 
 /// Whether the shaper is measuring ordinary lines or table cell content (`min`/`max`) for
@@ -2060,6 +2066,7 @@ pub(crate) struct ShaperState {
     measure_pass: MeasurePass,
     east_asian_default: bool,
     east_asian_default_in_use: bool,
+    languages: std::rc::Rc<std::cell::RefCell<LanguageTable>>,
 }
 
 /// Updates whether the nearest strong bidi character seen so far is left-to-right (`L`).
@@ -2087,6 +2094,7 @@ impl<'a> Shaper<'a> {
             measure_pass: self.measure_pass,
             east_asian_default: self.east_asian_default,
             east_asian_default_in_use: self.east_asian_default_in_use,
+            languages: self.languages,
         }
     }
 
@@ -2119,6 +2127,7 @@ impl<'a> Shaper<'a> {
             sticky_ea_fallback: None,
             sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
+            languages: state.languages,
         }
     }
 
@@ -2304,7 +2313,31 @@ impl<'a> Shaper<'a> {
             sticky_ea_fallback: None,
             sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
+            languages: std::rc::Rc::default(),
         }
+    }
+
+    /// The languages of the text of a run that names the tags `tags`, each kind of its text
+    /// that names no language taking the region's.
+    pub(crate) fn run_languages(&self, tags: RunTags<'_>) -> RunLanguages {
+        RunLanguages::of(
+            tags,
+            &mut self.languages.borrow_mut(),
+            self.settings.region.tag(),
+        )
+    }
+
+    /// The language of a paragraph whose mark has the properties `mark`: the mark's Latin
+    /// language, or the region's where the mark names none.
+    pub(crate) fn paragraph_language(&self, mark: &RunProps) -> Option<LanguageId> {
+        let tag = mark.lang.as_deref().unwrap_or(self.settings.region.tag());
+        self.languages.borrow_mut().id(tag)
+    }
+
+    /// The language tags that the glyphs and the item sources of the text measured so far
+    /// name, in the order of their identifiers.
+    pub(crate) fn language_tags(&self) -> Vec<String> {
+        self.languages.borrow().tags()
     }
 
     /// Sets whether the shaper is measuring table cell content for autofit sizing, returning the
@@ -2916,6 +2949,7 @@ impl<'a> Shaper<'a> {
         forked.east_asian_default = self.east_asian_default;
         forked.east_asian_default_in_use = self.east_asian_default_in_use;
         forked.measure_pass = self.measure_pass;
+        forked.languages = std::rc::Rc::clone(&self.languages);
         forked
     }
 
@@ -4339,8 +4373,8 @@ impl<'a> Shaper<'a> {
     }
 
     /// Assigns direction, East Asian language, font side, and punctuation half status to each
-    /// measured glyph of a run, and places spaces beside split complex-script text on
-    /// [`FontSide::Other`].
+    /// measured glyph of a run, places spaces beside split complex-script text on
+    /// [`FontSide::Other`], and gives each glyph the language of its font side.
     fn assign_font_sides(
         &self,
         props: &RunProps,
@@ -4384,6 +4418,10 @@ impl<'a> Shaper<'a> {
         }
         if split_complex {
             side_spaces_by_complex_script(measured);
+        }
+        let languages = self.run_languages(RunTags::of(props));
+        for glyph in measured.iter_mut() {
+            glyph.place.language = languages.of_side(glyph.side, all_complex);
         }
     }
 

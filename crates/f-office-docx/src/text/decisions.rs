@@ -171,6 +171,9 @@ pub struct ShaperSettings {
     /// Asian font is not `Times New Roman`, and keeping the East Asian room of a face's line
     /// exact in its height.
     pub(crate) use_word97_line_break_rules: crate::styles::CompatFlag,
+    /// The region of Word's machine, whose language a run's text takes where the run names
+    /// none.
+    pub(crate) region: crate::configuration::Region,
 }
 
 impl ShaperSettings {
@@ -211,7 +214,15 @@ impl ShaperSettings {
             dot_steps: None,
             suppress_top_spacing_wp,
             use_word97_line_break_rules,
+            region: crate::configuration::Region::default(),
         }
+    }
+
+    /// Returns a copy for a machine of the region `region`.
+    #[must_use]
+    pub(crate) const fn with_region(mut self, region: crate::configuration::Region) -> Self {
+        self.region = region;
+        self
     }
 
     /// Returns a copy with Southeast Asian word-boundary line breaking configured.

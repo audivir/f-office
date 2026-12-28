@@ -25,7 +25,7 @@ use crate::layout::{
 };
 use crate::parts::{self, Reading};
 use crate::pass_loop::{PassDecision, PassLoop};
-use crate::text::{Shaper, ShaperSettings};
+use crate::text::Shaper;
 use crate::text_blocks::TextBlock;
 use crate::text_map::{TextMap, turned_apart};
 use crate::web_settings::{HtmlDivs, HtmlDivsCache};
@@ -814,8 +814,9 @@ impl EditableLayoutEngine {
         let body = &self.parsed.body.blocks;
         let before =
             text_addresses::paragraphs_and_tables(body.get(..blocks.start).unwrap_or_default());
+        let notes = (&*self.parsed.notes, &*self.parsed.endnotes);
         let (paragraphs, open) =
-            text_addresses::body_paragraphs(body.get(blocks).unwrap_or_default(), before);
+            text_addresses::body_paragraphs(body.get(blocks).unwrap_or_default(), before, notes);
         self.text_map.upsert_paragraphs(paragraphs);
         open
     }
@@ -2281,7 +2282,7 @@ impl EditableLayoutEngine {
         );
         let context = self.build_context(&html_divs, art, earlier);
         let stories = context.for_stories();
-        let shaper_settings = self.shaper_settings();
+        let shaper_settings = self.parsed.shaper_settings(&self.profile);
         let shaper = Shaper::new(
             &font_choice,
             &self.parsed.theme,
@@ -2333,16 +2334,6 @@ impl EditableLayoutEngine {
             proofing_languages: parsed.proofing_languages.as_deref(),
             hyphenation_patterns: &parsed.hyphenation_patterns,
         }
-    }
-
-    fn shaper_settings(&self) -> ShaperSettings {
-        ShaperSettings::of(
-            &self.parsed.settings,
-            &self.parsed.quirks,
-            self.parsed.device.dot_size(),
-        )
-        .with_sea_line_break(self.profile.sea_line_break())
-        .with_template_run_defaults(self.parsed.styles.template_run_defaults())
     }
 }
 

@@ -20,7 +20,7 @@ use f_office_warnings::Name;
 use f_office_xml::NodeId;
 
 use crate::body::{Block, DrawingMut, visit_drawings};
-use crate::ns::{A, ASVG, O, PIC, R, SVG_BLIP_URI};
+use crate::ns::{A, ASVG, O, PIC, R, SVG_BLIP_URI, WP};
 use crate::reader::PartReader;
 use crate::warnings::{Drawing, Reason};
 
@@ -115,6 +115,9 @@ pub struct Picture {
     /// Aspect-ratio fit mode for a VML `<v:fill type="frame"/>` picture fill, resolved once the
     /// image is attached in [`attach_images`].
     pub(crate) fill_aspect: FillAspect,
+    /// The text that describes the drawing of a picture that is a drawing of its own
+    /// (`wp:docPr/@descr` of `wp:inline` or `wp:anchor`), when it is not empty.
+    pub(crate) alt: Option<Box<str>>,
 }
 
 /// The outer shadow of a picture, with the part that holds the picture, which a layout that
@@ -232,6 +235,22 @@ pub(crate) fn fit_aspect_to_twips(
     }
 }
 
+impl Picture {
+    /// The figure that a tagged PDF shows for the picture of an inline drawing: a DrawingML
+    /// picture's, with the text that describes its drawing; none for a VML picture.
+    pub(crate) fn figure(&self) -> Option<crate::item_sources::Figure> {
+        (!self.from_vml).then(|| crate::item_sources::Figure::described_by(self.alt.as_deref()))
+    }
+}
+
+/// The text that describes the drawing `drawing` (`wp:inline` or `wp:anchor`): the
+/// `descr` of its `wp:docPr`, when that is not empty.
+pub(crate) fn alternative_text(doc: &f_office_xml::Document, drawing: NodeId) -> Option<Box<str>> {
+    let properties = doc.child(drawing, WP, "docPr")?;
+    let descr = doc.attribute(properties, None, "descr")?;
+    (!descr.is_empty()).then(|| descr.into())
+}
+
 /// The drawn extent (`pic:spPr/a:xfrm/a:ext`) of `pic`, when both `cx` and `cy` read as
 /// positive lengths.
 fn drawn_extent(doc: &f_office_xml::Document, pic: NodeId) -> Option<(Length, Length)> {
@@ -249,9 +268,10 @@ fn drawn_extent(doc: &f_office_xml::Document, pic: NodeId) -> Option<(Length, Le
 }
 
 impl Picture {
-    /// Reads the picture of an inline drawing (`wp:inline`) whose picture lies in `frame`, its
-    /// box in the drawing's box. A drawing that holds no picture, a picture without an embedded
-    /// image, and a picture rotated by an angle other than whole quarter turns give `None`.
+    /// Reads the picture of an inline drawing (`wp:inline`) or a floating one (`wp:anchor`)
+    /// whose picture lies in `frame`, its box in the drawing's box, with the text that describes
+    /// the drawing. A drawing that holds no picture, a picture without an embedded image, and a
+    /// picture rotated by an angle other than whole quarter turns give `None`.
     ///
     /// The picture takes its frame's size (or, under `PictureAspect::DrawnExtent`, its drawn
     /// extent's aspect) scaled to fit inside the frame cut to whole twips, as Word draws it.
@@ -269,7 +289,11 @@ impl Picture {
             .turned_pictures()
             .fit_size((frame.width(), frame.height()), drawn_extent(doc, pic));
         let fitted = Edges::placed(frame.left, frame.top, width, height)?;
-        Self::from_pic(reader, pic, fitted)
+        let picture = Self::from_pic(reader, pic, fitted)?;
+        Some(Self {
+            alt: alternative_text(doc, inline),
+            ..picture
+        })
     }
 
     /// Reads a picture (`pic:pic`) that lies in `frame`, its box in the drawing's box, as
@@ -463,6 +487,7 @@ impl Picture {
             from_vml: false,
             fill: None,
             fill_aspect: FillAspect::Ignore,
+            alt: None,
         }
     }
 

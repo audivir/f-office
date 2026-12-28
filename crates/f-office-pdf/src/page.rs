@@ -140,7 +140,7 @@ pub(crate) struct PagePlace<'a> {
 /// when it has marked content of the structure.
 pub(crate) struct PageMarks<'a> {
     pub(crate) page: usize,
-    pub(crate) marks: &'a [ItemMark],
+    pub(crate) marks: &'a [ItemMark<'a>],
     pub(crate) struct_parents: Option<i32>,
 }
 
@@ -287,13 +287,13 @@ fn write_marked_items<W: Write>(
 /// The marks of a tagged page not met yet, in the order of its tags, which the check of the
 /// structure made as long as the walk of the page's items, and the page's place.
 struct MarkWalk<'m> {
-    marks: std::slice::Iter<'m, ItemMark>,
+    marks: std::slice::Iter<'m, ItemMark<'m>>,
     page: usize,
 }
 
-impl MarkWalk<'_> {
+impl<'m> MarkWalk<'m> {
     /// The mark of the next item of the walk.
-    fn next(&mut self) -> Result<ItemMark, Error> {
+    fn next(&mut self) -> Result<ItemMark<'m>, Error> {
         let page = self.page;
         self.marks
             .next()

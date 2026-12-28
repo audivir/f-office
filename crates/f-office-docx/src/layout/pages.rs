@@ -29,7 +29,15 @@ use super::{
     BodyTop, Kind, Layout, LineStory, PartStory, PlacedLine, Story, StoryKind, StoryNumbers,
 };
 use super::{art_borders, piece_borders};
-use crate::item_sources::ItemSource;
+use crate::item_sources::{Figure, FigureId, ItemSource};
+
+/// The items of a story that a layout of its own laid out, with their item sources and the
+/// figures that those sources name by their places among them.
+#[derive(Debug, Default)]
+pub(super) struct StoryItems {
+    pub(super) items: SourcedItems,
+    pub(super) figures: Vec<Figure>,
+}
 
 /// Combines the current page's effective vertical alignment with a continuous section that starts
 /// on the same page. Word applies `both` whenever any section on the page sets `both`, preserves a
@@ -44,8 +52,8 @@ pub(super) const fn join_page_align(current: PageAlign, next: PageAlign) -> Page
 }
 
 /// Shifts stacked floating items in `range` down by `dy`.
-fn shift_layer(layer: &mut [(u64, Item)], range: Range<usize>, dy: Length) {
-    for (_, item) in layer.get_mut(range).into_iter().flatten() {
+fn shift_layer(layer: &mut [(u64, Item, ItemSource)], range: Range<usize>, dy: Length) {
+    for (_, item, _) in layer.get_mut(range).into_iter().flatten() {
         move_items(std::slice::from_mut(item), dy);
     }
 }
@@ -553,22 +561,38 @@ impl<'a> Layout<'a> {
     }
 
     /// Lays out a footnote, whose `w:footnoteRef` marks show its number, with the margins of
-    /// `section`, and gives the records of its lines too.
+    /// `section`, and gives the records of its lines too, and its items with their item
+    /// sources and figures.
     pub(super) fn placed_note(
         &mut self,
         section: &Section,
         note: Footnote<'_>,
         top: Length,
         number: NoteNumber,
-    ) -> (Vec<Item>, Length, Vec<PlacedLine>) {
+    ) -> (StoryItems, Length, Vec<PlacedLine>) {
         let story = self.footnote_story(number, note.id);
-        self.placed_story(section, note.blocks, top, story)
+        self.sourced_story(section, note.blocks, top, story, |_| Length::ZERO)
+    }
+
+    /// Adds the items of `story`, a story that a layout of its own laid out, after the page's
+    /// items, each with its item source, and its figures to this layout's figures.
+    pub(super) fn add_story_items(&mut self, story: StoryItems) {
+        let StoryItems { mut items, figures } = story;
+        if !figures.is_empty() {
+            let ids: Vec<Option<FigureId>> = (figures.into_iter())
+                .map(|figure| self.output.add_figure(figure))
+                .collect();
+            for source in &mut items.sources {
+                *source = source.with_figure_ids(&ids);
+            }
+        }
+        self.items.extend_sourced(items);
     }
 
     /// Lays out the lines of a footnote from the line `from` to the line `to`, or to its end,
     /// with the margins of `section` and the top of the first of them at `top`: the part of a footnote that stands on one
-    /// page when the footnote goes on to the next. Gives the items, the records of the lines,
-    /// and the height of the footnote's lines before `from`.
+    /// page when the footnote goes on to the next. Gives the items with their item sources, the
+    /// records of the lines, and the height of the footnote's lines before `from`.
     pub(super) fn note_lines(
         &mut self,
         section: &Section,
@@ -576,13 +600,13 @@ impl<'a> Layout<'a> {
         top: Length,
         number: NoteNumber,
         (from, to): (usize, Option<usize>),
-    ) -> (Vec<Item>, Vec<PlacedLine>, Length) {
+    ) -> (StoryItems, Vec<PlacedLine>, Length) {
         let story = self.footnote_story(number, note.id);
         let mut layout = self.story_layout(section, note.blocks, Length::ZERO, story);
         let placed = std::mem::take(&mut layout.output.placed);
         let to = to.unwrap_or(placed.len()).min(placed.len());
         let Some(first) = placed.get(from) else {
-            return (Vec::new(), Vec::new(), Length::ZERO);
+            return (StoryItems::default(), Vec::new(), Length::ZERO);
         };
         let cut = first.top;
         // A carried line's items join the page later, so a range from or to one is empty.
@@ -593,8 +617,8 @@ impl<'a> Layout<'a> {
             .item
             .index()
             .zip(end)
-            .map_or_default(|(start, end)| layout.items.cloned(start..end));
-        super::table::move_items(&mut items, top - cut);
+            .map_or_default(|(start, end)| layout.items.cloned_sourced(start..end));
+        super::table::move_items(&mut items.items, top - cut);
         let page = self.output.pages.len();
         let lines = placed
             .get(from..to)
@@ -611,7 +635,8 @@ impl<'a> Layout<'a> {
                 line
             })
             .collect();
-        (items, lines, cut)
+        let figures = std::mem::take(&mut layout.output.figures);
+        (StoryItems { items, figures }, lines, cut)
     }
 
     /// Lays out blocks as [`Self::story_in`] does, and gives the records of their lines too,
@@ -639,6 +664,20 @@ impl<'a> Layout<'a> {
         story: Story,
         drop: impl FnOnce(&[PlacedLine]) -> Length,
     ) -> (Vec<Item>, Length, Vec<PlacedLine>) {
+        let (story, y, lines) = self.sourced_story(section, blocks, top, story, drop);
+        (story.items.items, y, lines)
+    }
+
+    /// [`Self::placed_story_dropping_last`] that gives the story's items with their item
+    /// sources and figures.
+    fn sourced_story(
+        &mut self,
+        section: &Section,
+        blocks: &[Block],
+        top: Length,
+        story: Story,
+        drop: impl FnOnce(&[PlacedLine]) -> Length,
+    ) -> (StoryItems, Length, Vec<PlacedLine>) {
         let page = self.output.pages.len();
         let part = story.kind.part(|| self.output.story_parts.take(page));
         let mut layout = self.story_layout(section, blocks, top, story);
@@ -669,7 +708,9 @@ impl<'a> Layout<'a> {
             })
             .collect();
         let y = layout.end_of_story();
-        (layout.page_items(), y, lines)
+        let items = layout.placed_page_items().0;
+        let figures = std::mem::take(&mut layout.output.figures);
+        (StoryItems { items, figures }, y, lines)
     }
 
     /// Lays out blocks from `top` on one endless page with the margins of `section`, as
@@ -1344,23 +1385,22 @@ impl<'a> Layout<'a> {
     /// of the items of its body entries among them, and the range of those items, between the
     /// drawings behind the text and those in front of it.
     fn placed_page_items(&mut self) -> (SourcedItems, BodyPlaces, Range<usize>) {
-        let stacked = |mut layer: Vec<(u64, Item)>| {
-            layer.sort_by_key(|(stack, _)| *stack);
-            layer.into_iter().map(|(_, item)| item)
+        let stacked = |mut layer: Vec<(u64, Item, ItemSource)>| {
+            layer.sort_by_key(|(stack, _, _)| *stack);
+            layer.into_iter().map(|(_, item, source)| (item, source))
         };
         let prefix = self.behind.len() + self.items.page_fills_len();
-        let mut items: Vec<Item> = stacked(std::mem::take(&mut self.behind)).collect();
-        let mut sources = vec![ItemSource::Other; items.len()];
+        let (mut items, mut sources): (Vec<Item>, Vec<ItemSource>) =
+            stacked(std::mem::take(&mut self.behind)).unzip();
         let (mut body, places, mut body_sources) = self.items.take();
         let start = items.len();
         items.append(&mut body);
         sources.append(&mut body_sources);
         let body = start..items.len();
-        items.extend(stacked(std::mem::take(&mut self.front)));
-        sources.extend(std::iter::repeat_n(
-            ItemSource::Other,
-            items.len() - body.end,
-        ));
+        let (mut front, mut front_sources): (Vec<Item>, Vec<ItemSource>) =
+            stacked(std::mem::take(&mut self.front)).unzip();
+        items.append(&mut front);
+        sources.append(&mut front_sources);
         let places = BodyPlaces::new(prefix, places);
         (SourcedItems { items, sources }, places, body)
     }
@@ -1479,10 +1519,10 @@ impl<'a> Layout<'a> {
         }
         let page = self.output.pages.len();
         self.items.move_all_down(dy);
-        for (_, item) in &mut self.behind {
+        for (_, item, _) in &mut self.behind {
             move_items(std::slice::from_mut(item), dy);
         }
-        for (_, item) in &mut self.front {
+        for (_, item, _) in &mut self.front {
             move_items(std::slice::from_mut(item), dy);
         }
         for line in &mut self.output.placed {

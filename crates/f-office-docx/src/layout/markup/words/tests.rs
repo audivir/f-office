@@ -239,7 +239,7 @@ fn paragraph_with(change: impl FnOnce(&mut ParaProps)) -> ParaProps {
 fn words_of_alignments_indents_and_spacing() {
     let plain = ParaProps::default();
     let fifteen = Length::from_twips(300).unwrap_or_default();
-    let cases = [
+    let cases = vec![
         (
             paragraph_with(|p| p.alignment = Some(Alignment::Center)),
             "Centred",

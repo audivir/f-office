@@ -229,7 +229,7 @@ fn write_xyz_dest(
 
 /// Converts a top-left display-list rectangle on a page of height `page_height` into a valid
 /// PDF bottom-left `Rect`, returning `None` when the rectangle is empty or non-finite.
-fn link_pdf_rect(rect: PdfRect, page_height: Length) -> Option<Rect> {
+pub(crate) fn link_pdf_rect(rect: PdfRect, page_height: Length) -> Option<Rect> {
     let x1 = points(rect.x.min(rect.x + rect.width));
     let x2 = points(rect.x.max(rect.x + rect.width));
     let y_top = points(page_height - rect.y.min(rect.y + rect.height));

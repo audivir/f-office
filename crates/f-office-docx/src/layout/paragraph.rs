@@ -1285,6 +1285,7 @@ impl Layout<'_> {
                 let _ = self.floating(
                     paragraph,
                     (top, &[], &resolved.props, None),
+                    resolved.language,
                     &[],
                     super::floating::FloatingFilter::All,
                 );
@@ -1824,6 +1825,7 @@ impl Layout<'_> {
         let waiting = self.floating(
             paragraph,
             (drawings_top, &lines, &resolved.props, mark),
+            resolved.language,
             &later,
             FloatingFilter::WrappedOnly,
         );
@@ -2370,6 +2372,7 @@ impl Layout<'_> {
         let mut waiting = self.floating(
             paragraph,
             (drawings_top, &lines, &props, mark_face),
+            resolved.language,
             later,
             filter,
         );
@@ -2632,6 +2635,7 @@ impl Layout<'_> {
             frame,
             (piece, normal),
             ((index, lines.len(), paragraph.id), first),
+            resolved.language,
             (
                 bidi,
                 stays_on_page,
@@ -5020,16 +5024,17 @@ fn anchors_drawings(paragraph: &Paragraph, later: &[usize]) -> bool {
         .any(|(index, _)| !later.contains(&index))
 }
 
-/// The place of line `index` of a paragraph of `count` lines with the ID `paragraph`, which
-/// lies in the piece `narrowed` that the wraps of its page leave, or else at `normal`, the
-/// start and width in its column that the paragraph's frame `frame` gives: a wrap on the line's
-/// left moves its start to the piece's wrap edge, and the line keeps part of its start past
-/// it. The first line's own indent counts on a left-to-right line that starts at its indent;
-/// `first` says whether the line is the paragraph's first.
+/// The place of line `index` of a paragraph of `count` lines with the ID `paragraph` and the
+/// language `language`, which lies in the piece `narrowed` that the wraps of its page leave,
+/// or else at `normal`, the start and width in its column that the paragraph's frame `frame`
+/// gives: a wrap on the line's left moves its start to the piece's wrap edge, and the line
+/// keeps part of its start past it. The first line's own indent counts on a left-to-right
+/// line that starts at its indent; `first` says whether the line is the paragraph's first.
 fn line_place(
     frame: &Frame,
     (narrowed, normal): (Option<floating::NarrowedPiece>, (Length, Length)),
     ((index, count, paragraph), first): ((usize, usize, crate::body::ParagraphId), bool),
+    language: Option<crate::item_sources::LanguageId>,
     (bidi, stays_on_page, before_rule, center_group_width): (bool, bool, bool, Option<Length>),
 ) -> LinePlace {
     let (start, width) = narrowed.map_or(normal, |piece| (piece.start, piece.width));
@@ -5051,6 +5056,7 @@ fn line_place(
         center_group_width,
         equation_line: super::line::EquationLine::Whole,
         paragraph,
+        language,
     }
 }
 

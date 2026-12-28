@@ -232,6 +232,8 @@ impl Document {
                     fonts,
                     item_sources: Vec::new(),
                     table_cells: Vec::new(),
+                    languages: Vec::new(),
+                    figures: Vec::new(),
                     language: None,
                 };
                 let progress = LayoutProgress {
@@ -393,6 +395,8 @@ pub(crate) fn finish_laid_out(
         page_numbers,
         bookmark_pages,
         item_sources,
+        languages,
+        figures,
         language,
     } = laid_out.value;
     #[cfg(any(test, feature = "development"))]
@@ -411,6 +415,8 @@ pub(crate) fn finish_laid_out(
         page_numbers,
         bookmark_pages,
         item_sources,
+        languages,
+        figures,
         language,
     } = laid_out.value;
     let list = post_process_list(list, &writer, &mut warnings);
@@ -431,6 +437,8 @@ pub(crate) fn finish_laid_out(
         fonts,
         item_sources,
         table_cells,
+        languages,
+        figures,
         language,
     };
     (doc, warnings)

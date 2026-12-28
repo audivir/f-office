@@ -928,7 +928,7 @@ fn leaves_out_a_drawing_beyond_the_range_of_a_length_with_a_warning() {
         ..shape.clone()
     };
     // The whole box, and the frame of a chart's columns.
-    layout.show_floating((&shape, Size::of(&shape)), (far, Length::ZERO), page);
+    layout.show_floating((&shape, Size::of(&shape)), (far, Length::ZERO), page, None);
     let items = layout.draw_sized((&chart, Size::of(&chart)), Length::ZERO, far);
     assert_eq!(items.len(), 0);
     let skipped = |drawing| Warning::DrawingSkipped {

@@ -65,7 +65,8 @@ pub use f_office_docx::{
     EditableLayoutEngine, EndHyphen, FastPathBailout, HyphenationLanguage, HyphenationLoadError,
     HyphenationPatterns, IncrementalEditUpdate, LineTextEnd, LineTurn, LinkTarget,
     NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason, Region, StoryBookmark,
-    StoryLink, StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster, TextLine, TextStory,
+    StoryLink, StoryNoteReference, StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster,
+    TextLine, TextStory,
 };
 pub use f_office_docx::{
     Alignment, BlockFormat, BlockFormats, BorderLine, BorderSide, BorderStyle, CellFormat,
@@ -360,6 +361,11 @@ pub struct Document {
     /// The cells of the rows of each table of the body, which the cells of the item sources
     /// name.
     table_cells: Vec<f_office_docx::TableCells>,
+    /// The language tags that the item sources and their glyphs name, in the order of their
+    /// identifiers.
+    languages: Vec<String>,
+    /// The figures that the item sources name, in the order of their identifiers.
+    figures: Vec<f_office_docx::Figure>,
     /// The document language, as a BCP 47 language tag.
     language: Option<String>,
 }

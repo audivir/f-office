@@ -1,8 +1,9 @@
-//! The hyperlinks and the bookmarks of a paragraph by the runs that hold them, and where they lie
-//! in the paragraph's story text, for a viewer that follows a link to its target; and the
-//! elements that the paragraph and its runs were read from, for an editor that maps that text
-//! to its source.
+//! The hyperlinks, the bookmarks and the note references of a paragraph by the runs that hold
+//! them, and where they lie in the paragraph's story text, for a viewer that follows a link to
+//! its target; and the elements that the paragraph and its runs were read from, for an editor
+//! that maps that text to its source.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use crate::body::links::{LinkMark, LinkTarget};
@@ -10,10 +11,12 @@ use crate::body::{Content, Paragraph};
 use crate::item_sources::RunRange;
 use crate::layout::RunSpan;
 use crate::source_span::ParagraphSpans;
-use crate::text_map::{StoryBookmark, StoryLink};
+use crate::text_addresses::NoteStories;
+use crate::text_blocks::AddressStep;
+use crate::text_map::{StoryBookmark, StoryLink, StoryNoteReference};
 
-/// The hyperlinks and the bookmarks of a paragraph by the runs that hold them, and the elements
-/// that the paragraph and its runs were read from (**Run marks**).
+/// The hyperlinks, the bookmarks and the note references of a paragraph by the runs that hold
+/// them, and the elements that the paragraph and its runs were read from (**Run marks**).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RunMarks {
     /// The hyperlinks whose text lies in the paragraph, with the runs of their text.
@@ -21,6 +24,9 @@ pub(crate) struct RunMarks {
     /// The names of the bookmarks that start in the paragraph, each with the index of the run
     /// that holds its start.
     bookmarks: Vec<(String, u32)>,
+    /// The references to normal notes in the paragraph, each with the index of the run that
+    /// holds it and the story of its note.
+    notes: Vec<(u32, AddressStep)>,
     /// The source spans of the paragraph and its runs; none for a paragraph that F-Office made
     /// itself.
     spans: Option<Arc<ParagraphSpans>>,
@@ -110,9 +116,25 @@ impl RunMarks {
         });
     }
 
-    /// Whether the paragraph has no link, no bookmark and no source spans.
+    /// Adds the references of the runs of `paragraph` to the normal notes whose stories `notes`
+    /// gives.
+    pub(crate) fn refer(&mut self, paragraph: &Paragraph, notes: &NoteStories) {
+        for (place, run) in paragraph.runs.iter().enumerate() {
+            let index = u32::try_from(place).unwrap_or(u32::MAX);
+            let referred = run
+                .content
+                .iter()
+                .filter_map(|content| notes.referred(content));
+            self.notes.extend(referred.map(|story| (index, story)));
+        }
+    }
+
+    /// Whether the paragraph has no link, no bookmark, no note reference and no source spans.
     pub(crate) fn is_empty(&self) -> bool {
-        self.links.is_empty() && self.bookmarks.is_empty() && self.spans.is_none()
+        self.links.is_empty()
+            && self.bookmarks.is_empty()
+            && self.notes.is_empty()
+            && self.spans.is_none()
     }
 
     /// The source spans of the paragraph and its runs; none for a paragraph that F-Office made
@@ -121,29 +143,23 @@ impl RunMarks {
         self.spans.as_ref()
     }
 
-    /// The hyperlinks and the bookmarks in the paragraph's story text, which is `length` bytes
-    /// long and whose runs' glyphs lie at `spans`. A link spans the glyphs of its runs, and a
-    /// link whose runs show no glyph is left out. A bookmark lies at the first glyph of its run
-    /// or of a later one, or at the end of the text. The links come in the order of their
-    /// starts, a link before the links inside it.
+    /// The hyperlinks, the bookmarks and the note references in the paragraph's story text,
+    /// which is `length` bytes long and whose runs' glyphs lie at `spans`. A link spans the
+    /// glyphs of its runs, and a link whose runs show no glyph is left out. A bookmark lies at
+    /// the first glyph of its run or of a later one, or at the end of the text. The links come
+    /// in the order of their starts, a link before the links inside it. A note reference spans
+    /// the glyphs of its run, and one whose run shows no glyph, such as a reference whose mark
+    /// the text after it gives, is left out; the references come in the order of their runs.
     pub(crate) fn placed(
         &self,
         spans: &[RunSpan],
         length: u32,
-    ) -> (Vec<StoryLink>, Vec<StoryBookmark>) {
+    ) -> (Vec<StoryLink>, Vec<StoryBookmark>, Vec<StoryNoteReference>) {
         let mut links: Vec<StoryLink> = self
             .links
             .iter()
             .filter_map(|link| {
-                let runs = link.first..=link.last;
-                let inside = spans
-                    .iter()
-                    .filter(|span| span.run.is_some_and(|run| runs.contains(&run)));
-                let (start, end) = inside.fold(None, |found: Option<(u32, u32)>, span| {
-                    Some(found.map_or((span.start, span.end), |(start, end)| {
-                        (start.min(span.start), end.max(span.end))
-                    }))
-                })?;
+                let (start, end) = shown_bytes(spans, link.first..=link.last)?;
                 Some(StoryLink::new(
                     (start, end),
                     RunRange::new(link.first, link.last),
@@ -164,8 +180,25 @@ impl RunMarks {
                 StoryBookmark::new(name.clone(), offset)
             })
             .collect();
-        (links, bookmarks)
+        let notes = (self.notes.iter())
+            .filter_map(|&(run, story)| {
+                let bytes = shown_bytes(spans, run..=run)?;
+                Some(StoryNoteReference::new(bytes, run, story))
+            })
+            .collect();
+        (links, bookmarks, notes)
     }
+}
+
+/// The bytes of a paragraph's story text, whose runs' glyphs lie at `spans`, from the first to
+/// the last glyph of the runs `runs`; none when those runs show no glyph.
+fn shown_bytes(spans: &[RunSpan], runs: RangeInclusive<u32>) -> Option<(u32, u32)> {
+    let inside = (spans.iter()).filter(|span| span.run.is_some_and(|run| runs.contains(&run)));
+    inside.fold(None, |found, span| {
+        Some(found.map_or((span.start, span.end), |(start, end)| {
+            (start.min(span.start), end.max(span.end))
+        }))
+    })
 }
 
 #[cfg(test)]

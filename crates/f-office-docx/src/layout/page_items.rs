@@ -9,7 +9,7 @@ use f_office_paint::{GroupPlaces, Item};
 use f_office_units::{Edges, Length};
 
 use super::table::{CellClips, move_items};
-use crate::item_sources::{ItemSource, ParagraphPart, RunRange};
+use crate::item_sources::{FigureId, ItemSource, LanguageId, ParagraphPart, RunRange, walked};
 use lines::BorderLines;
 pub(in crate::layout) use lines::LineMark;
 pub(in crate::layout) use places::{BodyPlaces, ItemPlaces};
@@ -351,9 +351,16 @@ impl PageItems {
             .flat_map(|(at, entry)| entry.items().iter().map(move |item| (at, item)))
     }
 
-    /// The items of the entries at the places `places`, copied, in the order of painting.
-    pub(in crate::layout) fn cloned(&self, places: Range<usize>) -> Vec<Item> {
-        self.placed(places).map(|(_, item)| item.clone()).collect()
+    /// The items of the entries at the places `places`, copied, in the order of painting, each
+    /// with the item source of its entry.
+    pub(in crate::layout) fn cloned_sourced(&self, places: Range<usize>) -> SourcedItems {
+        let mut out = SourcedItems::default();
+        for (at, item) in self.placed(places) {
+            out.items.push(item.clone());
+            out.sources
+                .push(self.sources.get(at).copied().unwrap_or_default());
+        }
+        out
     }
 
     /// The items of the entries from the place `from` on, to change in place.
@@ -379,19 +386,33 @@ impl PageItems {
     }
 
     /// Makes the items that come next show the label of their paragraph alone, when `label`
-    /// holds, and else the characters of the runs `runs` of its text, when the item source that
-    /// the layout set is a paragraph's, and gives the source that it replaces.
+    /// holds, and else the characters of the runs `runs` of its text, and both in the language
+    /// `language`, when the item source that the layout set is a paragraph's, and gives the
+    /// source that it replaces.
     pub(in crate::layout) const fn show_part(
         &mut self,
         label: bool,
-        runs: Option<RunRange>,
+        (runs, language): (Option<RunRange>, Option<LanguageId>),
     ) -> ItemSource {
         let before = self.source;
         self.source = if label {
-            before.with_part(ParagraphPart::Label, None)
+            before.with_part(ParagraphPart::Label, (None, language))
         } else {
-            before.with_part(ParagraphPart::Text, runs)
+            before.with_part(ParagraphPart::Text, (runs, language))
         };
+        before
+    }
+
+    /// Whether the item source that the layout set is a paragraph's.
+    pub(in crate::layout) const fn shows_paragraph(&self) -> bool {
+        matches!(self.source, ItemSource::Paragraph(_))
+    }
+
+    /// Makes the items that come next show the figure `figure` of their paragraph, when the item
+    /// source that the layout set is a paragraph's, and gives the source that it replaces.
+    pub(in crate::layout) const fn show_figure(&mut self, figure: FigureId) -> ItemSource {
+        let before = self.source;
+        self.source = before.with_figure(figure);
         before
     }
 
@@ -400,6 +421,29 @@ impl PageItems {
         for item in items {
             self.push(item);
         }
+    }
+
+    /// Adds `items` after the others, each with its own item source. An entry has one source,
+    /// so a group whose items have sources of their own takes the source of its items as a
+    /// whole ([`ItemSource::of_group`]).
+    pub(in crate::layout) fn extend_sourced(&mut self, items: SourcedItems) {
+        let outside = self.source;
+        let mut sources = items.sources.as_slice();
+        for item in items.items {
+            let (source, taken) = match (sources.first(), &item) {
+                (Some(ItemSource::Group), Item::Group(group)) => {
+                    let inner = sources.get(1..).unwrap_or_default();
+                    let count = walked(&group.items, inner);
+                    let source = ItemSource::of_group(inner.get(..count).unwrap_or_default());
+                    (source, count + 1)
+                }
+                (source, _) => (source.copied().unwrap_or_default(), 1),
+            };
+            sources = sources.get(taken..).unwrap_or_default();
+            self.source = source;
+            self.push(item);
+        }
+        self.source = outside;
     }
 
     /// Moves all of `items` after the others, and leaves `items` empty.

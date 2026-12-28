@@ -16,7 +16,7 @@ use super::shadow_path::{self, DevicePlace};
 use super::shift::{inner_mark_shrink_leading, inner_mark_shrink_trailing};
 use crate::character_class::CharacterClass;
 use crate::grid::{self, Device, Exact, Rounding};
-use crate::item_sources::RunRange;
+use crate::item_sources::{Figure, ItemSource, LanguageId, RunRange};
 use crate::layout::floating::Size;
 use crate::layout::horizontal_runs::{self, HorizontalPlace};
 use crate::layout::metafile::PictureCut;
@@ -31,8 +31,10 @@ use crate::text::{
     TextRelief,
 };
 
+mod language_parts;
 mod split;
 
+use language_parts::LanguageParts;
 use split::{SplitEdge, SplitRuns};
 
 /// The visual order of a line's pieces as [`crate::layout::bidi::visual`] produced it, along
@@ -481,7 +483,10 @@ impl Layout<'_> {
         let off_grid = self.device.snap(size) != size;
         let text_start = self.starts_text(&glyph, ctx.origin.text_from);
         let right_to_left = st.edge_steps.numbers.is_some() && in_rtl;
-        let starts = st.run.is_none() || visual_start(text_start, right_to_left, st.before);
+        // The writer ends a text object where the language of the text changes.
+        let starts = (st.run.as_ref())
+            .is_none_or(|run| run.languages.changes(glyph.place.language))
+            || visual_start(text_start, right_to_left, st.before);
         st.before = Some((right_to_left, text_start));
         ctx.marks
             .tell(index, &mut st.objects, &mut st.edge_steps.objects);
@@ -761,6 +766,7 @@ impl Layout<'_> {
             split: (edge_steps.split.take_left(), None),
             ..RunBuilder::new(glyph.face)
         });
+        builder.note_language(glyph.place.language);
         edge_steps
             .left_ends
             .write_before(index, (line, placed), builder);
@@ -1591,6 +1597,7 @@ impl Layout<'_> {
                             side: self.device.writer_side(glyph.side),
                             right_to_left,
                             text_start: self.starts_text(&glyph, origin.text_from),
+                            language: glyph.place.language,
                             equation: self.writer_equation_kind(&glyph),
                             off: (self.device).object_per_glyph(
                                 glyph.offset.1,
@@ -1935,6 +1942,7 @@ impl Layout<'_> {
             raised,
             picture: Some(index),
             run_face,
+            label,
             ..
         } = *piece
         else {
@@ -1998,6 +2006,7 @@ impl Layout<'_> {
             && box_cut.is_none()
             && !in_cell
             && decisions::inline_picture_cut(&self.context.quirks, || Some(())).is_some();
+        let shown = self.show_figure(picture.figure().filter(|_| !label));
         let base = self.items.len();
         let (items, pending) = match upright {
             Some(turn) => (
@@ -2033,9 +2042,21 @@ impl Layout<'_> {
         } else {
             self.items.extend(items);
         }
+        if let Some(shown) = shown {
+            self.items.set_source(shown);
+        }
         if let Some(clip) = pending {
             self.items.push_paragraph_picture(clip);
         }
+    }
+
+    /// Makes the items that come next show the figure `figure` of the paragraph whose items
+    /// the layout adds, when there is one and the items are a paragraph's, and gives the item
+    /// source that it replaces, which the caller sets back after the figure's items.
+    fn show_figure(&mut self, figure: Option<Figure>) -> Option<ItemSource> {
+        let figure = figure.filter(|_| self.items.shows_paragraph())?;
+        let id = self.output.add_figure(figure)?;
+        Some(self.items.show_figure(id))
     }
 
     /// Builds a deferred paragraph-band clip (plus optional multi-column gutter forwarding) for a
@@ -2572,9 +2593,13 @@ impl Layout<'_> {
             (exact_x + drawing.left, top, size)
         };
         let items = self.draw_sized((&drawing.shape, size), left, top);
+        let shown = self.show_figure(drawing.shape.figure());
         match self.chart_drawn_bounds((&drawing.shape, size), left, top) {
             Some(bounds) if self.cuts_inline_chart() => self.inline_chart(items, bounds),
             _ => self.items.extend(items),
+        }
+        if let Some(shown) = shown {
+            self.items.set_source(shown);
         }
     }
 
@@ -2787,8 +2812,11 @@ impl Layout<'_> {
         };
         run.step_edges.0 = origin.lead_end;
         // A run of the label alone shows that part of its paragraph, and any other run the
-        // characters of its paragraph's runs.
-        let shown = self.items.show_part(run.shows_label_alone(), run.runs);
+        // characters of its paragraph's runs; its fills and lines show the language that its
+        // text starts with, and its glyphs each their own.
+        let label = run.shows_label_alone();
+        let shown = (self.items).show_part(label, (run.runs, run.languages.first_language()));
+        let languages = std::mem::take(&mut run.languages);
         // On a centered line whose pieces' middles lie on one line, each run moves to its
         // face's place, in whole dots of the device.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -2847,16 +2875,62 @@ impl Layout<'_> {
             let emphasis_marks = face.emphasis.map_or_default(|em| {
                 build_emphasis_marks(&self.device, &face, em, &glyphs, &advances)
             });
-            let runs = match bold_outline {
-                Some(form) => form.runs(glyphs, &face),
-                None => vec![glyphs],
+            // A horizontal run that stands upright is drawn as a whole.
+            let languages = if horizontal.is_empty() {
+                languages
+            } else {
+                LanguageParts::default()
             };
-            for run in runs {
-                self.emit_glyph_run(&face, run, &horizontal, &upright_places, pushed);
-            }
+            self.emit_languages(
+                &face,
+                glyphs,
+                (&languages, label, shown),
+                (&horizontal, &upright_places, pushed, bold_outline),
+            );
             self.items.extend(emphasis_marks);
         }
         self.items.set_source(shown);
+    }
+
+    /// Emits `glyphs`, the finished glyphs of a run of `face`, as an item for each of their
+    /// parts in one language that `languages` holds ([`LanguageParts::cut`]), as the writer ends
+    /// a text object where the language of the text changes: each shows the characters of its
+    /// part in its language, or the label of their paragraph alone where `label` holds, as a part
+    /// of `outside`, the item source outside the run. A run that stays whole keeps the source
+    /// that the layout set for it, and so do the items after it. Each item is drawn with
+    /// `horizontal`, its glyphs' places of `upright_places`, `pushed` and `bold_outline`
+    /// ([`Self::emit_glyph_run`]).
+    fn emit_languages(
+        &mut self,
+        face: &Face,
+        glyphs: GlyphRun,
+        (languages, label, outside): (&LanguageParts, bool, ItemSource),
+        (horizontal, upright_places, pushed, bold_outline): (
+            &[HorizontalPlace],
+            &[Length],
+            Length,
+            Option<BoldOutline>,
+        ),
+    ) {
+        let whole = self.items.set_source(outside);
+        for piece in languages.cut(glyphs) {
+            let upright = if let Some(part) = piece.part {
+                self.items.show_part(label, (part.runs, part.language));
+                upright_places.get(piece.glyphs).unwrap_or_default()
+            } else {
+                self.items.set_source(whole);
+                upright_places
+            };
+            let runs = match bold_outline {
+                Some(form) => form.runs(piece.run, face),
+                None => vec![piece.run],
+            };
+            for run in runs {
+                self.emit_glyph_run(face, run, horizontal, upright, pushed);
+            }
+            self.items.set_source(outside);
+        }
+        self.items.set_source(whole);
     }
 
     /// Emits a finished glyph run onto the page, handling turned frames, color emoji expansion,
@@ -4041,6 +4115,9 @@ struct RunBuilder {
     /// The runs of its paragraph whose characters the glyphs of the line's pieces that it
     /// wrote show; none before the first glyph of a run.
     runs: Option<RunRange>,
+    /// Its glyphs by the language of their text, each language an item of its own once it is
+    /// drawn.
+    languages: LanguageParts,
 }
 
 impl RunBuilder {
@@ -4048,6 +4125,7 @@ impl RunBuilder {
         Self {
             labels: None,
             runs: None,
+            languages: LanguageParts::default(),
             face,
             text: String::new(),
             glyphs: Vec::new(),
@@ -4084,7 +4162,15 @@ impl RunBuilder {
     fn note_run(&mut self, run: Option<u32>) {
         if let Some(run) = run {
             self.runs = Some(self.runs.map_or(RunRange::one(run), |runs| runs.with(run)));
+            self.languages.note_run(run);
         }
+    }
+
+    /// Notes that what it writes next for a glyph of the line's pieces, the glyph and the
+    /// spaces and marks that the writer puts before it, has the language `language`, when it
+    /// has one.
+    fn note_language(&mut self, language: Option<LanguageId>) {
+        self.languages.note_language(self.glyphs.len(), language);
     }
 
     /// Whether an edge of its fill and lines lies inside a split cluster whose width on the
@@ -6712,6 +6798,8 @@ struct ObjectGlyph {
     right_to_left: bool,
     /// Whether the glyph starts a run of the document or a text piece.
     text_start: bool,
+    /// The language of the glyph's text, when it has one.
+    language: Option<LanguageId>,
     /// The glyph's equation kind ([`Device::writer_equation_kind`]).
     equation: grid::EquationKind,
     /// Whether the writer writes the glyph's object glyph by glyph because of it
@@ -6719,24 +6807,48 @@ struct ObjectGlyph {
     off: bool,
 }
 
+/// The run of the line that the count of text objects of [`off_baseline_marks`] keeps open:
+/// its face, which a tab or another face ends, and the language of its text, where the writer
+/// ends a text object when it changes, as the line's drawing does.
+#[derive(Clone, Copy, Debug, Default)]
+struct OpenRun {
+    face: Option<FaceIndex>,
+    language: Option<LanguageId>,
+}
+
+impl OpenRun {
+    /// Takes `glyph` into the run, and says whether it starts a run of the line, at another
+    /// face than the run's, or the text of another language.
+    fn take(&mut self, glyph: &ObjectGlyph) -> bool {
+        let same_face = self.face == Some(glyph.face);
+        let starts = !same_face || language_parts::changes(self.language, glyph.language);
+        self.language = if same_face {
+            glyph.language.or(self.language)
+        } else {
+            glyph.language
+        };
+        self.face = Some(glyph.face);
+        starts
+    }
+}
+
 /// For each of a line's `pieces`, whether it lies in a text object that the writer writes
 /// glyph by glyph because one of its glyphs is `off`: the objects that the writer starts
 /// otherwise, as the line's drawing starts them ([`grid::TextObjects::starts`]), where
 /// `rtl_marks` supplies reading-order full-object and leading-space starts. A glyph starts a
-/// run of the document or of the line at the line's start, after a tab, at another face, and
-/// where [`visual_start`] says so.
+/// run of the document or of the line at the line's start, after a tab, at another face, at
+/// another language, and where [`visual_start`] says so.
 fn off_baseline_marks(pieces: &[ObjectPiece], rtl_marks: &RtlObjectMarks) -> Vec<bool> {
     let mut marks = vec![false; pieces.len()];
     let mut objects = grid::TextObjects::default();
     let mut object: Vec<usize> = Vec::new();
     let mut off = false;
-    // The face of the line's open run, which a tab or another face ends.
-    let mut face = None;
+    let mut open = OpenRun::default();
     let mut before: Option<(bool, bool)> = None;
     for (index, piece) in pieces.iter().enumerate() {
         let glyph = match *piece {
             ObjectPiece::Tab => {
-                face = None;
+                open = OpenRun::default();
                 objects.restart();
                 continue;
             }
@@ -6744,23 +6856,20 @@ fn off_baseline_marks(pieces: &[ObjectPiece], rtl_marks: &RtlObjectMarks) -> Vec
                 objects.restart();
                 continue;
             }
-            ObjectPiece::Part { in_rtl, glyph } if in_rtl || face.is_some() => {
+            ObjectPiece::Part { in_rtl, glyph } if in_rtl || open.face.is_some() => {
                 off |= glyph.off;
                 continue;
             }
             ObjectPiece::Glyph(glyph) | ObjectPiece::Part { glyph, .. } => glyph,
         };
-        if face.is_some_and(|open| open != glyph.face) {
-            face = None;
-        }
-        let starts = face.is_none() || visual_start(glyph.text_start, glyph.right_to_left, before);
+        let starts =
+            open.take(&glyph) || visual_start(glyph.text_start, glyph.right_to_left, before);
         before = Some((glyph.right_to_left, glyph.text_start));
         rtl_marks.tell(index, &mut objects);
         objects.equation_kind(glyph.equation);
         if objects.starts(glyph.ch, glyph.side, starts) {
             mark_object(&mut marks, &mut object, std::mem::take(&mut off));
         }
-        face = Some(glyph.face);
         object.push(index);
         off |= glyph.off;
     }
@@ -7496,6 +7605,7 @@ mod tests {
                 side: crate::text::FontSide::Open,
                 right_to_left: true,
                 text_start,
+                language: None,
                 equation: crate::grid::EquationKind::Open,
                 off,
             })

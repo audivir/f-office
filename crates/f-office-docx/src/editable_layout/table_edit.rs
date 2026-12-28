@@ -262,8 +262,9 @@ impl EditableLayoutEngine {
             .filter(|block| matches!(block, Block::Table(_)))
             .count()
             + 1;
+        let notes = (&*self.parsed.notes, &*self.parsed.endnotes);
         let (paragraphs, open_after) =
-            text_addresses::table_rows_paragraphs(&table, table_number, rows.clone());
+            text_addresses::table_rows_paragraphs(&table, table_number, rows.clone(), notes);
         let opened_before = match self.parsed.body.blocks.get(block_idx) {
             Some(Block::Table(old)) => text_addresses::table_rows_leave_link_open(old, rows.end),
             _ => true,

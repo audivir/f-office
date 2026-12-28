@@ -16,6 +16,7 @@ use crate::floating::{
     TextTurn, Wrap, WrapSides,
 };
 use crate::grid::Rounding;
+use crate::item_sources::{ItemSource, LanguageId, ShownParagraph};
 use crate::lines::Line;
 use crate::params::{COMPOUND_LINE_THICK_PARTS, NARROWEST_WRAP};
 use crate::props::Align;
@@ -246,7 +247,9 @@ impl Layout<'_> {
     /// the first: each drawing placed down from its line on a target that counts from the line's
     /// top, and each of `later`, drawings placed down from the paragraph whose anchor an earlier
     /// layout of the paragraph found on a later page than its first line. The line that holds
-    /// the mark places each of them ([`Self::floating_on_line`]).
+    /// the mark places each of them ([`Self::floating_on_line`]). The paragraph has the
+    /// properties `props` and the language `language`, and a drawing that shows as a figure is
+    /// a figure of it.
     pub(super) fn floating(
         &mut self,
         paragraph: &Paragraph,
@@ -256,9 +259,11 @@ impl Layout<'_> {
             &crate::props::ParaProps,
             Option<crate::text::FaceIndex>,
         ),
+        language: Option<LanguageId>,
         later: &[usize],
         filter: FloatingFilter,
     ) -> Waiting {
+        let anchor = ShownParagraph::text_of(paragraph.id, (props, language), self.cell_place);
         let para_order = self.output.found.next_legacy_para();
         let column_shift =
             self.legacy_column_wrap_edge(lines.first(), lines.len() == 1, props, mark, para_order);
@@ -283,13 +288,7 @@ impl Layout<'_> {
             } else {
                 column_shift
             };
-            self.place_floating(
-                drawing,
-                origin,
-                para_order,
-                shift,
-                Some((paragraph.id, index)),
-            );
+            self.place_floating(drawing, origin, para_order, shift, (anchor, index));
         }
         Waiting {
             top,
@@ -297,6 +296,7 @@ impl Layout<'_> {
             placed_any,
             part: ((self.output.pages.len(), self.column_index), top),
             para_order,
+            anchor,
         }
     }
 
@@ -362,7 +362,7 @@ impl Layout<'_> {
                 from,
                 waiting.para_order,
                 shift,
-                Some((paragraph.id, mark_index)),
+                (waiting.anchor, mark_index),
             );
         }
         broke
@@ -650,16 +650,18 @@ impl Layout<'_> {
         (size, x, y, p.height, cell_top.is_some(), bottom_clamped)
     }
 
+    /// Places the floating drawing `drawing`, the drawing of the index `anchor.1` among the
+    /// floating drawings of the paragraph `anchor.0`, from the paragraph's place `paragraph`.
     fn place_floating(
         &mut self,
         drawing: &Floating,
         paragraph: Length,
         para_order: usize,
         column_shift: Length,
-        anchor: Option<(ParagraphId, usize)>,
+        anchor: (ShownParagraph, usize),
     ) {
         if let Some(page) = self.upright_page() {
-            self.place_upright(drawing, (paragraph, para_order), &page);
+            self.place_upright(drawing, (paragraph, para_order), &page, anchor.0);
             return;
         }
         let (size, x, y, page_height, from_cell, bottom_clamped) =
@@ -674,9 +676,14 @@ impl Layout<'_> {
             drawing,
             (x, y, size, height, paragraph),
             (upward, pinned),
-            (para_order, bottom_clamped, anchor),
+            (
+                para_order,
+                bottom_clamped,
+                Some((anchor.0.paragraph, anchor.1)),
+            ),
         );
-        self.show_floating((drawing, size), (x, y), (self.section.width, page_height));
+        let page = (self.section.width, page_height);
+        self.show_floating((drawing, size), (x, y), page, Some(anchor.0));
     }
 
     /// Whether this layout is filling a header or footer story.
@@ -1102,12 +1109,14 @@ impl Layout<'_> {
 
     /// Draws a floating drawing with its box of `size`, whose top left corner is at `x` and `y`
     /// on a page of `page` width and height, behind the text, in front of it, or in its table
-    /// cell.
+    /// cell. Its items are a figure of the paragraph `anchor` that anchors it when it shows as
+    /// a figure, and show no paragraph otherwise.
     fn show_floating(
         &mut self,
         (drawing, size): (&Floating, Size),
         (x, y): (Length, Length),
         page: (Length, Length),
+        anchor: Option<ShownParagraph>,
     ) {
         // A box whose edges lie beyond the range of a length is left out with a warning. No file
         // gives one today: every length that a reader takes lies within `Length::FILE_LIMIT`,
@@ -1123,6 +1132,11 @@ impl Layout<'_> {
         }
         // The parts of a drawing group lie at their offsets from the group's corner.
         let items = self.draw_sized((drawing, size), x, y);
+        let source = anchor
+            .filter(|_| !items.is_empty())
+            .map_or(ItemSource::Other, |anchor| {
+                self.floating_source(drawing, anchor)
+            });
         // A floating drawing lies behind the text or in front of it on its page. Only one
         // without a wrap lies behind the text, under the paragraph fills; one that wraps the
         // text lies in front of it, whatever `behindDoc` says. In a table cell it stays among
@@ -1130,17 +1144,30 @@ impl Layout<'_> {
         // still lies above all the page's items.
         let behind = drawing.behind && drawing.wrap.is_none();
         if self.column.cell.is_some() {
+            let outside = self.items.set_source(source);
             self.cell_drawing(items, !behind);
+            self.items.set_source(outside);
         } else {
             self.note_align_float_bottom(bounds.bottom);
+            let stacked = items.into_iter().map(|item| (drawing.stack, item, source));
             if behind {
-                self.behind
-                    .extend(items.into_iter().map(|item| (drawing.stack, item)));
+                self.behind.extend(stacked);
             } else {
-                self.front
-                    .extend(items.into_iter().map(|item| (drawing.stack, item)));
+                self.front.extend(stacked);
             }
         }
+    }
+
+    /// The item source of the items of the floating drawing `drawing` that the paragraph
+    /// `anchor` anchors: a figure of the paragraph, which joins the figures of the pass, when
+    /// the drawing shows as one, and else a source that shows no paragraph.
+    fn floating_source(&mut self, drawing: &Floating, anchor: ShownParagraph) -> ItemSource {
+        drawing
+            .figure()
+            .and_then(|figure| self.output.add_figure(figure))
+            .map_or(ItemSource::Other, |id| {
+                ItemSource::Paragraph(anchor).with_figure(id)
+            })
     }
 
     /// Lowers the bottoms that a table cell's content reaches down to, while a cell is laid
@@ -2892,6 +2919,8 @@ pub(super) struct Waiting {
     part: ((usize, usize), Length),
     /// The paragraph order allocated for legacy reflow pinning.
     para_order: usize,
+    /// The paragraph as the items of its drawings show it.
+    anchor: ShownParagraph,
 }
 
 impl Waiting {

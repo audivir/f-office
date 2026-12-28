@@ -16,12 +16,14 @@ use hayro::hayro_syntax::content::ops::TypedInstruction;
 use hayro::hayro_syntax::object::{
     Array, Dict, MaybeRef, Name as PdfName, ObjRef, Object, Stream, String as PdfString,
 };
+use hayro::hayro_syntax::xref::XRef;
 
 use super::{assert_near, form_boxes, gray, read, sample};
 use crate::{
-    Error, PdfArtifactKind, PdfDestination, PdfItemTag, PdfLink, PdfLinkTarget, PdfNavigation,
-    PdfRect, PdfStructChild, PdfStructId, PdfStructNode, PdfStructRole, PdfStructure,
-    PdfStructureFault, write_pdf, write_pdf_with_structure, write_pdf_with_structure_to,
+    Error, PdfArtifactKind, PdfBox, PdfDestination, PdfItemTag, PdfLink, PdfLinkTarget,
+    PdfNavigation, PdfRect, PdfSequence, PdfSequenceTag, PdfStructChild, PdfStructId,
+    PdfStructNode, PdfStructRole, PdfStructure, PdfStructureFault, write_pdf,
+    write_pdf_with_structure, write_pdf_with_structure_to,
 };
 
 const LAYOUT: PdfItemTag = PdfItemTag::Artifact(PdfArtifactKind::Layout);
@@ -97,6 +99,8 @@ struct Sequence {
     subtype: Option<String>,
     /// The edges of the page that an artifact's property list names as `/Attached`.
     attached: Vec<String>,
+    /// The language that the property list's `/Lang` gives.
+    lang: Option<String>,
 }
 
 /// A sequence with a property list that gives at most an identifier and an artifact's type.
@@ -108,7 +112,22 @@ fn sequence(tag: &str, mcid: Option<i32>, artifact: Option<&str>) -> Sequence {
         artifact: artifact.map(str::to_owned),
         subtype: None,
         attached: Vec::new(),
+        lang: None,
     }
+}
+
+/// The sequence of an element's content of the tag `tag` and the identifier `mcid`, whose text
+/// is in the language `lang`.
+fn spoken(tag: &str, mcid: i32, lang: &str) -> Sequence {
+    Sequence {
+        lang: Some(lang.to_owned()),
+        ..sequence(tag, Some(mcid), None)
+    }
+}
+
+/// A text string of the PDF as a string of Rust.
+fn text(string: &PdfString<'_>) -> String {
+    String::from_utf8(string.as_bytes().to_vec()).unwrap()
 }
 
 /// The sequence of a running header or footer: a pagination artifact of the subtype `subtype`,
@@ -149,6 +168,21 @@ struct Element {
     role: String,
     parent: ObjRef,
     children: Vec<Child>,
+    lang: Option<String>,
+    alt: Option<String>,
+    /// The layout attribute that the element's `/A` names, an object of its own.
+    layout: Option<Layout>,
+}
+
+/// A layout attribute as a reader finds it.
+#[derive(Debug, PartialEq)]
+struct Layout {
+    /// The owner of the attribute, which its `/O` gives.
+    owner: String,
+    /// The placement, which its `/Placement` gives.
+    placement: String,
+    /// The box, which its `/BBox` names as an array of its own.
+    bbox: Vec<f32>,
 }
 
 /// A page as a reader finds it.
@@ -164,6 +198,8 @@ struct FoundPage {
     /// Each marked-content identifier of the content stream, with the count of the graphics
     /// states saved and not restored where its sequence starts.
     mcid_depths: Vec<(i32, usize)>,
+    /// The decoded content stream.
+    content: Vec<u8>,
 }
 
 /// What a reader finds of the structure of a PDF.
@@ -173,6 +209,9 @@ struct Found {
     marked: Option<bool>,
     tree_root: Option<ObjRef>,
     root_element: Option<ObjRef>,
+    /// The entries of the role map that the structure tree root names as an object of its
+    /// own, each a structure type with its standard role, in the order of the types.
+    role_map: Option<Vec<(String, String)>>,
     parent_tree: HashMap<i32, Vec<Option<ObjRef>>>,
     /// The keys of the parent tree that give one element, not an array, such as the key of an
     /// annotation.
@@ -235,6 +274,7 @@ fn sequences(content: &[u8]) -> Vec<Sequence> {
                                 .map(|edge| edge.as_str().to_owned())
                                 .collect()
                         }),
+                        lang: properties.get::<PdfString<'_>>(b"Lang").map(|l| text(&l)),
                     });
                 }
                 depth += 1;
@@ -302,7 +342,41 @@ fn found_page(id: ObjRef, page: &Dict<'_>) -> FoundPage {
         form,
         annotations,
         mcid_depths: mcid_depths(&content),
+        content: content.to_vec(),
     }
+}
+
+/// The layout attribute that the element `element` names by its `/A`, which must be an object
+/// of its own and name its box as an array of its own.
+fn found_layout(xref: &XRef, element: &Dict<'_>) -> Option<Layout> {
+    let attributes = xref.get::<Dict<'_>>(element.get_ref(b"A")?.into()).unwrap();
+    let bbox = attributes.get_ref(b"BBox").unwrap();
+    Some(Layout {
+        owner: name(&attributes, b"O").unwrap(),
+        placement: name(&attributes, b"Placement").unwrap(),
+        bbox: xref
+            .get::<Array<'_>>(bbox.into())
+            .unwrap()
+            .iter::<f32>()
+            .collect(),
+    })
+}
+
+/// The entries of the role map that the structure tree root `root` names, which must be an
+/// object of its own.
+fn found_role_map(xref: &XRef, root: &Dict<'_>) -> Option<Vec<(String, String)>> {
+    let map = xref
+        .get::<Dict<'_>>(root.get_ref(b"RoleMap")?.into())
+        .unwrap();
+    let mut entries: Vec<(String, String)> = map
+        .keys()
+        .map(|key| {
+            let role = name(&map, key.as_ref()).unwrap();
+            (key.as_str().to_owned(), role)
+        })
+        .collect();
+    entries.sort();
+    Some(entries)
 }
 
 fn found_child(child: MaybeRef<Object<'_>>) -> Child {
@@ -378,7 +452,7 @@ fn found(bytes: &[u8]) -> Found {
     let mut found = Found {
         lang: catalog
             .get::<PdfString<'_>>(b"Lang")
-            .map(|lang| String::from_utf8(lang.as_bytes().to_vec()).unwrap()),
+            .map(|lang| text(&lang)),
         marked: catalog
             .get::<Dict<'_>>(b"MarkInfo")
             .and_then(|info| info.get::<bool>(b"Marked")),
@@ -393,6 +467,7 @@ fn found(bytes: &[u8]) -> Found {
     assert_eq!(name(&root, b"Type").as_deref(), Some("StructTreeRoot"));
     found.root_element = root.get_ref(b"K");
     found.next_key = root.get::<i32>(b"ParentTreeNextKey");
+    found.role_map = found_role_map(xref, &root);
     read_parent_tree(&root, &mut found);
     let mut stack: Vec<ObjRef> = found.root_element.into_iter().collect();
     while let Some(id) = stack.pop() {
@@ -412,6 +487,9 @@ fn found(bytes: &[u8]) -> Found {
             role: name(&element, b"S").unwrap(),
             parent: element.get_ref(b"P").unwrap(),
             children,
+            lang: element.get::<PdfString<'_>>(b"Lang").map(|l| text(&l)),
+            alt: element.get::<PdfString<'_>>(b"Alt").map(|a| text(&a)),
+            layout: found_layout(xref, &element),
         };
         assert!(found.elements.insert(id, found_element).is_none());
     }
@@ -642,6 +720,178 @@ fn tags_only_the_pages_with_tags() {
     assert_eq!(found.page_entries(), pages);
     assert_eq!(found.pages[1].sequences, [sequence("Span", Some(0), None)]);
     assert_eq!(found.parent_tree.keys().collect::<Vec<_>>(), [&1]);
+}
+
+/// Whether the content stream `content` names a language, and names each one after the
+/// marked-content identifier of its property list.
+fn names_lang_after_mcid(content: &[u8]) -> bool {
+    let starts: Vec<usize> = (0..content.len())
+        .filter(|&at| content[at..].starts_with(b"/Lang"))
+        .collect();
+    !starts.is_empty()
+        && starts.iter().all(|&at| {
+            let list = content[..at].windows(2).rposition(|w| w == b"<<").unwrap();
+            content[list..at].windows(5).any(|w| w == b"/MCID")
+        })
+}
+
+/// A page's sequences give the tag and the language of each of its identifiers: the property
+/// list names the language after the identifier, and a sequence without a language names none.
+#[test]
+fn opens_each_sequence_with_its_tag_and_its_language() {
+    let (fonts, font) = carlito().unwrap();
+    let list = sample(&fonts, font);
+    let span = |lang: &str| PdfSequence::new(PdfSequenceTag::Span, Some(lang.to_owned()));
+    let structure = sample_structure().with_sequences(vec![
+        vec![span("en-US"), PdfSequence::new(PdfSequenceTag::P, None)],
+        vec![span("de-DE"), span("en-SG")],
+    ]);
+    let found = found(&tagged(&list, &fonts, &structure).unwrap());
+    let first = [
+        spoken("Span", 0, "en-US"),
+        sequence("Artifact", None, Some("Layout")),
+        sequence("P", Some(1), None),
+    ];
+    let second = [
+        running("Header", "Top"),
+        spoken("Span", 0, "de-DE"),
+        spoken("Span", 1, "en-SG"),
+    ];
+    assert_eq!(found.pages[0].sequences, first);
+    assert_eq!(found.pages[1].sequences, second);
+    assert!(
+        found
+            .pages
+            .iter()
+            .all(|page| names_lang_after_mcid(&page.content))
+    );
+}
+
+/// The structure types of Word for Windows's role map, each with its standard role.
+fn word_role_map() -> Vec<(String, String)> {
+    let entries = [
+        ("Annotation", "Sect"),
+        ("Artifact", "Sect"),
+        ("Chart", "Sect"),
+        ("Chartsheet", "Part"),
+        ("CommentAnchor", "Span"),
+        ("Diagram", "Figure"),
+        ("Dialogsheet", "Part"),
+        ("Endnote", "Note"),
+        ("Footer", "Sect"),
+        ("Footnote", "Note"),
+        ("Header", "Sect"),
+        ("InlineShape", "Sect"),
+        ("Macrosheet", "Part"),
+        ("Notes", "Sect"),
+        ("Slide", "Sect"),
+        ("Textbox", "Sect"),
+        ("Title", "H1"),
+        ("Workbook", "Document"),
+        ("Worksheet", "Part"),
+    ];
+    entries
+        .iter()
+        .map(|&(kind, role)| (kind.to_owned(), role.to_owned()))
+        .collect()
+}
+
+/// The structure tree root names Word's role map as an object of its own, and a footnote and
+/// an endnote take the types `Footnote` and `Endnote`, which the map gives the role `Note`.
+#[test]
+fn names_the_role_map_and_the_types_of_notes() {
+    use PdfStructRole::{Document, Endnote, Footnote, Note};
+    let (fonts, font) = carlito().unwrap();
+    let list = sample(&fonts, font);
+    let structure = with(
+        vec![
+            node(Document, vec![kid(1), kid(2), kid(3)]),
+            node(Footnote, vec![content(0, 0)]),
+            node(Endnote, vec![content(0, 1)]),
+            node(Note, Vec::new()),
+        ],
+        vec![vec![tag(0), LAYOUT, tag(1), tag(1)]],
+    );
+    let found = found(&tagged(&list, &fonts, &structure).unwrap());
+    assert_eq!(found.role_map, Some(word_role_map()));
+    let mut roles: Vec<&str> = found.elements.values().map(|e| e.role.as_str()).collect();
+    roles.sort_unstable();
+    assert_eq!(roles, ["Document", "Endnote", "Footnote", "Note"]);
+}
+
+/// An element states the language of its text, the description of its content and the box
+/// of its content: the box as a layout attribute of its own with the placement `Block`, which
+/// names an array of its own in the coordinates of the box's page.
+#[test]
+fn writes_the_language_the_description_and_the_box_of_an_element() {
+    use PdfStructRole::{Document, Figure, P};
+    let (fonts, font) = carlito().unwrap();
+    let list = sample(&fonts, font);
+    let area = PdfBox::new(0, PdfRect::new(pt(72), pt(100), pt(144), pt(50)));
+    let figure = node(Figure, vec![content(0, 0)])
+        .with_alt("A chart".to_owned())
+        .with_bbox(area);
+    let structure = with(
+        vec![
+            node(Document, vec![kid(1), kid(2)]),
+            figure,
+            node(P, vec![content(0, 1)]).with_lang("de".to_owned()),
+        ],
+        vec![vec![tag(0), LAYOUT, tag(1), tag(1)]],
+    );
+    let found = found(&tagged(&list, &fonts, &structure).unwrap());
+    let of = |role: &str| {
+        let element = found.elements.values().find(|e| e.role == role).unwrap();
+        (
+            element.alt.as_deref(),
+            element.lang.as_deref(),
+            element.layout.as_ref(),
+        )
+    };
+    let block = Layout {
+        owner: "Layout".to_owned(),
+        placement: "Block".to_owned(),
+        bbox: vec![72.0, 642.0, 216.0, 692.0],
+    };
+    assert_eq!(of("Figure"), (Some("A chart"), None, Some(&block)));
+    assert_eq!(of("P"), (None, Some("de"), None));
+    assert_eq!(of("Document"), (None, None, None));
+}
+
+#[test]
+fn refuses_a_sequence_or_an_element_that_states_nothing_or_nowhere() {
+    use PdfStructRole::{Document, Figure, P};
+    let nodes = || {
+        vec![
+            node(Document, vec![kid(1)]),
+            node(P, vec![content(0, 0), content(0, 1)]),
+        ]
+    };
+    let tagged = |sequences| {
+        with(nodes(), vec![vec![tag(0), LAYOUT, tag(1), tag(1)]]).with_sequences(sequences)
+    };
+    let span = |lang: &str| PdfSequence::new(PdfSequenceTag::Span, Some(lang.to_owned()));
+    let short = tagged(vec![vec![span("en-US")]]);
+    let missing = PdfStructureFault::MissingSequence { page: 0, mcid: 1 };
+    assert_eq!(fault(&short), missing);
+    let empty = tagged(vec![vec![span("en-US"), span("")]]);
+    let empty_lang = PdfStructureFault::EmptySequenceLanguage { page: 0, mcid: 1 };
+    assert_eq!(fault(&empty), empty_lang);
+    let beyond = tagged(vec![Vec::new(), Vec::new(), Vec::new()]);
+    assert_eq!(fault(&beyond), PdfStructureFault::MissingPage { page: 2 });
+    let root = PdfStructId::new(0);
+    let mute = with(
+        vec![node(Document, Vec::new()).with_lang(String::new())],
+        Vec::new(),
+    );
+    let mute_fault = PdfStructureFault::EmptyNodeLanguage { node: root };
+    assert_eq!(fault(&mute), mute_fault);
+    let flat = PdfBox::new(0, PdfRect::new(pt(10), pt(10), Length::ZERO, pt(10)));
+    let away = PdfBox::new(5, PdfRect::new(pt(10), pt(10), pt(10), pt(10)));
+    for bbox in [flat, away] {
+        let boxed = with(vec![node(Figure, Vec::new()).with_bbox(bbox)], Vec::new());
+        assert_eq!(fault(&boxed), PdfStructureFault::EmptyBox { node: root });
+    }
 }
 
 /// A page of three images, of which the middle one is a group of two images under a clip of

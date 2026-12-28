@@ -5,6 +5,7 @@ use f_office_units::{Edges, Length};
 
 use crate::body::Section;
 use crate::floating::{DrawingMarkup, Floating, PageArea, Position, Relative, Wrap};
+use crate::item_sources::ShownParagraph;
 use crate::layout::Layout;
 use crate::params::WRAP_POLYGON_WHOLE;
 
@@ -27,19 +28,21 @@ impl Layout<'_> {
     /// and the line place it from the side of the page where the frame's column starts, its top
     /// margin. The records of its text's lines wait until the page's body has turned. The
     /// frame's text keeps out of its wrap where it lies on the page
-    /// ([`Self::keep_upright_wrap`]).
+    /// ([`Self::keep_upright_wrap`]). The paragraph `anchor` is the anchor of its items.
     pub(super) fn place_upright(
         &mut self,
         drawing: &Floating,
         (paragraph, para_order): (Length, usize),
         page: &Section,
+        anchor: ShownParagraph,
     ) {
         let frame = std::mem::replace(&mut self.section, *page);
         let corner = (page.width - paragraph, self.column.left);
         let (size, x, y) = self.upright_geometry(drawing, corner);
         let height = self.drawn_height(drawing, size, (x, y));
         let lines = self.output.placed.len();
-        self.show_floating((drawing, size), (x, y), (page.width, page.height));
+        let whole = (page.width, page.height);
+        self.show_floating((drawing, size), (x, y), whole, Some(anchor));
         let own = self.output.placed.split_off(lines);
         self.upright_lines.extend(own);
         self.section = frame;

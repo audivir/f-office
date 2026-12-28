@@ -8,11 +8,11 @@ use std::io::Write;
 use f_office_paint::{Group, Item, Page};
 use f_office_units::Length;
 use pdf_writer::types::{ArtifactAttachment, ArtifactSubtype, ArtifactType, StructRole};
-use pdf_writer::writers::StructTreeRoot;
-use pdf_writer::{Chunk, Content, Finish, Name, Null, Ref};
+use pdf_writer::writers::{RoleMap, StructChildren, StructTreeRoot};
+use pdf_writer::{Chunk, Content, Finish, Name, Null, Rect, Ref, TextStr};
 
 use crate::Error;
-use crate::navigation::{PdfLink, annotation_rect};
+use crate::navigation::{PdfLink, PdfRect, annotation_rect, link_pdf_rect};
 use crate::stream::StreamPdf;
 
 /// The logical structure that a tagged PDF carries beside its pages: the language of its text, a
@@ -35,11 +35,16 @@ pub struct PdfStructure {
     /// a group whose tag is [`PdfItemTag::Group`], the items of the group. A page whose list is
     /// empty, or that has no list, has no marked content.
     pub page_tags: Vec<Vec<PdfItemTag>>,
+    /// For each page, counted from 0, the sequence of each marked-content identifier that its
+    /// tags use, by the identifier. A page whose list is empty, or that has no list, opens each
+    /// of its sequences with the default [`PdfSequence`].
+    pub sequences: Vec<Vec<PdfSequence>>,
 }
 
 impl PdfStructure {
     /// Creates a structure with the language of the document's text `lang`, the structure
-    /// elements `nodes` and, for each page, the tags of its items `page_tags`.
+    /// elements `nodes` and, for each page, the tags of its items `page_tags`, whose sequences
+    /// open with the default [`PdfSequence`].
     #[must_use]
     pub const fn new(
         lang: Option<String>,
@@ -50,25 +55,134 @@ impl PdfStructure {
             lang,
             nodes,
             page_tags,
+            sequences: Vec::new(),
+        }
+    }
+
+    /// The structure with, for each page, the sequence of each marked-content identifier that
+    /// its tags use, by the identifier, `sequences`.
+    #[must_use]
+    pub fn with_sequences(self, sequences: Vec<Vec<PdfSequence>>) -> Self {
+        Self { sequences, ..self }
+    }
+}
+
+/// How a marked-content sequence of a structure element's content opens: its tag and the
+/// language of its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct PdfSequence {
+    /// The tag that opens the sequence.
+    pub tag: PdfSequenceTag,
+    /// The language of the sequence's text, as a language tag such as `en-US`, which its
+    /// property list's `/Lang` gives after its `/MCID`.
+    pub lang: Option<String>,
+}
+
+impl PdfSequence {
+    /// A sequence of the tag `tag` whose text is in the language `lang`.
+    #[must_use]
+    pub const fn new(tag: PdfSequenceTag, lang: Option<String>) -> Self {
+        Self { tag, lang }
+    }
+}
+
+/// The tag of a marked-content sequence of a structure element's content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PdfSequenceTag {
+    /// `/Span`, the tag of a sequence that shows text.
+    #[default]
+    Span,
+    /// `/P`, the tag of a sequence that shows a picture or a drawing.
+    P,
+}
+
+impl PdfSequenceTag {
+    const fn name(self) -> Name<'static> {
+        match self {
+            Self::Span => Name(b"Span"),
+            Self::P => Name(b"P"),
         }
     }
 }
 
-/// One structure element: its role and its children in reading order.
+/// One structure element: its role, its children in reading order and what it states of its
+/// content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PdfStructNode {
-    /// The element's standard structure type, which its `/S` gives.
+    /// The element's structure type, which its `/S` gives.
     pub role: PdfStructRole,
     /// The element's children in reading order: other elements and marked-content sequences.
     pub children: Vec<PdfStructChild>,
+    /// The language of the element's text, as a language tag such as `en`, which its `/Lang`
+    /// gives.
+    pub lang: Option<String>,
+    /// The alternate description of the element's content, such as a picture's, which its
+    /// `/Alt` gives.
+    pub alt: Option<String>,
+    /// The box that the element's content takes on a page, which a layout attribute with the
+    /// placement `/Block` gives.
+    pub bbox: Option<PdfBox>,
 }
 
 impl PdfStructNode {
     /// Creates a structure element of the role `role` with the children `children`.
     #[must_use]
     pub const fn new(role: PdfStructRole, children: Vec<PdfStructChild>) -> Self {
-        Self { role, children }
+        Self {
+            role,
+            children,
+            lang: None,
+            alt: None,
+            bbox: None,
+        }
+    }
+
+    /// The element with the language of its text `lang`.
+    #[must_use]
+    pub fn with_lang(self, lang: String) -> Self {
+        Self {
+            lang: Some(lang),
+            ..self
+        }
+    }
+
+    /// The element with the alternate description of its content `alt`.
+    #[must_use]
+    pub fn with_alt(self, alt: String) -> Self {
+        Self {
+            alt: Some(alt),
+            ..self
+        }
+    }
+
+    /// The element whose content takes the box `bbox`.
+    #[must_use]
+    pub fn with_bbox(self, bbox: PdfBox) -> Self {
+        Self {
+            bbox: Some(bbox),
+            ..self
+        }
+    }
+}
+
+/// A box on one page of the document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PdfBox {
+    /// The page, counted from 0.
+    pub page: usize,
+    /// The box, from the page's top left corner.
+    pub rect: PdfRect,
+}
+
+impl PdfBox {
+    /// The box `rect` on the page `page`.
+    #[must_use]
+    pub const fn new(page: usize, rect: PdfRect) -> Self {
+        Self { page, rect }
     }
 }
 
@@ -234,13 +348,58 @@ pub enum PdfStructRole {
     Span,
     /// A picture.
     Figure,
-    /// A footnote or an endnote.
+    /// A note.
     Note,
+    /// A footnote: the type `Footnote`, which the role map gives the standard role `Note`.
+    Footnote,
+    /// An endnote: the type `Endnote`, which the role map gives the standard role `Note`.
+    Endnote,
+}
+
+/// The role map of the structure tree root, as Word for Windows writes it in every tagged PDF:
+/// each structure type of its own with the standard role that stands for it.
+const ROLE_MAP: [(&[u8], StructRole); 19] = [
+    (b"Annotation", StructRole::Sect),
+    (b"Artifact", StructRole::Sect),
+    (b"Chart", StructRole::Sect),
+    (b"Chartsheet", StructRole::Part),
+    (b"CommentAnchor", StructRole::Span),
+    (b"Diagram", StructRole::Figure),
+    (b"Dialogsheet", StructRole::Part),
+    (b"Endnote", StructRole::Note),
+    (b"Footer", StructRole::Sect),
+    (b"Footnote", StructRole::Note),
+    (b"Header", StructRole::Sect),
+    (b"InlineShape", StructRole::Sect),
+    (b"Macrosheet", StructRole::Part),
+    (b"Notes", StructRole::Sect),
+    (b"Slide", StructRole::Sect),
+    (b"Textbox", StructRole::Sect),
+    (b"Title", StructRole::H1),
+    (b"Workbook", StructRole::Document),
+    (b"Worksheet", StructRole::Part),
+];
+
+/// How an element's `/S` names its structure type: a standard one, or one of the role map.
+enum StructKind {
+    Standard(StructRole),
+    Mapped(&'static [u8]),
 }
 
 impl PdfStructRole {
+    /// The structure type that the element's `/S` names.
+    const fn kind(self) -> StructKind {
+        match self {
+            Self::Footnote => StructKind::Mapped(b"Footnote"),
+            Self::Endnote => StructKind::Mapped(b"Endnote"),
+            standard => StructKind::Standard(standard.struct_role()),
+        }
+    }
+
+    /// The standard role of the type, which the role map gives a mapped one.
     const fn struct_role(self) -> StructRole {
         match self {
+            Self::Footnote | Self::Endnote | Self::Note => StructRole::Note,
             Self::Document => StructRole::Document,
             Self::Sect => StructRole::Sect,
             Self::P => StructRole::P,
@@ -263,7 +422,6 @@ impl PdfStructRole {
             Self::Link => StructRole::Link,
             Self::Span => StructRole::Span,
             Self::Figure => StructRole::Figure,
-            Self::Note => StructRole::Note,
         }
     }
 }
@@ -356,6 +514,32 @@ pub enum PdfStructureFault {
         /// The link's place among the links of the navigation.
         link: usize,
     },
+    /// A page's list of sequences is not empty and has no sequence for a marked-content
+    /// identifier that its tags use.
+    MissingSequence {
+        /// The page, counted from 0.
+        page: usize,
+        /// The identifier.
+        mcid: u32,
+    },
+    /// The language of a marked-content sequence is an empty string.
+    EmptySequenceLanguage {
+        /// The page, counted from 0.
+        page: usize,
+        /// The identifier.
+        mcid: u32,
+    },
+    /// The language of an element's text is an empty string.
+    EmptyNodeLanguage {
+        /// The element.
+        node: PdfStructId,
+    },
+    /// The box of an element's content has no area, or lies on a page that the display list
+    /// does not have.
+    EmptyBox {
+        /// The element.
+        node: PdfStructId,
+    },
 }
 
 impl fmt::Display for PdfStructureFault {
@@ -414,6 +598,24 @@ impl fmt::Display for PdfStructureFault {
             Self::SharedLink { link } => {
                 write!(f, "more than one structure element names link {link}")
             }
+            Self::MissingSequence { page, mcid } => write!(
+                f,
+                "page {page} has sequences but none for its marked content {mcid}"
+            ),
+            Self::EmptySequenceLanguage { page, mcid } => write!(
+                f,
+                "the language of marked content {mcid} of page {page} is empty"
+            ),
+            Self::EmptyNodeLanguage { node } => write!(
+                f,
+                "the language of structure element {} is empty",
+                node.index()
+            ),
+            Self::EmptyBox { node } => write!(
+                f,
+                "the box of structure element {} has no area on a page of the display list",
+                node.index()
+            ),
         }
     }
 }
@@ -423,26 +625,33 @@ impl std::error::Error for PdfStructureFault {}
 /// What one item of a tagged page has around it in the content stream: for a group whose items
 /// have marks of their own, those marks follow its mark, in the order of the page's tags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ItemMark {
+pub(crate) enum ItemMark<'s> {
     Unmarked,
     Artifact(PdfArtifactKind),
-    Content { mcid: i32 },
+    Content {
+        mcid: i32,
+        tag: PdfSequenceTag,
+        lang: Option<&'s str>,
+    },
     Group,
 }
 
-impl ItemMark {
+impl ItemMark<'_> {
     /// Opens the marked-content sequence of the mark, or nothing for an unmarked item and for a
     /// group whose items have marks of their own. The sequence of a structure element's content
-    /// takes the tag `/Span`, whatever the element's role, as Word for Windows writes it.
+    /// takes its tag, whatever the element's role, and names its language after its identifier,
+    /// as Word for Windows writes it.
     pub(crate) fn open(self, content: &mut Content) {
         match self {
             Self::Unmarked | Self::Group => {}
             Self::Artifact(kind) => kind.open(content),
-            Self::Content { mcid } => {
-                content
-                    .begin_marked_content_with_properties(Name(b"Span"))
-                    .properties()
-                    .identify(mcid);
+            Self::Content { mcid, tag, lang } => {
+                let mut mark = content.begin_marked_content_with_properties(tag.name());
+                let mut properties = mark.properties();
+                properties.identify(mcid);
+                if let Some(lang) = lang {
+                    properties.pair(Name(b"Lang"), TextStr(lang));
+                }
             }
         }
     }
@@ -454,7 +663,9 @@ pub(crate) struct Tagging<'s> {
     structure: &'s PdfStructure,
     /// For each page, the mark of each of its items in the order of its tags, or nothing for a
     /// page without marks.
-    marks: Vec<Vec<ItemMark>>,
+    marks: Vec<Vec<ItemMark<'s>>>,
+    /// The height of each page, from which the boxes of elements take their places.
+    page_heights: Vec<Length>,
     /// For each page, the element of each marked-content identifier up to the last that the
     /// page uses, or nothing for a page without one.
     owners: Vec<Vec<Option<usize>>>,
@@ -500,7 +711,12 @@ impl<'s> Tagging<'s> {
         if structure.page_tags.len() > pages.len() {
             return Err(PdfStructureFault::MissingPage { page: pages.len() });
         }
+        if structure.sequences.len() > pages.len() {
+            return Err(PdfStructureFault::MissingPage { page: pages.len() });
+        }
         let parents = parents(&structure.nodes)?;
+        let page_heights: Vec<Length> = pages.iter().map(Page::height).collect();
+        node_statements(&structure.nodes, &page_heights)?;
         let used = pages
             .iter()
             .enumerate()
@@ -512,13 +728,16 @@ impl<'s> Tagging<'s> {
             .iter()
             .zip(&owners)
             .enumerate()
-            .map(|(page, (tags, owners))| marks(page, tags, owners))
+            .map(|(page, (tags, owners))| {
+                let sequences = structure.sequences.get(page).map_or(&[][..], Vec::as_slice);
+                marks(page, tags, owners, sequences)
+            })
             .collect::<Result<Vec<_>, _>>()?;
-        let page_heights: Vec<Length> = pages.iter().map(Page::height).collect();
         let links = named_links(&structure.nodes, links, &page_heights)?;
         Ok(Self {
             structure,
             marks,
+            page_heights,
             owners,
             parents,
             links,
@@ -528,7 +747,7 @@ impl<'s> Tagging<'s> {
 
     /// The marks of the items of page `page` in the order of its tags, or nothing for a page
     /// without marks.
-    pub(crate) fn page_marks(&self, page: usize) -> &[ItemMark] {
+    pub(crate) fn page_marks(&self, page: usize) -> &[ItemMark<'s>] {
         self.marks.get(page).map_or(&[], Vec::as_slice)
     }
 
@@ -571,66 +790,128 @@ impl<'s> Tagging<'s> {
         if nodes.is_empty() {
             return Ok(None);
         }
-        let root_ref = pdf.alloc();
-        let node_refs: Vec<Ref> = nodes.iter().map(|_| pdf.alloc()).collect();
-        let node_ref = |index: usize| {
-            node_refs
-                .get(index)
-                .copied()
-                .ok_or(Error::Structure(PdfStructureFault::MissingNode {
-                    node: PdfStructId(index),
-                }))
+        let root = pdf.alloc();
+        let refs = TreeRefs {
+            root,
+            nodes: nodes.iter().map(|_| pdf.alloc()).collect(),
+            pages: page_refs,
+            annotations,
         };
-        let page_ref = |page: usize| {
-            page_refs
-                .get(page)
-                .copied()
-                .ok_or(Error::Structure(PdfStructureFault::MissingPage { page }))
+        for (index, (node, &parent)) in nodes.iter().zip(&self.parents).enumerate() {
+            self.emit_element(&refs, index, node, parent, pdf)?;
+        }
+        self.emit_root(&refs, pdf)?;
+        Ok(Some(root))
+    }
+
+    /// Writes the element `node` at the place `index` of the elements, the child of the element
+    /// at the place `parent` or of the root, with the layout attribute of its box when it has
+    /// one.
+    fn emit_element<W: Write>(
+        &self,
+        refs: &TreeRefs<'_>,
+        index: usize,
+        node: &PdfStructNode,
+        parent: Option<usize>,
+        pdf: &mut StreamPdf<'_, W>,
+    ) -> Result<(), Error> {
+        let id = refs.node(index)?;
+        let parent = parent.map_or(Ok(refs.root), |parent| refs.node(parent))?;
+        let layout = match node.bbox {
+            Some(bbox) => {
+                let rect = box_rect(bbox, &self.page_heights).ok_or(Error::Structure(
+                    PdfStructureFault::EmptyBox {
+                        node: PdfStructId(index),
+                    },
+                ))?;
+                Some((pdf.alloc(), pdf.alloc(), rect))
+            }
+            None => None,
         };
-        let named_link = |link: usize| {
-            let missing = || Error::Structure(PdfStructureFault::MissingLink { link });
-            let at = self
-                .links
-                .binary_search_by_key(&link, |named| named.link)
-                .map_err(|_| missing())?;
-            let named = self.links.get(at).ok_or_else(missing)?;
-            let annotation = annotations
-                .get(link)
-                .copied()
-                .flatten()
-                .ok_or_else(missing)?;
-            Ok::<_, Error>((page_ref(named.page)?, annotation))
+        let mut chunk = Chunk::new();
+        let mut element = chunk.struct_element(id);
+        match node.role.kind() {
+            StructKind::Standard(role) => element.kind(role),
+            StructKind::Mapped(name) => element.custom_kind(Name(name)),
         };
-        for ((node, &id), &parent) in nodes.iter().zip(&node_refs).zip(&self.parents) {
-            let parent = parent.map_or(Ok(root_ref), node_ref)?;
-            let mut chunk = Chunk::new();
-            let mut element = chunk.struct_element(id);
-            element.kind(node.role.struct_role()).parent(parent);
-            let mut children = element.children();
-            for child in &node.children {
-                match *child {
-                    PdfStructChild::Node(child) => {
-                        children.struct_element(node_ref(child.index())?);
-                    }
-                    PdfStructChild::Content { page, mcid } => {
-                        children
-                            .marked_content_ref()
-                            .page(page_ref(page)?)
-                            .marked_content_id(mcid_number(page, mcid).map_err(Error::Structure)?);
-                    }
-                    PdfStructChild::Link { link } => {
-                        let (page, annotation) = named_link(link)?;
-                        children.object_ref().page(page).object(annotation);
-                    }
+        element.parent(parent);
+        if let Some((attributes, _, _)) = layout {
+            element.pair(Name(b"A"), attributes);
+        }
+        if let Some(alt) = &node.alt {
+            element.alt(TextStr(alt));
+        }
+        if let Some(lang) = &node.lang {
+            element.lang(TextStr(lang));
+        }
+        let mut children = element.children();
+        self.write_children(refs, node, &mut children)?;
+        children.finish();
+        element.finish();
+        pdf.emit(id, &chunk)?;
+        if let Some((attributes, bbox, rect)) = layout {
+            emit_layout(pdf, (attributes, bbox), rect)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the children of the element `node`: its elements, its marked content and the
+    /// annotations of its links.
+    fn write_children(
+        &self,
+        refs: &TreeRefs<'_>,
+        node: &PdfStructNode,
+        children: &mut StructChildren<'_>,
+    ) -> Result<(), Error> {
+        for child in &node.children {
+            match *child {
+                PdfStructChild::Node(child) => {
+                    children.struct_element(refs.node(child.index())?);
+                }
+                PdfStructChild::Content { page, mcid } => {
+                    children
+                        .marked_content_ref()
+                        .page(refs.page(page)?)
+                        .marked_content_id(mcid_number(page, mcid).map_err(Error::Structure)?);
+                }
+                PdfStructChild::Link { link } => {
+                    let (page, annotation) = self.named_link(refs, link)?;
+                    children.object_ref().page(page).object(annotation);
                 }
             }
-            children.finish();
-            element.finish();
-            pdf.emit(id, &chunk)?;
         }
+        Ok(())
+    }
+
+    /// The page and the annotation of the link at the place `link` of the navigation's links,
+    /// which an element names.
+    fn named_link(&self, refs: &TreeRefs<'_>, link: usize) -> Result<(Ref, Ref), Error> {
+        let missing = || Error::Structure(PdfStructureFault::MissingLink { link });
+        let at = self
+            .links
+            .binary_search_by_key(&link, |named| named.link)
+            .map_err(|_| missing())?;
+        let named = self.links.get(at).ok_or_else(missing)?;
+        let annotation = refs
+            .annotations
+            .get(link)
+            .copied()
+            .flatten()
+            .ok_or_else(missing)?;
+        Ok((refs.page(named.page)?, annotation))
+    }
+
+    /// Writes the structure tree root with its parent tree, and the role map that it names.
+    fn emit_root<W: Write>(
+        &self,
+        refs: &TreeRefs<'_>,
+        pdf: &mut StreamPdf<'_, W>,
+    ) -> Result<(), Error> {
+        let role_map_ref = pdf.alloc();
         let mut chunk = Chunk::new();
-        let mut root = chunk.indirect(root_ref).start::<StructTreeRoot>();
-        root.child(node_ref(0)?);
+        let mut root = chunk.indirect(refs.root).start::<StructTreeRoot>();
+        root.child(refs.node(0)?);
+        root.pair(Name(b"RoleMap"), role_map_ref);
         {
             let mut tree = root.insert(Name(b"ParentTree")).dict();
             let mut nums = tree.insert(Name(b"Nums")).array();
@@ -642,7 +923,7 @@ impl<'s> Tagging<'s> {
                 let mut elements = nums.push().array();
                 for owner in owners {
                     match owner {
-                        Some(index) => elements.item(node_ref(*index)?),
+                        Some(index) => elements.item(refs.node(*index)?),
                         None => elements.item(Null),
                     };
                 }
@@ -652,19 +933,78 @@ impl<'s> Tagging<'s> {
                     PdfStructureFault::MissingLink { link: named.link },
                 ))?;
                 nums.item(key);
-                nums.item(node_ref(named.element)?);
+                nums.item(refs.node(named.element)?);
             }
         }
-        let next_key = page_refs
+        let next_key = refs
+            .pages
             .len()
             .checked_add(self.links.len())
             .and_then(|keys| i32::try_from(keys).ok())
             .ok_or_else(|| Error::Write("too many pages and links for PDF".into()))?;
         root.parent_tree_next_key(next_key);
         root.finish();
-        pdf.emit(root_ref, &chunk)?;
-        Ok(Some(root_ref))
+        pdf.emit(refs.root, &chunk)?;
+        let mut chunk = Chunk::new();
+        let mut role_map = chunk.indirect(role_map_ref).start::<RoleMap>();
+        for (name, role) in ROLE_MAP {
+            role_map.insert(Name(name), role);
+        }
+        role_map.finish();
+        pdf.emit(role_map_ref, &chunk)
     }
+}
+
+/// The objects of a structure tree: its root, its elements in the order of the structure's
+/// elements, the pages, and the link annotation of each link of the navigation that has one.
+struct TreeRefs<'r> {
+    root: Ref,
+    nodes: Vec<Ref>,
+    pages: &'r [Ref],
+    annotations: &'r [Option<Ref>],
+}
+
+impl TreeRefs<'_> {
+    /// The object of the element at the place `index`.
+    fn node(&self, index: usize) -> Result<Ref, Error> {
+        self.nodes
+            .get(index)
+            .copied()
+            .ok_or(Error::Structure(PdfStructureFault::MissingNode {
+                node: PdfStructId(index),
+            }))
+    }
+
+    /// The object of page `page`.
+    fn page(&self, page: usize) -> Result<Ref, Error> {
+        self.pages
+            .get(page)
+            .copied()
+            .ok_or(Error::Structure(PdfStructureFault::MissingPage { page }))
+    }
+}
+
+/// Writes the layout attribute of an element's box as Word for Windows writes it: a dictionary
+/// of its own at `attributes` with the placement `/Block`, which names the box `rect` as an
+/// array of its own at `bbox`.
+fn emit_layout<W: Write>(
+    pdf: &mut StreamPdf<'_, W>,
+    (attributes, bbox): (Ref, Ref),
+    rect: Rect,
+) -> Result<(), Error> {
+    let mut chunk = Chunk::new();
+    let mut dict = chunk.indirect(attributes).dict();
+    dict.pair(Name(b"O"), Name(b"Layout"));
+    dict.pair(Name(b"Placement"), Name(b"Block"));
+    dict.pair(Name(b"BBox"), bbox);
+    dict.finish();
+    pdf.emit(attributes, &chunk)?;
+    let mut chunk = Chunk::new();
+    chunk
+        .indirect(bbox)
+        .array()
+        .items([rect.x1, rect.y1, rect.x2, rect.y2]);
+    pdf.emit(bbox, &chunk)
 }
 
 /// The element that each element is the child of, or `None` for the root, when every element
@@ -864,32 +1204,72 @@ fn owners(
     Ok(owners)
 }
 
-/// The mark of each item of page `page` from its tags, when one element names each
-/// marked-content identifier that the tags give.
-fn marks(
+/// The mark of each item of page `page` from its tags and the sequences `sequences` of its
+/// identifiers, when one element names each marked-content identifier that the tags give, and
+/// `sequences` is empty or has a sequence with a language that is not empty for each of them.
+fn marks<'s>(
     page: usize,
     tags: &[PdfItemTag],
     owners: &[Option<usize>],
-) -> Result<Vec<ItemMark>, PdfStructureFault> {
+    sequences: &'s [PdfSequence],
+) -> Result<Vec<ItemMark<'s>>, PdfStructureFault> {
     tags.iter()
         .map(|tag| match *tag {
             PdfItemTag::Unmarked => Ok(ItemMark::Unmarked),
             PdfItemTag::Artifact(kind) => Ok(ItemMark::Artifact(kind)),
             PdfItemTag::Group => Ok(ItemMark::Group),
             PdfItemTag::Content { mcid } => {
-                let owned = usize::try_from(mcid)
-                    .ok()
+                let at = usize::try_from(mcid).ok();
+                let owned = at
                     .and_then(|at| owners.get(at).copied().flatten())
                     .is_some();
                 if !owned {
                     return Err(PdfStructureFault::UnownedContent { page, mcid });
                 }
+                let (tag, lang) = if sequences.is_empty() {
+                    (PdfSequenceTag::default(), None)
+                } else {
+                    let sequence = at
+                        .and_then(|at| sequences.get(at))
+                        .ok_or(PdfStructureFault::MissingSequence { page, mcid })?;
+                    if sequence.lang.as_deref() == Some("") {
+                        return Err(PdfStructureFault::EmptySequenceLanguage { page, mcid });
+                    }
+                    (sequence.tag, sequence.lang.as_deref())
+                };
                 Ok(ItemMark::Content {
                     mcid: mcid_number(page, mcid)?,
+                    tag,
+                    lang,
                 })
             }
         })
         .collect()
+}
+
+/// Checks what the elements `nodes` state of their content on pages of the heights
+/// `page_heights`: a language that is not empty, and a box with an area on one of the pages.
+fn node_statements(
+    nodes: &[PdfStructNode],
+    page_heights: &[Length],
+) -> Result<(), PdfStructureFault> {
+    for (index, node) in nodes.iter().enumerate() {
+        let id = PdfStructId(index);
+        if node.lang.as_deref() == Some("") {
+            return Err(PdfStructureFault::EmptyNodeLanguage { node: id });
+        }
+        if let Some(bbox) = node.bbox {
+            box_rect(bbox, page_heights).ok_or(PdfStructureFault::EmptyBox { node: id })?;
+        }
+    }
+    Ok(())
+}
+
+/// The box `bbox` in the coordinates of its page, from the heights of the pages
+/// `page_heights`, when it lies on one of them and has an area.
+fn box_rect(bbox: PdfBox, page_heights: &[Length]) -> Option<Rect> {
+    let height = *page_heights.get(bbox.page)?;
+    link_pdf_rect(bbox.rect, height)
 }
 
 /// A marked-content identifier as the PDF writes it.

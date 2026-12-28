@@ -9,6 +9,7 @@ use crate::body::ParagraphId;
 use crate::layout::CellPlace;
 use crate::params::BODY_TEXT_OUTLINE_LEVEL;
 use crate::props::ParaProps;
+use crate::table_slot::TableSlot;
 
 /// What one display list item of a page shows of the document (**item source**).
 ///
@@ -58,6 +59,31 @@ pub struct ShownParagraph {
     /// its runs and not only of its list label: characters of these runs and of no run outside
     /// them, though not of each run between them.
     pub runs: Option<RunRange>,
+    /// The language of the characters that the item shows, when it shows characters: the
+    /// language of their runs for the kind of their characters, all one.
+    pub language: Option<LanguageId>,
+    /// The language of the paragraph: that of its paragraph mark, through the mark's own
+    /// properties, the paragraph's style chain and the document defaults, else the region's.
+    pub paragraph_language: Option<LanguageId>,
+}
+
+/// The identifier of a language tag of a layout's text in the layout's languages
+/// ([`crate::LaidOut::languages`]) (**language id**). Each glyph carries one, so it counts at
+/// most 65,535 tags in two bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LanguageId(TableSlot);
+
+impl LanguageId {
+    /// The identifier of the tag in the slot `slot` of the layout's languages.
+    pub(crate) const fn new(slot: TableSlot) -> Self {
+        Self(slot)
+    }
+
+    /// The place of the identifier's tag in the layout's languages, counted from 0.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0.index()
+    }
 }
 
 /// The runs of a paragraph from a first to a last, by their places among the paragraph's
@@ -111,6 +137,45 @@ pub enum ParagraphPart {
     Label,
     /// Its text, or its text together with its number.
     Text,
+    /// A drawing of the paragraph that shows as a figure.
+    Figure(FigureId),
+}
+
+/// The identifier of a figure of a layout in the layout's figures ([`crate::LaidOut::figures`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FigureId(u32);
+
+impl FigureId {
+    /// The identifier of the figure at the place `index` of the layout's figures; none for a
+    /// place beyond what an identifier counts.
+    pub(crate) fn new(index: usize) -> Option<Self> {
+        u32::try_from(index).ok().map(Self)
+    }
+
+    /// The place of the figure in the layout's figures, counted from 0.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        // A `u32` always fits a `usize` on the targets that F-Office builds for.
+        self.0 as usize
+    }
+}
+
+/// A drawing of a paragraph of the body that a tagged PDF shows as a figure: a picture or a
+/// chart that is not a picture of the paragraph's list label (**Figure**).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Figure {
+    /// The text that describes the drawing (`wp:docPr/@descr`), when it is not empty.
+    pub alt: Option<String>,
+}
+
+impl Figure {
+    /// The figure of a drawing that the text `alt` describes, when it is not empty.
+    pub(crate) fn described_by(alt: Option<&str>) -> Self {
+        Self {
+            alt: alt.filter(|alt| !alt.is_empty()).map(str::to_owned),
+        }
+    }
 }
 
 /// The place of a paragraph in a list: the list instance and the level of its number.
@@ -125,10 +190,11 @@ pub struct ListPlace {
 
 impl ShownParagraph {
     /// The text of the paragraph `paragraph` of the properties `props`, which the layout
-    /// resolved, in the table cell `cell` when it lies in one.
+    /// resolved, and of the language `paragraph_language`, in the table cell `cell` when it
+    /// lies in one.
     pub(crate) fn text_of(
         paragraph: ParagraphId,
-        props: &ParaProps,
+        (props, paragraph_language): (&ParaProps, Option<LanguageId>),
         cell: Option<CellPlace>,
     ) -> Self {
         let outline_level = props
@@ -145,21 +211,64 @@ impl ShownParagraph {
             list,
             cell,
             runs: None,
+            language: None,
+            paragraph_language,
         }
     }
 }
 
 impl ItemSource {
-    /// The source with the part `part` of its paragraph and the runs `runs` whose characters
-    /// the item shows, when it is a paragraph's; any other source as it is.
+    /// The source with the part `part` of its paragraph, and the runs `runs` whose characters
+    /// the item shows with their language `language`, when it is a paragraph's; any other
+    /// source as it is.
     #[must_use]
-    pub(crate) const fn with_part(self, part: ParagraphPart, runs: Option<RunRange>) -> Self {
+    pub(crate) const fn with_part(
+        self,
+        part: ParagraphPart,
+        (runs, language): (Option<RunRange>, Option<LanguageId>),
+    ) -> Self {
         match self {
             Self::Paragraph(shown) => Self::Paragraph(ShownParagraph {
                 part,
                 runs,
+                language,
                 ..shown
             }),
+            other => other,
+        }
+    }
+
+    /// The source of an item that shows the figure `figure` of its paragraph, when it is a
+    /// paragraph's; any other source as it is.
+    #[must_use]
+    pub(crate) const fn with_figure(self, figure: FigureId) -> Self {
+        match self {
+            Self::Paragraph(shown) => Self::Paragraph(ShownParagraph {
+                part: ParagraphPart::Figure(figure),
+                runs: None,
+                language: None,
+                ..shown
+            }),
+            other => other,
+        }
+    }
+
+    /// The source of an item of a story that a layout of its own laid out, in the layout whose
+    /// figures the identifiers `ids` name, by the place of each among the figures of the
+    /// story's layout: an item of a figure that `ids` gives no identifier shows its paragraph's
+    /// text; any other source as it is.
+    #[must_use]
+    pub(crate) fn with_figure_ids(self, ids: &[Option<FigureId>]) -> Self {
+        match self {
+            Self::Paragraph(
+                shown @ ShownParagraph {
+                    part: ParagraphPart::Figure(figure),
+                    ..
+                },
+            ) => match ids.get(figure.index()).copied().flatten() {
+                Some(id) => Self::Paragraph(shown).with_figure(id),
+                None => Self::Paragraph(shown).with_part(ParagraphPart::Text, (None, None)),
+            },
             other => other,
         }
     }
@@ -169,11 +278,13 @@ impl ItemSource {
     /// the first paragraph among them, else a decoration when every one is a decoration, else
     /// another source.
     pub(crate) fn of_group(sources: &[Self]) -> Self {
-        if let Some(paragraph) = sources
-            .iter()
-            .find(|source| matches!(source, Self::Paragraph(_)))
-        {
-            return paragraph.with_part(ParagraphPart::Text, None);
+        let first = sources.iter().find_map(|source| match source {
+            Self::Paragraph(shown) => Some(*shown),
+            _ => None,
+        });
+        if let Some(shown) = first {
+            let text = (None, shown.language);
+            return Self::Paragraph(shown).with_part(ParagraphPart::Text, text);
         }
         if !sources.is_empty() && sources.iter().all(|source| *source == Self::Decoration) {
             return Self::Decoration;

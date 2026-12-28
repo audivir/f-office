@@ -5626,6 +5626,7 @@ fn starts_a_piece_at_each_256th_character_of_a_run_or_of_a_page() {
             in_paragraph,
             starts_buffer: false,
             run: None,
+            language: None,
         };
         assert_eq!(
             place.starts_piece(from, length),
@@ -6035,6 +6036,7 @@ fn cuts_pieces_of_256_characters_from_mode_15_and_of_512_before() {
         in_paragraph: in_run,
         starts_buffer: false,
         run: None,
+        language: None,
     };
     assert!(!at(256).starts_piece((0, 0), 512));
     assert!(at(1024).starts_piece((0, 0), 512));
