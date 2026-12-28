@@ -1371,23 +1371,31 @@ impl BlankMarks {
     }
 
     /// Whether `ch` carries a blank half after it: a closing mark, the Latin-1 middle dot (`·`)
-    /// in Simplified Chinese, and the Katakana middle dot (`・`) in Japanese. The exclamation
-    /// mark has none in Japanese and Traditional Chinese, and no mark has one under
-    /// [`Self::None`].
+    /// in Simplified Chinese, the Katakana middle dot (`・`) in Japanese, and the Traditional
+    /// Chinese small form variants (`﹐`, `﹑`, `﹒`, `﹚`). The exclamation mark has none in
+    /// Japanese and Traditional Chinese, and no mark has one under [`Self::None`].
     #[must_use]
     pub fn closing(self, ch: char) -> bool {
         match self {
             Self::All => closing_mark(ch) || ch == '\u{00B7}',
             Self::Japanese => (closing_mark(ch) && ch != EXCLAMATION_MARK) || middle_dot(ch),
-            Self::Traditional => closing_mark(ch) && ch != EXCLAMATION_MARK,
+            Self::Traditional => {
+                (closing_mark(ch) && ch != EXCLAMATION_MARK)
+                    || matches!(ch, '\u{FE50}' | '\u{FE51}' | '\u{FE52}' | '\u{FE5A}')
+            }
             Self::None => false,
         }
     }
 
-    /// Whether `ch` carries a blank half before it: an opening mark, except under [`Self::None`].
+    /// Whether `ch` carries a blank half before it: an opening mark, plus the Traditional Chinese
+    /// small left parenthesis (`﹙`), except under [`Self::None`].
     #[must_use]
     pub fn opening(self, ch: char) -> bool {
-        self != Self::None && opening_mark(ch)
+        match self {
+            Self::None => false,
+            Self::Traditional => opening_mark(ch) || ch == '\u{FE59}',
+            Self::All | Self::Japanese => opening_mark(ch),
+        }
     }
 
     /// Whether `ch` stands in the middle of its em, with a blank quarter on each side.
@@ -4204,9 +4212,11 @@ impl Breaker<'_> {
 
     /// The part of `word` whose blank halves may shrink on this line: an opening mark that would
     /// start the line keeps its own ([`Self::blank_counts`]).
-    fn after_line_start<'p>(&self, word: &'p [Piece]) -> &'p [Piece] {
+    fn after_line_start<'p>(&self, word: &'p [Piece], marks: BlankMarks) -> &'p [Piece] {
         match word.split_first() {
-            Some((Piece::Glyph(g), after)) if self.line.placed.is_empty() && opening_mark(g.ch) => {
+            Some((Piece::Glyph(g), after))
+                if self.line.placed.is_empty() && marks.opening(g.ch) =>
+            {
                 after
             }
             _ => word,
@@ -4233,7 +4243,7 @@ impl Breaker<'_> {
         let unshorten_end =
             (ends_at_word_end && place != WordPlace::BeforeHang).then_some(restore_closed);
         let word_halves = Halves::of_with_end(
-            self.after_line_start(rest),
+            self.after_line_start(rest, compression.marks),
             compression.marks,
             unshorten_end,
         );
@@ -5041,7 +5051,11 @@ impl Breaker<'_> {
     /// half, and under [`OpeningWithoutHalf::LineOrTabStart`] neither does one that stands first
     /// after the line's last tab.
     fn blank_counts(&self, piece: &Piece) -> bool {
-        if !matches!(piece, Piece::Glyph(g) if opening_mark(g.ch)) {
+        let is_opening = self
+            .frame
+            .punctuation
+            .is_some_and(|c| matches!(piece, Piece::Glyph(g) if c.marks.opening(g.ch)));
+        if !is_opening {
             return true;
         }
         let at_tab_start = self
@@ -6243,13 +6257,13 @@ pub fn closing_mark(ch: char) -> bool {
 
 /// Whether a character is a full-width punctuation mark that Traditional Chinese places in the
 /// middle of its em, with a blank quarter on each side: the comma, the enumeration comma, the
-/// full stop, the full-width period, the semicolon and the colon. Other scripts place them at the
-/// left of the em.
+/// full stop, the full-width period, the small full stop (`﹒`), the semicolon and the colon.
+/// Other scripts place them at the left of the em.
 #[must_use]
 pub const fn centered_mark(ch: char) -> bool {
     matches!(
         ch,
-        '\u{FF0C}' | '\u{3001}' | '\u{3002}' | '\u{FF0E}' | '\u{FF1B}' | '\u{FF1A}'
+        '\u{FF0C}' | '\u{3001}' | '\u{3002}' | '\u{FF0E}' | '\u{FE52}' | '\u{FF1B}' | '\u{FF1A}'
     )
 }
 
@@ -6365,14 +6379,16 @@ pub(crate) fn kerned_pair(
         match (ch, script) {
             ('\u{2018}' | '\u{201C}', Some(Simplified | Japanese))
             | ('\u{3016}', Some(Simplified))
-            | ('\u{301D}', Some(Traditional)) => Some(Kind::Opening),
+            | ('\u{301D}' | '\u{FE59}', Some(Traditional)) => Some(Kind::Opening),
             (
                 '\u{2019}' | '\u{201D}' | '\u{3001}' | '\u{3002}' | '\u{FF0C}' | '\u{FF0E}',
                 Some(Simplified | Japanese),
             )
             | ('\u{3017}' | '\u{FF01}' | '\u{FF1A}' | '\u{FF1B}', Some(Simplified))
-            | ('\u{301E}', Some(Traditional)) => Some(Kind::Closing),
-            ('\u{3001}' | '\u{3002}' | '\u{FF0C}' | '\u{FF0E}', Some(Traditional))
+            | ('\u{301E}' | '\u{FE50}' | '\u{FE51}' | '\u{FE5A}', Some(Traditional)) => {
+                Some(Kind::Closing)
+            }
+            ('\u{3001}' | '\u{3002}' | '\u{FF0C}' | '\u{FF0E}' | '\u{FE52}', Some(Traditional))
             | ('\u{FF1A}' | '\u{FF1B}', Some(Japanese | Traditional))
             | ('\u{30FB}', Some(Japanese))
             | ('\u{00B7}', Some(Simplified)) => Some(Kind::Middle),
@@ -11593,6 +11609,83 @@ mod tests {
                 want,
                 "{l}{r} {ls:?}/{rs:?}"
             );
+        }
+    }
+
+    #[test]
+    fn small_form_variants_kern_in_traditional_chinese_only() {
+        use super::EastAsianScript::{Japanese, Korean, Simplified, Traditional};
+        use super::KernedMark::{Left, Right};
+        let traditional = [
+            ('\u{FE50}', '（', Some(Left)),
+            ('\u{FE50}', '）', Some(Left)),
+            ('）', '\u{FE50}', Some(Left)),
+            ('（', '\u{FE50}', None),
+            ('\u{FE51}', '（', Some(Left)),
+            ('\u{FE51}', '）', Some(Left)),
+            ('）', '\u{FE51}', Some(Left)),
+            ('\u{FE52}', '（', Some(Right)),
+            ('\u{FE52}', '）', None),
+            ('）', '\u{FE52}', Some(Left)),
+            ('\u{FE59}', '（', Some(Right)),
+            ('\u{FE59}', '）', None),
+            ('）', '\u{FE59}', Some(Left)),
+            ('（', '\u{FE59}', Some(Right)),
+            ('\u{FE5A}', '（', Some(Left)),
+            ('\u{FE5A}', '）', Some(Left)),
+            ('）', '\u{FE5A}', Some(Left)),
+            ('\u{FE54}', '（', None),
+            ('\u{FE55}', '（', None),
+            ('\u{FE5B}', '（', None),
+            ('\u{FE5C}', '（', None),
+            ('\u{FE5D}', '（', None),
+            ('\u{FE5E}', '（', None),
+            ('）', '\u{FE5E}', None),
+        ];
+        for (l, r, want) in traditional {
+            assert_eq!(
+                super::kerned_pair(l, r, Some(Traditional), Some(Traditional)),
+                want,
+                "{l}{r}"
+            );
+        }
+        let other = [
+            ('\u{FE50}', Some(Simplified)),
+            ('\u{FE52}', Some(Simplified)),
+            ('\u{FE59}', Some(Simplified)),
+            ('\u{FE5A}', Some(Japanese)),
+            ('\u{FE50}', Some(Korean)),
+            ('\u{FE59}', None),
+        ];
+        for (ch, script) in other {
+            assert_eq!(super::kerned_pair(ch, '（', script, script), None);
+            assert_eq!(super::kerned_pair('）', ch, script, script), None);
+        }
+    }
+
+    #[test]
+    fn small_form_variants_blank_marks_in_traditional_chinese_only() {
+        use super::BlankMarks::{All, Japanese, None as NoMarks, Traditional};
+        let cases = [
+            ('\u{FE50}', true, false, false),
+            ('\u{FE51}', true, false, false),
+            ('\u{FE52}', true, false, true),
+            ('\u{FE59}', false, true, false),
+            ('\u{FE5A}', true, false, false),
+            ('\u{FE54}', false, false, false),
+            ('\u{FE55}', false, false, false),
+            ('\u{FE5B}', false, false, false),
+            ('\u{FE5C}', false, false, false),
+            ('\u{FE5D}', false, false, false),
+            ('\u{FE5E}', false, false, false),
+        ];
+        for (ch, closing, opening, centered) in cases {
+            assert_eq!(Traditional.closing(ch), closing, "{ch}");
+            assert_eq!(Traditional.opening(ch), opening, "{ch}");
+            assert_eq!(super::centered_mark(ch), centered, "{ch}");
+            assert!(!All.closing(ch) && !All.opening(ch), "{ch}");
+            assert!(!Japanese.closing(ch) && !Japanese.opening(ch), "{ch}");
+            assert!(!NoMarks.closing(ch) && !NoMarks.opening(ch), "{ch}");
         }
     }
 
