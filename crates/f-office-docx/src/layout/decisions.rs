@@ -20,7 +20,8 @@ use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark,
-    LoneMarkStart, OpeningWithoutHalf, Piece, SplitStart, UnhungMarkLead, VinculumOf,
+    LoneMarkStart, OpeningWithoutHalf, Piece, SplitStart, UnhungMarkLead, UnhungMarkWord,
+    VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -52,6 +53,7 @@ use crate::quirks::SmallGapBorders;
 use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
+use crate::quirks::UnhungMarkCompound;
 use crate::quirks::UnhungMarkReach;
 use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts, LinkPlaces, TextRules};
@@ -632,6 +634,20 @@ pub(in crate::layout) fn compound_symbols(quirks: &Quirks) -> CompoundSymbols {
     match quirks.em_dash_compound {
         EmDashCompound::Joins => CompoundSymbols::All,
         EmDashCompound::EndsWord => CompoundSymbols::ExceptEmDash,
+    }
+}
+
+/// Whether a mark that hangs in its script and is a symbol of the East Asian side that is not a
+/// full-width cell, such as a closing curly quote, ends its word in a paragraph that hangs no mark,
+/// such as one in a table cell, when a line under compressed punctuation before mode 15 decides
+/// whether it takes the mark: under `UnhungMarkCompound::EndsWord` it does, as where the
+/// paragraph hangs it, so that a line may end after it before an opening curly quote; otherwise it
+/// joins the glyphs after it that are not full-width cells, as the other such symbols do.
+pub(in crate::layout) fn unhung_mark_word(quirks: &Quirks) -> UnhungMarkWord {
+    // quirk: UnhungMarkCompound::EndsWord (src/quirks.rs)
+    match quirks.unhung_mark_compound {
+        UnhungMarkCompound::Joins => UnhungMarkWord::Joins,
+        UnhungMarkCompound::EndsWord => UnhungMarkWord::Ends,
     }
 }
 

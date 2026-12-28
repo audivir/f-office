@@ -10945,6 +10945,30 @@ pub enum EmDashCompound {
 }
 quirk!(EmDashCompound: Joins, EndsWord);
 
+/// Whether a mark that hangs in its script and is drawn with the East Asian font but is not a
+/// full-width cell, such as a closing curly quote, joins the glyphs after it that are not
+/// full-width cells, such as an opening curly quote, into one word, as the other symbols of the
+/// East Asian side do, when a line under `compressPunctuation` before compatibility mode 15 in a
+/// paragraph that hangs no mark, such as one in a table cell, decides whether it takes the mark.
+/// Where the paragraph hangs marks, the mark ends its word under both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnhungMarkCompound {
+    /// It joins them: when the mark runs past the width, the line takes it only with the glyphs
+    /// after it, so that a line never ends after it before them. This is F-Office's earlier
+    /// layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Joins,
+    /// It ends its word, as where the paragraph hangs it: a line may end after the mark, and the
+    /// word after it fits by compression as after any closing mark.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    EndsWord,
+}
+quirk!(UnhungMarkCompound: Joins, EndsWord);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -13286,6 +13310,8 @@ pub struct Quirks {
     pub(crate) opening_half_after_tab: OpeningHalfAfterTab,
     /// See [`EmDashCompound`].
     pub(crate) em_dash_compound: EmDashCompound,
+    /// See [`UnhungMarkCompound`].
+    pub(crate) unhung_mark_compound: UnhungMarkCompound,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -13812,6 +13838,7 @@ pub const NAMES: &[&str] = &[
     ArabicStretchNeutrals::NAME,
     OpeningHalfAfterTab::NAME,
     EmDashCompound::NAME,
+    UnhungMarkCompound::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -14368,6 +14395,7 @@ impl Quirks {
             arabic_stretch_neutrals: one(variant)?,
             opening_half_after_tab: one(variant)?,
             em_dash_compound: one(variant)?,
+            unhung_mark_compound: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -14892,6 +14920,7 @@ impl Quirks {
             |quirks| chosen(quirks.arabic_stretch_neutrals),
             |quirks| chosen(quirks.opening_half_after_tab),
             |quirks| chosen(quirks.em_dash_compound),
+            |quirks| chosen(quirks.unhung_mark_compound),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

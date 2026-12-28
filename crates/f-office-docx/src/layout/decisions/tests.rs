@@ -11,9 +11,9 @@ use super::{
     moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
     property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
     shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
-    top_band_rows, translucent_paint, unhung_mark_lead, unnamed_east_asian_breaks, upright_across,
-    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step,
-    wraps_upward,
+    top_band_rows, translucent_paint, unhung_mark_lead, unhung_mark_word,
+    unnamed_east_asian_breaks, upright_across, upright_along, upright_form, vinculum_rounding,
+    vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -23,7 +23,7 @@ use crate::dates::DateTime;
 use crate::grid::{Device, LineRounding};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, LineStartMark, LoneMarkStart, OpeningWithoutHalf, UnhungMarkLead,
-    VinculumOf,
+    UnhungMarkWord, VinculumOf,
 };
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
@@ -36,9 +36,9 @@ use crate::quirks::{
     InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
     MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PercentSpanLeast,
     PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct,
-    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach,
-    UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms, VmlObjectSteps,
-    VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkCompound,
+    UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
+    VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
@@ -669,6 +669,15 @@ fn the_em_dash_joins_no_digits_only_under_ends_word() {
     let joins = base.with_variant(EmDashCompound::Joins).quirks();
     assert_eq!(compound_symbols(&ends_word), CompoundSymbols::ExceptEmDash);
     assert_eq!(compound_symbols(&joins), CompoundSymbols::All);
+}
+
+#[test]
+fn an_unhung_closing_quote_ends_its_word_only_under_ends_word() {
+    let base = Profile::base();
+    let ends_word = base.with_variant(UnhungMarkCompound::EndsWord).quirks();
+    let joins = base.with_variant(UnhungMarkCompound::Joins).quirks();
+    assert_eq!(unhung_mark_word(&ends_word), UnhungMarkWord::Ends);
+    assert_eq!(unhung_mark_word(&joins), UnhungMarkWord::Joins);
 }
 
 #[test]

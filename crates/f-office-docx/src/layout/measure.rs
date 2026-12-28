@@ -2960,6 +2960,7 @@ impl Layout<'_> {
                 &self.context.quirks,
                 props.flags().overflow_punct,
             ),
+            unhung_word: decisions::unhung_mark_word(&self.context.quirks),
             line_start_mark: self.line_start_mark(props),
             word_overflow: self.frame_word_overflow(),
         }

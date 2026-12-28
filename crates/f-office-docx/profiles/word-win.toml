@@ -3046,6 +3046,13 @@ value = "LikeLineStart"
 [quirks.EmDashCompound]
 value = "EndsWord"
 
+# Under compressPunctuation before mode 15 a mark that hangs in its script, drawn with the East Asian
+# font but not a full-width cell, such as a closing curly quote, ends its word also in a paragraph
+# that hangs no mark, such as one in a table cell, as where the paragraph hangs it: a line may end
+# after it before an opening curly quote.
+[quirks.UnhungMarkCompound]
+value = "EndsWord"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.

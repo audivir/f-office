@@ -887,6 +887,9 @@ pub struct Frame {
     /// layout gives [`UnhungMarkLead::AsCharacter`] only to a paragraph that turns hanging off by
     /// its own `w:overflowPunct`.
     pub unhung_mark: UnhungMarkLead,
+    /// Whether a mark that hangs in its script ends its word under [`ShrinkCap::Line`] where
+    /// `overflow_punct` hangs no mark, as where the paragraph hangs it.
+    pub unhung_word: UnhungMarkWord,
     /// What an opening mark that starts a line does with its blank left half.
     pub line_start_mark: LineStartMark,
     /// What line breaking does when the first word of a line is wider than the line itself.
@@ -940,6 +943,22 @@ pub enum UnhungMarkLead {
     /// Half its em, as that of any full-width character: a mark that is a word of its own takes
     /// the line past its width by at most half the piece before it.
     AsCharacter,
+}
+
+/// Whether a mark that hangs in its script ([`Kinsoku::hangs`]) and is a symbol of the East Asian
+/// side that is not a full-width cell, such as a closing curly quote, ends its word under
+/// [`ShrinkCap::Line`] where the paragraph hangs no mark ([`OverflowPunct::Off`]), or joins the
+/// glyphs after it that are not full-width cells, such as an opening curly quote, into one word,
+/// as the other such symbols do ([`CompoundSymbols`]). Where the paragraph hangs it, the mark
+/// always ends its word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnhungMarkWord {
+    /// It joins the glyphs after it: when it runs past the width, the line takes it only with
+    /// them.
+    #[default]
+    Joins,
+    /// It ends its word, as where the paragraph hangs it: a line may end after it.
+    Ends,
 }
 
 /// What line breaking does when the first word of a line is wider than the line itself.
@@ -4374,10 +4393,8 @@ impl Breaker<'_> {
             return base_end;
         }
         let word = pieces.get(i..base_end).unwrap_or(&[]);
-        if self.frame.overflow_punct.is_active()
-            && let Some(kinsoku) = self.frame.kinsoku
-            && let Some(Piece::Glyph(last)) = word.last()
-            && kinsoku.hangs(last.ch)
+        if let Some(Piece::Glyph(last)) = word.last()
+            && self.ends_symbol_word(last)
         {
             return base_end;
         }
@@ -4451,6 +4468,22 @@ impl Breaker<'_> {
             _ => Some(p.advance.div_toward_zero(2)),
         });
         ShrinkCap::Line.reach(word, reach_em, prev_half, keep_trailing_spaces, unhung)
+    }
+
+    /// Whether `mark`, a symbol of the East Asian side that ends a word, ends it under
+    /// [`ShrinkCap::Line`] though glyphs follow it that such symbols join: a mark that hangs in
+    /// the paragraph's sets where the paragraph hangs marks, and under [`UnhungMarkWord::Ends`]
+    /// also one that hangs in those sets or in its run's script where the paragraph hangs none.
+    fn ends_symbol_word(&self, mark: &Glyph) -> bool {
+        let hangs = self
+            .frame
+            .kinsoku
+            .is_some_and(|kinsoku| kinsoku.hangs(mark.ch));
+        match self.frame.unhung_word {
+            _ if self.frame.overflow_punct.is_active() => hangs,
+            UnhungMarkWord::Joins => false,
+            UnhungMarkWord::Ends => hangs || hangs_in_its_script(mark),
+        }
     }
 
     /// Whether `prev` continues the placed non-`FullWidthCell` compound before `cur` under
@@ -6964,6 +6997,7 @@ mod tests {
             hyphenation: None,
             overflow_punct: super::OverflowPunct::Off,
             unhung_mark: super::UnhungMarkLead::AsHanging,
+            unhung_word: super::UnhungMarkWord::Joins,
             line_start_mark: super::LineStartMark::KeepsHalf,
             word_overflow: super::WordOverflow::Split,
         }
@@ -9492,6 +9526,50 @@ mod tests {
         assert_eq!(
             texts(&break_lines(&inside, &frame(109))),
             ["永永、永永永、永永永", "永。永"]
+        );
+    }
+
+    #[test]
+    fn under_the_line_cap_an_unhung_closing_quote_ends_its_word_only_under_ends() {
+        // A closing and an opening curly quote of the East Asian side between ideographs, on
+        // lines of three cells: the quotes' blank halves let the second line take both with the
+        // ideographs beside them. Where the paragraph hangs marks, the closing quote ends its
+        // word. Where it hangs none, the closing quote under `Joins` joins the opening one and the
+        // ideograph after it into one word, which the next line splits by its letters, so that
+        // the line ends with the opening quote; under `Ends` it ends its word there too.
+        let mut text = glyphs("甲乙丙丁”“戊己庚辛");
+        for piece in &mut text {
+            if let Piece::Glyph(g) = piece {
+                g.side = crate::text::FontSide::EastAsian;
+            }
+        }
+        let lines = |overflow_punct, unhung_word| {
+            let base = line_cap_hang_frame(
+                crate::props::EastAsianScript::Simplified,
+                super::ShrinkCap::Line,
+                super::TrailingTrim::None,
+            );
+            let frame = Frame {
+                first_width: Length::from_units(30),
+                width: Length::from_units(30),
+                area_width: Length::from_units(30),
+                overflow_punct,
+                unhung_word,
+                ..base
+            };
+            texts(&break_lines(&text, &frame))
+        };
+        let fitted = ["甲乙丙", "丁”“戊", "己庚辛"];
+        for unhung_word in [super::UnhungMarkWord::Joins, super::UnhungMarkWord::Ends] {
+            assert_eq!(lines(super::OverflowPunct::Hang, unhung_word), fitted);
+        }
+        assert_eq!(
+            lines(super::OverflowPunct::Off, super::UnhungMarkWord::Joins),
+            ["甲乙丙", "丁”“", "戊己庚", "辛"]
+        );
+        assert_eq!(
+            lines(super::OverflowPunct::Off, super::UnhungMarkWord::Ends),
+            fitted
         );
     }
 
