@@ -4925,6 +4925,32 @@ fn reads_combo_chart_with_secondary_right_value_axis() {
 }
 
 #[test]
+fn reads_columns_on_the_right_value_axis_with_lines_on_the_left_one() {
+    use crate::quirks::{ChartComboCharts, ChartStyleLook};
+
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_combo_charts(ChartComboCharts::SharedAxes)
+        .with_style_look(ChartStyleLook::StyleTwo);
+    let written = combo_secondary_xml("4", "1", "0", "");
+    let exchanged = written
+        .replace(
+            "<c:axId val=\"3\"/><c:axId val=\"4\"/>\n        </c:lineChart>",
+            "<c:axId val=\"1\"/><c:axId val=\"2\"/></c:lineChart>",
+        )
+        .replace(
+            "<c:axId val=\"1\"/><c:axId val=\"2\"/>\n        </c:barChart>",
+            "<c:axId val=\"3\"/><c:axId val=\"4\"/></c:barChart>",
+        );
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+            .map(|part| [0, 1].map(|series| part.columns.on_secondary_axis(series)))
+    };
+    assert_eq!(read(&written), Ok([false, true]));
+    assert_eq!(read(&exchanged), Ok([true, false]));
+}
+
+#[test]
 fn reads_data_label_parts_percent_cat_ser_and_separator() {
     use crate::chart::PercentMode;
     use crate::quirks::{ChartLabelFormats, ChartPies, ChartStyleLook};
@@ -9739,6 +9765,12 @@ fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
     );
     let sec_combo = read_vary_chart(&format!("{bar}{}", area(3, 4)), &sec_axes, rules)
         .expect("bar+area secondary with gridlines");
+    let right_bar = bar.replace(
+        r#"<c:axId val="1"/><c:axId val="2"/>"#,
+        r#"<c:axId val="3"/><c:axId val="4"/>"#,
+    );
+    let sec_bar = read_vary_chart(&format!("{right_bar}{}", area(1, 2)), &sec_axes, rules)
+        .expect("bar secondary + area");
     let edge_axes = r#"<c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="high"/><c:crossAx val="2"/><c:crosses val="max"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="high"/><c:crossAx val="1"/><c:crossesAt val="10"/></c:valAx>"#;
     let edges = read_vary_chart(&bar, edge_axes, rules).expect("high labels + crossesAt");
     let first_flag = |p: &super::Part| {
@@ -9754,6 +9786,7 @@ fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
             }
         )
     };
+    assert!(first_flag(&sec_bar));
     let sec = sec_combo.columns.secondary_axis.as_ref().expect("sec axis");
     assert_eq!(
         (

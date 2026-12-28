@@ -5290,6 +5290,7 @@ fn scales_stacked_combo_across_both_groups_and_draws_wide_bar_legend_keys() {
             stacking: BarStacking::Clustered,
             extras: None,
         },
+        bars_on_secondary: false,
     });
     // Stacked bar sums are 4+3=7 and 2+1=3; line reaches 8, driving the axis past 7 to 9.
     combo.series[0].values = vec![Some(decimal("4")), Some(decimal("2"))];
@@ -5859,6 +5860,67 @@ fn lays_out_combo_secondary_right_axis_with_independent_scale_and_right_legend()
         .unwrap();
     assert_eq!(right_top_x, right_bottom_x);
     assert!(legend_x > right_top_x);
+}
+
+#[test]
+fn a_side_legend_lists_each_stacked_group_of_a_combination_from_the_top_down() {
+    use crate::chart::ComboSecond;
+    let slots = |legend, stacking, second| {
+        let mut chart = three_reds(ChartGroup::Combo {
+            gap: 150,
+            overlap: 100,
+            stacking,
+            bar_count: 1,
+            second,
+            bars_on_secondary: true,
+        });
+        chart.series.extend(chart.series.clone());
+        if let ChartGroup::Combo { bar_count, .. } = &mut chart.group {
+            *bar_count = 3;
+        }
+        chart.legend = Some(legend);
+        super::bars::combo_legend_slots(&chart)
+    };
+    let areas = |stacking, areas_first_in_legend| ComboSecond::Areas {
+        stacking,
+        outlines: vec![None; 3],
+        drop_lines: None,
+        areas_first_in_legend,
+    };
+    let lines = |stacking| ComboSecond::Lines {
+        looks: vec![plain_look(); 3],
+        stacking,
+        extras: None,
+    };
+    let (alone, sums) = (BarStacking::Clustered, BarStacking::Stacked);
+    let side = LegendPlace::Right;
+    assert_eq!(slots(side, sums, areas(alone, true)), [3, 4, 5, 2, 1, 0]);
+    assert_eq!(slots(side, alone, areas(sums, true)), [5, 4, 3, 0, 1, 2]);
+    assert_eq!(slots(side, sums, areas(sums, false)), [2, 1, 0, 5, 4, 3]);
+    assert_eq!(slots(side, sums, lines(sums)), [2, 1, 0, 5, 4, 3]);
+    assert_eq!(slots(side, sums, lines(alone)), [2, 1, 0, 3, 4, 5]);
+    let below = LegendPlace::Bottom;
+    assert_eq!(slots(below, sums, lines(sums)), [0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn scales_each_group_of_a_combination_by_its_own_value_axis() {
+    let mut chart = combo_with_secondary_title(None, None);
+    let ends = |chart: &Columns| {
+        let sec = chart.secondary_axis.as_deref().unwrap();
+        let primary = super::ValueAxis::of(chart).unwrap();
+        let secondary = super::ValueAxis::for_secondary(chart, sec, 10).unwrap();
+        [primary.low, primary.high, secondary.low, secondary.high]
+    };
+    let [low, high, second_low, second_high] = ends(&chart);
+    let ChartGroup::Combo {
+        bars_on_secondary, ..
+    } = &mut chart.group
+    else {
+        panic!("a combination chart");
+    };
+    *bars_on_secondary = true;
+    assert_eq!(ends(&chart), [second_low, second_high, low, high]);
 }
 
 #[test]
@@ -7598,6 +7660,7 @@ fn divides_each_series_by_the_display_units_of_its_own_axis() {
                 stacking: BarStacking::Clustered,
                 extras: None,
             },
+            bars_on_secondary: false,
         },
         None,
     );
@@ -9035,6 +9098,7 @@ fn combo_with_secondary_title(
                 stacking: BarStacking::Clustered,
                 extras: None,
             },
+            bars_on_secondary: false,
         },
         None,
     );
@@ -14778,6 +14842,7 @@ fn lays_out_bar_area_combo_and_extended_axis_crossings() {
             drop_lines: None,
             areas_first_in_legend: true,
         },
+        bars_on_secondary: false,
     });
     combo.series[0].name = Some("Cols".into());
     combo.series[1].name = Some("Area1".into());

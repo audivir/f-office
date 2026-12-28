@@ -22,7 +22,7 @@ use f_office_paint::{Item, Point, Rect, Rgb};
 use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
-use super::bars::{legend_order, reverses_stacked_legend};
+use super::bars::{combo_legend_slots, legend_order, reverses_stacked_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
@@ -1176,6 +1176,31 @@ fn inverted_key(chart: &Columns, index: usize) -> Option<&Inversion> {
     category_legend_fills(chart).map(|_| inversion)
 }
 
+/// The series of the legend's entry `index` in the order of [`legend_order`], in a list of the
+/// `count` series that are not of a combination chart.
+fn legend_series_slot(chart: &Columns, index: usize, count: usize) -> Option<usize> {
+    if let ChartGroup::Combo { .. } = chart.group {
+        return combo_legend_slots(chart).get(index).copied();
+    }
+    let reversed = reverses_stacked_legend(chart)
+        || matches!(
+            chart.group,
+            ChartGroup::Bars {
+                stacking: BarStacking::Clustered,
+                ..
+            } | ChartGroup::Columns3D {
+                horizontal: true,
+                stacking: BarStacking::Clustered,
+                ..
+            }
+        );
+    if reversed {
+        count.checked_sub(1 + index)
+    } else {
+        Some(index)
+    }
+}
+
 /// Explicit or style-row outline (`<c:ser><c:spPr><a:ln>`, slice outline, or chart style rows 1/4)
 /// for legend entry `index`, matching the series ordering of [`legend_order`].
 fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
@@ -1198,18 +1223,6 @@ fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
         }
         _ => {}
     }
-    let reversed = reverses_stacked_legend(chart)
-        || matches!(
-            chart.group,
-            ChartGroup::Bars {
-                stacking: BarStacking::Clustered,
-                ..
-            } | ChartGroup::Columns3D {
-                horizontal: true,
-                stacking: BarStacking::Clustered,
-                ..
-            }
-        );
     let outlines = match &chart.group {
         ChartGroup::Areas { outlines, .. } => outlines.as_slice(),
         _ => chart.series_outlines.as_slice(),
@@ -1217,11 +1230,7 @@ fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
     if category_legend_fills(chart).is_some() {
         return outlines.first()?.as_ref();
     }
-    let slot = if reversed {
-        outlines.len().checked_sub(1 + index)?
-    } else {
-        index
-    };
+    let slot = legend_series_slot(chart, index, outlines.len())?;
     outlines.get(slot)?.as_ref()
 }
 
@@ -1342,10 +1351,10 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
             second: crate::chart::ComboSecond::Lines { looks, .. },
             ..
         } => {
-            if index < *bar_count {
-                Some(KeyEntry::WideBar)
-            } else {
-                looks.get(index - *bar_count).map(KeyEntry::Line)
+            let slot = legend_series_slot(chart, index, series_count)?;
+            match slot.checked_sub(*bar_count) {
+                None => Some(KeyEntry::WideBar),
+                Some(line) => looks.get(line).map(KeyEntry::Line),
             }
         }
         ChartGroup::Combo {
@@ -1396,24 +1405,7 @@ fn legend_entry_slot(chart: &Columns, index: usize) -> Option<(usize, Option<usi
     if category_legend_fills(chart).is_some() {
         return Some((0, Some(index)));
     }
-    let reversed = reverses_stacked_legend(chart)
-        || matches!(
-            chart.group,
-            ChartGroup::Bars {
-                stacking: BarStacking::Clustered,
-                ..
-            } | ChartGroup::Columns3D {
-                horizontal: true,
-                stacking: BarStacking::Clustered,
-                ..
-            }
-        );
-    let slot = if reversed {
-        chart.series.len().checked_sub(1 + index)?
-    } else {
-        index
-    };
-    Some((slot, None))
+    legend_series_slot(chart, index, chart.series.len()).map(|slot| (slot, None))
 }
 
 /// Paints a filled legend swatch with chart-style theme gradient (`fillStyleLst`) and 2-D bevel

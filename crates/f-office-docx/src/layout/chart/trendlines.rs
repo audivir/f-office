@@ -484,11 +484,6 @@ impl Layout<'_> {
             _ => None,
         };
         let mid_cat = chart.category_cross().both_mid();
-        let secondary_start = if chart.secondary_axis.is_some() {
-            chart.group.secondary_start().unwrap_or(chart.series.len())
-        } else {
-            chart.series.len()
-        };
         let mut strokes = Vec::new();
         let mut labels = Vec::new();
         for (idx, (ser, tls)) in chart
@@ -498,7 +493,7 @@ impl Layout<'_> {
             .enumerate()
         {
             let mapping = PlotMapping {
-                axis: if idx >= secondary_start {
+                axis: if chart.on_secondary_axis(idx) {
                     secondary.unwrap_or(axis)
                 } else {
                     axis

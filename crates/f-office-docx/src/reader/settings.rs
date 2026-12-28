@@ -1441,7 +1441,7 @@ impl PlotRules {
     pub(crate) fn combo_group(
         self,
         (gap, overlap, stacking): (i64, i64, BarStacking),
-        bar_count: usize,
+        (bar_count, bars_on_secondary): (usize, bool),
         second: ComboSecond,
     ) -> Result<ChartGroup, ChartReason> {
         match self.combo_charts {
@@ -1453,6 +1453,7 @@ impl PlotRules {
                 stacking,
                 bar_count,
                 second,
+                bars_on_secondary,
             }),
         }
     }

@@ -256,13 +256,10 @@ impl ValueAxis {
                     (clamp_unit, !stacked),
                 );
             }
-            let clamp_unit = matches!(chart.group.stacking(), Some(BarStacking::PercentStacked));
-            let bar_vals = axis_bar_values(chart, stacked_bars)?;
-            return Self::over_with(
-                bar_vals.into_iter(),
-                chart.scale,
-                most,
-                (clamp_unit, !stacked_bars),
+            return Self::over_combo_group(
+                chart,
+                !chart.group.bars_on_secondary(),
+                (chart.scale, most),
             );
         }
         let stacked_lines = is_stacked(chart.group.line_stacking());
@@ -274,6 +271,28 @@ impl ValueAxis {
         let mut combined = axis_bar_values(chart, stacked_bars)?;
         combined.extend(axis_line_values(chart, stacked_lines)?);
         Self::over_with(combined.into_iter(), chart.scale, most, (clamp_unit, false))
+    }
+
+    /// The value axis over one group of the combination chart `chart`, its columns when `bars` is
+    /// set and its second group otherwise, with the set scale `scale` and at most `most` units.
+    fn over_combo_group(
+        chart: &Columns,
+        bars: bool,
+        (scale, most): (SetScale, i64),
+    ) -> Option<Self> {
+        let stacking = if bars {
+            chart.group.stacking()
+        } else {
+            chart.group.secondary_line_stacking()
+        };
+        let clamp_unit = stacking == Some(BarStacking::PercentStacked);
+        let stacked = clamp_unit || stacking == Some(BarStacking::Stacked);
+        let vals = if bars {
+            axis_bar_values(chart, stacked)?
+        } else {
+            axis_line_values(chart, stacked)?
+        };
+        Self::over_with(vals.into_iter(), scale, most, (clamp_unit, !stacked))
     }
 
     fn unstacked_for_chart(chart: &Columns, most: i64) -> Option<Self> {
@@ -314,7 +333,7 @@ impl ValueAxis {
         }
     }
 
-    /// Computes the secondary right value axis over `chart`'s secondary line series.
+    /// Computes the secondary right value axis over the series of `chart` that stand on it.
     fn for_secondary(chart: &Columns, sec: &SecondaryValueAxis, most: i64) -> Option<Self> {
         if let ChartGroup::Lines {
             secondary: Some((start, stacking)),
@@ -331,16 +350,8 @@ impl ValueAxis {
             )?;
             return Self::over_with(vals.into_iter(), sec.scale, most, (clamp_unit, !stacked));
         }
-        let stacked = matches!(
-            chart.group.secondary_line_stacking(),
-            Some(BarStacking::Stacked | BarStacking::PercentStacked)
-        );
-        let clamp_unit = matches!(
-            chart.group.secondary_line_stacking(),
-            Some(BarStacking::PercentStacked)
-        );
-        let vals = axis_line_values(chart, stacked)?;
-        let mut axis = Self::over_with(vals.into_iter(), sec.scale, most, (clamp_unit, !stacked))?;
+        let mut axis =
+            Self::over_combo_group(chart, chart.group.bars_on_secondary(), (sec.scale, most))?;
         match sec.category_crossing {
             CategoryCrossing::AutoZero => {}
             CategoryCrossing::Min => axis.crossing = axis.low,
@@ -1931,6 +1942,20 @@ fn line_slice_axis_values(
     Some(vals)
 }
 
+/// The value axes of the columns and of the second group of the combination chart `chart`, whose
+/// axes are `primary` and `secondary`.
+fn combo_axes<'a>(
+    chart: &Columns,
+    (primary, secondary): (&'a ValueAxis, Option<&'a ValueAxis>),
+) -> (&'a ValueAxis, &'a ValueAxis) {
+    let secondary = secondary.unwrap_or(primary);
+    if chart.group.bars_on_secondary() {
+        (secondary, primary)
+    } else {
+        (primary, secondary)
+    }
+}
+
 /// Selects the value axis for line series `index` (`secondary` for the second `<c:lineChart>`
 /// group in a dual-axis line chart, `primary` otherwise).
 pub(super) fn line_axis_for<'a>(
@@ -3240,7 +3265,7 @@ impl Layout<'_> {
                 chart,
                 (*gap, *overlap, *bar_count, second),
                 (axis, secondary, across),
-                (plot, frame, crossing, axis_line),
+                (plot, frame, axis_line),
             ),
         }
     }
@@ -3324,16 +3349,18 @@ impl Layout<'_> {
         chart: &Columns,
         (gap, overlap, bar_count, second): (i64, i64, usize, &crate::chart::ComboSecond),
         (axis, secondary, across): (&ValueAxis, Option<&ValueAxis>, Across<'_>),
-        (plot, frame, crossing, axis_line): (Edges<Length>, Edges<Length>, Length, Vec<Item>),
+        (plot, frame, axis_line): (Edges<Length>, Edges<Length>, Vec<Item>),
     ) -> Option<(Vec<Item>, Option<Vec<Item>>)> {
-        let up = (axis, BarDirection::Up);
+        let (bar_axis, second_axis) = combo_axes(chart, (axis, secondary));
+        let bar_crossing = self.place(bar_axis, (plot.bottom, plot.top), bar_axis.crossing)?;
+        let up = (bar_axis, BarDirection::Up);
         let mut items = Vec::new();
         match second {
             crate::chart::ComboSecond::Lines { looks, extras, .. } => {
-                let line_axis = secondary.unwrap_or(axis);
+                let line_axis = second_axis;
                 let line_crossing =
                     self.place(line_axis, (plot.bottom, plot.top), line_axis.crossing)?;
-                items.extend(self.bars(chart, (gap, overlap), up, (plot, crossing)));
+                items.extend(self.bars(chart, (gap, overlap), up, (plot, bar_crossing)));
                 items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
@@ -3374,7 +3401,7 @@ impl Layout<'_> {
                 drop_lines,
                 ..
             } => {
-                let area_axis = secondary.unwrap_or(axis);
+                let area_axis = second_axis;
                 let area_crossing =
                     self.place(area_axis, BarDirection::Up.values(plot), area_axis.crossing)?;
                 let cross = chart.category_cross();
@@ -3383,12 +3410,12 @@ impl Layout<'_> {
                     (area_axis, plot, area_crossing),
                     (bar_count, *stacking, cross, outlines, drop_lines.as_deref()),
                 )?);
-                items.extend(self.bars(chart, (gap, overlap), up, (plot, crossing)));
+                items.extend(self.bars(chart, (gap, overlap), up, (plot, bar_crossing)));
                 items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
                 if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
                     items.extend(self.secondary_value_axis(sec, sec_axis, plot));
                 }
-                items.extend(self.value_axis(chart, up, plot));
+                items.extend(self.value_axis(chart, (axis, BarDirection::Up), plot));
                 items.extend(axis_line);
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {

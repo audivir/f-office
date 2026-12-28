@@ -1281,39 +1281,9 @@ pub(super) fn legend_order(chart: &Columns) -> Vec<&Series> {
             stacking: BarStacking::Clustered,
             ..
         } if !chart.axis_forms.is_reversed() => chart.series.iter().rev().collect(),
-        ChartGroup::Combo {
-            stacking: BarStacking::Stacked | BarStacking::PercentStacked,
-            bar_count,
-            second: crate::chart::ComboSecond::Lines { .. },
-            ..
-        } if matches!(
-            chart.legend,
-            Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight)
-        ) =>
-        {
-            chart
-                .series
-                .get(..bar_count)
-                .unwrap_or_default()
-                .iter()
-                .rev()
-                .chain(chart.series.get(bar_count..).unwrap_or_default())
-                .collect()
-        }
-        ChartGroup::Combo {
-            bar_count,
-            second:
-                crate::chart::ComboSecond::Areas {
-                    areas_first_in_legend: true,
-                    ..
-                },
-            ..
-        } => chart
-            .series
-            .get(bar_count..)
-            .unwrap_or_default()
-            .iter()
-            .chain(chart.series.get(..bar_count).unwrap_or_default())
+        ChartGroup::Combo { .. } => combo_legend_slots(chart)
+            .into_iter()
+            .filter_map(|slot| chart.series.get(slot))
             .collect(),
         ChartGroup::Bars { .. }
         | ChartGroup::Columns { .. }
@@ -1326,7 +1296,54 @@ pub(super) fn legend_order(chart: &Columns) -> Vec<&Series> {
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::OfPie(_)
-        | ChartGroup::Radar(_)
-        | ChartGroup::Combo { .. } => chart.series.iter().collect(),
+        | ChartGroup::Radar(_) => chart.series.iter().collect(),
+    }
+}
+
+/// The places in [`Columns::series`] of the legend's entries of the combination chart `chart`, in
+/// the legend's order: the columns and then the lines, or the areas where they come first. In a
+/// legend at the side, the series of a stacked group stand in the reverse order, the last one
+/// first, as they stand in the plot area.
+pub(super) fn combo_legend_slots(chart: &Columns) -> Vec<usize> {
+    let at_side = matches!(
+        chart.legend,
+        Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight)
+    );
+    let count = chart.series.len();
+    let bars = chart.bar_series().len();
+    let columns = group_legend_slots(0..bars, chart.group.stacking(), at_side);
+    let second = group_legend_slots(bars..count, chart.group.line_stacking(), at_side);
+    let second_first = matches!(
+        chart.group,
+        ChartGroup::Combo {
+            second: crate::chart::ComboSecond::Areas {
+                areas_first_in_legend: true,
+                ..
+            },
+            ..
+        }
+    );
+    if second_first {
+        [second, columns].concat()
+    } else {
+        [columns, second].concat()
+    }
+}
+
+/// The places `slots` of one group of a combination chart, whose stacking is `stacking`, in the
+/// order of a legend that stands at the side when `at_side` is set.
+fn group_legend_slots(
+    slots: std::ops::Range<usize>,
+    stacking: Option<BarStacking>,
+    at_side: bool,
+) -> Vec<usize> {
+    let stacked = matches!(
+        stacking,
+        Some(BarStacking::Stacked | BarStacking::PercentStacked)
+    );
+    if stacked && at_side {
+        slots.rev().collect()
+    } else {
+        slots.collect()
     }
 }

@@ -483,8 +483,7 @@ impl Columns {
     }
 
     /// The same chart in the display units of its value axes: the values of each series divided
-    /// by the unit of the axis that it stands on (the secondary axis for the line series of a
-    /// combination chart that has one), each axis' set scale divided by its unit, and a crossing
+    /// by the unit of the axis that it stands on ([`Self::on_secondary_axis`]), each axis' set scale divided by its unit, and a crossing
     /// of the category axis at a value divided by the value axis' unit; `None` when a quotient
     /// leaves the range of a [`Decimal`].
     #[must_use]
@@ -495,17 +494,12 @@ impl Columns {
             .as_ref()
             .and_then(|axis| axis.display_units)
             .map(|units| units.unit);
-        let first_secondary = if self.secondary_axis.is_some() {
-            self.group.secondary_start().unwrap_or(self.series.len())
-        } else {
-            self.series.len()
-        };
         let mut chart = self.clone();
         for index in 0..chart.series.len() {
-            let unit = if index < first_secondary {
-                primary
-            } else {
+            let unit = if self.on_secondary_axis(index) {
                 secondary
+            } else {
+                primary
             };
             if let Some(series) = chart.series.get_mut(index) {
                 series.divide_by(unit)?;
@@ -514,6 +508,15 @@ impl Columns {
         }
         chart.divide_axes_by(primary, secondary)?;
         Some(chart)
+    }
+
+    /// Whether the series `index` stands on the chart's secondary value axis.
+    pub(crate) fn on_secondary_axis(&self, index: usize) -> bool {
+        self.secondary_axis.is_some()
+            && self
+                .group
+                .secondary_start()
+                .is_some_and(|start| (index >= start) != self.group.bars_on_secondary())
     }
 
     fn divide_series_extras(&mut self, index: usize, unit: Option<Decimal>) -> Option<()> {
@@ -1029,7 +1032,7 @@ pub enum ComboSecond {
         /// Drop lines, when present (`c:dropLines`).
         drop_lines: Option<Box<ShapeLook>>,
         /// Whether the area series precede the column series in the legend (true when `areaChart`
-        /// precedes `barChart` on shared axes or sits on a secondary axis).
+        /// precedes `barChart` on shared axes or the two groups stand on two value axes).
         areas_first_in_legend: bool,
     },
 }
@@ -1191,6 +1194,9 @@ pub enum ChartGroup {
         bar_count: usize,
         /// The paired line or area group (`Columns::series[bar_count..]`).
         second: ComboSecond,
+        /// Whether the columns stand on the secondary right value axis and `second` on the
+        /// primary one, in a chart that has both.
+        bars_on_secondary: bool,
     },
 }
 
@@ -1295,6 +1301,29 @@ impl ChartGroup {
             } => Some(start),
             _ => None,
         }
+    }
+
+    /// Whether the columns of a combination chart stand on its secondary value axis.
+    pub(crate) const fn bars_on_secondary(&self) -> bool {
+        matches!(
+            self,
+            Self::Combo {
+                bars_on_secondary: true,
+                ..
+            }
+        )
+    }
+
+    /// The series of `series`, one entry for each series of the chart, that stand on the
+    /// secondary value axis when `secondary` is set, and on the primary one otherwise.
+    fn axis_series<'a, T>(&self, series: &'a [T], secondary: bool) -> &'a [T] {
+        let start = self.secondary_start().unwrap_or(series.len());
+        let range = if secondary == self.bars_on_secondary() {
+            series.get(..start)
+        } else {
+            series.get(start..)
+        };
+        range.unwrap_or_default()
     }
 
     /// Stacking of the secondary line/area group in a `Combo` or dual `Lines` chart.
@@ -5659,6 +5688,8 @@ struct Bars {
     uniform_colors: bool,
     /// The series (`c:ser`), in their order.
     series: Vec<ChartSeries>,
+    /// The identifiers of its axes (`c:axId`).
+    ax_ids: Vec<String>,
     /// What a 3-D bar group (`c:bar3DChart`) adds, `None` for a 2-D bar group.
     solid: Option<columns_3d::Solid>,
 }
@@ -6741,6 +6772,7 @@ impl Group {
             overlap,
             uniform_colors,
             series,
+            ax_ids: axis_ids_of(doc, node),
             solid,
         }))
     }
@@ -7959,7 +7991,7 @@ impl Part {
             rules,
         )
         .map_or((None, ValueCrossing::Start), |(cat, val)| (Some(cat), val));
-        let value_format = value_format(&resolved.group, &value_axis, &resolved.series, rules);
+        let value_format = primary_format(&resolved, &value_axis, secondary_axis.is_some(), rules);
         let group = resolved.group;
         let date_ctx = (
             &group,
@@ -9426,17 +9458,17 @@ fn drawn_combo(
     rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<DrawnGroup, ChartReason> {
+    let on_secondary =
+        |ids: &[String]| secondary_val_id.is_some_and(|own| ids.iter().any(|id| id == own));
     let (bars, second) = match <[Group; 2]>::try_from(groups) {
         Ok([Group::Bars(bars), Group::Lines(lines)] | [Group::Lines(lines), Group::Bars(bars)]) => {
             (bars, ComboSecondInput::Lines(Box::new(lines)))
         }
-        Ok([Group::Bars(bars), Group::Areas(areas)]) => (
-            bars,
-            ComboSecondInput::Areas {
-                areas: Box::new(areas),
-                area_first: false,
-            },
-        ),
+        Ok([Group::Bars(bars), Group::Areas(areas)]) => {
+            let area_first = on_secondary(&bars.ax_ids);
+            let areas = Box::new(areas);
+            (bars, ComboSecondInput::Areas { areas, area_first })
+        }
         Ok([Group::Areas(areas), Group::Bars(bars)]) => (
             bars,
             ComboSecondInput::Areas {
@@ -9494,7 +9526,12 @@ fn drawn_combo(
         rules,
         warnings,
     )?;
-    let group = rules.combo_group((bars.gap, bars.overlap, stacking), bar_count, combo_second)?;
+    let bars_on_secondary = on_secondary(&bars.ax_ids) && !on_secondary(&line_ax_ids);
+    let group = rules.combo_group(
+        (bars.gap, bars.overlap, stacking),
+        (bar_count, bars_on_secondary),
+        combo_second,
+    )?;
     series.extend(trailing_series);
     Ok(DrawnGroup {
         group,
@@ -10021,7 +10058,8 @@ fn drawn_axes(
         | ChartGroup::Lines {
             secondary: Some(_), ..
         } if axes.len() > 2 => {
-            let (cat, val, sec) = combo_secondary_axes(axes, line_ax_ids, cat_ctx)?;
+            let (cat, val, sec) =
+                combo_secondary_axes(axes, (line_ax_ids, group.bars_on_secondary()), cat_ctx)?;
             (cat, val, sec, None)
         }
         ChartGroup::Columns { .. }
@@ -10253,12 +10291,13 @@ fn check_value_scale(axis: &Axis, allow_extended: bool) -> Result<(), ChartReaso
 }
 
 /// Resolves the 4 axes of a combination chart with a secondary right value axis: primary
-/// `(catAx/dateAx b, valAx l)` for the column group, plus secondary `(deleted catAx/dateAx b/t,
-/// valAx r)` referenced by `line_ax_ids`.
+/// `(catAx/dateAx b, valAx l)` and secondary `(deleted catAx/dateAx b/t, valAx r)`. One group
+/// stands on each pair: the second group, whose axes are `line_ax_ids`, on the secondary pair, or
+/// the columns when `bars_on_secondary` is set.
 #[allow(clippy::type_complexity)]
 fn combo_secondary_axes(
     axes: Vec<Axis>,
-    line_ax_ids: &[String],
+    (line_ax_ids, bars_on_secondary): (&[String], bool),
     cat_ctx: (bool, bool, PlotRules),
 ) -> Result<(Axis, Axis, Option<(Axis, Axis)>), ChartReason> {
     let (mut pri_cat, mut pri_val, mut sec_cat, mut sec_val) = (None, None, None, None);
@@ -10288,7 +10327,7 @@ fn combo_secondary_axes(
         .id
         .as_ref()
         .is_some_and(|id| line_ax_ids.iter().any(|ref_id| ref_id == id));
-    if !line_uses_sec || sec_val.minor_gridlines.is_some() {
+    if line_uses_sec == bars_on_secondary || sec_val.minor_gridlines.is_some() {
         return Err(ChartReason::Axes);
     }
     Ok((pri_cat, pri_val, Some((sec_cat, sec_val))))
@@ -10317,10 +10356,8 @@ fn build_secondary_axis(
     if !labels_hidden && sec.labels != LabelPosition::NextTo {
         return Err(ChartReason::AxisNotShown);
     }
-    let bar_count = group.secondary_start().unwrap_or(0);
-    let line_series = series.get(bar_count..).unwrap_or_default();
-    let format =
-        value_format(group, &sec, line_series, rules).ok_or(ChartReason::OtherNumberFormat)?;
+    let format = value_format(group, (&sec, Some(true)), series, rules)
+        .ok_or(ChartReason::OtherNumberFormat)?;
     let scale = sec.set_scale();
     let (sec_line, sec_ticks) = shown_axis_line(sec.deleted, sec.line, sec.tick_marks);
     let line = if axis_lines {
@@ -10631,13 +10668,38 @@ fn series_name(doc: &Document, ser: NodeId) -> Option<String> {
 fn point_number(value: &str) -> Option<usize> {
     usize::try_from(f_office_drawingml::integer(value)?).ok()
 }
+/// Whether the group of `group` that stands on the secondary value axis when `secondary` is
+/// `Some(true)`, on the primary one when it is `Some(false)`, or any group when it is `None`,
+/// draws shares of 100%.
+fn draws_shares(group: &ChartGroup, secondary: Option<bool>) -> bool {
+    let first = group.stacking().or_else(|| group.line_stacking());
+    let drawn = match secondary {
+        None => [first, group.line_stacking()],
+        Some(own) if own == group.bars_on_secondary() => [first, None],
+        Some(_) => [None, group.secondary_line_stacking()],
+    };
+    drawn.contains(&Some(BarStacking::PercentStacked))
+}
 
-/// The label format of the value labels of a chart whose value axis is `axis` and whose series
-/// are `series` under `rules`: the axis' own, else the first series' cache format (or General
-/// without series), or `None` when the target does not write the format.
+/// The label format of the primary value axis `axis` of the drawn chart `drawn`, which has a
+/// secondary one when `paired` is set ([`value_format`]).
+fn primary_format(
+    drawn: &DrawnGroup,
+    axis: &Axis,
+    paired: bool,
+    rules: PlotRules,
+) -> Option<LabelFormat> {
+    let side = paired.then_some(false);
+    value_format(&drawn.group, (axis, side), &drawn.series, rules)
+}
+
+/// The label format of the value axis `axis` of a chart whose series are `series` under `rules`:
+/// the axis' own, else the cache format of the first series that stands on it (or General
+/// without series), or `None` when the target does not write the format. `secondary` says which
+/// value axis of a chart with two it is, and is `None` in a chart with one.
 fn value_format(
     group: &ChartGroup,
-    axis: &Axis,
+    (axis, secondary): (&Axis, Option<bool>),
     series: &[ChartSeries],
     rules: PlotRules,
 ) -> Option<LabelFormat> {
@@ -10645,12 +10707,11 @@ fn value_format(
     if let Some(own) = &axis.own_format {
         return own.decided(rules, place);
     }
-    let percent_default = matches!(group.line_stacking(), Some(BarStacking::PercentStacked))
-        || matches!(group.stacking(), Some(BarStacking::PercentStacked));
-    let percent_format = percent_default
+    let percent_format = draws_shares(group, secondary)
         .then(|| FormatCode("0%".to_owned()).decided(rules, place))
         .flatten();
-    match series.first().map(ChartSeries::axis_format) {
+    let own_series = secondary.map_or(series, |own| group.axis_series(series, own));
+    match own_series.first().map(ChartSeries::axis_format) {
         None => percent_format.or_else(|| FormatCode::general().decided(rules, place)),
         Some(first) if first.is_general() => percent_format.or_else(|| first.decided(rules, place)),
         Some(first) => first.decided(rules, place),
