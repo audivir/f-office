@@ -3596,7 +3596,10 @@ pub enum FloatingTableBreaks {
     Whole,
     /// Its rows break at the body's end as the rows of a table in the flow do, and its rest
     /// starts at the top of the body of the next page, at its own place across. The paragraphs
-    /// after it go on on its last page, from the top of the body, around its part there.
+    /// after it go on on its last page, from the top of the body, around its part there. A table
+    /// that hangs on the text below its top distance and leaves no room beside it floats so too,
+    /// with the paragraphs after it in the room above it, also in a cell of a row that splits,
+    /// whose parts it breaks between as between pages.
     ///
     /// - class: undocumented
     /// - status: derived

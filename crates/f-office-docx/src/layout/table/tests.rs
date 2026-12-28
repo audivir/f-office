@@ -59,6 +59,7 @@ mod spaced_outline;
 mod spaced_sides;
 mod spaced_widths;
 mod spanning_widths;
+mod split_floats;
 mod split_merged;
 mod top_dots;
 mod top_room;

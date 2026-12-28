@@ -84,8 +84,33 @@ impl Layout<'_> {
             self.move_to(top + height);
             return;
         }
-        self.finish_carried_part(shape, index, top, merges, later, holder);
+        self.carry_row_on(shape, (index, top), merges, later, holder);
         self.carried_row(shape, index, merges, holder);
+    }
+
+    /// Ends the part of the cell `holder` before nested row `index` at `top`, so that the row
+    /// starts the next part. The first row of a floating table that hangs on the text moves
+    /// whole: the part before ends at the table's anchor, above its offset, and the row keeps
+    /// that offset below the top of the next part, as on a new page.
+    fn carry_row_on(
+        &mut self,
+        shape: &Shape,
+        (index, top): (usize, Length),
+        merges: &mut Merges,
+        later: Option<Above>,
+        holder: &mut Fragment,
+    ) {
+        let offset = if index == 0 {
+            merges.whole_overflow_offset
+        } else {
+            Length::ZERO
+        };
+        self.finish_carried_part(shape, index, top - offset, merges, later, holder);
+        if offset > Length::ZERO {
+            let shifted = self.y + offset;
+            self.move_to(shifted);
+            merges.moved_whole = Some((self.holder_area(holder), shifted));
+        }
     }
 
     /// Whether row `index` of `shape` goes on with a merged region of `merges` or has a cell that

@@ -22,7 +22,7 @@ use super::merges::{Carried, Merges, Open, RegionCut};
 use super::part_records::PartRecords;
 use super::rows::{cell_fills, stays_here};
 use super::shape::{Above, PageEdges};
-use super::{Shape, Slot, align, move_items, move_items_by};
+use super::{CellFloor, Shape, Slot, align, move_items, move_items_by};
 use crate::grid::Device;
 use crate::layout::decisions::CantSplitPage;
 use crate::layout::line::height::{LineBox, twips_rest};
@@ -1994,6 +1994,29 @@ impl Layout<'_> {
         self.move_to_part(next_top, Length::ZERO, &limits, next_step);
     }
 
+    /// The page and the column of part `step` of a cell of a row that splits whose parts end
+    /// and start at `limits`: its later parts fill the columns and the pages after the one
+    /// where the row starts, one each.
+    fn part_area(&self, limits: &PartLimits, step: usize) -> (usize, usize) {
+        let ncols = self.columns.len().max(1);
+        let total = self.column_index + limits.base_step + step;
+        (self.output.pages.len() + total / ncols, total % ncols)
+    }
+
+    /// The page and the column of the part of the cell `holder` that is being filled.
+    pub(super) fn holder_area(&self, holder: &Fragment) -> (usize, usize) {
+        self.part_area(&holder.limits, holder.step())
+    }
+
+    /// The page and the column that the layout fills: those of the part that it fills of the
+    /// cell of a row that splits, or else the current ones.
+    pub(super) fn filled_area(&self) -> (usize, usize) {
+        match self.fragment.as_ref() {
+            Some(fragment) => self.holder_area(fragment),
+            None => (self.output.pages.len(), self.column_index),
+        }
+    }
+
     /// The top of the content of the cell's part that the layout fills now, once a line of a
     /// cell of a row that splits went on to a later part; none before.
     pub(in crate::layout) fn part_top(&self) -> Option<Length> {
@@ -2186,15 +2209,15 @@ impl Layout<'_> {
     fn move_to_part(&mut self, top: Length, before: Length, limits: &PartLimits, next_step: usize) {
         self.bands.clear();
         self.squares.clear();
+        // The bottoms that the content of the part before reached down to lie on its own page.
+        self.cell_floor = self.cell_floor.map(|_| CellFloor::Clear);
         if let Some((left, right)) = limits.band_span {
-            let ncols = self.columns.len().max(1);
-            let total = self.column_index + limits.base_step + next_step;
-            let page = self.output.pages.len() + total / ncols;
+            let (page, column) = self.part_area(limits, next_step);
             let orig_left = self
                 .columns
                 .get(self.column_index)
                 .map_or(Length::ZERO, |c| c.0);
-            let next_left = self.columns.get(total % ncols).map_or(orig_left, |c| c.0);
+            let next_left = self.columns.get(column).map_or(orig_left, |c| c.0);
             let shift = next_left - orig_left;
             let (bands, _) = self.wraps_for_page(page);
             self.bands.extend(

@@ -85,10 +85,12 @@ impl Layout<'_> {
         let no_side_room = place.vertical == Anchor::Text && fills;
         // On targets whose floating tables break across pages, a full-width body/cell table
         // hanging on the text with vertical room above it (`tblpY > topFromText`) still floats so
-        // following paragraphs can fit into that room above the table.
+        // following paragraphs can fit into that room above the table, also in a cell of a row
+        // that splits. A cell's table placed down from the page or the margin, whose offset
+        // counts from the top of the cell's text, stays in the flow in a row that splits.
         let floats_above = place.y > above
             && self.story.is_none()
-            && self.fragment.is_none()
+            && (cell_origin.is_none() || self.fragment.is_none())
             && decisions::floating_breaks(&self.context.quirks, || ()).is_some();
         let in_body = outer.cell.is_none() && self.story.is_none() && self.page.is_none();
         let body = in_body.then(|| self.body_table(&shape));
@@ -107,8 +109,9 @@ impl Layout<'_> {
         }
         let (upward_slot, pinned) = self.table_upward_slot(upward_table, outer.cell.is_some());
         // A floating table in a cell of a row that splits stays in one part of the row: its
-        // cells start side by side, so their lines do not tell where a page is full.
-        let held = self.hold_parts();
+        // cells start side by side, so their lines do not tell where a page is full. One that
+        // leaves no room beside it breaks between the parts, as it breaks between pages.
+        let held = (!no_side_room).then(|| self.hold_parts()).flatten();
         // Any floating table consumes the space after the paragraph before it into the flow
         // (unless contextual spacing removes it before the first cell paragraph) so the following
         // paragraph keeps its own space before and does not collapse spacing across the table.
@@ -271,8 +274,9 @@ impl Layout<'_> {
         }
     }
 
-    /// The top of a floating table from its anchor down, at least `cell_top` for a table that
-    /// hangs on the text in a cell. The text anchor is `origin`.
+    /// The top of a floating table from its anchor down, for a table that hangs on the text in
+    /// a cell at least the top of the cell's text (`cell_top`), or of the cell's part that the
+    /// layout fills on a later page of a row that splits. The text anchor is `origin`.
     fn unpinned_top(
         &mut self,
         shape: &mut Shape,
@@ -292,7 +296,7 @@ impl Layout<'_> {
         let mut raw = self.floating_table_top(shape, place, (anchor, room), (outer_left, x, start));
         if in_cell
             && place.vertical == Anchor::Text
-            && let Some(ct) = self.cell_top
+            && let Some(ct) = self.part_top().or(self.cell_top)
         {
             raw = raw.max(ct);
         }
@@ -856,12 +860,12 @@ impl Layout<'_> {
     /// Lays out the rows of a floating table from `top` down, and goes back to `flow`, the
     /// place of the text, in the column `outer`. Returns the starting page, the top and bottom of
     /// the table's part in the column where it ends, and whether the table split across columns or
-    /// pages. On a target where a floating table breaks across pages, one of the body breaks at
-    /// the body's end, which `start` moves where the table starts, and its rest starts at
-    /// the top of the next column or page; when row 0 of a
-    /// text-anchored table with a positive `tblpY` moves whole onto the next column or page, it
-    /// keeps that offset below the new column top and following text resumes at the new column top
-    /// so it can flow into the room above the table.
+    /// pages, or across the parts of the cell of a row that splits. On a target where a floating
+    /// table breaks across pages, one of the body breaks at the body's end, which `start` moves
+    /// where the table starts, and its rest starts at the top of the next column or page; when
+    /// row 0 of a text-anchored table with a positive `tblpY` moves whole onto the next column,
+    /// page or part, it keeps that offset below the new top and following text resumes at that
+    /// top so it can flow into the room above the table.
     fn placed_rows(
         &mut self,
         shape: &mut Shape,
@@ -882,17 +886,18 @@ impl Layout<'_> {
             .then_some(place.y)
             .filter(|&y| y > Length::ZERO)
             .unwrap_or(Length::ZERO);
-        let area = (self.output.pages.len(), self.column_index);
+        let area = self.filled_area();
         self.move_to(top);
         let outcome = self.rows_with_overflow_offset(shape, (paging, None), overflow_offset, start);
         let bottom = self.y;
         self.column = outer;
         let (start_area, start_top, start_flow) = match outcome.moved_whole {
-            Some((new_area, new_top)) => (new_area, new_top, self.column_top),
+            Some((new_area, new_top)) => (new_area, new_top, self.area_top()),
             None => (area, top, flow),
         };
-        let current = (self.output.pages.len(), self.column_index);
+        let current = self.filled_area();
         if current != area
+            && self.fragment.is_none()
             && let Some(&(left, width)) = self.columns.get(self.column_index)
         {
             self.column.left = left;
@@ -909,14 +914,21 @@ impl Layout<'_> {
                 outcome.start_part_bottom,
             );
         }
-        self.move_to(self.column_top);
+        let area_top = self.area_top();
+        self.move_to(area_top);
         (
             start_area.0,
-            self.column_top,
+            area_top,
             bottom,
             true,
             outcome.start_part_bottom,
         )
+    }
+
+    /// The top of the place that the layout fills: of the part for a later page of the cell of
+    /// a row that splits, or of the column.
+    fn area_top(&self) -> Length {
+        self.part_top().unwrap_or(self.column_top)
     }
 
     /// Horizontal visual left grid edge of a floating table placed by `place` in `(left, width)`.
