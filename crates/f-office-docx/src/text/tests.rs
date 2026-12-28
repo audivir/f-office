@@ -7387,7 +7387,7 @@ fn grows_a_delimiter_into_the_first_variant_that_reaches_a_share_of_its_need_or_
     let mut grow = |need: Length| {
         let mut glyph = shaper.glyph(face, '(').unwrap();
         let sub_formula = shaper
-            .grow(&mut glyph, (need, Length::ZERO), leading)
+            .grow(&mut glyph, (need, Length::ZERO), None, leading)
             .sub_formula;
         let grown = shaper.faces[glyph.face.0];
         (
@@ -7438,7 +7438,7 @@ fn grows_a_delimiter_into_the_first_variant_that_reaches_a_share_of_its_need_or_
     // A glyph without vertical variants stays as it is.
     let mut x = shaper.glyph(face, 'x').unwrap();
     let before = x;
-    shaper.grow(&mut x, (hundredths(2400), Length::ZERO), leading);
+    shaper.grow(&mut x, (hundredths(2400), Length::ZERO), None, leading);
     assert_eq!(x, before);
 }
 
@@ -7452,7 +7452,7 @@ fn grows_a_delimiter_beyond_its_tallest_variant_into_the_parts_of_its_assembly()
     let face = shaper.face(&math_run(MathScript::display()), true).unwrap();
     let leading = hundredths(150);
     let mut glyph = shaper.glyph(face, '(').unwrap();
-    let grown = shaper.grow(&mut glyph, (hundredths(6000), Length::ZERO), leading);
+    let grown = shaper.grow(&mut glyph, (hundredths(6000), Length::ZERO), None, leading);
     // A need of 5 em asks for 5000 less 417 units, 4583, beyond the tallest variant's 2400.
     // Three extenders are the fewest whose longest length, 5400 less four joins of 100,
     // reaches it. The joins overlap by 817 units in all: the two beside the bottom and the top

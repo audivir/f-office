@@ -6711,10 +6711,15 @@ impl<'a> Shaper<'a> {
     /// A delimiter nested in the content whose need is `nested` makes the variant reach
     /// `params::MATH_NESTED_DELIMITER_GROWTH` times the height that `nested` alone asks, when
     /// that is taller.
+    ///
+    /// When `match_extent` is `Some((low, high, axis))` (`m:shp="match"`), the math axis divides
+    /// the grown delimiter's ink height in the same vertical proportion as it divides the
+    /// content's extent `[low, high]`.
     pub fn grow(
         &mut self,
         glyph: &mut Glyph,
         (need, nested): (Length, Length),
+        match_extent: Option<(Length, Length, Length)>,
         leading: Length,
     ) -> GrownGlyph {
         let sub_formula = self.counts_as_sub_formula(glyph, need);
@@ -6755,7 +6760,7 @@ impl<'a> Shaper<'a> {
                 )
             });
         if let Some(stack) = stack {
-            grown.parts = self.draw_assembly(glyph, &f, &stack, leading);
+            grown.parts = self.draw_assembly(glyph, &f, &stack, match_extent, leading);
             return grown;
         }
         let id = if variant == base { glyph.id } else { variant };
@@ -6765,11 +6770,14 @@ impl<'a> Shaper<'a> {
         // The glyph stands in whole dots, as a delimiter of base glyphs does, while the line's
         // ink room keeps the exact axis-centered shift.
         let ink = (i64::from(low), i64::from(high));
-        let exact_by = crate::text::decisions::exact_math_axis_shift(f.size, ink, em);
+        let delim_height = (f.size * (ink.1 - ink.0)).div_round(em);
+        let center_shift = match_center_shift(match_extent, delim_height);
+        let exact_by =
+            crate::text::decisions::exact_math_axis_shift(f.size, ink, em) + center_shift;
         let by = self
             .settings
             .whole_dot_math_axis_shift(f.size, ink, em)
-            .unwrap_or(exact_by);
+            .map_or(exact_by, |shift| shift + center_shift);
         let mut drawn = f;
         let exact_rise = self.settings.dot.snap(f.rise + exact_by);
         let drawn_rise = self.settings.dot.snap(f.rise + by);
@@ -6780,6 +6788,43 @@ impl<'a> Shaper<'a> {
         drawn.math.drawn_lift = drawn_rise - exact_rise;
         self.draw_variant(glyph, (f, drawn), id);
         grown
+    }
+
+    /// Shifts a base-sized `m:shp="match"` delimiter `glyph` (such as one with `m:grow="0"`)
+    /// without growing it, keeping the math axis at the same vertical proportion of the glyph's
+    /// ink height as it sits in the content's extent `[low, high]`.
+    pub fn shift_match_base(
+        &mut self,
+        glyph: &mut Glyph,
+        (c_low, c_high, axis): (Length, Length, Length),
+    ) {
+        let Some(f) = self.faces().get(glyph.face).copied() else {
+            return;
+        };
+        let em = i64::from(f.metrics.units_per_em.max(1));
+        let Some((low, high)) = self.font_ink(f.font, glyph.id) else {
+            return;
+        };
+        let ink = (i64::from(low), i64::from(high));
+        // A base delimiter marked `on_axis` already has its math-axis centering shift baked into
+        // `f.rise`; subtract it so `axis` reflects the equation's math axis, not the shifted one.
+        let own_axis = crate::text::decisions::exact_math_axis_shift(f.size, ink, em);
+        let equation_axis = axis - own_axis;
+        let delim_height = (f.size * (ink.1 - ink.0)).div_round(em);
+        let center_shift = match_center_shift(Some((c_low, c_high, equation_axis)), delim_height);
+        if center_shift == Length::ZERO {
+            return;
+        }
+        let mut drawn = f;
+        let exact_rise = self.settings.dot.snap(f.rise + center_shift);
+        let drawn_rise = self
+            .settings
+            .dot
+            .snap(f.rise + f.math.drawn_lift + center_shift);
+        drawn.rise = exact_rise;
+        drawn.raised = exact_rise;
+        drawn.math.drawn_lift = drawn_rise - exact_rise;
+        self.draw_variant(glyph, (f, drawn), glyph.id);
     }
 
     /// Grows an n-ary operator `glyph` (`m:nary` with `m:grow` on) to the vertical variant that
@@ -7781,6 +7826,28 @@ fn least_height(size: Length, need: Length) -> Length {
     let (shortfall, shortfall_em) = crate::params::MATH_DELIMITER_SHORTFALL;
     let (share, share_of) = crate::params::MATH_DELIMITER_SHARE;
     (need - (size * shortfall).div_round(shortfall_em)).max((need * share).div_round(share_of))
+}
+
+/// The vertical shift (up positive) of a `m:shp="match"` grown delimiter of ink height
+/// `delim_height` so that `axis` divides the delimiter's height in the same vertical proportion
+/// as it divides the content's extent `[low, high]`.
+fn match_center_shift(
+    match_extent: Option<(Length, Length, Length)>,
+    delim_height: Length,
+) -> Length {
+    let Some((low, high, axis)) = match_extent else {
+        return Length::ZERO;
+    };
+    let content_height = high - low;
+    if content_height <= Length::ZERO || delim_height <= Length::ZERO {
+        return Length::ZERO;
+    }
+    let two_mid_offset =
+        i128::from(low.units()) + i128::from(high.units()) - 2 * i128::from(axis.units());
+    let num = two_mid_offset * i128::from(delim_height.units());
+    let den = 2 * i128::from(content_height.units());
+    let rounded = (num + if num >= 0 { den / 2 } else { -(den / 2) }) / den;
+    Length::from_units(i64::try_from(rounded).unwrap_or(0))
 }
 
 /// Whether `glyph` carries no compressible East Asian punctuation blank half under its run's

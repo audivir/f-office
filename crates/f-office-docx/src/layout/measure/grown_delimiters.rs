@@ -41,6 +41,8 @@ struct OpenGrown {
     kept: bool,
     nested_from: Option<usize>,
     nested: Vec<(Length, Length)>,
+    match_shape: bool,
+    base_only: bool,
 }
 
 /// A character of a grown delimiter: the index of its glyph among a paragraph's pieces, the
@@ -65,7 +67,7 @@ pub(in crate::layout) fn mark(
 ) {
     match mark {
         GrownMark::SpaceBefore => grown.space = pieces.len().checked_sub(1),
-        GrownMark::Start => {
+        GrownMark::Start | GrownMark::StartMatch | GrownMark::StartMatchBase => {
             let space = grown.space.take();
             grown.open.push(OpenGrown {
                 start: pieces.len(),
@@ -74,6 +76,8 @@ pub(in crate::layout) fn mark(
                 kept: grown.sub_formula && space.is_some() && space == grown.ended,
                 nested_from: None,
                 nested: Vec::new(),
+                match_shape: matches!(mark, GrownMark::StartMatch | GrownMark::StartMatchBase),
+                base_only: mark == GrownMark::StartMatchBase,
             });
         }
         GrownMark::NestedStart | GrownMark::NestedEnd => {
@@ -82,7 +86,9 @@ pub(in crate::layout) fn mark(
             }
         }
         GrownMark::Character(ch) => {
-            if let Some(open) = grown.open.last() {
+            if let Some(open) = grown.open.last()
+                && !open.base_only
+            {
                 keep_italic_correction(shaper, (open, pieces), props);
             }
             let leading = shaper.equation_leading(props);
@@ -94,20 +100,28 @@ pub(in crate::layout) fn mark(
                 });
             }
         }
-        GrownMark::End => {
-            if let Some(open) = grown.open.pop() {
-                grown.sub_formula = grow(shaper, pieces, &open);
-                grown.ended = Some(pieces.len());
-                if !grown.sub_formula && !open.kept {
-                    hide(pieces, open.space);
-                }
-            }
-        }
+        GrownMark::End => end(shaper, grown, pieces),
         GrownMark::SpaceAfter => {
             if !grown.sub_formula {
                 let last = pieces.len().checked_sub(1);
                 hide(pieces, last);
             }
+        }
+    }
+}
+
+/// Closes the innermost open delimiter: grows or shifts its characters and, for a grown
+/// delimiter, updates the subformula state and hides its leading thin space when needed.
+fn end(shaper: &mut Shaper, grown: &mut Grown, pieces: &mut Vec<Piece>) {
+    let Some(open) = grown.open.pop() else {
+        return;
+    };
+    let sub_formula = grow(shaper, pieces, &open);
+    if !open.base_only {
+        grown.sub_formula = sub_formula;
+        grown.ended = Some(pieces.len());
+        if !grown.sub_formula && !open.kept {
+            hide(pieces, open.space);
         }
     }
 }
@@ -217,13 +231,27 @@ fn grow(shaper: &mut Shaper, pieces: &mut Vec<Piece>, grown: &OpenGrown) -> bool
             continue;
         };
         let axis = face.rise + face.math.shift_rest + (face.size * axis).div_round(axis_em);
-        let need = (high - axis).max(axis - low) * 2;
+        if grown.base_only {
+            shaper.shift_match_base(glyph, (low, high, axis));
+            continue;
+        }
+        let (need, match_extent) = if grown.match_shape {
+            (high - low, Some((low, high, axis)))
+        } else {
+            ((high - axis).max(axis - low) * 2, None)
+        };
         let nested = grown
             .nested
             .iter()
-            .map(|&(low, high)| (high - axis).max(axis - low) * 2)
+            .map(|&(low, high)| {
+                if grown.match_shape {
+                    high - low
+                } else {
+                    (high - axis).max(axis - low) * 2
+                }
+            })
             .fold(Length::ZERO, Length::max);
-        let drawn = shaper.grow(glyph, (need, nested), character.leading);
+        let drawn = shaper.grow(glyph, (need, nested), match_extent, character.leading);
         sub_formula |= drawn.sub_formula;
         if drawn.parts.is_empty() {
             continue;
@@ -454,5 +482,72 @@ mod tests {
         );
         let width = pieces.first().map_or(0, |p| p.width);
         assert_eq!(pieces.iter().map(|p| p.width).sum::<i64>(), width);
+    }
+
+    #[test]
+    fn match_shape_uses_content_height_and_shifts_proportionally_about_the_axis() {
+        // An asymmetric nested fraction (heavy above the math axis).
+        let asym = "<m:f><m:num><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:num><m:den><m:r><m:t>3</m:t></m:r></m:den></m:f>";
+        let omit = parentheses(
+            &format!("<m:d><m:e>{asym}</m:e></m:d>"),
+            GrownDelimiters::Variant,
+        );
+        let centered = parentheses(
+            &format!(r#"<m:d><m:dPr><m:shp m:val="centered"/></m:dPr><m:e>{asym}</m:e></m:d>"#),
+            GrownDelimiters::Variant,
+        );
+        let matched = parentheses(
+            &format!(r#"<m:d><m:dPr><m:shp m:val="match"/></m:dPr><m:e>{asym}</m:e></m:d>"#),
+            GrownDelimiters::Variant,
+        );
+        assert_eq!(omit, centered);
+        assert_eq!(matched[0].0, matched[1].0);
+        assert_eq!(matched[0].1, matched[1].1);
+        // The top-heavy fraction lifts match-shaped parentheses above centered ones.
+        assert!(
+            matched[0].1 > centered[0].1,
+            "matched={matched:?} centered={centered:?}"
+        );
+    }
+
+    #[test]
+    fn match_shape_with_grow_zero_keeps_base_glyph_and_shifts_vertically() {
+        let asym = "<m:f><m:num><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:num><m:den><m:r><m:t>3</m:t></m:r></m:den></m:f>";
+        let base_centered = parentheses(
+            &format!(r#"<m:d><m:dPr><m:grow m:val="0"/></m:dPr><m:e>{asym}</m:e></m:d>"#),
+            GrownDelimiters::Variant,
+        );
+        let base_match = parentheses(
+            &format!(
+                r#"<m:d><m:dPr><m:grow m:val="0"/><m:shp m:val="match"/></m:dPr><m:e>{asym}</m:e></m:d>"#
+            ),
+            GrownDelimiters::Variant,
+        );
+        assert_eq!(base_match[0].0, 0x28);
+        assert_eq!(base_match[1].0, 0x29);
+        assert_eq!(base_match[0].1, base_match[1].1);
+        assert!(
+            base_match[0].1 > base_centered[0].1,
+            "base_match={base_match:?} base_centered={base_centered:?}"
+        );
+    }
+
+    #[test]
+    fn match_shape_assembly_shifts_above_centered_assembly_for_top_heavy_content() {
+        // Build an asymmetric numerator tall enough to require an assembly.
+        let mut frac = "<m:r><m:t>x</m:t></m:r>".to_owned();
+        for d in 2..=6 {
+            frac =
+                format!("<m:f><m:num>{frac}</m:num><m:den><m:r><m:t>{d}</m:t></m:r></m:den></m:f>");
+        }
+        let centered = drawn_after_opening(&format!(
+            r#"<m:d><m:dPr><m:shp m:val="centered"/></m:dPr><m:e>{frac}</m:e></m:d>"#
+        ));
+        let matched = drawn_after_opening(&format!(
+            r#"<m:d><m:dPr><m:shp m:val="match"/></m:dPr><m:e>{frac}</m:e></m:d>"#
+        ));
+        let c_y = centered.iter().find_map(|p| p.glyph).map(|g| g.2).unwrap();
+        let m_y = matched.iter().find_map(|p| p.glyph).map(|g| g.2).unwrap();
+        assert!(m_y > c_y, "matched bottom={m_y} centered bottom={c_y}");
     }
 }

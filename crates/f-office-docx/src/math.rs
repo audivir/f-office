@@ -1121,6 +1121,10 @@ fn parse_delimiter(
     let larger = elem_script.style().script_level() != script.style().script_level();
     let base = !flag(doc, props, "grow").unwrap_or(true)
         || (!larger && element_nodes.iter().all(|&e| line_high(doc, e)) && !nests(doc, node));
+    let match_shape = props
+        .and_then(|p| doc.child(p, M, "shp"))
+        .and_then(|c| doc.attribute(c, Some(M), "val"))
+        == Some("match");
     let enclosing = (!base).then(|| fences(doc, node));
     let control = make_control(reader, props, script);
     let elements = element_nodes
@@ -1134,6 +1138,7 @@ fn parse_delimiter(
             separator,
             close,
             base,
+            match_shape,
             nested,
             elem_script,
             elements,

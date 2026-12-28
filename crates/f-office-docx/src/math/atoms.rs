@@ -314,6 +314,8 @@ pub(super) struct DelimiterAtom {
     pub(super) close: String,
     /// True when the delimiter stays at base glyph height rather than growing.
     pub(super) base: bool,
+    /// True when `m:dPr/m:shp` is `"match"` (match content height and center on its midpoint).
+    pub(super) match_shape: bool,
     /// True when nested directly beside the same fence inside a grown outer delimiter.
     pub(super) nested: bool,
     pub(super) elem_script: MathScript,

@@ -1735,7 +1735,7 @@ fn emit_delimiter(
     let first_elem_item = d.elements.first().and_then(|e| e.items.first());
     emit_delimiter_glyph(
         control,
-        d.base,
+        (d.base, d.match_shape),
         MathDelimiter::Open,
         &d.open,
         (d.elem_script, first_elem_item),
@@ -1746,7 +1746,7 @@ fn emit_delimiter(
     let after_close = d.base.then_some(next_item).flatten();
     emit_delimiter_glyph(
         control,
-        d.base,
+        (d.base, d.match_shape),
         MathDelimiter::Close,
         &d.close,
         (control.script, after_close),
@@ -1756,10 +1756,12 @@ fn emit_delimiter(
     if d.close.is_empty() {
         state.finish_operand_structure();
     }
-    if !d.base {
+    if !d.base || d.match_shape {
         let mut end = text_run(Content::Grown(GrownMark::End), control.script);
         end.props.size = control.script.outermost_size();
         runs.push(end);
+    }
+    if !d.base {
         state.wants_fraction_space = true;
         state.after_grown_end = GrownEnd::After(control.script.outermost_size());
     }
@@ -1790,6 +1792,12 @@ fn emit_delimiter_start(
         {
             push_grown_space_after(size, control.script, state, runs);
         }
+        if d.match_shape {
+            runs.push(text_run(
+                Content::Grown(GrownMark::StartMatchBase),
+                control.script,
+            ));
+        }
         return;
     }
     if control.script.style() < MathStyle::Script
@@ -1802,14 +1810,19 @@ fn emit_delimiter_start(
         runs.push(space);
         state.on_space(THIN_SPACE);
     }
-    runs.push(text_run(Content::Grown(GrownMark::Start), control.script));
+    let start = if d.match_shape {
+        GrownMark::StartMatch
+    } else {
+        GrownMark::Start
+    };
+    runs.push(text_run(Content::Grown(start), control.script));
     state.wants_fraction_space = false;
     state.after_grown_end = GrownEnd::None;
 }
 
 fn emit_delimiter_glyph(
     control: &ControlStyle,
-    base: bool,
+    (base, match_shape): (bool, bool),
     role: MathDelimiter,
     text: &str,
     (punct_script, next_item): (MathScript, Option<&MathItem>),
@@ -1837,7 +1850,8 @@ fn emit_delimiter_glyph(
                 script = script.on_axis(ch);
             }
             run.props.math_script = Some(script);
-        } else {
+        }
+        if !base || match_shape {
             run.content
                 .insert(0, Content::Grown(GrownMark::Character(ch)));
         }
@@ -1906,7 +1920,7 @@ fn emit_delimiter_separator(
     // delimiter's style, which its elements may leave for text style.
     emit_delimiter_glyph(
         control,
-        d.base,
+        (d.base, d.match_shape),
         MathDelimiter::Separator,
         &d.separator,
         (control.script, next_item),

@@ -312,6 +312,12 @@ pub enum StackMark {
 pub enum GrownMark {
     /// The start of the delimiter, before its opening character.
     Start,
+    /// The start of a delimiter whose shape matches its content's ink height (`m:shp="match"`),
+    /// scaled proportionally about the math axis.
+    StartMatch,
+    /// The start of a non-grown delimiter (`m:grow="0"` or line-high content) with
+    /// `m:shp="match"`, keeping its base glyph while shifting proportionally about the math axis.
+    StartMatchBase,
     /// A character of the delimiter, its opening or closing character or a separator, whose
     /// glyph comes next.
     Character(char),
