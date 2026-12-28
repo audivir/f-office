@@ -944,7 +944,7 @@ mod accent;
 mod bar;
 mod decisions;
 mod face;
-pub(crate) use face::DrawnEmphasis;
+pub(crate) use face::{DrawnEmphasis, EmphasisStyle};
 mod language;
 pub(crate) use language::{LanguageTable, RunLanguages, RunTags};
 mod look;
@@ -3767,6 +3767,15 @@ impl<'a> Shaper<'a> {
         } else {
             face.size
         };
+        let upm = i64::from(mark_metrics.units_per_em.max(1));
+        let win_top = Length::from_units(f_office_units::div_round(
+            i64::from(mark_metrics.script_top) * size.units(),
+            upm,
+        ));
+        let win_desc = Length::from_units(f_office_units::div_round(
+            i64::from(mark_metrics.descent) * size.units(),
+            upm,
+        ));
         Some(face::DrawnEmphasis {
             font,
             glyph,
@@ -3774,6 +3783,8 @@ impl<'a> Shaper<'a> {
             size,
             style,
             expands_below,
+            win_top,
+            win_desc,
         })
     }
 

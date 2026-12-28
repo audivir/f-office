@@ -178,6 +178,10 @@ pub(crate) struct DrawnEmphasis {
     /// Whether this mark expands line room below the baseline (`underDot` or `zh-CN`) rather
     /// than above.
     pub(crate) expands_below: bool,
+    /// Scaled `usWinAscent` (`script_top`) of [`Self::font`] at [`Self::size`].
+    pub(crate) win_top: Length,
+    /// Scaled `usWinDescent` (`descent`) of [`Self::font`] at [`Self::size`].
+    pub(crate) win_desc: Length,
 }
 
 /// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`) or a stacked

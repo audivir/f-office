@@ -8007,6 +8007,66 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
     assert_eq!(baseline_of(&ex_dot, 'Y'), baseline_of(&ex_none, 'Y'));
 }
 
+#[test]
+fn emphasis_marks_orient_and_place_in_tbrl_vertical_sections() {
+    use crate::quirks::{EmphasisMarks, VerticalSection};
+    use f_office_paint::Painted;
+
+    let (device, quirks) = super::testing::on_base_with(|p| {
+        p.with_variant(EmphasisMarks::Drawn)
+            .with_variant(VerticalSection::TurnedPage)
+    });
+    let shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    let body = concat!(
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="dot"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>圏</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="underDot"/><w:lang w:eastAsia="zh-CN"/></w:rPr><w:t>点</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="circle"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>付</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="dot"/><w:lang w:eastAsia="zh-TW"/></w:rPr><w:t>台</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="circle"/><w:lang w:eastAsia="zh-TW"/></w:rPr><w:t>湾</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:textDirection w:val="tbRl"/></w:sectPr>"#,
+    );
+    let list = super::testing::pass_on(
+        body,
+        ("", None),
+        None,
+        crate::numbering::Numbering::default(),
+        (device, quirks, super::EarlierPass::default()),
+        &(&super::testing::Fake, shaper),
+    )
+    .list;
+    let runs: Vec<f_office_paint::GlyphRun> = list.pages()[0]
+        .painted()
+        .iter()
+        .filter_map(|item| match item {
+            Painted::Glyphs(run) => Some((*run).clone()),
+            _ => None,
+        })
+        .collect();
+    let find_run = |ch: &str| runs.iter().find(|r| r.text == ch).unwrap();
+    let dots: Vec<&f_office_paint::GlyphRun> =
+        runs.iter().filter(|r| r.text == "\u{FF0E}").collect();
+    assert_eq!(dots.len(), 2);
+    // Upright East Asian marks match their base's identity turn; non-East-Asian marks stay turned.
+    for (mark, base, upright, right_of_column) in [
+        (dots[0], find_run("圏"), true, true),
+        (dots[1], find_run("点"), true, false),
+        (find_run("\u{02DA}"), find_run("付"), false, true),
+        (find_run("\u{2027}"), find_run("台"), false, true),
+        (find_run("\u{3002}"), find_run("湾"), true, true),
+    ] {
+        assert_eq!(mark.turn == base.turn, upright);
+        assert_eq!(mark.glyphs[0].x > base.glyphs[0].x, right_of_column);
+    }
+    // MingLiU U+3002 (upright) shifts left by win_desc relative to rotated U+2027.
+    let tw_circ_dx = find_run("\u{3002}").glyphs[0].x - find_run("湾").glyphs[0].x;
+    let tw_dot_dx = find_run("\u{2027}").glyphs[0].x - find_run("台").glyphs[0].x;
+    assert!(tw_circ_dx < tw_dot_dx);
+}
+
 fn eq_overstrike_xs(code: &str, sep: bool) -> Vec<(char, i64)> {
     let mid = if sep {
         r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>IGNORED</w:t></w:r>"#

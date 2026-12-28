@@ -2872,9 +2872,9 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            let emphasis_marks = face.emphasis.map_or_default(|em| {
-                build_emphasis_marks(&self.device, &face, em, &glyphs, &advances)
-            });
+            let emphasis_marks = face
+                .emphasis
+                .map_or_default(|em| self.build_emphasis_marks(&face, em, &glyphs, &advances));
             // A horizontal run that stands upright is drawn as a whole.
             let languages = if horizontal.is_empty() {
                 languages
@@ -3405,56 +3405,144 @@ impl Layout<'_> {
         });
         Some((top - bottom).div_toward_zero(2))
     }
+    /// Builds one regular emphasis-mark [`Item::Glyphs`] per non-whitespace glyph in `run`
+    /// for a face carrying `<w:em>` (`DrawnEmphasis`), standing East Asian marks upright with
+    /// vertical forms in `EastAsianUpright` turned frames.
+    fn build_emphasis_marks(
+        &self,
+        face: &Face,
+        em: crate::text::DrawnEmphasis,
+        run: &GlyphRun,
+        advances: &[Length],
+    ) -> Vec<Item> {
+        let size = self.device.snap(em.size);
+        let pels = self.device.count(em.size, crate::grid::Rounding::HalfUp);
+        let (glyph_id, off_x, dy, mark_turn, top) =
+            if let (Some(axis), Within::TurnedFrame(_, turn, kind)) =
+                (self.east_asian_axis, self.column.within)
+            {
+                let upright_axis = if self.centered_middle.is_some() {
+                    let descent = face.scale(i64::from(face.metrics.descent));
+                    (face.win_top() - descent).div_toward_zero(2)
+                } else {
+                    axis
+                };
+                self.vertical_emphasis_geometry(em, pels, (upright_axis, turn, kind))
+            } else {
+                let ((x_num, x_den), (y_num, y_den)) = em.style.offsets();
+                let off_x = self
+                    .device
+                    .dots(f_office_units::div_round(pels * x_num, x_den));
+                let dy = self
+                    .device
+                    .dots(f_office_units::div_round(pels * y_num, y_den));
+                (em.glyph, off_x, dy, None, Length::ZERO)
+            };
+        let text = em.ch.to_string();
+        let text_end = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        run.glyphs
+            .iter()
+            .zip(advances)
+            .filter(|(glyph, _)| {
+                run.glyph_text(glyph)
+                    .is_some_and(|slice| !slice.chars().all(char::is_whitespace))
+            })
+            .map(|(glyph, &adv)| {
+                let x = glyph.x + self.device.snap(adv.div_toward_zero(2)) - off_x + top;
+                let y = glyph.y + dy;
+                Item::Glyphs(GlyphRun {
+                    font: em.font,
+                    size,
+                    color: face.color,
+                    text: text.clone(),
+                    glyphs: vec![PaintGlyph {
+                        id: glyph_id,
+                        x,
+                        y,
+                        text_start: 0,
+                        text_end,
+                    }],
+                    outline: None,
+                    filled: true,
+                    effect: false,
+                    turn: mark_turn,
+                })
+            })
+            .collect()
+    }
+
+    /// Resolves `(glyph_id, along_offset, across_offset, turn, vertical_origin)` for an emphasis
+    /// mark in an `EastAsianUpright` turned frame (`tbRl` sections and `eaVert` textboxes).
+    ///
+    /// Placement derives directly from the mark font's `OS/2` Windows metrics (`win_top`,
+    /// `win_desc`), the line's upright column edge (`across`), the horizontal ink-center offset,
+    /// and the `1 / EMPHASIS_LINE_ROOM_PARTS` (`1/4`) emphasis-room share:
+    /// - Upright East Asian marks (`@Font` vertical form) also receive the unrounded `win_desc`
+    ///   across-line shift and `upright_along` vertical origin from `win_top`.
+    /// - `Batang` and `MingLiU` (no `vert` form) sit at `across - win_top` before the upright
+    ///   `+win_desc` shift (`MingLiU` `U+3002`), with along-line offset `horiz_off_x - win_desc`
+    ///   (`Batang`) and `win_top - win_desc` (`MingLiU`).
+    /// - `MS Mincho` and `SimSun` (`vert` form) keep their horizontal along-line ink center and
+    ///   sit at `-(1/4 + win_desc)` (right of column) and `+(3/4 + win_desc)` (left of column).
+    fn vertical_emphasis_geometry(
+        &self,
+        em: crate::text::DrawnEmphasis,
+        pels: i64,
+        (axis, turn, kind): (Length, Turn, TurnedGlyphs),
+    ) -> (u32, Length, Length, Option<Turn>, Length) {
+        use crate::text::EmphasisStyle;
+        let upright = CharacterClass::EastAsianFont.contains(em.ch);
+        let across = decisions::upright_across(&self.context.quirks, &self.device, (em.size, axis));
+        let ((hx_num, hx_den), _) = em.style.offsets();
+        let horiz_off_x = self
+            .device
+            .dots(f_office_units::div_round(pels * hx_num, hx_den));
+        let room_parts = params::EMPHASIS_LINE_ROOM_PARTS;
+        let off_x = match em.style {
+            EmphasisStyle::SimSunBelow | EmphasisStyle::MsMinchoAbove => horiz_off_x,
+            EmphasisStyle::BatangAbove => horiz_off_x - self.device.snap(em.win_desc),
+            EmphasisStyle::MingLiuAbove => self.device.snap(em.win_top - em.win_desc),
+        };
+        let dy = match (em.style, upright) {
+            (EmphasisStyle::SimSunBelow, _) => {
+                let left_room = self.device.dots(f_office_units::div_round(
+                    pels * (room_parts - 1),
+                    room_parts,
+                ));
+                across + left_room + em.win_desc
+            }
+            (EmphasisStyle::MsMinchoAbove, _) => {
+                let right_room = self
+                    .device
+                    .dots(f_office_units::div_round(pels, room_parts));
+                across - right_room - em.win_desc
+            }
+            (EmphasisStyle::BatangAbove, _) | (EmphasisStyle::MingLiuAbove, false) => {
+                across - self.device.snap(em.win_top)
+            }
+            (EmphasisStyle::MingLiuAbove, true) => {
+                across - self.device.snap(em.win_top) + em.win_desc
+            }
+        };
+        if !upright {
+            return (em.glyph, off_x, dy, None, Length::ZERO);
+        }
+        let drawn = decisions::upright_form(
+            &self.context.quirks,
+            self.shaper.fonts(),
+            (em.font, em.glyph),
+        );
+        let top = decisions::upright_along(
+            &self.context.quirks,
+            &self.device,
+            (em.size, em.win_top, Length::ZERO),
+            (Length::ZERO, Length::ZERO, kind.shift()),
+        );
+        (drawn, off_x, dy, Some(stood_turn(None, turn)), top)
+    }
 }
 
 /// Shifts a run's main glyphs by `(-d, -d)` for `w:emboss` or `(+d, +d)` for `w:imprint`.
-/// Builds one upright, regular emphasis-mark [`Item::Glyphs`] per non-whitespace glyph in `run`
-/// for a face carrying `<w:em>` (`DrawnEmphasis`).
-fn build_emphasis_marks(
-    device: &Device,
-    face: &Face,
-    em: crate::text::DrawnEmphasis,
-    run: &GlyphRun,
-    advances: &[Length],
-) -> Vec<Item> {
-    let size = device.snap(em.size);
-    let pels = device.count(em.size, crate::grid::Rounding::HalfUp);
-    let ((x_num, x_den), (y_num, y_den)) = em.style.offsets();
-    let off_x = device.dots(f_office_units::div_round(pels * x_num, x_den));
-    let dy = device.dots(f_office_units::div_round(pels * y_num, y_den));
-    let text = em.ch.to_string();
-    let text_end = u32::try_from(text.len()).unwrap_or(u32::MAX);
-    run.glyphs
-        .iter()
-        .zip(advances)
-        .filter(|(glyph, _)| {
-            run.glyph_text(glyph)
-                .is_some_and(|slice| !slice.chars().all(char::is_whitespace))
-        })
-        .map(|(glyph, &adv)| {
-            let x = glyph.x + device.snap(adv.div_toward_zero(2)) - off_x;
-            let y = glyph.y + dy;
-            Item::Glyphs(GlyphRun {
-                font: em.font,
-                size,
-                color: face.color,
-                text: text.clone(),
-                glyphs: vec![PaintGlyph {
-                    id: em.glyph,
-                    x,
-                    y,
-                    text_start: 0,
-                    text_end,
-                }],
-                outline: None,
-                filled: true,
-                effect: false,
-                turn: None,
-            })
-        })
-        .collect()
-}
-
 fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
     let Some(relief) = face.relief else {
         return;
