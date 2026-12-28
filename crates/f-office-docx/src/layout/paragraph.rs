@@ -1076,6 +1076,36 @@ impl Layout<'_> {
         self.begin_chunk(paragraphs, first, true)
     }
 
+    /// Whether paragraph `index` in `state` depends on the preceding paragraph (`index - 1`) in
+    /// the same chunk for its borders, HTML `div` vertical margins, hidden-mark joining, or
+    /// `keep_next` chaining. A page checkpoint starting at such a paragraph cannot resume without
+    /// that preceding paragraph in the chunk.
+    pub(super) fn paragraph_depends_on_previous(
+        &self,
+        state: &ParagraphChunkState,
+        index: usize,
+    ) -> bool {
+        let Some(prev_idx) = index.checked_sub(1) else {
+            return false;
+        };
+        let (Some(prev), Some(cur)) = (state.resolved.get(prev_idx), state.resolved.get(index))
+        else {
+            return false;
+        };
+        if self.mark_hidden(prev) || kept(prev) {
+            return true;
+        }
+        if cur.props.div.is_some() && prev.props.div == cur.props.div {
+            return true;
+        }
+        let border_key = |r: &Resolved| {
+            (!r.props.flags().continuous_end && !r.props.internal.kept_continuous_end())
+                .then(|| BorderKey::of(&r.props))
+                .flatten()
+        };
+        border_key(cur).is_some_and(|key| border_key(prev) == Some(key))
+    }
+
     /// Prepares a chunk for recorded reflow, resolving paragraphs lazily on demand when no
     /// footnote stories, `STYLEREF` headers, or page-mark trials can observe ahead-of-cursor list
     /// counters. Falls back to eager resolution for all other chunks.

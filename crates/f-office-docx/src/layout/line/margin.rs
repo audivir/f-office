@@ -41,10 +41,10 @@ impl Layout<'_> {
             return;
         }
         let page = self.output.pages.len();
-        if numbers.restart == LineNumberRestart::NewPage && self.output.line_count.1 != page {
+        if numbers.restart == LineNumberRestart::NewPage && self.output.line_count.1 != Some(page) {
             self.output.line_count.0 = 0;
         }
-        self.output.line_count = (self.output.line_count.0 + 1, page);
+        self.output.line_count = (self.output.line_count.0 + 1, Some(page));
         // The number stops at the largest whole number, as a page number and a note number do.
         let number = numbers.start.saturating_add(self.output.line_count.0);
         if number % numbers.count_by != 0 {

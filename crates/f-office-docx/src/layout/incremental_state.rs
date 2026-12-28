@@ -105,7 +105,7 @@ pub(crate) struct LayoutState {
     section_previous: Option<Previous>,
     table_chain: TableChain,
     page_from_break: Option<usize>,
-    break_numbers: (usize, (i64, usize)),
+    break_numbers: (usize, (i64, Option<usize>)),
     grid_pitch: Option<Length>,
     following_after: Option<Length>,
     kept_tail: Option<usize>,
@@ -364,6 +364,7 @@ impl<'a> Layout<'a> {
             section_title_page: state.section_title_page,
             number_start: state.number_start,
             section_origin: None,
+            resumed_origin: None,
             pending: state.pending,
             table_number: state.table_number,
             // The incremental layout stops at no row start.

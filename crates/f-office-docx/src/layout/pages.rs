@@ -1282,7 +1282,7 @@ impl<'a> Layout<'a> {
         section: super::sections::SectionIndex,
         kind: Kind,
     ) -> i64 {
-        if let Some(origin) = self.section_origin
+        if let Some(origin) = self.resumed_origin
             && origin.section == section
             && let Some(number) = self.earlier_section_fit_page(origin, kind)
         {

@@ -1514,3 +1514,343 @@ fn every_walk_goes_on_with_a_row_in_the_frame_of_its_continuous_section() {
     let edited = row_after_a_continuous_section(&format!("{}{}", long_paragraph(3), lines(1, 1)));
     assert_matches_layout_of(&engine, &edited, &fonts, &art);
 }
+
+/// Line numbers restarting per page (`w:restart="newPage"`) and running continuously
+/// (`w:restart="continuous"`) must match cold layout when reflow resumes from a page checkpoint.
+#[test]
+fn line_numbers_match_cold_across_checkpoint_reflow() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    for restart in ["newPage", "continuous"] {
+        let sect = format!(
+            r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:lnNumType w:countBy="1" w:restart="{restart}"/></w:sectPr>"#
+        );
+        let bytes = docx(&format!("{}{sect}", lines(0, 120)))
+            .plain_styles()
+            .zip()
+            .unwrap();
+        let mut engine =
+            EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None)
+                .unwrap();
+        assert!(
+            engine.pages().len() >= 3,
+            "{restart}: {} pages",
+            engine.pages().len()
+        );
+        assert_each_resume_lays_out_the_full_layout(&mut engine, restart, (&fonts, &art));
+        let on_second = engine
+            .text_map()
+            .page(1)
+            .iter()
+            .find(|line| line.story == TextStory::Body)
+            .map(|line| line.paragraph)
+            .unwrap();
+        let para = engine.source().paragraphs()[on_second + 1];
+        let _ = engine
+            .edit(
+                &[Edit::ReplaceText {
+                    range: EditRange::caret(EditPosition::new(para, 4, Affinity::After)),
+                    text: "\nInserted line".to_owned(),
+                }],
+                (None, HistoryMode::New),
+                (&fonts, &art),
+            )
+            .unwrap();
+        let _ = engine.finish_pending_reflow((&fonts, &art));
+        let saved = engine
+            .source()
+            .write_package(&bytes, &Limits::default())
+            .unwrap();
+        assert_matches_layout_of(&engine, &saved, &fonts, &art);
+    }
+}
+
+/// When an edit in an earlier section shifts a continuing section's starting page and reflow
+/// converges inside the continuing section, downstream page numbers and continuing sections must
+/// still match cold layout after settling stale page stamps.
+#[test]
+fn continuing_section_page_numbers_update_after_early_convergence() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let footer = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>1</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let page_geom = concat!(
+        r#"<w:footerReference w:type="default" r:id="rFtr1"/>"#,
+        r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+    );
+    let body = format!(
+        "{}<w:p><w:pPr><w:sectPr>{page_geom}</w:sectPr></w:pPr><w:r><w:t>End S1</w:t></w:r></w:p>{}<w:p><w:pPr><w:sectPr>{page_geom}</w:sectPr></w:pPr><w:r><w:t>End S2</w:t></w:r></w:p>{}<w:sectPr>{page_geom}</w:sectPr>",
+        lines(0, 45),
+        lines(45, 110),
+        lines(110, 150),
+    );
+    let bytes = docx(&body)
+        .plain_styles()
+        .word_part("rFtr1", "footer", "footer1.xml", "ftr", footer)
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let orig_pages = engine.pages().len();
+    assert!(orig_pages >= 4, "{orig_pages} pages");
+    // Insert enough paragraphs in section 1 to push section 2 forward by a page.
+    let target = engine.source().paragraphs()[40];
+    let mut extra = String::new();
+    for i in 0..55 {
+        let _ = write!(extra, "\nAdded line {i:02}");
+    }
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(target, 4, Affinity::After)),
+                text: extra,
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let _ = engine.finish_pending_reflow((&fonts, &art));
+    assert!(engine.pages().len() > orig_pages);
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// A fitted header/footer text box (`mso-fit-shape-to-text:t`) holding a `PAGE` field sizes its
+/// width from the first page of its section (`story_fit_page`). When a checkpoint-resumed reflow
+/// starts on page >= 10 of that section and crosses into a following section (`adopt`), the
+/// resumed section's origin must stay intact so `stamp_reflow_pages` fits the text box to the
+/// 1-digit first page number rather than the 2-digit resumed page number.
+#[test]
+fn fitted_footer_page_box_keeps_section_origin_across_section_break_reflow() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let footer = concat!(
+        r#"<w:p><w:r><w:pict>"#,
+        r#"<v:shape id="Box1" style="position:absolute;margin-left:100pt;margin-top:0;width:2in;height:1in;mso-wrap-style:none" filled="f" stroked="f">"#,
+        r#"<v:textbox style="mso-fit-shape-to-text:t" inset="0,0,0,0"><w:txbxContent>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>1</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"</w:txbxContent></v:textbox></v:shape>"#,
+        r#"</w:pict></w:r></w:p>"#,
+    );
+    let s1 = concat!(
+        r#"<w:footerReference w:type="default" r:id="rFtr1"/>"#,
+        r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+    );
+    let s2 = concat!(
+        r#"<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+    );
+    // 11 pages in section 1 (page numbers 1..11) + 2 pages in section 2.
+    let mut body = String::new();
+    for p in 0..11 {
+        let br = if p > 0 {
+            r"<w:pPr><w:pageBreakBefore/></w:pPr>"
+        } else {
+            ""
+        };
+        let _ = write!(
+            body,
+            r"<w:p>{br}<w:r><w:t>Section one page {p:02} line one</w:t></w:r></w:p>"
+        );
+        let _ = write!(
+            body,
+            r"<w:p><w:r><w:t>Section one page {p:02} line two</w:t></w:r></w:p>"
+        );
+    }
+    let _ = write!(
+        body,
+        r"<w:p><w:pPr><w:sectPr>{s1}</w:sectPr></w:pPr><w:r><w:t>End of section one</w:t></w:r></w:p>"
+    );
+    body.push_str(&lines(0, 60));
+    let _ = write!(body, r"<w:sectPr>{s2}</w:sectPr>");
+
+    let bytes = docx(&body)
+        .plain_styles()
+        .word_part("rFtr1", "footer", "footer1.xml", "ftr", footer)
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert!(engine.pages().len() >= 12, "{} pages", engine.pages().len());
+    // Split a paragraph on page 10 (0-based, page number 11, 2 digits) right before section 2.
+    let on_page_10 = engine
+        .text_map()
+        .page(10)
+        .iter()
+        .find(|line| line.story == TextStory::Body)
+        .map(|line| line.paragraph)
+        .unwrap();
+    let para = engine.source().paragraphs()[on_page_10];
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(para, 6, Affinity::After)),
+                text: "\nSplit before section break".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let _ = engine.finish_pending_reflow((&fonts, &art));
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// Resuming a checkpoint in a later section with `w:vAlign="center"` restores `page_align`, and
+/// consecutive bordered paragraphs across a page break match cold layout on reflow.
+#[test]
+fn checkpoint_reflow_preserves_vertical_alignment_and_border_groups() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let s1 = concat!(
+        r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+    );
+    let s2 = concat!(
+        r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+        r#"<w:vAlign w:val="center"/>"#,
+    );
+    let mut bordered = String::new();
+    for i in 0..70 {
+        let _ = write!(
+            bordered,
+            r#"<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="6" w:space="4" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="4" w:color="000000"/><w:between w:val="single" w:sz="4" w:space="2" w:color="666666"/></w:pBdr></w:pPr><w:r><w:t>Bordered paragraph {i:02}</w:t></w:r></w:p>"#
+        );
+    }
+    let body = format!(
+        "{bordered}<w:p><w:pPr><w:sectPr>{s1}</w:sectPr></w:pPr><w:r><w:t>Section one end</w:t></w:r></w:p><w:p><w:r><w:t>Centered page one</w:t></w:r></w:p><w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Centered page two</w:t></w:r></w:p><w:sectPr>{s2}</w:sectPr>"
+    );
+    let bytes = docx(&body).plain_styles().zip().unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert!(engine.pages().len() >= 4, "{} pages", engine.pages().len());
+    assert_each_resume_lays_out_the_full_layout(&mut engine, "valign and borders", (&fonts, &art));
+    let last_para = *engine.source().paragraphs().last().unwrap();
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(last_para, 4, Affinity::After)),
+                text: "\nSecond centered line".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// Typing into and backspacing out of an empty continuous-section-end list paragraph toggles
+/// `continuous_end` visibility (height 0 <-> 1 line) as well as list counting; `try_fast_paragraph`
+/// must report `HeightChanged` rather than masking the height change as `NumberingChanged`, and
+/// incremental layout must match cold layout after both edits.
+#[test]
+fn typing_into_empty_continuous_section_end_list_item_bails_out_on_height() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let numbering = concat!(
+        r#"<w:abstractNum w:abstractNumId="0">"#,
+        r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>"#,
+        r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>"#,
+        r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+    );
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
+    let body = format!(
+        concat!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>First item</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:sectPr><w:type w:val="continuous"/>{page}</w:sectPr></w:pPr></w:p>"#,
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Following item</w:t></w:r></w:p>"#,
+            r#"<w:sectPr><w:type w:val="continuous"/>{page}</w:sectPr>"#,
+        ),
+        page = page,
+    );
+    let bytes = docx(&body)
+        .plain_styles()
+        .word_part("num", "numbering", "numbering.xml", "numbering", numbering)
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let empty_end_para = engine.source().paragraphs()[1];
+
+    let (_, typed) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(empty_end_para, 0, Affinity::After)),
+                text: "a".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert_eq!(
+        typed.fast_path_bailout,
+        Some(crate::FastPathBailout::HeightChanged),
+        "typing into an empty continuous-section-end list paragraph changes its height (0 -> 1 line)"
+    );
+    let saved_after_type = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved_after_type, &fonts, &art);
+
+    let (_, backspaced) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::new(
+                    EditPosition::new(empty_end_para, 0, Affinity::After),
+                    EditPosition::new(empty_end_para, 1, Affinity::After),
+                ),
+                text: String::new(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert_eq!(
+        backspaced.fast_path_bailout,
+        Some(crate::FastPathBailout::HeightChanged),
+        "backspacing back to empty restores continuous_end visibility (1 -> 0 lines)"
+    );
+    let saved_after_bs = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved_after_bs, &fonts, &art);
+}

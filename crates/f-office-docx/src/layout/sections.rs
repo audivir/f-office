@@ -34,6 +34,11 @@ impl SectionIndex {
     pub(super) const fn from_raw(index: usize) -> Self {
         Self(index)
     }
+
+    /// Raw section index from 0.
+    pub(super) const fn raw(self) -> usize {
+        self.0
+    }
 }
 
 /// The frame of a continuous section that started on the page being filled, which the pages
@@ -437,7 +442,7 @@ impl Layout<'_> {
     fn right_hand_next(&self) -> bool {
         super::decisions::restart_side(
             &self.context.quirks,
-            || self.output.pages.len().is_multiple_of(2),
+            || (self.first_page + self.output.pages.len()).is_multiple_of(2),
             || {
                 self.output
                     .page_infos

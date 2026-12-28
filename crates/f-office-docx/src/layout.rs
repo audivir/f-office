@@ -1939,7 +1939,7 @@ pub struct Layout<'a> {
     /// The number of items that line numbers and the fills of empty paragraphs have put on the
     /// page that a page break began, while nothing else has come onto it, and the count of
     /// numbered lines at the break.
-    break_numbers: (usize, (i64, usize)),
+    break_numbers: (usize, (i64, Option<usize>)),
     /// The pitch of the document grid that the paragraph being laid out follows, if any.
     grid_pitch: Option<Length>,
     /// The space after the paragraph being laid out that the next paragraph leaves below its
@@ -2016,6 +2016,9 @@ pub struct Layout<'a> {
     /// Global origin of the active section when this layout resumed from a checkpoint past the
     /// section's first page; `None` when the section was adopted within this layout pass.
     section_origin: Option<SectionOrigin>,
+    /// Global origin of the checkpoint-resumed starting section, kept across later `adopt()`
+    /// calls so `stamp_reflow_pages` still computes `story_fit_page` for pages in that section.
+    resumed_origin: Option<SectionOrigin>,
     /// A continuous section that started on this page and takes over its size and its frame
     /// from the next page on, with that frame.
     pending: Option<sections::PendingFrame>,
@@ -2374,7 +2377,7 @@ impl<'a> Layout<'a> {
             section_previous: None,
             table_chain: TableChain::Ends,
             page_from_break: None,
-            break_numbers: (0, (0, 0)),
+            break_numbers: (0, (0, None)),
             grid_pitch: None,
             following_after: None,
             kept_tail: None,
@@ -2398,6 +2401,7 @@ impl<'a> Layout<'a> {
             section_title_page: Some(0),
             number_start: section.first_page_number,
             section_origin: None,
+            resumed_origin: None,
             pending: None,
             table_number: 0,
             row_starts: table::RowStarts::default(),

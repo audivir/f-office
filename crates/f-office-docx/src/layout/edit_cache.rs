@@ -468,6 +468,13 @@ impl Resume {
     }
 }
 
+/// East Asian body-text and default-font tracking carried across page checkpoints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EastAsianState {
+    text: BodyEastAsian,
+    default_in_use: bool,
+}
+
 /// Snapshot of layout state captured at the first body block of a fresh page.
 #[derive(Clone, Debug)]
 pub(crate) struct PageCheckpoint {
@@ -499,10 +506,10 @@ pub(crate) struct PageCheckpoint {
     section_first_page: usize,
     section_title_page: Option<usize>,
     number_start: i64,
-    line_count: (i64, usize),
+    line_count: i64,
     chapter_number: Option<i64>,
     tables: usize,
-    east_asian_text: BodyEastAsian,
+    east_asian: EastAsianState,
     body_area: BodyArea,
     /// Where the body starts on this page, with the twips rest that the cursor takes there.
     body_top: BodyTop,
@@ -540,6 +547,12 @@ struct PageCell {
 }
 
 impl PageCheckpoint {
+    /// Zero-based section index active at the start of this page.
+    #[must_use]
+    pub(crate) const fn section_index(&self) -> usize {
+        self.section_index
+    }
+
     /// Where the page starts in the flow of the body.
     #[must_use]
     pub(crate) fn place(&self) -> FlowPlace {
@@ -583,6 +596,11 @@ impl PageCheckpoint {
         start_counts: (usize, usize),
     ) -> bool {
         crate::work::count(crate::work::Counter::CheckpointsInspected, 1);
+        let keeps_line_count = self
+            .section
+            .line_numbers
+            .is_some_and(|n| n.restart != LineNumberRestart::NewPage)
+            || self.page_from_break;
         let base_match = self.resumable()
             && live.resume == self.resume
             && live.first_block_idx == self.first_block_idx.saturating_add_signed(block_delta)
@@ -596,7 +614,11 @@ impl PageCheckpoint {
             && live.page_from_break == self.page_from_break
             && live.new_page_space == self.new_page_space
             && live.started == self.started
+            && (!keeps_line_count || live.line_count == self.line_count)
+            && live.chapter_number == self.chapter_number
+            && live.east_asian == self.east_asian
             && live.body_area == self.body_area
+            && live.body_top == self.body_top
             && live.tops == self.tops
             && live.bottoms == self.bottoms
             && live.table_row == self.table_row
@@ -632,6 +654,8 @@ pub(crate) struct CheckpointMove {
     pub(crate) lines: isize,
     /// The pages that the first page of the section moves by.
     pub(crate) section_pages: isize,
+    /// The page number offset added to `number_start` for sections that continue numbering.
+    pub(crate) number_start: i64,
 }
 
 impl Add for CheckpointMove {
@@ -642,6 +666,7 @@ impl Add for CheckpointMove {
             blocks: self.blocks.wrapping_add(other.blocks),
             lines: self.lines.wrapping_add(other.lines),
             section_pages: self.section_pages.wrapping_add(other.section_pages),
+            number_start: self.number_start.wrapping_add(other.number_start),
         }
     }
 }
@@ -654,6 +679,7 @@ impl Neg for CheckpointMove {
             blocks: self.blocks.wrapping_neg(),
             lines: self.lines.wrapping_neg(),
             section_pages: self.section_pages.wrapping_neg(),
+            number_start: self.number_start.wrapping_neg(),
         }
     }
 }
@@ -670,6 +696,7 @@ impl Shift for PageCheckpoint {
         self.section_title_page = self
             .section_title_page
             .map(|page| page.wrapping_add_signed(delta.section_pages));
+        self.number_start = self.number_start.wrapping_add(delta.number_start);
     }
 }
 
@@ -679,13 +706,14 @@ impl PageCheckpoint {
     /// page of a layout that the move follows. The section's title page is its first page or
     /// none, so the one test moves both.
     pub(crate) fn shift_after(&mut self, stop: usize, delta: CheckpointMove) {
-        let section_pages = if self.section_first_page >= stop {
-            delta.section_pages
+        let (section_pages, number_start) = if self.section_first_page >= stop {
+            (delta.section_pages, delta.number_start)
         } else {
-            0
+            (0, 0)
         };
         self.shift(CheckpointMove {
             section_pages,
+            number_start,
             ..delta
         });
     }
@@ -791,6 +819,13 @@ impl Moved<'_, PageCheckpoint> {
             .map(|page| page.wrapping_add_signed(self.by().section_pages))
     }
 
+    /// The starting page number of the page's section.
+    pub(crate) fn number_start(self) -> i64 {
+        self.stored()
+            .number_start
+            .wrapping_add(self.by().number_start)
+    }
+
     /// Where the page starts in the flow of the body.
     pub(crate) fn place(self) -> FlowPlace {
         self.stored().place().shifted(self.by().blocks)
@@ -822,18 +857,23 @@ impl Moved<'_, PageCheckpoint> {
     pub(super) fn matches_boundary(
         self,
         live: &PageCheckpoint,
+        (old_page, live_page): (usize, usize),
         block_delta: isize,
         notes: (&[NumberedNote], &[NumberedNote]),
         old_notes: &RecordedNotes,
         start_counts: (usize, usize),
     ) -> bool {
-        self.stored().matches_boundary(
-            live,
-            block_delta.wrapping_add(self.by().blocks),
-            notes,
-            old_notes,
-            start_counts,
-        )
+        let same_title = (self.section_title_page() == Some(old_page))
+            == (live.section_title_page == Some(live_page))
+            && self.section_title_page().is_some() == live.section_title_page.is_some();
+        same_title
+            && self.stored().matches_boundary(
+                live,
+                block_delta.wrapping_add(self.by().blocks),
+                notes,
+                old_notes,
+                start_counts,
+            )
     }
 }
 
@@ -903,6 +943,9 @@ pub(crate) struct ReflowResult {
     pub(crate) checkpoints: Vec<PageCheckpoint>,
     /// Cached old page index where the downstream page boundary converged, if early stop fired.
     pub(crate) converged_old_page: Option<usize>,
+    /// Live `(section_index, section_first_page, number_start)` at the converged boundary (none
+    /// when paused or when reflow ran to the end of the body).
+    pub(crate) converged_section: Option<(usize, usize, i64)>,
     /// Where the converged old page starts in the flow (in the new block numbering).
     pub(crate) converged_place: Option<FlowPlace>,
     /// When the reflow ran to the end of the body without converging, how many of its `lines`
@@ -956,13 +999,10 @@ struct PreParagraphSnap {
     new_page_space_before: NewPageSpace,
     started_before: bool,
     section_before: Section,
-    section_first_page: usize,
-    section_title_page: Option<usize>,
-    number_start: i64,
-    section_origin: Option<SectionOrigin>,
-    line_count: (i64, usize),
+    line_count: (i64, Option<usize>),
     chapter_number: Option<i64>,
     tables: usize,
+    east_asian: EastAsianState,
 }
 
 /// Where a reflow of the body starts (**reflow start**): at the checkpoint of a page of the
@@ -1068,6 +1108,7 @@ struct Recorder<'a> {
     has_bookmark_refs: bool,
     convergence: Option<ConvergenceTarget<'a>>,
     converged: Option<(usize, FlowPlace)>,
+    converged_section: Option<(usize, usize, i64)>,
     /// The checkpoint of the page at which the reflow paused.
     paused: Option<PageCheckpoint>,
     /// Whether a pause found no cached page to keep after it, so that no later page tries again.
@@ -1089,6 +1130,7 @@ impl<'a> Recorder<'a> {
             has_bookmark_refs,
             convergence: None,
             converged: None,
+            converged_section: None,
             paused: None,
             no_kept_tail: false,
             before: None,
@@ -1112,6 +1154,7 @@ impl<'a> Recorder<'a> {
             has_bookmark_refs,
             convergence: Some(convergence),
             converged: None,
+            converged_section: None,
             paused: None,
             no_kept_tail: false,
             before: None,
@@ -1178,7 +1221,8 @@ impl BodyObserver for Recorder<'_> {
             return true;
         };
         numbering.set_earlier_tab(layout.numbering.has_earlier_tab());
-        if layout.record_clean_page_start(block, (section, &numbering), self) {
+        let independent = !layout.paragraph_depends_on_previous(state, index);
+        if layout.record_clean_page_start(block, (section, &numbering), independent, self) {
             return false;
         }
         self.before = Some(layout.capture_pre_paragraph(numbering));
@@ -1197,10 +1241,10 @@ impl BodyObserver for Recorder<'_> {
         };
         let pages_after = layout.output.pages.len();
         let resolved = state.resolved_at(index);
+        let independent = !layout.paragraph_depends_on_previous(state, index);
         if pages_after > pages_before
             && layout.handle_post_step_page_boundary(
-                (block, resolved),
-                section,
+                (block, resolved, independent),
                 (pages_before, pages_after),
                 &snap,
                 self,
@@ -1216,7 +1260,7 @@ impl BodyObserver for Recorder<'_> {
     // paragraph does.
     fn before_table(&mut self, layout: &Layout<'_>, (block, section): (usize, usize)) -> bool {
         self.tables.push((layout.output.tables + 1, block));
-        !layout.record_clean_page_start(block, (section, &layout.numbering), self)
+        !layout.record_clean_page_start(block, (section, &layout.numbering), true, self)
     }
 
     fn at_row_start(
@@ -1601,10 +1645,10 @@ impl Layout<'_> {
         if !done {
             return Err(FastPathBailout::HeightChanged);
         }
+        self.fast_post_state(slot, start_body_end, recorded_notes)?;
         if !self.fast_numbering_ok(slot, &pstate, para, check_earlier_tab) {
             return Err(FastPathBailout::NumberingChanged);
         }
-        self.fast_post_state(slot, start_body_end, recorded_notes)?;
         let dy = ckpt_end
             .stored()
             .vertical_shift()
@@ -2139,7 +2183,7 @@ impl Layout<'_> {
         // leading page break.
         self.output.line_count = (
             slot.before.line_count,
-            usize::from(slot.placement.breaks_before_items),
+            Some(usize::from(slot.placement.breaks_before_items)),
         );
         if let Some(nums) = &slot.numbering {
             self.numbering.restore_counters(&nums.0);
@@ -2162,14 +2206,16 @@ impl Layout<'_> {
         self.section_title_page = ckpt
             .section_title_page()
             .and_then(|tp| tp.checked_sub(page));
-        self.number_start = stored
-            .number_start
+        self.number_start = ckpt
+            .number_start()
             .saturating_add(f_office_units::count_factor(pages_into_section));
         self.set_columns();
         self.tops = stored.tops;
         self.bottoms = stored.bottoms;
         self.column_top = stored.body_area.top;
-        self.east_asian_text = stored.east_asian_text;
+        self.east_asian_text = stored.east_asian.text;
+        self.shaper
+            .set_east_asian_default_in_use(stored.east_asian.default_in_use);
     }
 
     /// Lays out the content of the cell of `slot` in `table` alone, on page `page` of `ckpt`, as
@@ -2473,6 +2519,7 @@ impl Layout<'_> {
             slots: touched_slots,
             checkpoints: rec.checkpoints,
             converged_old_page: converged.map(|(old_p, _)| old_p),
+            converged_section: rec.converged_section,
             converged_place: converged.map(|(_, place)| place),
             header_footer_lines,
             ended_from,
@@ -2573,8 +2620,11 @@ impl Layout<'_> {
         // The styled text of the reflowed pages, which the reflow compares with the cached.
         self.output.styled = crate::stories_read_styled_text(&self.sections)
             .then(super::style_refs::Record::default);
-        self.east_asian_text = ckpt.east_asian_text;
+        self.east_asian_text = ckpt.east_asian.text;
+        self.shaper
+            .set_east_asian_default_in_use(ckpt.east_asian.default_in_use);
         self.section = ckpt.section;
+        self.page_align = self.section.vertical;
         self.section_index = SectionIndex::from_raw(ckpt.section_index);
         self.take_section_device();
         let pages_into_section = start_page.saturating_sub(ckpt.section_first_page);
@@ -2584,6 +2634,7 @@ impl Layout<'_> {
             title_page: ckpt.section_title_page,
             number_start: ckpt.number_start,
         });
+        self.resumed_origin = self.section_origin;
         self.section_first_page = 0;
         self.section_title_page = ckpt
             .section_title_page
@@ -2611,13 +2662,13 @@ impl Layout<'_> {
         self.alone_break.clone_from(&ckpt.alone_break);
         self.page_from_break = ckpt.page_from_break.then_some(0);
         self.break_numbers = if ckpt.page_from_break {
-            (0, ckpt.line_count)
+            (0, (ckpt.line_count, None))
         } else {
-            (0, (0, 0))
+            (0, (0, None))
         };
         self.new_page_space = ckpt.new_page_space;
         self.started = ckpt.started;
-        self.output.line_count = ckpt.line_count;
+        self.output.line_count = (ckpt.line_count, None);
         self.output.chapter_number = ckpt.chapter_number;
         self.output.tables = ckpt.tables;
         self.set_columns();
@@ -2665,13 +2716,17 @@ impl Layout<'_> {
         &self,
         block_idx: usize,
         (section_index, numbering): (usize, &Numbering),
+        independent: bool,
         rec: &mut Recorder<'_>,
     ) -> bool {
         let local_page = self.output.pages.len();
         if local_page < rec.checkpoints.len() {
             return false;
         }
-        let ckpt = self.page_start_checkpoint(block_idx, (section_index, numbering), rec);
+        let mut ckpt = self.page_start_checkpoint(block_idx, (section_index, numbering), rec);
+        if !independent {
+            ckpt.resume = Resume::Never;
+        }
         self.fill_page_checkpoints(local_page, &ckpt, rec);
         if check_convergence(
             &ckpt,
@@ -2727,10 +2782,13 @@ impl Layout<'_> {
             section_first_page,
             section_title_page,
             number_start,
-            line_count: self.output.line_count,
+            line_count: self.output.line_count.0,
             chapter_number: self.output.chapter_number,
             tables: self.output.tables,
-            east_asian_text: self.east_asian_text,
+            east_asian: EastAsianState {
+                text: self.east_asian_text,
+                default_in_use: self.shaper.east_asian_default_in_use(),
+            },
             body_area,
             body_top,
             tops: self.tops,
@@ -2809,8 +2867,7 @@ impl Layout<'_> {
     /// state and post-`new_page()` resumability), and stops reflow immediately on convergence.
     fn handle_post_step_page_boundary(
         &mut self,
-        (block_idx, resolved): (usize, Option<&super::Resolved>),
-        section_index: usize,
+        (block_idx, resolved, independent): (usize, Option<&super::Resolved>, bool),
         (pages_before, pages_after): (usize, usize),
         snap: &PreParagraphSnap,
         rec: &mut Recorder<'_>,
@@ -2835,11 +2892,11 @@ impl Layout<'_> {
         let body_area = self.current_body_area(pages_after);
         let body_top = self.body_top_of(pages_after);
         let (section_first_page, section_title_page, number_start) = resolved_section_origin(
-            snap.section_origin,
+            self.section_origin,
             rec.page_offset,
-            snap.section_first_page,
-            snap.section_title_page,
-            snap.number_start,
+            self.section_first_page,
+            self.section_title_page,
+            self.number_start,
         );
         let dropped_space = if after_break {
             self.moved_first_space.clone()
@@ -2848,7 +2905,7 @@ impl Layout<'_> {
         };
         let ckpt = PageCheckpoint {
             first_block_idx: block_idx,
-            section_index,
+            section_index: self.section_index.raw(),
             // The section as the new page holds it, which the step started: with the side
             // margins of the page's side, which mirrored margins swap from the page before.
             section: self.section,
@@ -2866,17 +2923,17 @@ impl Layout<'_> {
             section_first_page,
             section_title_page,
             number_start,
-            line_count: snap.line_count,
+            line_count: snap.line_count.0,
             chapter_number: snap.chapter_number,
             tables: snap.tables,
-            east_asian_text: self.east_asian_text,
+            east_asian: snap.east_asian,
             body_area,
             body_top,
             tops: self.tops,
             bottoms: self.bottoms,
             header_prefix_len: 0,
             first_line_idx: rec.line_offset + snap.lines_start,
-            resume: Resume::of(page_start_resumable && goes_at_top, kept),
+            resume: Resume::of(independent && page_start_resumable && goes_at_top, kept),
             table_row: None,
             cells: Rc::default(),
             vertical_shift: Some(Length::ZERO),
@@ -2892,6 +2949,7 @@ impl Layout<'_> {
             .endnotes
             .get(..snap.endnotes_before)
             .unwrap_or_default();
+        self.fill_page_checkpoints(pages_after, &ckpt, rec);
         if check_convergence(
             &ckpt,
             pages_after,
@@ -2914,6 +2972,7 @@ impl Layout<'_> {
     /// `pages_after`, resuming cold at `pages_after` would drop that prior-page wrap offset.
     fn page_start_resumable(&mut self, snap: &PreParagraphSnap, pages_after: usize) -> bool {
         self.balance.is_none()
+            && self.pending.is_none()
             && snap.page_notes_before == PageNotes::default()
             && self.moved_with_prior_wrap != Some(pages_after)
             && self.endnote.is_none()
@@ -2939,6 +2998,7 @@ impl Layout<'_> {
     /// in its first column, which a resume sets up again from the section.
     fn is_resumable_context(&self) -> bool {
         self.balance.is_none()
+            && self.pending.is_none()
             && self.page_notes.is_empty()
             && self.squares.is_empty()
             && self.bands.is_empty()
@@ -3005,13 +3065,13 @@ impl Layout<'_> {
             new_page_space_before: self.new_page_space,
             started_before: self.started,
             section_before: self.section,
-            section_first_page: self.section_first_page,
-            section_title_page: self.section_title_page,
-            number_start: self.number_start,
-            section_origin: self.section_origin,
             line_count: self.output.line_count,
             chapter_number: self.output.chapter_number,
             tables: self.output.tables,
+            east_asian: EastAsianState {
+                text: self.east_asian_text,
+                default_in_use: self.shaper.east_asian_default_in_use(),
+            },
         }
     }
 
@@ -3494,12 +3554,12 @@ impl Layout<'_> {
     /// The count of the section's numbered lines that a line on the page `page` goes on from,
     /// after the count `count` of the lines numbered through the page `counted_page`: none when
     /// the section numbers its lines anew on each page and `counted_page` is another page.
-    fn line_count_on(&self, (count, counted_page): (i64, usize), page: usize) -> i64 {
+    fn line_count_on(&self, (count, counted_page): (i64, Option<usize>), page: usize) -> i64 {
         let anew = self
             .section
             .line_numbers
             .is_some_and(|numbers| numbers.restart == LineNumberRestart::NewPage);
-        if anew && counted_page != page {
+        if anew && counted_page != Some(page) {
             0
         } else {
             count
@@ -3555,10 +3615,10 @@ impl Layout<'_> {
             section_first_page,
             section_title_page,
             number_start,
-            line_count: snap.line_count,
+            line_count: snap.line_count.0,
             chapter_number: snap.chapter_number,
             tables: snap.tables,
-            east_asian_text: self.east_asian_text,
+            east_asian: snap.east_asian,
             body_area: self.current_body_area(page_after),
             body_top: self.body_top_of(page_after),
             tops: self.tops,
@@ -3716,13 +3776,14 @@ fn check_convergence(
     }
     let start_counts = rec.start_notes_counts;
     // Only a cached page that starts at the same place can match the new one.
+    let live_page = rec.page_offset + local_page;
     let from = first_checkpoint_from(conv.old_checkpoints, place, conv.block_delta);
     let matched = (conv.old_checkpoints.iter_from(from))
-        .map(|(_, old)| old)
-        .take_while(|old| old.place().shifted(conv.block_delta) == place)
-        .position(|old| {
+        .take_while(|(_, old)| old.place().shifted(conv.block_delta) == place)
+        .position(|(old_page, old)| {
             old.matches_boundary(
                 ckpt,
+                (old_page, live_page),
                 conv.block_delta,
                 live_notes,
                 conv.old_notes,
@@ -3733,6 +3794,11 @@ fn check_convergence(
         return pause_at(ckpt, local_page, place, live_notes, rec);
     };
     rec.converged = Some((from + offset, place));
+    rec.converged_section = Some((
+        ckpt.section_index,
+        ckpt.section_first_page,
+        ckpt.number_start,
+    ));
     true
 }
 

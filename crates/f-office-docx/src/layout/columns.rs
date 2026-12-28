@@ -1175,6 +1175,7 @@ impl Layout<'_> {
             section_title_page: _,
             number_start: _,
             section_origin: _,
+            resumed_origin: _,
             pending: _,
             // Set and given back around their own use, so a trial ends with the value that it
             // found: around the measure of a paragraph (`number_context`, `hyphen_runs`), a table

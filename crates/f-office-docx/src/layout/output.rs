@@ -93,8 +93,8 @@ pub(super) struct PassOutput {
     /// The number of the last chapter heading of the body so far, for page numbers that
     /// start with a chapter number.
     pub(super) chapter_number: Option<i64>,
-    /// The body lines counted for line numbers, and the page of the last one.
-    pub(super) line_count: (i64, usize),
+    /// The body lines counted for line numbers, and the page of the last one (if any on this pass).
+    pub(super) line_count: (i64, Option<usize>),
     /// The tables whose rows the layout of this story started so far, nested tables too,
     /// which number the cells of the line records.
     pub(super) tables: usize,
@@ -318,12 +318,12 @@ mod tests {
     fn a_story_has_its_own_output_and_its_warnings_join_its_holder() {
         let mut body = PassOutput {
             tables: 2,
-            line_count: (3, 1),
+            line_count: (3, Some(1)),
             ..PassOutput::default()
         };
         body.warnings.push(substituted());
         let mut story = PassOutput::for_story();
-        assert_eq!((story.tables, story.line_count), (0, (0, 0)));
+        assert_eq!((story.tables, story.line_count), (0, (0, None)));
         assert!(story.warnings.is_empty());
         story.warnings.push(substituted());
         story.warnings.push(substituted());
