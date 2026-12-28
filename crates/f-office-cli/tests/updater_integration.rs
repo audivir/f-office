@@ -20,7 +20,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -169,6 +169,9 @@ enum MockReply {
 struct MockReleaseServer {
     base_url: String,
     requests: Arc<AtomicUsize>,
+    /// Each reply takes this lock for reading first, so a test that holds it for writing holds
+    /// back every reply.
+    replies: Arc<RwLock<()>>,
     stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
@@ -182,16 +185,19 @@ impl MockReleaseServer {
             .expect("nonblocking listener");
         let routes = Arc::new(routes);
         let requests = Arc::new(AtomicUsize::new(0));
+        let replies = Arc::new(RwLock::new(()));
         let stop = Arc::new(AtomicBool::new(false));
         let handle = spawn_accept_loop(
             listener,
             Arc::clone(&routes),
             Arc::clone(&requests),
+            Arc::clone(&replies),
             Arc::clone(&stop),
         );
         Self {
             base_url: format!("http://{addr}"),
             requests,
+            replies,
             stop,
             handle: Some(handle),
         }
@@ -215,6 +221,7 @@ fn spawn_accept_loop(
     listener: TcpListener,
     routes: Arc<HashMap<String, MockReply>>,
     requests: Arc<AtomicUsize>,
+    replies: Arc<RwLock<()>>,
     stop: Arc<AtomicBool>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
@@ -223,7 +230,8 @@ fn spawn_accept_loop(
                 Ok((stream, _)) => {
                     let routes = Arc::clone(&routes);
                     let requests = Arc::clone(&requests);
-                    thread::spawn(move || handle_conn(stream, &routes, &requests));
+                    let replies = Arc::clone(&replies);
+                    thread::spawn(move || handle_conn(stream, &routes, &requests, &replies));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10));
@@ -234,7 +242,12 @@ fn spawn_accept_loop(
     })
 }
 
-fn handle_conn(mut stream: TcpStream, routes: &HashMap<String, MockReply>, requests: &AtomicUsize) {
+fn handle_conn(
+    mut stream: TcpStream,
+    routes: &HashMap<String, MockReply>,
+    requests: &AtomicUsize,
+    replies: &RwLock<()>,
+) {
     // Winsock inherits non-blocking mode from the listener; switch accepted sockets back to
     // blocking before reading the HTTP request.
     let _ = stream.set_nonblocking(false);
@@ -247,6 +260,7 @@ fn handle_conn(mut stream: TcpStream, routes: &HashMap<String, MockReply>, reque
         return;
     }
     requests.fetch_add(1, Ordering::SeqCst);
+    drop(replies.read());
     let head = String::from_utf8_lossy(&buf[..n]);
     let path = head
         .lines()
@@ -391,6 +405,20 @@ fn assert_no_temp_leftovers(dir: &Path) {
     }
 }
 
+/// Waits until the background update has put `NEXT_VERSION` in the place of `exe`. The time limit
+/// only ends a test whose update never comes, so it is far above what a busy disk needs.
+fn wait_for_background_update(exe: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let expected = format!("foffice {NEXT_VERSION}");
+    while binary_version(exe) != expected {
+        assert!(
+            Instant::now() < deadline,
+            "the background update did not replace the program"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn start_standard_server(
     version: &str,
     generation: u32,
@@ -443,16 +471,19 @@ fn start_standard_server(
 
     let routes = Arc::new(routes);
     let requests = Arc::new(AtomicUsize::new(0));
+    let replies = Arc::new(RwLock::new(()));
     let stop = Arc::new(AtomicBool::new(false));
     let handle = spawn_accept_loop(
         listener,
         Arc::clone(&routes),
         Arc::clone(&requests),
+        Arc::clone(&replies),
         Arc::clone(&stop),
     );
     MockReleaseServer {
         base_url,
         requests,
+        replies,
         stop,
         handle: Some(handle),
     }
@@ -870,24 +901,27 @@ fn background_auto_update_respects_opt_outs_and_never_blocks_foreground() {
     assert_eq!(opt_out_srv.request_count(), 0);
     assert_eq!(fs::read(&exe).expect("read"), original_bytes);
 
-    let slow_cache = work.path().join("slow-cache");
-    let slow_srv =
-        start_standard_server(NEXT_VERSION, 1, None, archive, None, Duration::from_secs(5));
-    let started = Instant::now();
+    // The server answers nothing until the foreground command has ended. A command that waited for
+    // its update would end only after the updater gave up on the held request, and then the update
+    // could not install any more. So an update that installs after the release shows that the
+    // command did not wait, however slow the machine is.
+    let held_srv = start_standard_server(NEXT_VERSION, 1, None, archive, None, Duration::ZERO);
+    let held = held_srv.replies.write().expect("hold the replies");
     let out = run_installed(
         &exe,
         &["config", "--format", "json"],
-        &slow_srv.base_url,
-        &slow_cache,
+        &held_srv.base_url,
+        &work.path().join("held-cache"),
         &[],
     );
-    let elapsed = started.elapsed();
     assert!(out.status.success());
-    assert!(
-        elapsed < Duration::from_secs(3),
-        "foreground command waited for background update ({elapsed:?})"
-    );
     let _: serde_json::Value = serde_json::from_slice(&out.stdout).expect("pure json");
+    assert_eq!(fs::read(&exe).expect("read"), original_bytes);
+    drop(held);
+    // Piped Windows invocations start no background child.
+    if !cfg!(windows) {
+        wait_for_background_update(&exe);
+    }
 }
 
 #[test]
@@ -926,17 +960,7 @@ fn background_auto_update_swaps_silently_for_next_invocation() {
     assert!(out.status.success());
     let _: serde_json::Value = serde_json::from_slice(&out.stdout).expect("pure json");
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if binary_version(&exe) == format!("foffice {NEXT_VERSION}") {
-            return;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    panic!(
-        "background auto-update did not swap binary within 10s (still {})",
-        binary_version(&exe)
-    );
+    wait_for_background_update(&exe);
 }
 
 #[test]
