@@ -341,6 +341,13 @@ pub trait Fonts {
         let _ = (font, glyph);
         None
     }
+    /// Returns the bottom and the top of the frame that the font's ideographs fill, in font units
+    /// above the baseline (the baselines `icfb` and `icft` of `BASE`), when the font gives both;
+    /// else nothing.
+    fn ideograph_frame(&self, font: FontId) -> Option<(i16, i16)> {
+        let _ = font;
+        None
+    }
     /// Returns the advance height of a glyph in font units (`vmtx`), when the font carries
     /// vertical metrics; else nothing.
     fn vertical_advance(&self, font: FontId, glyph: u32) -> Option<u16> {

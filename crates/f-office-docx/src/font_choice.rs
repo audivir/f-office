@@ -280,6 +280,13 @@ impl Fonts for FontChoice<'_> {
             .flatten()
     }
 
+    fn ideograph_frame(&self, font: FontId) -> Option<(i16, i16)> {
+        self.symbol_face(font)
+            .is_none()
+            .then(|| self.db.ideograph_frame(font))
+            .flatten()
+    }
+
     fn vertical_advance(&self, font: FontId, glyph: u32) -> Option<u16> {
         self.symbol_face(font)
             .is_none()

@@ -5672,18 +5672,20 @@ pub(in crate::layout) fn page_dots_turn<T>(quirks: &Quirks, turn: T) -> Option<T
 /// How far across its line an East Asian glyph of a run of `size` that a turned frame stands
 /// upright lies from the baseline toward the descent, where the line's axis lies `axis` above
 /// the baseline: half the size less the axis, at that exact distance, or in whole dots of the
-/// drawn size (`UprightAcross::DrawnDots`).
+/// drawn size (`UprightAcross::DrawnDots`), where the middle `middle` of the frame of the face's
+/// ideographs ([`crate::Fonts::ideograph_frame`]) takes the axis's place.
 pub(in crate::layout) fn upright_across(
     quirks: &Quirks,
     device: &Device,
-    (size, axis): (Length, Length),
+    (size, axis, middle): (Length, Length, Option<Length>),
 ) -> Length {
     match quirks.upright_across {
         UprightAcross::Exact => size.div_toward_zero(2) - axis,
         // quirk: UprightAcross::DrawnDots (src/quirks.rs)
         UprightAcross::DrawnDots => {
             let drawn = device.snap(size);
-            device.snap(drawn.div_toward_zero(2)) - device.snap(drawn_axis(device, (size, axis)))
+            let axis = drawn_axis(device, (size, middle.unwrap_or(axis)));
+            device.snap(drawn.div_toward_zero(2)) - device.snap(axis)
         }
     }
 }

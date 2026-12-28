@@ -491,12 +491,18 @@ fn stands_an_upright_glyph_whole_dots_across_its_line_where_the_target_does() {
     let axis = size.checked_mul(92).unwrap().div_toward_zero(256);
     // Half the drawn size, 44 dots, less the axis at the drawn size, 31.625 dots rounded to 32.
     assert_eq!(
-        upright_across(&drawn, &device, (size, axis)),
+        upright_across(&drawn, &device, (size, axis, None)),
         device.dots(12)
+    );
+    // The middle of the frame of Yu Mincho's ideographs, 1557/4096 of the size, is 33.45 dots.
+    let middle = size.checked_mul(1557).unwrap().div_toward_zero(4096);
+    assert_eq!(
+        upright_across(&drawn, &device, (size, axis, Some(middle))),
+        device.dots(11)
     );
     // The exact distance is 36/256 of the size, about 12.3 dots.
     assert_eq!(
-        upright_across(&exact, &device, (size, axis)),
+        upright_across(&exact, &device, (size, axis, Some(middle))),
         size.div_toward_zero(2) - axis
     );
 }

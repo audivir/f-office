@@ -735,6 +735,40 @@ fn outlines_of_empty_and_missing_glyphs() {
     );
 }
 
+/// Carlito with a `BASE` table whose horizontal axis gives `baselines`, by tag, for ideographs.
+fn font_with_baselines(baselines: &[(&[u8; 4], i16)]) -> Vec<u8> {
+    use write_fonts::FontBuilder;
+    use write_fonts::tables::base::{
+        Axis, Base, BaseCoord, BaseScript, BaseScriptList, BaseScriptRecord, BaseTagList,
+        BaseValues,
+    };
+    use write_fonts::types::Tag;
+    let coords = baselines.iter().map(|&(_, at)| BaseCoord::format_1(at));
+    let values = BaseValues::new(0, coords.collect());
+    let script = BaseScript::new(Some(values), None, Vec::new());
+    let scripts = BaseScriptList::new(vec![BaseScriptRecord::new(Tag::new(b"hani"), script)]);
+    let tags = baselines.iter().map(|&(tag, _)| Tag::new(tag)).collect();
+    let axis = Axis::new(Some(BaseTagList::new(tags)), scripts);
+    let mut builder = FontBuilder::new();
+    builder.add_table(&Base::new(Some(axis), None)).unwrap();
+    builder.copy_missing_tables(write_fonts::read::FontRef::new(CARLITO).unwrap());
+    builder.build()
+}
+
+#[test]
+fn the_frame_of_the_ideographs_lies_between_the_baselines_of_its_edges() {
+    let frame = |data| {
+        let mut db = FontDb::new();
+        let id = db.add_font(data).unwrap()[0];
+        db.ideograph_frame(id)
+    };
+    let all = [(b"icfb", -143), (b"icft", 1700), (b"ideo", -246)];
+    assert_eq!(frame(font_with_baselines(&all)), Some((-143, 1700)));
+    // MS Mincho gives the edge of the em box alone.
+    assert_eq!(frame(font_with_baselines(&[(b"ideo", -36)])), None);
+    assert_eq!(frame(CARLITO.to_vec()), None);
+}
+
 #[test]
 fn glyph_boxes_hold_every_point_of_the_outline() {
     let db = database(&[CARLITO.to_vec()]);

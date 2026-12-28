@@ -3077,7 +3077,11 @@ impl Layout<'_> {
         let fonts = self.shaper.fonts();
         let quirks = &self.context.quirks;
         let device = &self.device;
-        let across = decisions::upright_across(quirks, device, (glyphs.size, axis));
+        let middle = fonts.ideograph_frame(face.font).map(|(bottom, top)| {
+            face.scale(i64::from(bottom) + i64::from(top))
+                .div_toward_zero(2)
+        });
+        let across = decisions::upright_across(quirks, device, (glyphs.size, axis, middle));
         let shift = kind.shift();
         upright_east_asian(glyphs, across, turn, |glyph, index| {
             let drawn = decisions::upright_form(quirks, fonts, (face.font, glyph.id));
@@ -3532,7 +3536,8 @@ impl Layout<'_> {
     ) -> (u32, Length, Length, Option<Turn>, Length) {
         use crate::text::EmphasisStyle;
         let upright = CharacterClass::EastAsianFont.contains(em.ch);
-        let across = decisions::upright_across(&self.context.quirks, &self.device, (em.size, axis));
+        let across =
+            decisions::upright_across(&self.context.quirks, &self.device, (em.size, axis, None));
         let ((hx_num, hx_den), _) = em.style.offsets();
         let horiz_off_x = self
             .device

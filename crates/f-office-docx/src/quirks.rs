@@ -2279,7 +2279,9 @@ pub enum UprightAcross {
     /// - status: derived
     Exact,
     /// At that distance in whole dots: half the drawn size, the size in whole dots, rounded to
-    /// the nearest dot with a half up, less the axis at the drawn size rounded the same way.
+    /// the nearest dot with a half up, less the axis at the drawn size rounded the same way. In a
+    /// face that gives the frame of its ideographs (`icfb` and `icft` of `BASE`), the middle of
+    /// that frame takes the axis's place.
     ///
     /// - class: undocumented
     /// - status: derived

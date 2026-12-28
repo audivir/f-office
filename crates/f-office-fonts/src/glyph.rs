@@ -3,7 +3,7 @@
 use std::fmt;
 
 use skrifa::raw::TableProvider;
-use skrifa::{DrawMemory, GlyphId, PathSink};
+use skrifa::{DrawMemory, GlyphId, PathSink, Tag};
 
 use crate::face::Face;
 use crate::{FontDb, FontId};
@@ -186,6 +186,29 @@ impl FontDb {
         let glyf = tables.glyf().ok()?;
         let outline = loca.get_glyf(gid, &glyf).ok()??;
         outline.y_max().checked_add(tsb)
+    }
+
+    /// Returns the bottom and the top of the frame that the ideographs of the face fill, in font
+    /// units above the baseline: the baselines `icfb` and `icft` of the horizontal axis of the
+    /// `BASE` table, from its first script that gives both. Returns `None` for a face without
+    /// them.
+    #[must_use]
+    pub fn ideograph_frame(&self, id: FontId) -> Option<(i16, i16)> {
+        let base = self.face(id)?.font()?.tables().base().ok()?;
+        let axis = base.horiz_axis()?.ok()?;
+        let list = axis.base_tag_list()?.ok()?;
+        let place = |tag: &[u8; 4]| {
+            let tags = list.baseline_tags();
+            tags.iter().position(|found| found.get() == Tag::new(tag))
+        };
+        let (bottom, top) = (place(b"icfb")?, place(b"icft")?);
+        let scripts = axis.base_script_list().ok()?;
+        scripts.base_script_records().iter().find_map(|record| {
+            let script = record.base_script(scripts.offset_data()).ok()?;
+            let coords = script.base_values()?.ok()?.base_coords();
+            let coordinate = |index| Some(coords.get(index).ok()?.coordinate());
+            Some((coordinate(bottom)?, coordinate(top)?))
+        })
     }
 
     /// Returns the outline of a glyph in font units, without hinting.
