@@ -436,6 +436,8 @@ pub struct ShapeLook {
     reflection: Option<Reflection>,
     /// Its own supported 3-D isometric camera / extrusion / bevel look.
     three_d: Option<Box<crate::effect::ShapeThreeD>>,
+    /// Its own supported 2-D front-facing top bevel (`orthographicFront` + `a:sp3d/a:bevelT`).
+    bevel: Option<Box<crate::effect::ShapeBevel>>,
 }
 
 /// The items that draw a shape: the one that fills its area and those that draw its line.
@@ -612,6 +614,7 @@ impl ShapeLook {
             glow: effects.glow,
             reflection: effects.reflection,
             three_d: None,
+            bevel: None,
         }
     }
 
@@ -705,6 +708,9 @@ impl ShapeLook {
             three_d: props
                 .and_then(|p| crate::effect::ShapeThreeD::read(doc, p, warnings))
                 .map(Box::new),
+            bevel: props
+                .and_then(|p| crate::effect::ShapeBevel::read_flat(doc, p, warnings))
+                .map(Box::new),
         }
     }
 
@@ -712,6 +718,12 @@ impl ShapeLook {
     #[must_use]
     pub fn three_d(&self) -> Option<&crate::effect::ShapeThreeD> {
         self.three_d.as_deref()
+    }
+
+    /// The shape's own supported 2-D front-facing top bevel, if present.
+    #[must_use]
+    pub fn bevel(&self) -> Option<&crate::effect::ShapeBevel> {
+        self.bevel.as_deref()
     }
 
     /// The shape's own outer shadow that a layout can draw ([`OuterShadow`]), of which the
@@ -847,6 +859,7 @@ impl ShapeLook {
             glow: None,
             reflection: None,
             three_d: None,
+            bevel: None,
         }
     }
 
@@ -880,6 +893,7 @@ impl ShapeLook {
             glow: None,
             reflection: None,
             three_d: None,
+            bevel: None,
         }
     }
 

@@ -830,6 +830,37 @@ impl ShapeBevel {
             light_angle,
         })
     }
+
+    /// Reads a drawable 2-D front-facing top bevel (`orthographicFront` without camera rotation,
+    /// bottom bevel, contour, or extrusion). Returns `None` when any other 3-D feature is present.
+    #[must_use]
+    pub fn read_flat(
+        doc: &Document,
+        props: NodeId,
+        warnings: &mut Warnings<Warning>,
+    ) -> Option<Self> {
+        let camera_node = doc
+            .child(props, A, "scene3d")
+            .and_then(|scene| doc.child(scene, A, "camera"))?;
+        if doc.attribute(camera_node, None, "prst") != Some("orthographicFront") {
+            return None;
+        }
+        if doc.child(camera_node, A, "rot").is_some_and(|rot| {
+            ["lat", "lon", "rev"]
+                .iter()
+                .any(|n| has_non_zero_attr(doc, rot, n))
+        }) {
+            return None;
+        }
+        let sp3d = doc.child(props, A, "sp3d")?;
+        if has_non_zero_bevel(doc, sp3d, "bevelB")
+            || has_non_zero_attr(doc, sp3d, "contourW")
+            || has_non_zero_attr(doc, sp3d, "extrusionH")
+        {
+            return None;
+        }
+        Self::read(doc, props, warnings)
+    }
 }
 
 /// Reads the lighting rig preset and net Z-axis rotation angle from `<a:scene3d>/<a:lightRig>`.
@@ -972,6 +1003,20 @@ fn features(
     features
 }
 
+fn has_non_zero_attr(doc: &Document, node: NodeId, name: &str) -> bool {
+    doc.attribute(node, None, name)
+        .and_then(|text| text.trim().parse::<i64>().ok())
+        .is_some_and(|v| v != 0)
+}
+
+fn has_non_zero_bevel(doc: &Document, sp3d: NodeId, name: &str) -> bool {
+    doc.child(sp3d, A, name).is_some_and(|bevel| {
+        ["w", "h"]
+            .iter()
+            .any(|n| doc.attribute(bevel, None, n).is_none() || has_non_zero_attr(doc, bevel, n))
+    })
+}
+
 /// Whether `props` carries both `a:scene3d` and an `a:sp3d` with a non-zero bevel (`a:bevelT` or
 /// `a:bevelB`, where an omitted `w` or `h` takes the default size), extrusion (`extrusionH`), or
 /// contour (`contourW`). Quietly parses without adding warnings because callers also read `props`
@@ -983,22 +1028,10 @@ pub(crate) fn has_scene_and_sp3d(doc: &Document, props: NodeId) -> bool {
     let Some(sp3d) = doc.child(props, A, "sp3d") else {
         return false;
     };
-    let non_zero = |node: NodeId, name: &str| {
-        doc.attribute(node, None, name)
-            .and_then(|text| text.trim().parse::<i64>().ok())
-            .is_some_and(|v| v != 0)
-    };
-    let non_zero_bevel = |name: &str| {
-        doc.child(sp3d, A, name).is_some_and(|bevel| {
-            ["w", "h"]
-                .iter()
-                .any(|n| doc.attribute(bevel, None, n).is_none() || non_zero(bevel, n))
-        })
-    };
-    non_zero_bevel("bevelT")
-        || non_zero_bevel("bevelB")
-        || non_zero(sp3d, "extrusionH")
-        || non_zero(sp3d, "contourW")
+    has_non_zero_bevel(doc, sp3d, "bevelT")
+        || has_non_zero_bevel(doc, sp3d, "bevelB")
+        || has_non_zero_attr(doc, sp3d, "extrusionH")
+        || has_non_zero_attr(doc, sp3d, "contourW")
 }
 
 /// Whether the properties `props` give a 3-D look (ECMA-376 Part 1, 20.1.5): a camera
@@ -1046,25 +1079,30 @@ fn three_d(
                 })
             })
     };
+    let has_bevel_t = non_zero_bevel("bevelT", warnings);
     let has_bevel_b = non_zero_bevel("bevelB", warnings);
     let has_contour =
         sp3d.is_some_and(|shape| value(shape, "contourW", warnings).is_some_and(|s| s != 0));
+    let has_extrusion =
+        sp3d.is_some_and(|shape| value(shape, "extrusionH", warnings).is_some_and(|s| s != 0));
     let iso_drawable = allow_iso3d
         && matches!(camera_prst, Some("isometricTopUp" | "isometricTopDown"))
         && !camera_rot
         && !has_bevel_b
         && !has_contour;
-    if iso_drawable {
+    let flat_bevel_drawable = allow_iso3d
+        && camera_prst == Some("orthographicFront")
+        && !camera_rot
+        && has_bevel_t
+        && !has_bevel_b
+        && !has_contour
+        && !has_extrusion;
+    if iso_drawable || flat_bevel_drawable {
         return false;
     }
     let turned =
         camera_node.is_some_and(|_| camera_prst != Some("orthographicFront") || camera_rot);
-    let shaped = sp3d.is_some_and(|shape| {
-        non_zero_bevel("bevelT", warnings)
-            || has_bevel_b
-            || has_contour
-            || value(shape, "extrusionH", warnings).is_some_and(|size| size != 0)
-    });
+    let shaped = has_bevel_t || has_bevel_b || has_contour || has_extrusion;
     turned || shaped
 }
 

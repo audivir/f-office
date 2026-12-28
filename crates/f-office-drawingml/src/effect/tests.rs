@@ -567,3 +567,41 @@ fn defers_three_d_warning_only_for_drawable_isometric_shapes() {
         vec![Feature::ThreeD]
     );
 }
+
+#[test]
+fn reads_flat_bevel_and_defers_warning_to_layout() {
+    use crate::effect::{BevelPreset, ShapeBevel};
+
+    let parse = |inner: &str| {
+        let xml = format!(r#"<a:spPr xmlns:a="{A}">{inner}</a:spPr>"#);
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let mut warnings = Warnings::new();
+        let bevel = ShapeBevel::read_flat(&doc, doc.root().unwrap(), &mut warnings);
+        (bevel, warnings)
+    };
+    let (bevel, warnings) = parse(
+        r#"<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="165100" prst="circle"/></a:sp3d>"#,
+    );
+    let bevel = bevel.expect("flat circle bevel");
+    assert_eq!(bevel.preset, BevelPreset::Circle);
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    // Any extrusion, contour, bottom bevel, or non-front camera disqualifies read_flat.
+    for extra in [
+        r#"<a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d extrusionH="63500"><a:bevelT w="165100"/></a:sp3d>"#,
+        r#"<a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d contourW="6350"><a:bevelT w="165100"/></a:sp3d>"#,
+        r#"<a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d><a:bevelT w="165100"/><a:bevelB w="12700"/></a:sp3d>"#,
+        r#"<a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d><a:bevelT w="165100"/></a:sp3d>"#,
+    ] {
+        assert!(parse(extra).0.is_none(), "{extra}");
+    }
+
+    // shape_effects_of defers Feature::ThreeD for a supported flat orthographicFront bevel.
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="165100" prst="circle"/></a:sp3d></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let _ = super::shape_effects_of(&doc, doc.root().unwrap(), &mut warnings);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

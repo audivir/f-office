@@ -2440,6 +2440,7 @@ impl Layout<'_> {
             effect_gradient.as_ref(),
             line_effect_gradient.as_ref(),
         );
+        self.apply_shape_bevel(drawing, look, &mut items, fill_items);
         let has_line_gradient = line_effect_gradient.is_some()
             || items
                 .get(fill_items..)
@@ -2532,11 +2533,33 @@ impl Layout<'_> {
         false
     }
 
+    fn apply_shape_bevel(
+        &mut self,
+        drawing: &Floating,
+        look: &f_office_drawingml::shape::ShapeLook,
+        items: &mut [Item],
+        fill_items: usize,
+    ) {
+        let Some(bevel) = look.bevel().copied() else {
+            return;
+        };
+        if drawing.picture.is_none()
+            && look.is_upright()
+            && fill_items == 1
+            && let Some(first) = items.first_mut()
+            && let Some(beveled) = super::shadow::bevel_item_for(first, bevel)
+        {
+            *first = beveled;
+            return;
+        }
+        self.warn_unprojected_three_d(drawing);
+    }
+
     fn warn_unprojected_three_d(&mut self, drawing: &Floating) {
         if drawing
             .look
             .as_ref()
-            .is_some_and(|look| look.three_d().is_some())
+            .is_some_and(|look| look.three_d().is_some() || look.bevel().is_some())
         {
             self.output.warnings.push(crate::Warning::DrawingMl {
                 part: drawing.part.clone(),
