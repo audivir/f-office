@@ -3002,6 +3002,31 @@ fn fit_text_preserves_negative_tail_spacing_and_mismatched_scale_fallback() {
     );
 }
 
+#[test]
+fn a_fitted_span_keeps_the_blank_halves_of_its_marks() {
+    // 25 pt of glyphs fitted to 30 pt, on lines of 60 pt and of 28 pt under
+    // `compressPunctuation`: the marks don't shrink to bring the span onto the narrower line.
+    let xs = |indent: u32, mode: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:ind w:right="{indent}"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:fitText w:val="600" w:id="40"/></w:rPr><w:t>字、字、字</w:t></w:r></w:p>"#
+        );
+        let list = crate::layout::testing::pass_with_settings(
+            &body,
+            Some(mode),
+            &|settings| {
+                settings.character_spacing = crate::styles::Punctuation::Compressed;
+                settings.punctuation = crate::styles::Punctuation::Compressed;
+            },
+            crate::layout::testing::on_base(),
+        )
+        .list;
+        glyph_xs_by_line(&list)
+    };
+    for mode in [14, 15] {
+        assert_eq!(xs(9360 - 1200, mode), xs(9360 - 560, mode), "mode {mode}");
+    }
+}
+
 fn glyph_xs_by_line(list: &f_office_paint::DisplayList) -> Vec<Vec<i64>> {
     let mut xs_by_line: Vec<Vec<i64>> = Vec::new();
     let mut last_y: Option<i64> = None;

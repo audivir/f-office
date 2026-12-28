@@ -10,7 +10,7 @@ use crate::lines::Piece;
 use crate::params::{FIT_TEXT_QUARTER_CELLS, FIT_TEXT_RESIDUAL_FLOOR};
 use crate::props::FitText;
 use crate::styles::FullWidthSpacing;
-use crate::text::{Shaper, SpaceKind};
+use crate::text::{PunctuationHalf, Shaper, SpaceKind};
 
 /// One paragraph run carrying an active `w:rPr/w:fitText` (`width > 0`), recorded before its
 /// `w:spacing` and `w:w` are cleared for unscaled measurement.
@@ -183,7 +183,7 @@ fn is_full_width_cell(
 }
 
 /// Applies horizontal compression (when `natural - span.target > FIT_TEXT_RESIDUAL_FLOOR`) and
-/// expansion / residual spacing to a multi-character span, returning whether the span changed.
+/// expansion / residual spacing to a multi-character span.
 /// When `tail_only_residual` is set (a mismatched pre-fitted compressed span carrying `w:w < 100`
 /// and negative `w:spacing`), post-compression shortfall is placed on the final glyph rather than
 /// distributed across inner gaps.
@@ -194,7 +194,7 @@ fn fit_multi_span(
     glyphs: &[(usize, bool)],
     (last_idx, last_ext_auto, natural): (usize, Length, Length),
     tail_only_residual: bool,
-) -> bool {
+) {
     let compressed = natural - span.target > FIT_TEXT_RESIDUAL_FLOOR && natural > Length::ZERO;
     if compressed {
         let pct = i64::try_from(
@@ -208,18 +208,13 @@ fn fit_multi_span(
     }
     let current = span_current_width(pieces, glyphs, last_idx, last_ext_auto);
     let deficit = span.target - current;
-    let expanded = if compressed && tail_only_residual && deficit > Length::ZERO {
+    if compressed && tail_only_residual && deficit > Length::ZERO {
         adjust_span_tail(shaper, pieces, last_idx, last_ext_auto, deficit);
-        true
     } else if compressed && deficit > FIT_TEXT_RESIDUAL_FLOOR {
         expand_compressed_residual(shaper, pieces, glyphs, deficit, last_idx, last_ext_auto);
-        true
     } else if !compressed && deficit > Length::ZERO {
-        expand_span(shaper, pieces, glyphs, deficit, last_idx)
-    } else {
-        false
-    };
-    compressed || expanded
+        expand_span(shaper, pieces, glyphs, deficit, last_idx);
+    }
 }
 
 /// Fits a single merged span `span` inside `pieces` to `span.target`. A space that
@@ -319,16 +314,15 @@ fn fit_span(
     } else {
         prefit
     };
-    if fit_multi_span(
+    fit_multi_span(
         shaper,
         pieces,
         span,
         &glyphs,
         (last_idx, last_ext_auto, natural),
         tail_only_residual,
-    ) {
-        mark_span_pieces(pieces, span, group_id);
-    }
+    );
+    mark_span_pieces(pieces, span, group_id);
 }
 
 /// Restores each glyph's pre-fit `w:w` horizontal scale and `w:spacing` when those
@@ -590,7 +584,7 @@ fn expand_span(
     glyphs: &[(usize, bool)],
     deficit: Length,
     last_idx: usize,
-) -> bool {
+) {
     let balanced = shaper.settings().full_width_spacing == FullWidthSpacing::Twice;
     let inner = glyphs.get(..glyphs.len().saturating_sub(1)).unwrap_or(&[]);
     let weights: Vec<i64> = inner
@@ -602,7 +596,7 @@ fn expand_span(
         .collect();
     let total_weight: i64 = weights.iter().sum();
     if total_weight <= 0 {
-        return false;
+        return;
     }
     // `weight` is in quarter-units (`FIT_TEXT_QUARTER_CELLS` = 1 half-cell / 1 character), so
     // `unit_twips` is the whole-twip spacing per character unit. When the deficit is below one
@@ -610,7 +604,7 @@ fn expand_span(
     let deficit_twips = deficit.units() / Length::UNITS_PER_TWIP;
     let unit_twips = (deficit_twips * FIT_TEXT_QUARTER_CELLS) / total_weight;
     if unit_twips <= 0 {
-        return false;
+        return;
     }
     let mut added = Length::ZERO;
     for (&(idx, _), &weight) in inner.iter().zip(&weights) {
@@ -643,7 +637,6 @@ fn expand_span(
             last.spacing += own;
         }
     }
-    true
 }
 
 /// How many times `glyph` takes the `w:spacing` that its run had before the fit.
@@ -654,12 +647,18 @@ fn saved_spacing_cells(shaper: &Shaper<'_>, glyph: &crate::text::Glyph, full_wid
     if twice { 2 } else { 1 }
 }
 
-/// Gap expansion weight in quarter-cells for `glyph`.
+/// Gap expansion weight in quarter-cells for `glyph`. A mark whose blank half the next mark closed
+/// takes half the room of a whole one.
 fn gap_weight(glyph: &crate::text::Glyph, full_width: bool, balanced: bool) -> i64 {
     let base = if balanced && full_width {
         2 * FIT_TEXT_QUARTER_CELLS
     } else {
         FIT_TEXT_QUARTER_CELLS
+    };
+    let base = if glyph.punctuation_half.is_shortened() {
+        base / 2
+    } else {
+        base
     };
     let auto = if glyph.trailing_auto_space > Length::ZERO {
         if balanced { 2 } else { 1 }
@@ -670,14 +669,32 @@ fn gap_weight(glyph: &crate::text::Glyph, full_width: bool, balanced: bool) -> i
 }
 
 /// Marks every glyph in `span` with `group_id` and fixes spaces inside the span so line breaking
-/// and justification treat the fitted span as an atomic unit.
+/// and justification treat the fitted span as an atomic unit. Its punctuation gives a line no room:
+/// no mark shrinks or hangs, and the line doesn't count its blank half.
 fn mark_span_pieces(pieces: &mut [Piece], span: &FitSpan, group_id: NonZeroU16) {
     for idx in span.start..span.end {
         if let Some(Piece::Glyph(glyph)) = pieces.get_mut(idx) {
             glyph.fit_text = Some(group_id);
+            glyph.punctuation_half = PunctuationHalf::Absent;
             if glyph.ch.is_whitespace() {
                 glyph.space = SpaceKind::Fixed;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FIT_TEXT_QUARTER_CELLS, gap_weight};
+    use crate::text::{FaceIndex, Glyph, PunctuationHalf};
+    use f_office_units::Length;
+
+    #[test]
+    fn a_mark_without_its_blank_half_takes_half_the_room_of_a_fitted_span() {
+        let mut mark = Glyph::plain(FaceIndex::nth(0), '」');
+        assert_eq!(gap_weight(&mark, true, false), FIT_TEXT_QUARTER_CELLS);
+        mark.punctuation_half = PunctuationHalf::OpenShortened(Length::from_units(5));
+        assert_eq!(gap_weight(&mark, true, false), FIT_TEXT_QUARTER_CELLS / 2);
+        assert_eq!(gap_weight(&mark, true, true), FIT_TEXT_QUARTER_CELLS);
     }
 }

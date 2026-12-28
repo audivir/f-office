@@ -2567,6 +2567,7 @@ fn glyph_can_hang(piece: &Piece, frame: &Frame) -> bool {
         return false;
     };
     match mark.east_asian_language {
+        _ if mark.fit_text.is_some() => false,
         Some(EastAsianLanguage::NonEastAsian) => false,
         Some(EastAsianLanguage::Script(script)) => {
             frame.overflow_punct.hangs_script(script, mark.ch)
@@ -4045,7 +4046,8 @@ impl Breaker<'_> {
     /// The pieces of `word` before a trailing mark matched by `Kinsoku::hangs`, or `None`.
     /// Checks the mark glyph's own run `w:lang w:eastAsia` when present (so an explicit
     /// non-East-Asian run language disables hanging, and an explicit East Asian run language
-    /// activates its script's hanging set under `OverflowPunct::Hang`). Under pre-mode-15
+    /// activates its script's hanging set under `OverflowPunct::Hang`). The mark of a fitted span
+    /// (`w:fitText`) never hangs: the line holds the whole span or none of it. Under pre-mode-15
     /// compressed punctuation, a word that ends its paragraph (`ends_paragraph`) hangs only a
     /// mark that carries an open, unsplit trailing blank right half for its script
     /// ([`Self::hangs_at_paragraph_end`]).
@@ -4058,6 +4060,7 @@ impl Breaker<'_> {
             return None;
         };
         let hangs = match mark.east_asian_language {
+            _ if mark.fit_text.is_some() => false,
             _ if ends_paragraph && !self.hangs_at_paragraph_end(mark) => false,
             Some(EastAsianLanguage::NonEastAsian) => false,
             Some(EastAsianLanguage::Script(script)) => {
@@ -7140,6 +7143,25 @@ mod tests {
         assert_eq!(texts(&kept), vec!["日本語", "文、字"]);
         let free = break_lines(&mark, &with(Some(Kinsoku::FREE)));
         assert_eq!(texts(&free), vec!["日本語文", "、字"]);
+    }
+
+    #[test]
+    fn a_fitted_span_does_not_hang_its_last_mark() {
+        let hanging = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Simplified,
+            )),
+            overflow_punct: super::OverflowPunct::Hang,
+            ..frame(40)
+        };
+        let mut pieces = glyphs("一二三四，五");
+        assert_eq!(texts(&break_lines(&pieces, &hanging)), ["一二三四，", "五"]);
+        for piece in &mut pieces[2..5] {
+            if let Piece::Glyph(glyph) = piece {
+                glyph.fit_text = std::num::NonZeroU16::new(1);
+            }
+        }
+        assert_eq!(texts(&break_lines(&pieces, &hanging)), ["一二", "三四，五"]);
     }
 
     #[test]
