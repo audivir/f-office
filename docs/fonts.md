@@ -3,7 +3,7 @@ slug: "fonts"
 title: "Fonts & Open Fonts"
 description: "How F-Office resolves fonts, matches Microsoft Word line breaks with Compatifont open fonts, and reports missing faces."
 section: "Guides"
-order: 5
+order: 6
 ---
 
 F-Office breaks lines and pages in the same places as Word only when it measures each character at the same width as Word does. Word's own fonts, such as Calibri, Cambria, Aptos, Arial and Times New Roman, come only with Windows and Office. When a document asks for one of them and the machine does not have it, F-Office uses a font from [Compatifont](https://compatifont.com) in its place. Compatifont is a free set of open fonts under the SIL Open Font License, and each character in them has the same width as in the Word font that it replaces.

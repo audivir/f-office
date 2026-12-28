@@ -1,90 +1,102 @@
 ---
 slug: "agents"
-title: "Agents, Editing & MCP"
-description: "Give AI coding agents deterministic Word reading, surgical editing, and visual verification through MCP or the CLI."
+title: "Agents & Editing Workflow"
+description: "How AI agents read, surgically edit, redline, and visually verify Microsoft Word (.docx) documents using block addresses, MCP tools, or the CLI."
 section: "Guides"
-order: 4
+order: 5
 ---
 
-Coding agents and chat assistants such as Claude, ChatGPT, Grok, Claude Code, Codex, Cursor, and Gemini CLI can use F-Office to read and edit Word documents without Microsoft Word. The agent reads the paragraphs and tables of a document by their addresses and changes only the blocks that it names. Then it draws the changed pages to look at them. Everything else in the file, such as the styles and the images, stays as it was.
+AI agents work reliably on Word documents when they edit stable block addresses instead of rewriting raw OOXML XML by hand. F-Office reads paragraphs, tables, headers, and footers into deterministic addresses, applies atomic edits without disturbing untouched styles or images, and renders changed pages to PNG so the agent can verify its own work visually.
 
-You can connect an agent in two ways: through the hosted remote MCP server at `https://f-office.org/mcp` for files in F-Office Drive, or locally through `foffice mcp` and the `foffice` CLI for files on your computer.
+This page shows the structured editing model, real JSON edit and redline examples, the four-step visual verification loop, live co-editing with open editor tabs, and the built-in CLI skill. To connect an agent over MCP (hosted OAuth 2.1 or local stdio), see [MCP Server](mcp.md). For full command flags and exit codes, see [CLI Reference](cli.md).
 
-This page shows how to connect to the hosted MCP server, how to run the local MCP server or agent skill, and how the four-step edit loop works.
+## Why structured addresses beat raw XML
 
-## Hosted remote MCP (`https://f-office.org/mcp`)
+Unzipping a `.docx` and asking a model to rewrite `word/document.xml` routinely breaks relationships, numbering definitions, styles, or tracked-change IDs. Instead, `read` returns every block with a 1-based address:
 
-The hosted server gives any remote MCP client direct access to your F-Office Drive files and your open F-Office Docs tabs, with nothing to install locally.
-
-### Authentication: OAuth or connector URL
-
-- **OAuth (recommended for Claude, ChatGPT, Grok, and other remote MCP clients):** Add `https://f-office.org/mcp` as a remote MCP server. The server advertises standard OAuth 2.1 protected-resource and authorization metadata (`/.well-known/oauth-protected-resource`), opens a consent screen for your F-Office account, and issues scoped access tokens that you can revoke at any time in F-Office Docs.
-- **Connector URL (for clients without OAuth):** Sign in at [f-office.org/docs](https://f-office.org/docs), open **Connect agent**, and create a connector. It gives you a secret server URL of the form `https://f-office.org/mcp/<token>` (or a Bearer token for `https://f-office.org/mcp`). Keep that URL private and revoke it from the same panel whenever you are done.
-
-### Hosted tools
-
-Every file argument takes a Drive path from the root of My Drive (such as `Contracts/NDA.docx`) or the file's handle returned by `list`. Every result that names a Word file includes its editor link (`https://f-office.org/docs/<handle>`).
-
-- **Document tools (same eight base tools as `foffice mcp`):** `new`, `read`, `edit`, `check`, `convert`, `diff`, `redline`, `report`.
-- **Drive storage tools:** `list` (list a folder or the Trash), `new_folder`, `move` (rename or move), `trash`, `restore`, `upload` (signed 15-minute `PUT` URL), `download` (signed 15-minute link), `account` (signed-in owner, storage usage, and limits).
-- **Live viewer tools:** `status` (list your open F-Office Docs tabs, active document, current page, and connected agents), `open` (open a Drive Word file in your active browser tab), `focus` (scroll an open tab to a page number or block address such as `p12` or `t1/r2/c1/p1`).
-
-## Local MCP (`foffice mcp`)
-
-For local `.docx` files on disk, `foffice mcp` exposes F-Office's eight document tools over `stdin`/`stdout`. Always pass `--allow <DIR>` to sandbox every file read and write to your workspace:
-
-### Claude Code
-
-```sh
-claude mcp add foffice -- foffice mcp --allow .
+```text
+p1              [Heading1]   Mutual Non-Disclosure Agreement
+p2              [Normal]     This Agreement is entered into as of January 1, 2026...
+t1/r1/c1/p1     [TableHead]  Party
+t1/r1/c2/p1     [TableHead]  Notice Address
+t1/r2/c1/p1     [Normal]     Acme Corp.
+t1/r2/c2/p1     [Normal]     100 Main St, Suite 400
 ```
 
-### Generic MCP client JSON
+Every untouched paragraph, table, style, header, footer, footnote, image, and XML relationship stays byte-for-byte intact around the blocks the agent edits.
+
+## The four-step edit loop
+
+Whether an agent uses MCP tools or the command-line tool, the same four steps produce clean, verified Word documents:
+
+1. **Read (`read`):** Fetch block addresses (`p1`, `t1/r2/c2/p1`) and existing text/styles.
+2. **Edit (`edit`):** Apply a JSON list of targeted operations—with `expect` or `text` guards so stale edits fail safely instead of corrupting the wrong block.
+3. **Check layout impact (`diff`):** Compare the edited file against the original to see which pages shifted or overflowed.
+4. **Inspect visually (`convert`):** Render only the changed pages to PNG so a multimodal agent can check spacing, page breaks, and tables with its own eyes.
+
+### Example: surgical edits with `edits.json`
+
+Create an edit list targeting exact addresses:
 
 ```json
-{
-  "mcpServers": {
-    "foffice": {
-      "command": "foffice",
-      "args": ["mcp", "--allow", "."]
-    }
+[
+  {
+    "op": "replace",
+    "at": "p1",
+    "text": "Mutual Non-Disclosure Agreement",
+    "value": "Mutual Non-Disclosure Agreement (2026)"
+  },
+  {
+    "op": "replace",
+    "at": "t1/r2/c2/p1",
+    "text": "100 Main St, Suite 400",
+    "value": "250 Market St, Floor 12"
   }
-}
+]
 ```
 
-### Install the agent skill
+Apply the edits, validate the output package, and inspect the changed pages:
 
-You can also emit the built-in skill instructions for agents that drive `foffice` directly in the shell:
+```sh
+# 1. Read structure and addresses
+foffice read proposal.docx --format json
+
+# 2. Apply surgical edits to a new file
+foffice edit proposal.docx --out proposal-v2.docx --edits edits.json
+
+# 3. Validate OOXML schemas and relationships
+foffice check proposal-v2.docx
+
+# 4. Check which pages moved and render them as PNGs
+foffice diff proposal.docx proposal-v2.docx --outdir diff-out
+foffice convert proposal-v2.docx --to png --pages 1-2 --dpi 144 --outdir preview
+```
+
+Every `edit` call is atomic (all operations apply or none do) and checks package integrity before writing the result.
+
+## Redlining two versions
+
+When a user asks for a redline comparing a draft against an original contract, use `redline` (via MCP or CLI) to generate a standard Word tracked-changes document (`w:ins` / `w:del`) that opens cleanly in Microsoft Word and F-Office Docs:
+
+```sh
+foffice redline original.docx revised.docx --out redline.docx --author "Legal Review"
+foffice convert redline.docx --to png --pages 1-3 --dpi 144 --outdir redline-preview
+```
+
+## Live co-editing in the browser or Desktop app
+
+When connected via the [hosted MCP server](mcp.md) (with [F-Office Docs](https://f-office.org/docs) open) or local MCP alongside [F-Office Desktop](https://f-office.org/download), an agent can drive the live editor view while collaborating with a human:
+
+1. Call `status` to see which document and page the user currently has open.
+2. Apply targeted `edit` calls to the active document (or `open` a newly created file so it appears immediately in the user's window).
+3. Call `focus` with a page number or block address (such as `t1/r2/c2/p1`) to scroll the user's screen straight to the change.
+
+## Shell-first agents (`foffice skill`)
+
+For agents that operate primarily through a shell (such as Pi, Claude Code, Codex CLI, OpenCode, Gemini CLI, or custom workflows), emit the built-in skill guide:
 
 ```sh
 foffice skill
 ```
 
-## The read → edit → diff → render loop
-
-Agents work best with F-Office in four deterministic steps:
-
-1. **Inspect structure (`read`):** Fetch block addresses (`p1`, `p2`, `t1/r2/c3/p1`) with `--format agent` or `--format json`.
-2. **Apply surgical edits (`edit`):** Pass a JSON list of targeted edits by address. Untouched paragraphs, styles, headers, images, and XML parts round-trip unchanged.
-3. **Check layout impact (`diff`):** Compare the edited `.docx` against the original to see which pages shifted or overflowed.
-4. **Visually inspect (`convert`):** Render changed pages as PNGs (or return them directly from the MCP `convert` tool when no output path is specified) so multimodal agents can inspect the final pages with their own eyes.
-
-```sh
-# 1. Read document structure
-foffice read proposal.docx --format json
-
-# 2. Apply structured edits to a new file
-foffice edit proposal.docx --out proposal-v2.docx --edits edits.json
-
-# 3. Verify which pages changed
-foffice diff proposal.docx proposal-v2.docx --outdir diff-check
-
-# 4. Render updated pages for visual inspection
-foffice convert proposal-v2.docx --to png --pages 1-2 --dpi 144 --outdir preview
-```
-
-## Why structured addresses matter
-
-Instead of rewriting raw OOXML XML by hand—which frequently corrupts relationships, styles, or numbering—agents address blocks directly (`t2/r4/c1/p1`), validate the output package with `foffice check`, and verify exact visual fidelity locally.
-
-Every call enforces bounded memory and XML limits, and `--allow DIR` rejects any path outside the sandbox with exit code `16`.
+When running the command-line tool from an agent harness, `--format agent` is selected automatically whenever standard agent environment variables are present, returning unclipped tab-separated tables to `stdout` and structured diagnostics to `stderr`. Always sandbox workspace access with `--allow <DIR>`—any path outside allowed folders fails immediately with exit code `16`.
