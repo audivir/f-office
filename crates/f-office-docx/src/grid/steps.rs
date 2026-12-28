@@ -911,6 +911,20 @@ impl EdgeSteps {
         (restarted, first, own_excess)
     }
 
+    /// Where the exact right edge of a glyph lies as the edge check counts it, for the glyph
+    /// whose exact place is `x` and whose advance is `advance`, on `device`: from the current
+    /// segment's anchor at `device.exact_scale()`, with `self.drift` (what advance rounding lost
+    /// since the anchor). Call after [`Self::place`] so `self.anchor` and `self.drift` reflect
+    /// the placed glyph. Returns `(numerator, denominator)` in half-EMUs.
+    #[must_use]
+    pub fn counted_right_edge(&self, device: &Device, x: Length, advance: Length) -> (i128, i128) {
+        let (anchor, from) = self.anchor;
+        let (counted, per) = self
+            .drift
+            .counted(x - anchor + advance, device.exact_scale());
+        (i128::from(from.units()) * per + counted, per)
+    }
+
     /// The place of the next glyph, whose exact place is `x` and whose advance is `advance`, on
     /// `device` with the numbers `(bias, limit, segment)`.
     pub fn place(

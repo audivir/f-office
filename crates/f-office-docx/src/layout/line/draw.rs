@@ -1137,7 +1137,7 @@ impl Layout<'_> {
             &mut Steps,
             &mut DeviceStretchCursor,
             &RightToLeftPlaces,
-            Option<(usize, TrailingSpace)>,
+            Option<(usize, TrailingEnd)>,
             &LigatureParts,
         ),
         run: Option<&mut RunBuilder>,
@@ -1342,50 +1342,87 @@ impl Layout<'_> {
         }
     }
 
-    /// The index of the line's last visible piece and the space after it, by which the device
-    /// draws that piece's glyph (`AlignedEnds::OnDots`, or
-    /// `SpacedLastGlyph::EdgeLimit` after stretched spaces): on a target with one of those
-    /// variants, on a filled justified line of left-to-right text, where a drawn space follows
-    /// the last visible glyph (whether or not it carries character spacing). `exact` holds the
-    /// exact places of the line's pieces, and `rtl` says for each whether it lies in
-    /// right-to-left text. What comes right before the glyph decides which rule moves it
-    /// ([`Steps::trailing`]).
+    /// The index of the line's last visible piece and what moves its glyph at the line's right
+    /// edge: either the trailing space after it (`AlignedEnds::OnDots`, or
+    /// `SpacedLastGlyph::EdgeLimit` after stretched spaces) on a filled justified line with
+    /// stretched spaces, or the line's snapped right edge dot (`AlignedEnds::OnDots`) on a filled
+    /// justified East Asian line without stretched spaces. `exact` holds the exact places of the
+    /// line's pieces, and `rtl` says for each whether it lies in right-to-left text. What comes
+    /// right before the glyph decides which rule moves it ([`Steps::trailing`]).
     fn trailing_space(
         &self,
         line: &Line,
         (exact, rtl): (&[(Length, Length)], &[bool]),
         origin: &Origin,
-    ) -> Option<(usize, TrailingSpace)> {
-        let justified = origin.space_extra != Length::ZERO
-            && origin.right_to_left.is_none()
+    ) -> Option<(usize, TrailingEnd)> {
+        let ltr_justified = origin.right_to_left.is_none()
             && origin.narrowing.is_none()
             && origin.line_steps != super::LineSteps::WordStartsDeviceSpaces;
-        let index = self
-            .device
-            .last_glyph_to_move(line.last_visible())
-            .filter(|_| justified)?;
         let in_rtl = |at: usize| rtl.get(at) == Some(&true);
-        let last = line
-            .placed
-            .get(index)
-            .filter(|_| !in_rtl(index) && !in_rtl(index + 1))?;
+        if origin.space_extra != Length::ZERO {
+            let index = self
+                .device
+                .last_glyph_to_move(line.last_visible())
+                .filter(|_| ltr_justified)?;
+            let last = line
+                .placed
+                .get(index)
+                .filter(|_| !in_rtl(index) && !in_rtl(index + 1))?;
+            self.drawn_glyph(&last.piece)?;
+            let next = line.placed.get(index + 1).filter(|p| is_space(&p.piece))?;
+            let space = self.drawn_glyph(&next.piece).filter(|space| !space.part)?;
+            let &(x, _) = exact.get(index + 1)?;
+            let step = self.device_step(&space, self.size_of(&space));
+            return Some((
+                index,
+                TrailingEnd::Space(TrailingSpace {
+                    x,
+                    end: x + origin.space_rest + (line.fit_width() - line.width()),
+                    edge: origin.edge,
+                    advance: next.advance,
+                    spacing: space.spacing,
+                    grid_pitch: space.grid_pitch,
+                    step,
+                }),
+            ));
+        }
+        if !ltr_justified
+            || !self.device.aligns_on_dots()
+            || origin.gap_extra.width <= Length::ZERO
+            || origin.gap_extra.shares_thai_gaps()
+        {
+            return None;
+        }
+        let index = line.last_visible()?;
+        let last = line.placed.get(index).filter(|_| !in_rtl(index))?;
         self.drawn_glyph(&last.piece)?;
-        let next = line.placed.get(index + 1).filter(|p| is_space(&p.piece))?;
-        let space = self.drawn_glyph(&next.piece).filter(|space| !space.part)?;
-        let &(x, _) = exact.get(index + 1)?;
-        let step = self.device_step(&space, self.size_of(&space));
-        Some((
-            index,
-            TrailingSpace {
-                x,
-                end: x + origin.space_rest + (line.fit_width() - line.width()),
-                edge: origin.edge,
-                advance: next.advance,
-                spacing: space.spacing,
-                grid_pitch: space.grid_pitch,
-                step,
-            },
-        ))
+        let end = origin.room_right - origin.grid_shift;
+        let end_dot = origin.edge + self.device.snap(self.device.line_start(end - origin.edge));
+        let hang = Self::east_asian_end_hang(
+            line.hung,
+            last.advance,
+            super::end_mark_blank(line, self.mark_sides()),
+            origin.x + line.fit_width() - end,
+        );
+        Some((index, TrailingEnd::EastAsianEnd(end_dot + hang)))
+    }
+
+    /// How much of the final glyph's advance hangs past the line's room on a justified East Asian
+    /// line: the full advance when the line already hangs or overflows past the mark's blank right
+    /// half, the blank right half when only that half overflows, and zero otherwise.
+    const fn east_asian_end_hang(
+        hung: bool,
+        advance: Length,
+        blank: Length,
+        over: Length,
+    ) -> Length {
+        if hung || (blank.units() > 0 && over.units() > blank.units()) {
+            advance
+        } else if blank.units() > 0 && over.units() > 0 {
+            blank
+        } else {
+            Length::ZERO
+        }
     }
 
     /// The spaces at the end of `line`, of a right-to-left paragraph drawn from `origin`, that
@@ -1836,7 +1873,7 @@ impl Layout<'_> {
         ),
         (from_right, trailing, parts, marks): (
             &RightToLeftPlaces,
-            Option<(usize, TrailingSpace)>,
+            Option<(usize, TrailingEnd)>,
             &LigatureParts,
             &ObjectMarks,
         ),
@@ -1879,7 +1916,7 @@ impl Layout<'_> {
             &mut Steps,
             &mut DeviceStretchCursor,
             &RightToLeftPlaces,
-            Option<(usize, TrailingSpace)>,
+            Option<(usize, TrailingEnd)>,
             &LigatureParts,
         ),
     ) {
@@ -3848,19 +3885,22 @@ impl Steps {
     }
 
     /// How the device draws the line's last visible glyph, from `trailing`, its piece's index
-    /// and the space after it ([`Layout::trailing_space`]), when `glyph`, the piece `index`, is
-    /// that glyph: by the space, when it comes right after the glyph before it, and by its own
-    /// exact place, when stretched spaces come right before it.
+    /// and trailing-end rule ([`Layout::trailing_space`]), when `glyph`, the piece `index`, is
+    /// that glyph: by the trailing space, when it comes right after a glyph or stretched spaces;
+    /// or by the line's right edge dot, on a justified East Asian line without stretched spaces.
     fn trailing(
         &self,
         glyph: &crate::text::Glyph,
         index: usize,
-        trailing: Option<(usize, TrailingSpace)>,
+        trailing: Option<(usize, TrailingEnd)>,
     ) -> Option<LastGlyph> {
-        let (_, space) = trailing.filter(|&(at, _)| at == index)?;
-        match self.next_step(glyph) {
-            Step::Glyph => Some(LastGlyph::AfterGlyph(space)),
-            Step::Stretched => Some(LastGlyph::AfterStretched(space)),
+        let (_, end) = trailing.filter(|&(at, _)| at == index)?;
+        match (end, self.next_step(glyph)) {
+            (TrailingEnd::Space(space), Step::Glyph) => Some(LastGlyph::AfterGlyph(space)),
+            (TrailingEnd::Space(space), Step::Stretched) => Some(LastGlyph::AfterStretched(space)),
+            (TrailingEnd::EastAsianEnd(end_dot), Step::Glyph) => {
+                Some(LastGlyph::EastAsianEnd(end_dot))
+            }
             _ => None,
         }
     }
@@ -5007,8 +5047,8 @@ impl DeviceStep {
     }
 }
 
-/// What comes right before the last visible glyph of a filled justified line with a space after
-/// it, which says how the device draws the glyph.
+/// What comes right before the last visible glyph of a filled justified line, which says how
+/// the device draws the glyph.
 #[derive(Clone, Copy)]
 enum LastGlyph {
     /// The glyph before it, so that the space after it moves it
@@ -5017,6 +5057,19 @@ enum LastGlyph {
     /// Stretched spaces, so that the space after it moves it under
     /// `SpacedLastGlyph::EdgeLimit`.
     AfterStretched(TrailingSpace),
+    /// No stretched spaces on an East Asian justified line: the line's right edge dot moves the
+    /// glyph left by one dot when its segment-counted exact right edge exceeds it by more than
+    /// the edge-check limit (`AlignedEnds::OnDots`).
+    EastAsianEnd(Length),
+}
+
+/// How the last visible glyph of a filled justified line is adjusted at the line's right edge.
+#[derive(Clone, Copy)]
+enum TrailingEnd {
+    /// A drawn space follows the last visible glyph on a line with stretched spaces.
+    Space(TrailingSpace),
+    /// No stretched spaces on an East Asian justified line; holds the snapped right edge dot.
+    EastAsianEnd(Length),
 }
 
 /// A space after the last visible glyph of a filled justified line: its exact place, which is
@@ -5458,7 +5511,7 @@ struct LineEmitCtx<'a> {
     written: usize,
     spanned: usize,
     to_next: bool,
-    trailing: Option<(usize, TrailingSpace)>,
+    trailing: Option<(usize, TrailingEnd)>,
     marks: &'a ObjectMarks,
 }
 
@@ -6266,7 +6319,7 @@ impl EdgeGlyphs {
             if extra != crate::grid::GlyphExtra::NONE {
                 self.edge.after_extra(extra);
             }
-            place + self.end_move(device, numbers, last)
+            place + self.last_glyph_move(device, numbers, last, (x, advance + stretch))
         } + self.shift
             + self
                 .narrowing
@@ -6350,6 +6403,42 @@ impl EdgeGlyphs {
         });
     }
 
+    /// How far the device draws the last visible glyph of a filled justified line from its
+    /// steps' place, dispatching between the East Asian counted-right-edge rule and the
+    /// trailing-space rule.
+    fn last_glyph_move(
+        &self,
+        device: &Device,
+        numbers: (Length, Length, Length),
+        last: Option<LastGlyph>,
+        (x, advance): (Length, Length),
+    ) -> Length {
+        match last {
+            Some(LastGlyph::EastAsianEnd(end_dot)) => {
+                self.east_asian_end_move(device, numbers.1, end_dot, (x, advance))
+            }
+            other => self.end_move(device, numbers, other),
+        }
+    }
+
+    /// Moves the last visible glyph of a filled justified East Asian line without stretched
+    /// spaces one dot left when its segment-counted exact right edge lies more than `limit`
+    /// past the line's snapped right edge `end_dot`.
+    fn east_asian_end_move(
+        &self,
+        device: &Device,
+        limit: Length,
+        end_dot: Length,
+        (x, advance): (Length, Length),
+    ) -> Length {
+        let (exact_end, per) = self.edge.counted_right_edge(device, x, advance);
+        if exact_end - i128::from(end_dot.units()) * per > i128::from(limit.units()) * per {
+            -device.dots(1)
+        } else {
+            Length::ZERO
+        }
+    }
+
     /// How far the device draws the glyph that the steps placed last from its steps' place,
     /// when `last` holds the space after it on a filled justified line: the steps place the
     /// space from the glyph as they will, on a copy of them, and the device moves the glyph by
@@ -6364,7 +6453,7 @@ impl EdgeGlyphs {
         let (space, after_stretched) = match last {
             Some(LastGlyph::AfterGlyph(space)) => (space, false),
             Some(LastGlyph::AfterStretched(space)) => (space, true),
-            None => return Length::ZERO,
+            Some(LastGlyph::EastAsianEnd(_)) | None => return Length::ZERO,
         };
         let at = || {
             let mut ahead = self.edge;
@@ -7567,6 +7656,65 @@ mod tests {
             device.justified_end_move(dot * 503, edge, Length::ZERO),
             -dot
         );
+    }
+
+    #[test]
+    fn moves_an_east_asian_justified_last_glyph_when_counted_end_passes_limit() {
+        let (device, numbers, _) = end_move_device();
+        let dot = device.dots(1);
+        let limit = numbers.1;
+        let advance = Length::from_units(355_600);
+        let mut glyphs = super::EdgeGlyphs::new(&device);
+        let x0 = dot * 709;
+        glyphs.edge.place(&device, numbers, x0, advance);
+
+        // Derive the exact counted right edge so the boundary test checks `== limit` and
+        // `== limit + 1` (including `device.exact_scale()`).
+        let (exact_end, per) = glyphs.edge.counted_right_edge(&device, x0, advance);
+        let counted_units = i64::try_from((exact_end + per - 1).div_euclid(per)).unwrap();
+        let end_at_limit = Length::from_units(counted_units) - limit;
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_at_limit, (x0, advance)),
+            Length::ZERO
+        );
+        // Strictly past end_dot + limit: shifts one dot left.
+        let end_past = end_at_limit - Length::from_units(1);
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_past, (x0, advance)),
+            -dot
+        );
+        // Far short of end_dot - limit: never shifts right.
+        let end_far_right = Length::from_units(counted_units) + limit + dot;
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_far_right, (x0, advance)),
+            Length::ZERO
+        );
+        // Device without AlignedEnds::OnDots does not report aligns_on_dots().
+        let exact = end_move_device_with(|p| p.with_variant(crate::quirks::AlignedEnds::Exact)).0;
+        assert!(!exact.aligns_on_dots());
+    }
+
+    #[test]
+    fn adds_trailing_hang_allowance_to_east_asian_justified_end_dot() {
+        let u = Length::from_units;
+        let adv = u(355_600);
+        let blank = u(177_800);
+        let cases = [
+            (false, blank, u(0), Length::ZERO),
+            (false, blank, u(-1_000), Length::ZERO),
+            (false, Length::ZERO, u(10_000), Length::ZERO),
+            (false, blank, u(1), blank),
+            (false, blank, blank, blank),
+            (false, blank, blank + u(1), adv),
+            (true, Length::ZERO, u(-10_000), adv),
+            (true, blank, u(1), adv),
+        ];
+        for (hung, mark_blank, over, expected) in cases {
+            assert_eq!(
+                super::Layout::east_asian_end_hang(hung, adv, mark_blank, over),
+                expected
+            );
+        }
     }
 
     #[test]
