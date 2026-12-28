@@ -898,7 +898,8 @@ impl Layout<'_> {
         let doubled_pitch = glyph.grid_pitch != Length::ZERO
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
             && !glyph.punctuation_half.is_shortened()
-            && self.shaper.is_full_width_cell(glyph);
+            && self.shaper.is_full_width_cell(glyph)
+            && !self.shaper.takes_half_cell(glyph);
         let extra = extra.with_cell_sides((glyph.cell_lead, glyph.cell_trail));
         if doubled_pitch {
             extra.with_doubled_grid_pitch(glyph.grid_pitch)

@@ -11302,6 +11302,77 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
 }
 
 #[test]
+fn unhinted_full_em_symbols_in_east_asian_face_take_full_cell() {
+    struct CellFonts;
+    impl crate::Fonts for CellFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            let (id, east_asian) = match family.as_str() {
+                "EvenEA" => (1, true),
+                "PropEA" => (2, true),
+                "Latin" => (3, false),
+                _ => return None,
+            };
+            chosen.font = f_office_fonts::FontId::from_index(id);
+            chosen.metrics.east_asian = east_asian;
+            Some(chosen)
+        }
+
+        fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            let prop_ea = font == f_office_fonts::FontId::from_index(2);
+            Some(match char::from_u32(glyph)? {
+                '「' if prop_ea => 500,
+                '‘' => 500,
+                _ => 1000,
+            })
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base();
+    settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    let mut shaper = super::Shaper::new(&CellFonts, &theme, &table, &settings);
+
+    let mut measure_multipliers = |family: &str| {
+        let name = || crate::props::FontRef::Name(family.into());
+        let props = |spacing: Option<i64>| RunProps {
+            font_ascii: Some(name()),
+            font_hansi: Some(name()),
+            font_east_asia: Some(Box::new(name())),
+            size: Some(20),
+            spacing: spacing.map(|pt| Length::from_points(pt).unwrap()),
+            ..RunProps::default()
+        };
+        let (mut plain, mut spaced) = (Vec::new(), Vec::new());
+        // Latin-1 EA-ambiguous, narrow non-Latin-1, full-em symbols/Greek, full-em em-dash, kanji.
+        let sample = "×‘※○α—漢";
+        shaper.measure(&props(None), sample, &mut plain);
+        shaper.measure(&props(Some(1)), sample, &mut spaced);
+        assert_eq!(spaced[2].side, super::FontSide::Other);
+        plain
+            .iter()
+            .zip(&spaced)
+            .map(|(a, b)| (b.advance - a.advance).units() / Length::UNITS_PER_POINT)
+            .collect::<Vec<_>>()
+    };
+
+    // Full-em non-Latin-1 glyphs in EvenEA double spacing even on the High ANSI slot;
+    // Latin-1 `×` and narrow `‘` stay single-spaced.
+    assert_eq!(measure_multipliers("EvenEA"), [1, 1, 2, 2, 2, 2, 2]);
+    // Proportional EA face (corner bracket != em) keeps symbols single-spaced, kanji doubled.
+    assert_eq!(measure_multipliers("PropEA"), [1, 1, 1, 1, 1, 1, 2]);
+    // Non-EA face keeps full-em `—` and symbols single-spaced; only kanji doubles.
+    assert_eq!(measure_multipliers("Latin"), [1, 1, 1, 1, 1, 1, 2]);
+}
+
+#[test]
 fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
     use crate::KerningTable;
     use crate::mode::{CompatibilityMode, ModeRules};

@@ -2674,7 +2674,10 @@ impl Layout<'_> {
             snap_cells::cell_width(self.column.width, self.styles.default_font_size() + space)?;
         let stretches = snap_cells::stretches(pieces, skip, |glyph| {
             snaps_to_grid(glyph, off_grid)
-                && (glyph.ch == '\u{3000}' || self.shaper.is_full_width_cell(glyph))
+                && (glyph.ch == '\u{3000}'
+                    || CharacterClass::FullWidthCell.contains(glyph.ch)
+                    || (glyph.side == crate::text::FontSide::EastAsian
+                        && self.shaper.is_full_width_cell(glyph)))
         });
         for stretch in stretches {
             self.snap_stretch(pieces, stretch, cell);
@@ -2709,9 +2712,9 @@ impl Layout<'_> {
     /// a half cell: false if East Asian punctuation kerning already shortened its advance to half
     /// an em; true for every unshortened glyph when `w:balanceSingleByteDoubleByteWidth` is off
     /// (`FullWidthSpacing::Once`), and when it is on (`FullWidthSpacing::Twice`) true for
-    /// [`CharacterClass::FullWidthCell`] and full-em glyphs on the East Asian font side, except
-    /// those that are not ideographs or full-width forms and whose advance is not that of the
-    /// corner bracket of their face ([`crate::text::Shaper::takes_half_cell`]).
+    /// [`CharacterClass::FullWidthCell`] and full-em glyphs in an East Asian face, except those
+    /// that are not ideographs or full-width forms and whose advance is not that of the corner
+    /// bracket of their face ([`crate::text::Shaper::takes_half_cell`]).
     fn is_full_grid_cell(&self, glyph: &crate::text::Glyph) -> bool {
         !glyph.punctuation_half.is_shortened()
             && (self.settings.full_width_spacing != crate::styles::FullWidthSpacing::Twice

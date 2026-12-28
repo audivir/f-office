@@ -164,24 +164,6 @@ fn strip_grid_pitch(pieces: &mut [Piece], indices: &[usize]) {
     }
 }
 
-/// Whether `glyph` occupies a full East Asian cell in `w:fitText`: true for
-/// [`Shaper::is_full_width_cell`], and also for non-Latin-1 glyphs whose resolved East Asian face
-/// has a full-em unscaled advance (`own_unscaled == face.size`), covering Cyrillic, Greek, and
-/// geometric symbols in East Asian fonts when `w:hint="eastAsia"` is omitted.
-fn is_full_width_cell(
-    shaper: &Shaper<'_>,
-    glyph: &crate::text::Glyph,
-    own_unscaled: Length,
-) -> bool {
-    if shaper.is_full_width_cell(glyph) {
-        return true;
-    }
-    glyph.ch > '\u{00FF}'
-        && shaper.faces().get(glyph.face).is_some_and(|face| {
-            face.metrics.east_asian && face.size > Length::ZERO && own_unscaled == face.size
-        })
-}
-
 /// Applies horizontal compression (when `natural - span.target > FIT_TEXT_RESIDUAL_FLOOR`) and
 /// expansion / residual spacing to a multi-character span.
 /// When `tail_only_residual` is set (a mismatched pre-fitted compressed span carrying `w:w < 100`
@@ -246,14 +228,7 @@ fn fit_span(
         .iter()
         .map(|&idx| {
             let full = match pieces.get(idx) {
-                Some(Piece::Glyph(g)) => {
-                    let auto_part = if idx == last_idx {
-                        last_ext_auto
-                    } else {
-                        g.trailing_auto_space
-                    };
-                    is_balanced_space(idx) || is_full_width_cell(shaper, g, g.advance - auto_part)
-                }
+                Some(Piece::Glyph(g)) => is_balanced_space(idx) || shaper.is_full_width_cell(g),
                 _ => false,
             };
             (idx, full)

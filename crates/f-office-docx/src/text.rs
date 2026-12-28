@@ -2882,8 +2882,9 @@ impl<'a> Shaper<'a> {
     /// font-unit advance: for an ideographic space (`U+3000`), true only when its resolved face is
     /// not synthetically bolded, does not use proportional East Asian punctuation (`「` narrower
     /// than `一`), and gives `U+3000` a full-em advance (`units_per_em`); otherwise true for
-    /// [`CharacterClass::FullWidthCell`], and true for non-Latin-1 glyphs routed to the East Asian
-    /// font side whose font advance equals one em (`units_per_em`).
+    /// [`CharacterClass::FullWidthCell`], and true for non-Latin-1 glyphs whose resolved East Asian
+    /// face (`face.metrics.east_asian`) gives them a full-em advance (`units_per_em`), regardless
+    /// of whether `w:hint="eastAsia"` routed them through the East Asian or High ANSI font slot.
     pub(crate) fn is_full_width_cell(&self, glyph: &Glyph) -> bool {
         if glyph.ch == '\u{3000}' {
             return self.faces().get(glyph.face).is_some_and(|face| {
@@ -2898,10 +2899,11 @@ impl<'a> Shaper<'a> {
             return true;
         }
         glyph.ch > '\u{00FF}'
-            && glyph.side == FontSide::EastAsian
             && self.faces().get(glyph.face).is_some_and(|face| {
                 let em = face.metrics.units_per_em;
-                em > 0 && self.advance_units(face.font, glyph.ch, glyph.id) == em
+                (glyph.side == FontSide::EastAsian || face.metrics.east_asian)
+                    && em > 0
+                    && self.advance_units(face.font, glyph.ch, glyph.id) == em
             })
     }
 
