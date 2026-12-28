@@ -564,6 +564,18 @@ impl ModeRules {
         }
     }
 
+    /// The regime of [`Self::open_type_kerning`] for a run of a face that stands in for a missing
+    /// font without OpenType features (`legacy_face`), which is [`OpenTypeKerning::Legacy`] in
+    /// every mode, or of another face.
+    #[must_use]
+    pub fn open_type_kerning_of(self, legacy_face: bool) -> OpenTypeKerning {
+        if legacy_face {
+            OpenTypeKerning::Legacy
+        } else {
+            self.open_type_kerning()
+        }
+    }
+
     /// Whether a paragraph with `w:keepNext` that may split splits at the page's foot, so that
     /// only its last lines go with the next paragraph (`KEPT_SPLIT_MODE`).
     #[must_use]

@@ -5731,16 +5731,11 @@ impl<'a> Shaper<'a> {
         )
     }
 
-    /// Whether `left` and `right` in `face` skip OpenType pair kerning because they cross the
-    /// East Asian font-side boundary or because `left` is a full-width East Asian glyph
-    /// (`advance == units_per_em`) in a run without OpenType ligatures (`w14:ligatures`).
-    fn skips_east_asian_pair_kerning(&self, face: &Face, left: &Glyph, right: &Glyph) -> bool {
-        let left_ea = left.side == FontSide::EastAsian;
-        let right_ea = right.side == FontSide::EastAsian;
-        if left_ea != right_ea {
-            return true;
-        }
-        left_ea
+    /// Whether a pair whose left glyph is `left` in `face` skips OpenType pair kerning because
+    /// `left` is a full-width East Asian glyph (`advance == units_per_em`) in a run without
+    /// OpenType ligatures (`w14:ligatures`).
+    fn skips_east_asian_pair_kerning(&self, face: &Face, left: &Glyph) -> bool {
+        left.side == FontSide::EastAsian
             && !face.ligatures
             && face.metrics.units_per_em > 0
             && self.fonts.advance(face.font, left.id) == Some(face.metrics.units_per_em)
@@ -5751,7 +5746,8 @@ impl<'a> Shaper<'a> {
     /// where the target suppresses kerning across either glyph's character, rejects their size
     /// match, crosses an East Asian font-side boundary, follows a full-width East Asian glyph
     /// without OpenType ligatures, or skips legacy `kern`-table fallback when OpenType features
-    /// are active on the run.
+    /// are active on the run. A face that stands in for a missing font reads its `kern` table alone
+    /// on a run without OpenType features.
     fn kerning_units(
         &self,
         (left_face, right_face): (&Face, &Face),
@@ -5759,7 +5755,10 @@ impl<'a> Shaper<'a> {
         right: &Glyph,
         same_runs: (bool, bool),
     ) -> i32 {
-        let skip_open_type = self.skips_east_asian_pair_kerning(left_face, left, right);
+        let skip_open_type = self.skips_east_asian_pair_kerning(left_face, left);
+        // The text of the East Asian font and that of the other fonts are runs of their own.
+        let one_side = (left.side == FontSide::EastAsian) == (right.side == FontSide::EastAsian);
+        let same_runs = (same_runs.0 && one_side, same_runs.1 && one_side);
         let sizes = (
             left_face.size == right_face.size,
             left_face.line_size == right_face.line_size && left_face.rise == right_face.rise,
@@ -5768,7 +5767,7 @@ impl<'a> Shaper<'a> {
             (left.ch, right.ch),
             sizes,
             same_runs,
-            (left_face.ligatures, skip_open_type),
+            (left_face.ligatures, skip_open_type, left_face.standing.font),
         ) else {
             return 0;
         };

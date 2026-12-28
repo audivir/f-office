@@ -6130,6 +6130,8 @@ fn kerns_dashes_and_no_break_spaces_by_open_type_regime() {
         crate::styles::FontTable::default(),
     );
     let props = RunProps {
+        // A font that is installed: a face that stands in for a missing one kerns otherwise.
+        font_ascii: Some(crate::props::FontRef::Name("Named".into())),
         size: Some(20),
         kern: Some(2),
         ..RunProps::default()
@@ -8196,6 +8198,15 @@ fn east_asian_full_width_and_side_boundary_kerning_rules() {
     ];
     for (read, mode, lig, left, right, expected) in cases {
         assert_eq!(units(read, mode, true, lig, left, right), expected);
+    }
+    // The boundary stops kerning in the legacy regime too, and not under `FaceSource`.
+    for (read, left, right, expected) in [
+        (KernTableBeforeMode, lat, quote_ea, 0),
+        (KernTableBeforeMode, quote_ea, lat, 0),
+        (KernTableBeforeMode, lat, quote_lat, -100),
+        (FaceSource, lat, quote_ea, -100),
+    ] {
+        assert_eq!(units(read, Some(12), false, false, left, right), expected);
     }
 }
 
@@ -11096,7 +11107,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (false, false),
+            (false, false, false),
         ),
         Some(KerningTable::FaceSource)
     );
@@ -11106,7 +11117,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
         Some(KerningTable::KernFeature)
     );
@@ -11116,7 +11127,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
         Some(KerningTable::KernFeature)
     );
@@ -11126,7 +11137,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
         Some(KerningTable::KernTable)
     );
@@ -11136,8 +11147,49 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
+        Some(KerningTable::FaceSource)
+    );
+}
+
+#[test]
+fn a_stand_in_face_reads_its_kern_table_alone_unless_open_type_features_are_active() {
+    use crate::KerningTable;
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::quirks::KerningTableRead::{FaceSource, KernTableBeforeMode};
+
+    let m15 = ModeRules::of(CompatibilityMode::Mode15);
+    let m14 = ModeRules::of(CompatibilityMode::Mode14).with_open_type_features(true);
+    let read = |quirk: crate::quirks::KerningTableRead, rules, pair, sizes, ligatures| {
+        quirk.for_pair(rules, pair, sizes, (false, true), (ligatures, false, true))
+    };
+    for rules in [m15, m14] {
+        // The pairs of the legacy regime: beside a no-break space, of two drawn sizes and across
+        // a language boundary.
+        for pair in [('T', 'o'), ('A', '\u{A0}')] {
+            assert_eq!(
+                read(KernTableBeforeMode, rules, pair, (false, true), false),
+                Some(KerningTable::KernTable)
+            );
+        }
+        assert_eq!(
+            read(KernTableBeforeMode, rules, ('T', 'o'), (true, true), true),
+            None
+        );
+        assert_eq!(
+            KernTableBeforeMode.for_pair(
+                rules,
+                ('T', 'o'),
+                (true, true),
+                (true, true),
+                (true, false, true)
+            ),
+            Some(KerningTable::KernFeature)
+        );
+    }
+    assert_eq!(
+        read(FaceSource, m15, ('T', 'o'), (true, true), false),
         Some(KerningTable::FaceSource)
     );
 }

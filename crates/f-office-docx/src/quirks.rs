@@ -6192,7 +6192,9 @@ impl KerningTableRead {
     /// other while superscripts, subscripts, shifted runs, and mismatched nominal sizes do not).
     /// When OpenType shaping features (`open_type_shaping`, e.g. `w14:ligatures` or `w14:numForm`)
     /// are active in an OpenType regime, returns `KernFeature` so `GPOS` `kern` is read including
-    /// `DFLT`-only faces and legacy `kern`-table fallback is disabled.
+    /// `DFLT`-only faces and legacy `kern`-table fallback is disabled. A pair of a face that stands
+    /// in for a missing font (`stands_in`) without such features follows
+    /// `OpenTypeKerning::Legacy` in every mode.
     #[must_use]
     pub fn for_pair(
         self,
@@ -6200,26 +6202,28 @@ impl KerningTableRead {
         (left, right): (char, char),
         (same_drawn, same_nominal): (bool, bool),
         (same_open_type_run, same_legacy_run): (bool, bool),
-        (open_type_shaping, skip_open_type): (bool, bool),
+        (open_type_shaping, skip_open_type, stands_in): (bool, bool, bool),
     ) -> Option<crate::KerningTable> {
         use crate::mode::OpenTypeKerning;
         match self {
             Self::FaceSource => same_drawn.then_some(crate::KerningTable::FaceSource),
-            Self::KernTableBeforeMode => match rules.open_type_kerning() {
-                OpenTypeKerning::Legacy => {
-                    (same_nominal && same_legacy_run).then_some(crate::KerningTable::KernTable)
+            Self::KernTableBeforeMode => {
+                match rules.open_type_kerning_of(stands_in && !open_type_shaping) {
+                    OpenTypeKerning::Legacy => {
+                        (same_nominal && same_legacy_run).then_some(crate::KerningTable::KernTable)
+                    }
+                    regime => (same_drawn
+                        && same_open_type_run
+                        && !skip_open_type
+                        && !regime.is_legacy_object(left)
+                        && !regime.is_legacy_object(right))
+                    .then_some(if open_type_shaping {
+                        crate::KerningTable::KernFeature
+                    } else {
+                        crate::KerningTable::FaceSource
+                    }),
                 }
-                regime => (same_drawn
-                    && same_open_type_run
-                    && !skip_open_type
-                    && !regime.is_legacy_object(left)
-                    && !regime.is_legacy_object(right))
-                .then_some(if open_type_shaping {
-                    crate::KerningTable::KernFeature
-                } else {
-                    crate::KerningTable::FaceSource
-                }),
-            },
+            }
         }
     }
 }
