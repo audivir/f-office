@@ -38,11 +38,11 @@ use crate::params::{
     CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP, CHART_LINES_TITLE_LABEL_TOP,
     CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP, CHART_LINES_VALUE_BASELINE_DESCENTS,
     CHART_LINES_VALUE_BASELINE_PARTS, CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT,
-    CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE, CHART_SIDE_LEGEND_WIDEST,
-    CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
-    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
-    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
-    MAX_CHART_MINOR_GRIDLINES,
+    CHART_ROOM_END_LABELS, CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE,
+    CHART_SIDE_LEGEND_WIDEST, CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE,
+    CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT,
+    CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT,
+    MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -3487,7 +3487,8 @@ impl Layout<'_> {
         let title = chart.title.as_ref().filter(|title| !title.overlay)?;
         let size = chart.label_size;
         let value_size = chart.value_label_size;
-        let widest = self.widest_label(chart, axis)?;
+        let widths = self.label_widths(axis, value_label_look(chart)?)?;
+        let widest = widths.into_iter().max()?;
         let left = frame.left
             + CHART_VALUE_LABEL_LEFT
             + widest
@@ -3666,7 +3667,7 @@ impl Layout<'_> {
             return Some(RightLabels::Absent);
         }
         let sec_lines = self.lines_of(&styled_props(&sec.font, sec.label_size, sec.style))?;
-        let widest = self.widest_formatted_label(
+        let widest = self.end_label_width(
             sec_axis,
             (&sec.format, &sec.font, sec.label_size, sec.style),
         )?;
@@ -4328,38 +4329,32 @@ impl Layout<'_> {
         }
     }
 
-    /// The width of the widest value label in the chart's label format, or `None` when the
-    /// target does not write a label in it.
+    /// The width that the value labels of `chart` take beside a plot area of
+    /// `ChartPlotArea::FontLines` ([`Self::end_label_width`]), or `None` when the target does not
+    /// write a label in the chart's label format.
     fn widest_label(&mut self, chart: &Columns, axis: &ValueAxis) -> Option<Length> {
-        let format = chart.value_format.as_ref()?;
-        self.widest_formatted_label(
-            axis,
-            (
-                format,
-                &chart.font,
-                chart.value_label_size,
-                chart.axis_styles.value,
-            ),
-        )
+        self.end_label_width(axis, value_label_look(chart)?)
     }
 
-    /// The width of the widest label of `axis` in `format` with `font`, `size`, and `style`.
-    fn widest_formatted_label(
+    /// The width of the widest of the labels at the ends of `axis` ([`CHART_ROOM_END_LABELS`]) in
+    /// the look `look`.
+    fn end_label_width(&mut self, axis: &ValueAxis, look: ValueLabelLook<'_>) -> Option<Length> {
+        let widths = self.label_widths(axis, look)?;
+        let last = widths.iter().rev().take(CHART_ROOM_END_LABELS);
+        let ends = widths.iter().take(CHART_ROOM_END_LABELS).chain(last);
+        ends.max().copied()
+    }
+
+    /// The width of each label of `axis`, from the lowest, in the look `look`.
+    fn label_widths(
         &mut self,
         axis: &ValueAxis,
-        (format, font, size, style): (
-            &LabelFormat,
-            &crate::props::FontRef,
-            Length,
-            crate::chart::AxisTextStyle,
-        ),
-    ) -> Option<Length> {
+        (format, font, size, style): ValueLabelLook<'_>,
+    ) -> Option<Vec<Length>> {
         let props = styled_props(font, size, style);
-        let widths = axis
-            .labels()
+        axis.labels()
             .map(|value| Some(self.written_width(&props, &format.write(value)?)))
-            .collect::<Option<Vec<_>>>()?;
-        widths.into_iter().max()
+            .collect()
     }
 
     /// The room of the written label `written` in the look `props`: its text pieces together
@@ -6419,6 +6414,21 @@ fn written_looks(
             each(props, Some(&text));
         }
     }
+}
+
+/// The number format, the font, the size and the style of the labels of a value axis.
+type ValueLabelLook<'a> = (
+    &'a LabelFormat,
+    &'a crate::props::FontRef,
+    Length,
+    crate::chart::AxisTextStyle,
+);
+
+/// The look of the value labels of `chart`, or `None` when the target does not write its format.
+fn value_label_look(chart: &Columns) -> Option<ValueLabelLook<'_>> {
+    let format = chart.value_format.as_ref()?;
+    let style = chart.axis_styles.value;
+    Some((format, &chart.font, chart.value_label_size, style))
 }
 
 /// Run properties with `font`, the size `size`, and axis emphasis and capitals `style`.

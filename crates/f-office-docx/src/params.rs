@@ -587,6 +587,13 @@ pub const CHART_EXPONENT_DIGITS: u32 = 2;
 /// - status: specified
 pub const CHART_DIGIT_GROUP: usize = 3;
 
+/// The value labels at each end of a value axis that set the room of its labels: the plot area
+/// starts beside the widest of them, and a wider label between them reaches over that room.
+///
+/// - unit: labels
+/// - status: measured
+pub const CHART_ROOM_END_LABELS: usize = 2;
+
 /// The sections of a number format code at most: for values above zero, below zero, zero and
 /// text (ECMA-376 Part 1, 18.8.31).
 ///

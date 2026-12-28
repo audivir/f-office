@@ -4227,7 +4227,6 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
             "a flow in a turned box",
             axis_title(r#"<a:bodyPr rot="5400000" vert="vert"/>"#, run, "Amount"),
         ),
-        ("empty", axis_title(UPWARD_BODY, run, "")),
         (
             "no text",
             r#"<c:title><c:overlay val="0"/></c:title>"#.to_owned(),
@@ -6394,11 +6393,15 @@ fn reads_multiline_and_trailing_empty_axis_titles() {
     };
     assert_eq!(title.text.lines, vec!["No.", ""]);
 
-    // All-empty axis titles fail closed as AxisTitles::Other.
-    assert_eq!(
-        read_val_title("<a:p><a:endParaRPr/></a:p><a:p><a:endParaRPr/></a:p>"),
-        Ok(super::AxisTitles::Other)
-    );
+    // A title without a text keeps its lines, whose room it takes.
+    let empty = read_val_title("<a:p><a:endParaRPr/></a:p><a:p><a:endParaRPr/></a:p>").unwrap();
+    let super::AxisTitles::Drawn {
+        value: Some(title), ..
+    } = empty
+    else {
+        panic!("expected drawn empty value axis title");
+    };
+    assert_eq!(title.text.lines, vec!["", ""]);
 }
 
 #[test]

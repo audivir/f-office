@@ -2,6 +2,7 @@
 //! its number format code (`formatCode` of a `c:numFmt`, or the `c:formatCode` of a series'
 //! cache), as a spreadsheet's number format code says (ECMA-376 Part 1, 18.8.31).
 
+mod clock;
 mod language;
 
 use std::cmp::Ordering;
@@ -10,13 +11,14 @@ use std::sync::Arc;
 use f_office_paint::Rgb;
 use f_office_units::scale::TENTHS;
 
+use self::clock::TimeFormat;
 pub(crate) use self::language::{DigitShape, SectionDigits, without_languages};
 use super::Decimal;
-use crate::configuration::NumberSeparators;
+use crate::configuration::{NumberSeparators, Region};
 use crate::params::{
     CHART_AXIS_GENERAL_CHARACTERS, CHART_DIGIT_GROUP, CHART_EXPONENT_DIGITS, CHART_FORMAT_RED,
     CHART_FORMAT_SECTIONS, CHART_GENERAL_CHARACTERS, CHART_NUMBER_SECTIONS,
-    CHART_SIGNIFICANT_DIGITS, HOURS_PER_DAY, MINUTES_PER_HOUR,
+    CHART_SIGNIFICANT_DIGITS,
 };
 
 /// How a chart's labels write their values.
@@ -37,7 +39,7 @@ enum Form {
     General(NumberSeparators, LabelPlace),
     /// A format code with up to three sections.
     Code(Arc<Code>),
-    /// A clock or elapsed time format (`h:mm`, `hh:mm`, `h:mm:ss`, `[h]:mm`, etc.).
+    /// A format of a time (`h:mm`, `[h]:mm`, `h:mm:ss AM/PM`).
     Time(TimeFormat),
 }
 
@@ -161,6 +163,16 @@ impl LabelFormat {
             sections,
             separators,
         }))))
+    }
+
+    /// The machine's own time that a chart label writes for the code `code` in `region`, whose
+    /// languages are still in it, or `None` for a code that is written as it stands
+    /// ([`TimeFormat::of_region`]).
+    #[must_use]
+    pub(crate) fn region_time(code: &str, region: Region) -> Option<Self> {
+        Some(Self::plain(Form::Time(TimeFormat::of_region(
+            code, region,
+        )?)))
     }
 
     /// The label of `value` in this format, or `None` when the format does not write the value:
@@ -801,135 +813,6 @@ fn with_whole_spaces(digits: &str, from_right: &[u32]) -> String {
         out.push(ch);
     }
     out
-}
-
-/// Clock or elapsed spreadsheet time format (`h:mm`, `hh:mm`, `h:mm:ss`, `[h]:mm`, etc.).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct TimeFormat {
-    /// Whether hours accumulate past 24 (`[h]` / `[hh]`) instead of wrapping modulo 24.
-    elapsed: bool,
-    /// Whether hours are zero-padded to two digits (`hh` / `[hh]`).
-    pad_hours: bool,
-    /// Whether minutes are zero-padded to two digits (`mm`).
-    pad_minutes: bool,
-    /// Optional seconds component (`Some(true)` for `ss`, `Some(false)` for `s`).
-    seconds: Option<bool>,
-    /// Optional `[Red]` section color.
-    color: Option<Rgb>,
-}
-
-impl TimeFormat {
-    /// Parses a pure clock or elapsed time format code (optionally prefixed with `[Red]`).
-    fn parse(code: &str) -> Option<Self> {
-        let (color, rest) =
-            strip_red_prefix(code).map_or((None, code), |after| (Some(CHART_FORMAT_RED), after));
-        let mut parts = rest.split(':');
-        let (elapsed, pad_hours) = parse_hour_unit(parts.next()?)?;
-        let pad_minutes = parse_time_unit(parts.next()?, "m", "mm")?;
-        let seconds = match parts.next() {
-            Some(tok) => Some(parse_time_unit(tok, "s", "ss")?),
-            None => None,
-        };
-        if parts.next().is_some() {
-            return None;
-        }
-        Some(Self {
-            elapsed,
-            pad_hours,
-            pad_minutes,
-            seconds,
-            color,
-        })
-    }
-
-    /// Formats a non-negative day fraction `value` as clock or elapsed time, rounding to the
-    /// nearest second before splitting hours, minutes, and seconds.
-    fn write(self, value: Decimal) -> Option<WrittenLabel> {
-        let total_secs = rounded_day_seconds(value)?;
-        let per_unit = u64::from(MINUTES_PER_HOUR);
-        let total_mins = total_secs / per_unit;
-        let secs = total_secs % per_unit;
-        let raw_hours = total_mins / per_unit;
-        let mins = total_mins % per_unit;
-        let hours = if self.elapsed {
-            raw_hours
-        } else {
-            raw_hours % u64::from(HOURS_PER_DAY)
-        };
-        let mut out = String::new();
-        push_time_part(&mut out, hours, self.pad_hours);
-        out.push(':');
-        push_time_part(&mut out, mins, self.pad_minutes);
-        if let Some(pad_secs) = self.seconds {
-            out.push(':');
-            push_time_part(&mut out, secs, pad_secs);
-        }
-        Some(WrittenLabel {
-            pieces: vec![LabelPiece::Text(out)],
-            color: self.color,
-        })
-    }
-}
-
-/// Strips a leading case-insensitive `[Red]` token from `code`.
-fn strip_red_prefix(code: &str) -> Option<&str> {
-    let rest = code.strip_prefix('[')?;
-    let (token, after) = rest.split_once(']')?;
-    token.eq_ignore_ascii_case("Red").then_some(after)
-}
-
-/// Parses an hour token (`h`, `hh`, `[h]`, or `[hh]`), returning `(elapsed, padded)`.
-fn parse_hour_unit(token: &str) -> Option<(bool, bool)> {
-    let (elapsed, inner) = token
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-        .map_or((false, token), |inner| (true, inner));
-    let padded = parse_time_unit(inner, "h", "hh")?;
-    Some((elapsed, padded))
-}
-
-/// Parses a single- or double-letter time unit token (`h`/`hh`, `m`/`mm`, or `s`/`ss`).
-fn parse_time_unit(token: &str, single: &str, double: &str) -> Option<bool> {
-    if token.eq_ignore_ascii_case(double) {
-        Some(true)
-    } else if token.eq_ignore_ascii_case(single) {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// Appends `value` to `out`, zero-padded to two digits when `padded` is true.
-fn push_time_part(out: &mut String, value: u64, padded: bool) {
-    use std::fmt::Write as _;
-    if padded {
-        let _ = write!(out, "{value:02}");
-    } else {
-        let _ = write!(out, "{value}");
-    }
-}
-
-/// Converts a non-negative day fraction `value` to total whole seconds, rounded half away from
-/// zero after rounding to [`CHART_SIGNIFICANT_DIGITS`].
-fn rounded_day_seconds(value: Decimal) -> Option<u64> {
-    if value.digits < 0 {
-        return None;
-    }
-    let value = significant(value, CHART_SIGNIFICANT_DIGITS)?;
-    let secs_per_day =
-        i128::from(HOURS_PER_DAY) * i128::from(MINUTES_PER_HOUR) * i128::from(MINUTES_PER_HOUR);
-    let scaled = i128::from(value.digits).checked_mul(secs_per_day)?;
-    if value.exponent >= 0 {
-        let pow = i128::from(TENTHS).checked_pow(u32::try_from(value.exponent).ok()?)?;
-        return u64::try_from(scaled.checked_mul(pow)?).ok();
-    }
-    let drop = u32::try_from(-value.exponent).ok()?;
-    let Some(power) = i128::from(TENTHS).checked_pow(drop) else {
-        return Some(0);
-    };
-    let rest = scaled % power;
-    let rounded = (scaled / power) + i128::from(rest.checked_mul(2)? >= power);
-    u64::try_from(rounded).ok()
 }
 
 /// The whole digits and exactly `decimals` decimal digits of `value`, at or above zero, whose

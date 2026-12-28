@@ -5097,7 +5097,7 @@ impl OwnTitle {
             OwnText::Styled(raw) => resolve_styled_lines(raw, text, text.size(None)),
             OwnText::Placeholder(_) | OwnText::Undrawn => return None,
         };
-        if lines.is_empty() || !lines.iter().any(|line| !line.is_empty()) {
+        if lines.is_empty() {
             return None;
         }
         let bold = places
@@ -5139,7 +5139,7 @@ impl OwnTitle {
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Option<AxisTitle> {
         let title = self.axis_title(&[AxisTitleTurn::Upward], text, warnings)?;
-        if title.text.lines.len() != 1 {
+        if title.text.lines.len() != 1 || title.text.lines.iter().all(String::is_empty) {
             return None;
         }
         Some(AxisTitle {

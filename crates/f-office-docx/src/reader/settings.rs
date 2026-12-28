@@ -1543,7 +1543,8 @@ impl PlotRules {
     /// Under `ChartLabelFormats::Codes`, with the machine's separators, General writes a value
     /// in the few characters of the label's place `place` ([`LabelFormat::general`]) and each
     /// other code that [`LabelFormat::code`] reads writes it as the code says, both in the digits
-    /// of the language that the code names ([`without_languages`]). Under `Unknown`,
+    /// of the language that the code names ([`without_languages`]). A code of the machine's own
+    /// time gives the time of its region ([`LabelFormat::region_time`]). Under `Unknown`,
     /// and without separators, only General is written, with every digit of the value.
     pub(crate) fn label_format(self, code: &str, place: LabelPlace) -> Option<LabelFormat> {
         let general = |code: &str| code.eq_ignore_ascii_case("General");
@@ -1551,6 +1552,9 @@ impl PlotRules {
             // quirk: ChartLabelFormats::Codes (src/quirks.rs)
             ChartLabelFormats::Codes => {
                 let separators = self.separators?;
+                if let Some(time) = LabelFormat::region_time(code, self.region) {
+                    return Some(time);
+                }
                 let (code, digits) = without_languages(code);
                 let format = if general(&code) {
                     LabelFormat::general(separators, place)
