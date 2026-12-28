@@ -48,7 +48,7 @@ mod text_path;
 
 pub(crate) use chart::chart_text_looks;
 pub(crate) use cursor::{Budget, LayoutCursor};
-pub(crate) use decisions::{break_texts, run_format, take_border_sides};
+pub(crate) use decisions::{run_format, take_border_sides, text_rules};
 #[cfg(test)]
 pub(crate) use edit_cache::Resume;
 pub(crate) use edit_cache::{
@@ -1166,6 +1166,7 @@ impl PlacedLine {
             for cluster in &mut self.text.clusters {
                 cluster.left += dx;
                 cluster.right += dx;
+                cluster.link = (cluster.link.0 + dx, cluster.link.1 + dx);
             }
         }
     }

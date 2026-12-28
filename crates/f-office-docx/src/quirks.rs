@@ -11130,6 +11130,30 @@ pub enum SyntheticBoldFace {
 }
 quirk!(SyntheticBoldFace: BothWeights, WeightClass);
 
+/// How the PDF writer places the box of a link annotation over a link's text, a hyperlink or a
+/// note reference, and where a link to a note or a bookmark goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkBoxes {
+    /// A box covers the linked glyphs from the drawn left edge of the first to the right edge of
+    /// the last, on the box of their line, and a link to a note or a bookmark goes to the start
+    /// of the line that holds it. This is F-Office's earlier output.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    GlyphEdges,
+    /// A box reaches `LINK_BOX_PAD` before the layout place of the first linked character, the
+    /// place before the writer moves the glyph onto the device's dots, and as far past the end
+    /// of the advances of the linked characters; on the first line of a paragraph it reaches up
+    /// over the paragraph's space before, and the box of a custom note mark covers the mark's
+    /// first character. A link to a note or a bookmark goes to the top left corner of the box
+    /// of the first character there, rounded down to whole points in the PDF's coordinates.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    LayoutPlaces,
+}
+quirk!(LinkBoxes: GlyphEdges, LayoutPlaces);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13274,6 +13298,8 @@ pub struct Quirks {
     pub(crate) start_mark_share: StartMarkShare,
     /// See [`SyntheticBoldFace`].
     pub(crate) synthetic_bold_face: SyntheticBoldFace,
+    /// See [`LinkBoxes`].
+    pub(crate) link_boxes: LinkBoxes,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -13789,6 +13815,7 @@ pub const NAMES: &[&str] = &[
     RunLineSpan::NAME,
     StartMarkShare::NAME,
     SyntheticBoldFace::NAME,
+    LinkBoxes::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -14344,6 +14371,7 @@ impl Quirks {
             run_line_span: one(variant)?,
             start_mark_share: one(variant)?,
             synthetic_bold_face: one(variant)?,
+            link_boxes: one(variant)?,
         })
     }
 }
@@ -14867,6 +14895,7 @@ impl Quirks {
             |quirks| chosen(quirks.run_line_span),
             |quirks| chosen(quirks.start_mark_share),
             |quirks| chosen(quirks.synthetic_bold_face),
+            |quirks| chosen(quirks.link_boxes),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

@@ -198,6 +198,115 @@ impl BreakTexts {
     }
 }
 
+/// The rules of a target for the text of the text map: how it shows page and column breaks,
+/// and where the boxes of its links lie and its links go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TextRules {
+    /// How the text shows page and column breaks in table cells, headers and footers.
+    pub(crate) breaks: BreakTexts,
+    /// How the boxes of links reach up and where links to the places of the text go.
+    pub(crate) links: LinkPlaces,
+}
+
+/// How the boxes of the links over a story's text reach up, what the box of a custom note mark
+/// covers and where a link to a note or a bookmark goes, as the target's PDF writer gives them
+/// (**Link box**). The edges of a box across its line are the link edges of its clusters
+/// ([`TextCluster::link`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LinkPlaces {
+    /// A box covers the box of its line, the box of a custom mark covers the mark, and a link
+    /// goes to the start of the line of its target.
+    #[default]
+    LineStarts,
+    /// A box on the first line of a paragraph reaches up over the paragraph's space before, the
+    /// box of a custom mark covers the mark's first character, and a link goes to the top left
+    /// corner of the box of its target's character, rounded down to whole points in the PDF's
+    /// coordinates, whose heights count from the page's foot. A link to a bookmark at the start
+    /// of a paragraph goes to the corner of a box that starts `pad` before the left edge of the
+    /// line column, whatever the paragraph's indents and alignment.
+    TargetCorners {
+        /// How far a box reaches past the layout places of its characters on each side.
+        pad: Length,
+    },
+}
+
+impl LinkPlaces {
+    /// The top of the box of a link on a line whose box has the top `top` and that lies below
+    /// the space before `before` of its paragraph.
+    pub(crate) fn top(self, top: Length, before: Length) -> Length {
+        match self {
+            Self::LineStarts => top,
+            Self::TargetCorners { .. } => top - before,
+        }
+    }
+
+    /// Whether the box of a reference with a custom mark covers the mark's first character
+    /// only.
+    pub(crate) const fn custom_mark_first(self) -> bool {
+        matches!(self, Self::TargetCorners { .. })
+    }
+
+    /// The place, left and top on a page `page_height` high, that a link to the byte `byte` of
+    /// the text of `line`'s paragraph goes to, where `line` holds that byte.
+    fn destination(self, line: &TextLine, byte: u32, page_height: Length) -> (Length, Length) {
+        match self {
+            Self::LineStarts => on_page(line, (line.left, line.top)),
+            Self::TargetCorners { .. } => {
+                let cluster = (line.clusters.iter())
+                    .find(|cluster| cluster.start <= byte && byte < cluster.end);
+                let left = cluster.map_or(line.left, |cluster| cluster.link.0);
+                whole_corner(line, left, page_height)
+            }
+        }
+    }
+
+    /// The place, left and top on a page `page_height` high, that a link to a bookmark that
+    /// starts at the byte `byte` of the text of `line`'s paragraph goes to, where `line` holds
+    /// that byte: where a link to that byte goes ([`Self::destination`]), or for a bookmark at
+    /// the start of the paragraph on a target whose boxes have a pad, the corner of a box that
+    /// starts the pad before the left edge of the line column.
+    fn bookmark_destination(
+        self,
+        line: &TextLine,
+        byte: u32,
+        page_height: Length,
+    ) -> (Length, Length) {
+        match self {
+            Self::TargetCorners { pad } if byte == 0 => {
+                whole_corner(line, line.column.0 - pad, page_height)
+            }
+            Self::LineStarts | Self::TargetCorners { .. } => {
+                self.destination(line, byte, page_height)
+            }
+        }
+    }
+}
+
+/// The place on the page of the place `(x, y)` of `line`: itself, or for a line of a frame that
+/// turned onto the page, where the frame puts it.
+fn on_page(line: &TextLine, (x, y): (Length, Length)) -> (Length, Length) {
+    let foot = line.top + line.height.max(Length::ZERO);
+    match &line.turn {
+        Some(turn) => turn.box_on_page((x, y), (Length::ZERO, foot - y)).0,
+        None => (x, y),
+    }
+}
+
+/// The top left corner of the box of a link that starts at `left` on `line`, on a page
+/// `page_height` high, rounded down to whole points in the PDF's coordinates, whose heights
+/// count up from the page's foot.
+fn whole_corner(line: &TextLine, left: Length, page_height: Length) -> (Length, Length) {
+    let (x, y) = on_page(line, (left, line.link_top));
+    let from_foot = whole_points_down(page_height - y);
+    (whole_points_down(x), page_height - from_foot)
+}
+
+/// `length` rounded down to a whole number of points.
+const fn whole_points_down(length: Length) -> Length {
+    let point = Length::UNITS_PER_POINT;
+    Length::from_units(length.units().div_euclid(point) * point)
+}
+
 /// Adds the label bytes `label` of a line whose text has `len` bytes to the label bytes
 /// `label_len` of its paragraph, of whose text the lines before it give `before` bytes: a label
 /// starts the paragraph's text, so a line adds its label only where the lines before it show
@@ -248,7 +357,7 @@ impl StoryLink {
 
 /// A reference to a footnote or an endnote in a paragraph's story text (**Story note
 /// reference**): the bytes of the text that show the run that holds it, from its first to its
-/// last glyph, and the story of its note.
+/// last glyph, the bytes that the box of its link covers, and the story of its note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StoryNoteReference {
@@ -256,6 +365,10 @@ pub struct StoryNoteReference {
     pub start_byte: u32,
     /// The byte after the last that shows it.
     pub end_byte: u32,
+    /// The byte after the last that the box of its link covers (**Link box**): `end_byte`, or
+    /// the end of the first character of a custom mark, where the target's PDF writer covers
+    /// that character only.
+    pub link_end_byte: u32,
     /// The run of the paragraph that holds it.
     pub run: u32,
     /// The story of its note: [`AddressStep::Footnote`] or [`AddressStep::Endnote`], the first
@@ -265,15 +378,17 @@ pub struct StoryNoteReference {
 
 impl StoryNoteReference {
     /// The reference of the run `run` of a paragraph, whose glyphs the bytes `start_byte` to
-    /// `end_byte` of its text show, to the note of the story `note`.
+    /// `end_byte` of its text show and the box of whose link covers them to `link_end_byte`, to
+    /// the note of the story `note`.
     pub(crate) const fn new(
-        (start_byte, end_byte): (u32, u32),
+        (start_byte, end_byte, link_end_byte): (u32, u32, u32),
         run: u32,
         note: AddressStep,
     ) -> Self {
         Self {
             start_byte,
             end_byte,
+            link_end_byte,
             run,
             note,
         }
@@ -315,6 +430,11 @@ pub struct TextLine {
     pub top: Length,
     /// The height of its line box.
     pub height: Length,
+    /// The top of the box of a link over its text on the page, which goes down to the foot of
+    /// its line box (**Link box**): the top of its line box, or on the first line of a
+    /// paragraph the top of the paragraph's space before, where the target's PDF writer takes
+    /// that space into the box.
+    pub link_top: Length,
     /// The offset of its baseline from its top.
     pub baseline: Length,
     /// Its clusters in visual order, from the left, each with its range of the paragraph's text.
@@ -421,6 +541,8 @@ pub struct TextMap {
     page_spans: OnceLock<PageSpans>,
     /// How the text shows page and column breaks in table cells, headers and footers.
     breaks: BreakTexts,
+    /// How the boxes of links reach up and where links to the places of the text go.
+    links: LinkPlaces,
 }
 
 /// The lines `lines` of a text map in their order, each counted as read when its reader takes
@@ -433,21 +555,22 @@ fn counted_lines(lines: &[CompactLine]) -> impl DoubleEndedIterator<Item = &Comp
 
 impl TextMap {
     /// Initializes an empty [`TextMap`] from precomputed paragraph addresses and marks, ready to
-    /// receive [`TextMapDelta`] batches during incremental layout, whose text shows page and
-    /// column breaks as `breaks` says.
+    /// receive [`TextMapDelta`] batches during incremental layout, whose text and links follow
+    /// the target's rules `rules`.
     pub(crate) fn from_paragraphs(
         (addresses, marks): (
             HashMap<ParagraphId, Address>,
             HashMap<ParagraphId, RunMarks>,
         ),
-        breaks: BreakTexts,
+        rules: TextRules,
     ) -> Self {
         Self {
             addresses,
             marks,
             lines: Vec::new(),
             page_spans: OnceLock::new(),
-            breaks,
+            breaks: rules.breaks,
+            links: rules.links,
         }
     }
 
@@ -666,14 +789,14 @@ impl TextMap {
     }
 
     /// Builds a self-contained [`TextMap`] from `addresses`, `marks`, upright `lines`, and
-    /// `turned` lines (as returned by [`turned_apart`]), merged in reading order, whose text
-    /// shows page and column breaks as `breaks` says.
+    /// `turned` lines (as returned by [`turned_apart`]), merged in reading order, whose text and
+    /// links follow the target's rules `rules`.
     pub(crate) fn new(
         (addresses, marks): (
             HashMap<ParagraphId, Address>,
             HashMap<ParagraphId, RunMarks>,
         ),
-        breaks: BreakTexts,
+        rules: TextRules,
         upright: &[PlacedLine],
         turned: Vec<(usize, PlacedLine)>,
     ) -> Self {
@@ -691,7 +814,8 @@ impl TextMap {
             marks,
             lines,
             page_spans: OnceLock::new(),
-            breaks,
+            breaks: rules.breaks,
+            links: rules.links,
         }
     }
 
@@ -718,6 +842,34 @@ impl TextMap {
         let start = lines.partition_point(|line| line.page < page);
         let end = lines.partition_point(|line| line.page <= page);
         lines.get(start..end).unwrap_or_default()
+    }
+
+    /// The place on a page `page_height` high, its left and top, that a link to the byte `byte`
+    /// of the text of the paragraph of `line`, a line of the page that holds that byte, goes to
+    /// as the target's PDF writer writes the destination (**Link destination**): the start of
+    /// the line, or the top left corner of the box of a link over the byte's cluster
+    /// ([`TextCluster::link`], [`TextLine::link_top`]) rounded down to whole points in the
+    /// PDF's coordinates, whose heights count up from the page's foot.
+    #[must_use]
+    pub fn destination(&self, line: &TextLine, byte: u32, page_height: Length) -> (Length, Length) {
+        self.links.destination(line, byte, page_height)
+    }
+
+    /// The place on a page `page_height` high, its left and top, that a link to a bookmark that
+    /// starts at the byte `byte` of the text of the paragraph of `line`, a line of the page that
+    /// holds that byte, goes to as the target's PDF writer writes the destination (**Link
+    /// destination**): the place that [`Self::destination`] gives, or for a bookmark at the
+    /// start of a paragraph, on a target whose link boxes reach past the layout places of their
+    /// characters, the corner of a box that starts that far before the left edge of the line
+    /// column ([`TextLine::column`]), whatever the paragraph's indents and alignment.
+    #[must_use]
+    pub fn bookmark_destination(
+        &self,
+        line: &TextLine,
+        byte: u32,
+        page_height: Length,
+    ) -> (Length, Length) {
+        self.links.bookmark_destination(line, byte, page_height)
     }
 
     /// The lines on `page` in reading order: the header, the body, the endnotes, the frames,
@@ -781,7 +933,8 @@ impl TextMap {
                 self.read_body_pages(spans, &slots, &mut maps);
             } else {
                 let lines = self.lines_of(story);
-                Self::read_pages_of_story(story, lines, &slots, (min_page, max_page), &mut maps);
+                let pages = (min_page, max_page);
+                Self::read_pages_of_story((story, self.links), lines, &slots, pages, &mut maps);
             }
         }
         maps
@@ -836,7 +989,7 @@ impl TextMap {
                     line,
                     &line.text,
                     (TextStory::Body, paragraph),
-                    text_offset(bytes),
+                    (text_offset(bytes), self.links),
                 );
                 ending = (read.ends == LineTextEnd::Paragraph)
                     .then_some(line.cell)
@@ -851,9 +1004,9 @@ impl TextMap {
 
     /// Reads the lines of `story` that lie on the pages in `slots` from `lines`, which hold every
     /// line of the story, without constructing [`StoryParagraph`]s or [`TextLine`]s for
-    /// unrequested pages.
+    /// unrequested pages; the boxes of their links lie as `places` says.
     fn read_pages_of_story(
-        story: TextStory,
+        (story, places): (TextStory, LinkPlaces),
         lines: &[CompactLine],
         slots: &HashMap<usize, usize>,
         (min_page, max_page): (usize, usize),
@@ -879,7 +1032,12 @@ impl TextMap {
                 && let Some(&slot) = slots.get(&line.page)
                 && let Some(map) = maps.get_mut(slot)
             {
-                let tl = text_line(line, &line.text, (story, paragraph), text_offset(start));
+                let tl = text_line(
+                    line,
+                    &line.text,
+                    (story, paragraph),
+                    (text_offset(start), places),
+                );
                 if tl.ends == LineTextEnd::Paragraph && line.cell.is_some() {
                     cell_candidates.push((slot, map.len(), paragraph));
                 }
@@ -1046,7 +1204,7 @@ impl TextMap {
                 if let Some(marks) = self.marks.get(&item.id) {
                     let own = &mut item.paragraph;
                     (own.links, own.bookmarks, own.note_references) =
-                        marks.placed(&item.spans, text_offset(own.text.len()));
+                        marks.placed(&item.spans, (&own.text, self.links));
                 }
                 item.paragraph.head.source_spans = self.source_spans(item.id);
                 item.paragraph.head.run_spans = item.spans;
@@ -1371,13 +1529,15 @@ impl TextMap {
             if let Some((_, own_spans)) = spans.get_mut(paragraph) {
                 own_spans.extend(moved_spans(&text.runs, start));
             }
-            read.lines
-                .push((line, text_line(line, text, (story, paragraph), start)));
+            read.lines.push((
+                line,
+                text_line(line, text, (story, paragraph), (start, self.links)),
+            ));
         }
         for ((id, own_spans), own) in spans.into_iter().zip(&mut read.paragraphs) {
             if let Some(marks) = self.marks.get(&id) {
                 (own.links, own.bookmarks, own.note_references) =
-                    marks.placed(&own_spans, text_offset(own.text.len()));
+                    marks.placed(&own_spans, (&own.text, self.links));
             }
             own.head.run_spans = own_spans;
             own.head.source_spans = self.source_spans(id);
@@ -1635,12 +1795,12 @@ struct Read<'a> {
 }
 
 /// The text line of `line`, whose text `text` starts at `start` in the text of the paragraph
-/// `paragraph` of `story`.
+/// `paragraph` of `story`, the boxes of whose links lie as `links` says.
 fn text_line(
     line: &CompactLine,
     text: &LineText,
     (story, paragraph): (TextStory, usize),
-    start: u32,
+    (start, links): (u32, LinkPlaces),
 ) -> TextLine {
     TextLine {
         story,
@@ -1649,6 +1809,7 @@ fn text_line(
         end: start + text_offset(text.text.len()),
         top: line.top,
         height: line.height,
+        link_top: links.top(line.top, text.kept_before),
         baseline: line.baseline,
         clusters: text
             .clusters
@@ -2437,5 +2598,102 @@ mod tests {
                 "mismatch for {addr:?} needle={needle:?}"
             );
         }
+    }
+
+    /// The length of `value` hundredths of a point.
+    fn pt(value: i64) -> f_office_units::Length {
+        f_office_units::Length::from_units(value * f_office_units::Length::UNITS_PER_POINT / 100)
+    }
+
+    /// A line of the body's first paragraph whose box starts at `top` 12 points high, with
+    /// one cluster of its bytes 0 to 1 from 72 points, the box of a link over which starts at
+    /// `link_left`, and the box of whose links starts at `link_top`, all in hundredths of a
+    /// point.
+    fn linked_line(top: i64, link_top: i64, link_left: i64) -> super::TextLine {
+        super::TextLine {
+            story: TextStory::Body,
+            paragraph: 0,
+            start: 0,
+            end: 1,
+            top: pt(top),
+            height: pt(1200),
+            link_top: pt(link_top),
+            baseline: pt(1000),
+            clusters: vec![crate::layout::TextCluster {
+                start: 0,
+                end: 1,
+                left: pt(7200),
+                right: pt(7800),
+                link: (pt(link_left), pt(8025)),
+            }],
+            left: pt(7200),
+            column: (pt(7200), pt(54000)),
+            cell: None,
+            cell_frame: None,
+            ends: LineTextEnd::Paragraph,
+            hyphen: None,
+            turn: None,
+        }
+    }
+
+    #[test]
+    fn reaches_a_link_box_up_over_the_space_before_where_the_rules_say_so() {
+        let (top, before) = (pt(9600), pt(2400));
+        assert_eq!(super::LinkPlaces::LineStarts.top(top, before), top);
+        assert_eq!(CORNERS.top(top, before), pt(7200));
+        assert!(!super::LinkPlaces::LineStarts.custom_mark_first());
+        assert!(CORNERS.custom_mark_first());
+    }
+
+    #[test]
+    fn sends_a_link_to_the_line_start_or_to_the_link_box_corner_in_whole_points_from_the_foot() {
+        // The top 112.25 points down a page of 792 points lies 679.75 points above its foot,
+        // which rounds down to 679, so 113 points down; the left 69.75 rounds down to 69.
+        let line = linked_line(11225, 11225, 6975);
+        let page = pt(79200);
+        assert_eq!(
+            super::LinkPlaces::LineStarts.destination(&line, 0, page),
+            (pt(7200), pt(11225))
+        );
+        assert_eq!(CORNERS.destination(&line, 0, page), (pt(6900), pt(11300)));
+        // A page whose height is no whole number of points keeps the whole points from its
+        // foot: 841.5 less 100.25 is 741.25, which rounds down to 741, so 100.5 points down.
+        assert_eq!(
+            CORNERS.destination(&line_at(10025), 0, pt(84150)),
+            (pt(6900), pt(10050))
+        );
+        // A byte that no cluster holds goes to the line's start.
+        assert_eq!(CORNERS.destination(&line, 1, page), (pt(7200), pt(11300)));
+    }
+
+    /// The line of [`linked_line`] at `top` hundredths of a point, whose link box starts
+    /// there, from 69.75 points.
+    fn line_at(top: i64) -> super::TextLine {
+        linked_line(top, top, 6975)
+    }
+
+    /// The rules of a target whose link boxes reach 2.25 points past their characters.
+    const CORNERS: super::LinkPlaces = super::LinkPlaces::TargetCorners {
+        pad: f_office_units::Length::from_units(9 * f_office_units::Length::UNITS_PER_POINT / 4),
+    };
+
+    #[test]
+    fn sends_a_link_to_a_bookmark_at_a_paragraphs_start_to_the_column_where_the_rules_say_so() {
+        // The paragraph's text starts 18 points into the column, so the box of a link over its
+        // first character starts at 87.75 points.
+        let line = linked_line(11225, 11225, 8775);
+        let page = pt(79200);
+        // A note or a bookmark inside the paragraph goes to the corner of that box.
+        assert_eq!(CORNERS.destination(&line, 0, page), (pt(8700), pt(11300)));
+        // A bookmark at the paragraph's start goes to the corner of a box 2.25 points before
+        // the column's left edge at 72 points.
+        assert_eq!(
+            CORNERS.bookmark_destination(&line, 0, page),
+            (pt(6900), pt(11300))
+        );
+        assert_eq!(
+            super::LinkPlaces::LineStarts.bookmark_destination(&line, 0, page),
+            (pt(7200), pt(11225))
+        );
     }
 }

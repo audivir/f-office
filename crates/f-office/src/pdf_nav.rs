@@ -4,15 +4,13 @@
 use std::collections::HashMap;
 
 use f_office_docx::RunRange;
-use f_office_paint::Turn;
 use f_office_pdf::{
     PdfDestination, PdfLink, PdfLinkTarget, PdfNavigation, PdfOutlineItem, PdfRect,
 };
 use f_office_units::Length;
 
 use crate::{
-    Address, AddressStep, Document, LineTurn, LinkTarget, StoryParagraph, TextCluster, TextLine,
-    TextStory,
+    Address, AddressStep, Document, LinkTarget, StoryParagraph, TextCluster, TextLine, TextStory,
 };
 
 /// Adjacent horizontal clusters within 0.05 pt on the same line merge into one link rectangle.
@@ -78,8 +76,12 @@ pub(crate) fn build(document: &Document) -> (PdfNavigation, ParagraphLinks) {
         }
     }
 
-    let bookmarks = resolve_bookmarks(&stories, &story_paragraphs, &page_lines);
-    let notes = note_destinations(&story_paragraphs, &page_lines);
+    let pages = Pages {
+        document,
+        lines: &page_lines,
+    };
+    let bookmarks = resolve_bookmarks(&stories, &story_paragraphs, pages);
+    let notes = note_destinations(&story_paragraphs, pages);
     let (links, paragraph_links) =
         collect_links(&page_lines, &story_paragraphs, (&bookmarks, &notes));
     let outlines = collect_outlines(document, &story_paragraphs, &page_lines);
@@ -87,11 +89,19 @@ pub(crate) fn build(document: &Document) -> (PdfNavigation, ParagraphLinks) {
     (PdfNavigation::new(links, outlines), paragraph_links)
 }
 
+/// The laid-out document and the text map of each of its pages, from which the destinations of
+/// links come.
+#[derive(Clone, Copy)]
+struct Pages<'a> {
+    document: &'a Document,
+    lines: &'a [Vec<TextLine>],
+}
+
 /// The destination of each footnote and endnote that a page shows, by the story of the note:
-/// the start of the first line of its first paragraph.
+/// the start of the text of its first paragraph.
 fn note_destinations(
     story_paragraphs: &HashMap<TextStory, Vec<StoryParagraph>>,
-    page_lines: &[Vec<TextLine>],
+    pages: Pages<'_>,
 ) -> HashMap<AddressStep, PdfDestination> {
     let mut out = HashMap::new();
     for story in [TextStory::Footnotes, TextStory::Endnotes] {
@@ -103,7 +113,8 @@ fn note_destinations(
                 .and_then(|address| address.steps().first().copied())
                 .filter(|step| matches!(step, AddressStep::Footnote(_) | AddressStep::Endnote(_)));
             if let Some(note) = note.filter(|note| !out.contains_key(note))
-                && let Some(destination) = find_offset_destination(page_lines, story, index, 0)
+                && let Some(destination) =
+                    find_offset_destination(pages, (story, index, 0), Destined::Note)
             {
                 out.insert(note, destination);
             }
@@ -131,7 +142,7 @@ fn covered(
     });
     let references = paragraph.note_references.iter().map(|reference| Covered {
         start_byte: reference.start_byte,
-        end_byte: reference.end_byte,
+        end_byte: reference.link_end_byte,
         runs: RunRange::new(reference.run, reference.run),
         target: notes
             .get(&reference.note)
@@ -144,12 +155,12 @@ fn covered(
     out
 }
 
-/// Maps every bookmark name in the document (folded to Unicode lowercase) to the page and
-/// top-left offset of the line holding its start byte.
+/// Maps every bookmark name in the document (folded to Unicode lowercase) to the destination of
+/// its start byte.
 fn resolve_bookmarks(
     stories: &[TextStory],
     story_paragraphs: &HashMap<TextStory, Vec<StoryParagraph>>,
-    page_lines: &[Vec<TextLine>],
+    pages: Pages<'_>,
 ) -> HashMap<String, PdfDestination> {
     let mut out = HashMap::new();
     for &story in stories {
@@ -162,9 +173,8 @@ fn resolve_bookmarks(
                 if out.contains_key(&key) {
                     continue;
                 }
-                if let Some(dest) =
-                    find_offset_destination(page_lines, story, para_idx, bookmark.offset_byte)
-                {
+                let place = (story, para_idx, bookmark.offset_byte);
+                if let Some(dest) = find_offset_destination(pages, place, Destined::Bookmark) {
                     out.insert(key, dest);
                 }
             }
@@ -173,31 +183,48 @@ fn resolve_bookmarks(
     out
 }
 
-/// Finds the destination `(page, left, top)` of `(story, paragraph, offset_byte)` across pages.
+/// What a link goes to, which decides where its destination lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Destined {
+    /// A note, by the start of its first paragraph.
+    Note,
+    /// A bookmark, by the byte where it starts.
+    Bookmark,
+}
+
+/// Finds the destination `(page, left, top)` of `(story, paragraph, offset_byte)` across pages,
+/// for a link to `target` there: the destination of the byte on the line that holds it, else
+/// of the paragraph's first byte on its first line.
 fn find_offset_destination(
-    page_lines: &[Vec<TextLine>],
-    story: TextStory,
-    paragraph: usize,
-    offset_byte: u32,
+    pages: Pages<'_>,
+    (story, paragraph, offset_byte): (TextStory, usize, u32),
+    target: Destined,
 ) -> Option<PdfDestination> {
+    let destination = |page: usize, line: &TextLine, byte: u32| {
+        let height = (pages.document.page_size(page)).map_or(Length::ZERO, |(_, height)| height);
+        let text_map = &pages.document.text_map;
+        let (left, top) = match target {
+            Destined::Note => text_map.destination(line, byte, height),
+            Destined::Bookmark => text_map.bookmark_destination(line, byte, height),
+        };
+        PdfDestination::new(page, Some(left), Some(top))
+    };
     let mut fallback: Option<PdfDestination> = None;
-    for (page_idx, lines) in page_lines.iter().enumerate() {
+    for (page_idx, lines) in pages.lines.iter().enumerate() {
         let mut matched: Option<&TextLine> = None;
         for line in lines {
             if line.story != story || line.paragraph != paragraph {
                 continue;
             }
             if fallback.is_none() {
-                let (left, top) = line_origin_on_page(line);
-                fallback = Some(PdfDestination::new(page_idx, Some(left), Some(top)));
+                fallback = Some(destination(page_idx, line, line.start));
             }
             if line.start <= offset_byte && offset_byte <= line.end {
                 matched = Some(line);
             }
         }
         if let Some(line) = matched {
-            let (left, top) = line_origin_on_page(line);
-            return Some(PdfDestination::new(page_idx, Some(left), Some(top)));
+            return Some(destination(page_idx, line, offset_byte));
         }
     }
     fallback
@@ -362,17 +389,16 @@ fn link_line_rects(line: &TextLine, start_byte: u32, end_byte: u32) -> Vec<PdfRe
                 return None;
             }
             Some(frame_rect_to_page(
-                left,
-                line.top,
-                width,
-                line.height,
-                line.turn.as_ref(),
+                (left, line.link_top),
+                (width, line.top + line.height - line.link_top),
+                line,
             ))
         })
         .collect()
 }
 
-/// Returns the horizontal `(left, right)` slice of `cluster` covered by `start_byte..end_byte`.
+/// Returns the horizontal `(left, right)` edges of the box of a link over `cluster` when
+/// `start_byte..end_byte` covers it.
 fn cluster_overlap(
     cluster: &TextCluster,
     start_byte: u32,
@@ -381,8 +407,8 @@ fn cluster_overlap(
     if cluster.end <= start_byte || end_byte <= cluster.start {
         return None;
     }
-    let left = cluster.left.min(cluster.right);
-    let right = cluster.left.max(cluster.right);
+    let left = cluster.link.0.min(cluster.link.1);
+    let right = cluster.link.0.max(cluster.link.1);
     if right <= left {
         return None;
     }
@@ -392,62 +418,23 @@ fn cluster_overlap(
 /// Maps the start of `line` (left, top) into page coordinates, accounting for rotated frames.
 fn line_origin_on_page(line: &TextLine) -> (Length, Length) {
     let rect = frame_rect_to_page(
-        line.left,
-        line.top,
-        Length::ZERO,
-        line.height.max(Length::ZERO),
-        line.turn.as_ref(),
+        (line.left, line.top),
+        (Length::ZERO, line.height.max(Length::ZERO)),
+        line,
     );
     (rect.x, rect.y)
 }
 
-/// Converts a rectangle in line-frame coordinates into an axis-aligned bounding rectangle on the
-/// page, transforming all four corners when `turn` is present.
+/// Converts the rectangle at `(x, y)` of the size `(width, height)` in the frame of `line` into
+/// an upright rectangle on the page, the box of its four corners when the frame is turned.
 fn frame_rect_to_page(
-    x: Length,
-    y: Length,
-    width: Length,
-    height: Length,
-    turn: Option<&LineTurn>,
+    (x, y): (Length, Length),
+    (width, height): (Length, Length),
+    line: &TextLine,
 ) -> PdfRect {
-    let Some(turn) = turn else {
+    let Some(turn) = &line.turn else {
         return PdfRect::new(x, y, width, height);
     };
-    let [first, c1, c2, c3] = [
-        turn_point(turn, x, y),
-        turn_point(turn, x + width, y),
-        turn_point(turn, x, y + height),
-        turn_point(turn, x + width, y + height),
-    ];
-    let mut min_x = first.0;
-    let mut max_x = first.0;
-    let mut min_y = first.1;
-    let mut max_y = first.1;
-    for (cx, cy) in [c1, c2, c3] {
-        min_x = min_x.min(cx);
-        max_x = max_x.max(cx);
-        min_y = min_y.min(cy);
-        max_y = max_y.max(cy);
-    }
-    PdfRect::new(min_x, min_y, max_x - min_x, max_y - min_y)
-}
-
-/// Applies `turn` to `(x, y)` in frame coordinates, returning page coordinates in `Length`.
-fn turn_point(turn: &LineTurn, x: Length, y: Length) -> (Length, Length) {
-    let dx = i128::from(x.units() - turn.from.0.units());
-    let dy = i128::from(y.units() - turn.from.1.units());
-    let scale = i128::from(Turn::SCALE);
-    let px = (i128::from(turn.turn.xx) * dx + i128::from(turn.turn.xy) * dy) / scale;
-    let py = (i128::from(turn.turn.yx) * dx + i128::from(turn.turn.yy) * dy) / scale;
-    let out_x = turn
-        .to
-        .0
-        .units()
-        .saturating_add(i64::try_from(px).unwrap_or(0));
-    let out_y = turn
-        .to
-        .1
-        .units()
-        .saturating_add(i64::try_from(py).unwrap_or(0));
-    (Length::from_units(out_x), Length::from_units(out_y))
+    let ((left, top), (width, height)) = turn.box_on_page((x, y), (width, height));
+    PdfRect::new(left, top, width, height)
 }

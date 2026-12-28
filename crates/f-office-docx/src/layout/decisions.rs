@@ -54,7 +54,7 @@ use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkReach;
 use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
-use crate::text_map::{BreakText, BreakTexts};
+use crate::text_map::{BreakText, BreakTexts, LinkPlaces, TextRules};
 
 use super::line::height::{StepsBand, WholeDots};
 use super::line::shift::StartShare;
@@ -80,6 +80,7 @@ use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
 use crate::quirks::LeftLineRoom;
+use crate::quirks::LinkBoxes;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::MarkShrinkSwitch;
 use crate::quirks::NarrowBaseText;
@@ -1057,12 +1058,48 @@ pub(in crate::layout) fn tall_object_ascent(
     Some(WholeDots::Held(dots))
 }
 
+/// The target's rules for the text of the text map: how it shows page and column breaks
+/// ([`break_texts`]), and where the boxes of its links lie and its links go ([`link_places`]).
+pub(crate) const fn text_rules(quirks: &Quirks) -> TextRules {
+    TextRules {
+        breaks: break_texts(quirks),
+        links: link_places(quirks),
+    }
+}
+
+/// Where the boxes of the links over a story's text reach up, what the box of a custom note mark
+/// covers and where a link to a note or a bookmark goes: over the space before of a paragraph's
+/// first line, over the mark's first character and to the corner of the target's box at whole
+/// points, or of a box at the column's left for a bookmark at the start of a paragraph, with
+/// the boxes' pad (`LinkBoxes::LayoutPlaces`); or on the line's box, over the whole mark and to
+/// the start of the target's line.
+const fn link_places(quirks: &Quirks) -> LinkPlaces {
+    match quirks.link_boxes {
+        LinkBoxes::GlyphEdges => LinkPlaces::LineStarts,
+        // quirk: LinkBoxes::LayoutPlaces (src/quirks.rs)
+        LinkBoxes::LayoutPlaces => LinkPlaces::TargetCorners {
+            pad: params::LINK_BOX_PAD,
+        },
+    }
+}
+
+/// How far the box of a link annotation reaches past the layout places of the linked
+/// characters on each side, before the first and after the end of their advances
+/// (`LinkBoxes::LayoutPlaces`); none where it covers their drawn glyphs.
+pub(in crate::layout) const fn link_box_pad(quirks: &Quirks) -> Option<Length> {
+    match quirks.link_boxes {
+        LinkBoxes::GlyphEdges => None,
+        // quirk: LinkBoxes::LayoutPlaces (src/quirks.rs)
+        LinkBoxes::LayoutPlaces => Some(params::LINK_BOX_PAD),
+    }
+}
+
 /// How the text of a story shows page and column breaks in a table cell and in a header or a
 /// footer outside table cells: in a cell, no text where such a break does nothing
 /// (`CellBreak::Ignored`, as [`cell_breaks`] takes it out); in a header or a footer, a line end
 /// where it ends its line as a text-wrapping break does (`HeaderFooterBreak::EndsLine`, as
 /// [`header_footer_break`] makes it); else as in the body's flow.
-pub(crate) const fn break_texts(quirks: &Quirks) -> BreakTexts {
+const fn break_texts(quirks: &Quirks) -> BreakTexts {
     let cell = match quirks.cell_break {
         CellBreak::EndsLine => BreakText::Flow,
         // quirk: CellBreak::Ignored (src/quirks.rs)

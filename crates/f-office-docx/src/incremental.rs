@@ -601,7 +601,7 @@ impl IncrementalLayout {
         );
         let initial_text_map = TextMap::from_paragraphs(
             story_paragraphs.clone(),
-            crate::layout::break_texts(&parsed.quirks),
+            crate::layout::text_rules(&parsed.quirks),
         );
         let toc = parsed.body.table_of_contents.as_ref();
         let (initial_text_blocks, text_block_tracker) =
@@ -873,7 +873,7 @@ impl IncrementalLayout {
                 (
                     &parsed.body,
                     &parsed.styles,
-                    (paragraphs, crate::layout::break_texts(&parsed.quirks)),
+                    (paragraphs, crate::layout::text_rules(&parsed.quirks)),
                 ),
                 (html_divs, &font_choice, self.prepared.profile.writer()),
                 (raw_revisions, raw_comments, markup_mode),

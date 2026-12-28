@@ -1546,18 +1546,22 @@ impl Layout<'_> {
         drawn
     }
 
-    /// The line text of `line`, whose clusters start at `start` with the edges `edges` in the
-    /// order `order`, with the edges of the column that holds it, its line column.
+    /// The line text of `line`, whose clusters start at `start` with the edges, the link edges
+    /// and the order of `drawn`, with the edges of the column that holds it, its line column,
+    /// and the part inside that column of the space before `before` above it; `last` when it is
+    /// the last line of its paragraph.
     fn placed_text(
         &self,
         line: &Line,
-        (start, edges): (Length, &[(Length, Length)]),
-        order: &[usize],
-        last: bool,
+        (start, drawn): (Length, &draw::DrawnSteps),
+        (last, before): (bool, Length),
     ) -> LineText {
         LineText {
             column: (self.column.left, self.column.left + self.column.width),
-            ..line_text(line, (start, edges), order, last)
+            // A paragraph that a kept chain moves to the top of a new page places its space
+            // before above the column's top, where the page drops it.
+            kept_before: before.min((self.y - self.column_top).max(Length::ZERO)),
+            ..line_text(line, start, drawn, last)
         }
     }
 
@@ -1645,6 +1649,7 @@ impl Layout<'_> {
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
+        let text = self.placed_text(line, (origin.x, &drawn), (place.last, before));
         self.output.placed.push(super::PlacedLine {
             paragraph: place.paragraph,
             page: self.output.pages.len(),
@@ -1683,7 +1688,7 @@ impl Layout<'_> {
             cell_frame: None,
             aligned: self.aligned_parts.take().map(Box::new),
             markup_scale: None,
-            text: self.placed_text(line, (origin.x, &drawn.edges), &drawn.order, place.last),
+            text,
         });
         self.decorate_line(line, props, base, (mark, before), (&size, &place, paginate));
         self.move_past_line(line, &size, &place, paginate);

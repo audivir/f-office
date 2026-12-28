@@ -4,6 +4,7 @@
 use f_office_paint::Turn;
 use f_office_units::Length;
 
+use super::line::draw::DrawnSteps;
 use crate::lines::{EndHyphen, Line, LineEnd, Piece};
 use crate::text::{OBJECT_REPLACEMENT, public_text_char};
 use crate::text_map::text_offset;
@@ -43,6 +44,10 @@ pub struct LineText {
     /// The bytes at the start of its text that its paragraph's list label shows: the label's
     /// characters and the tab, space or gap after them; zero on a line that no label starts.
     pub(crate) label: u32,
+    /// The part of its paragraph's space before above it that lies inside its column, on the
+    /// first line of a paragraph, which the box of a link over the line can cover; zero on the
+    /// other lines.
+    pub(crate) kept_before: Length,
 }
 
 impl LineText {
@@ -53,6 +58,7 @@ impl LineText {
         self.column = (across(self.column.0), across(self.column.1));
         for cluster in &mut self.clusters {
             (cluster.left, cluster.right) = (across(cluster.left), across(cluster.right));
+            cluster.link = (across(cluster.link.0), across(cluster.link.1));
         }
     }
 }
@@ -82,6 +88,40 @@ pub struct LineTurn {
     pub turn: Turn,
 }
 
+impl LineTurn {
+    /// Where the point `(x, y)` of the frame lies on the page.
+    #[must_use]
+    pub fn point_on_page(&self, (x, y): (Length, Length)) -> (Length, Length) {
+        let dx = i128::from(x.units() - self.from.0.units());
+        let dy = i128::from(y.units() - self.from.1.units());
+        let scale = i128::from(Turn::SCALE);
+        let across = (i128::from(self.turn.xx) * dx + i128::from(self.turn.xy) * dy) / scale;
+        let down = (i128::from(self.turn.yx) * dx + i128::from(self.turn.yy) * dy) / scale;
+        let moved = |at: Length, by: i128| {
+            Length::from_units(at.units().saturating_add(i64::try_from(by).unwrap_or(0)))
+        };
+        (moved(self.to.0, across), moved(self.to.1, down))
+    }
+
+    /// The upright box on the page that holds the box of the frame at `(x, y)` of the size
+    /// `(width, height)`: its top left corner and its size.
+    #[must_use]
+    pub fn box_on_page(
+        &self,
+        (x, y): (Length, Length),
+        (width, height): (Length, Length),
+    ) -> ((Length, Length), (Length, Length)) {
+        let first = self.point_on_page((x, y));
+        let (mut low, mut high) = (first, first);
+        for corner in [(x + width, y), (x, y + height), (x + width, y + height)] {
+            let (across, down) = self.point_on_page(corner);
+            low = (low.0.min(across), low.1.min(down));
+            high = (high.0.max(across), high.1.max(down));
+        }
+        (low, (high.0 - low.0, high.1 - low.1))
+    }
+}
+
 /// A cluster of a line's text: one glyph or a tab with the ligature parts and combining marks
 /// that join it, the bytes of the line's text that it shows, and its edges on the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,6 +134,11 @@ pub struct TextCluster {
     pub left: Length,
     /// Its right edge on the page.
     pub right: Length,
+    /// The left and right edges on the page of the box of a link over it (**Link box**): its
+    /// own edges, or where the target's PDF writer widens a link's box past the layout places
+    /// of its characters, those places and the end of their advances widened. A link's box
+    /// across its line reaches from the first link edge of its clusters to the last.
+    pub link: (Length, Length),
 }
 
 /// How a line ends.
@@ -116,15 +161,13 @@ pub enum LineTextEnd {
 }
 
 /// The text of `line`, which starts at `start` on the page and whose pieces lie in visual order
-/// at `edges`, the piece at each visual place being the piece of `line` that `order` names there
-/// (empty when the orders are the same); `last` when it is the last line of its paragraph.
-pub(super) fn line_text(
-    line: &Line,
-    (start, edges): (Length, &[(Length, Length)]),
-    order: &[usize],
-    last: bool,
-) -> LineText {
-    let visual_of = visual_places(order, line.placed.len());
+/// at the edges of `drawn`, with the edges of a link's box over them at its link edges (empty
+/// when they are the edges), the piece at each visual place being the piece of `line` that its
+/// order names there (empty when the orders are the same); `last` when it is the last line of
+/// its paragraph.
+pub(super) fn line_text(line: &Line, start: Length, drawn: &DrawnSteps, last: bool) -> LineText {
+    let (edges, link_edges) = (&drawn.edges, &drawn.link_edges);
+    let visual_of = visual_places(&drawn.order, line.placed.len());
     let hyphen = line.hyphen.and_then(|_| {
         line.placed
             .iter()
@@ -138,8 +181,9 @@ pub(super) fn line_text(
             let joins = matches!(placed.piece, Piece::Glyph(glyph) if glyph.part)
                 || unicode_normalization::char::is_combining_mark(ch);
             let edge = edges.get(visual).copied().unwrap_or_default();
+            let link_box = link_edges.get(visual).copied().unwrap_or(edge);
             let start = read.text.len();
-            read.add(ch, joins, (visual, edge));
+            read.add(ch, joins, (visual, edge, link_box));
             in_label &= is_label(&placed.piece);
             if in_label {
                 read.label = text_offset(read.text.len());
@@ -223,8 +267,14 @@ impl Reading {
     }
 
     /// Adds the character `ch` of the piece at the visual place `visual`, whose edges are
-    /// `edge`: to the last cluster when it `joins` it, and else as a cluster of its own.
-    fn add(&mut self, ch: char, joins: bool, (visual, (left, right)): (usize, (Length, Length))) {
+    /// `edge` and the edges of a link's box over it `link`: to the last cluster when it `joins`
+    /// it, and else as a cluster of its own.
+    fn add(
+        &mut self,
+        ch: char,
+        joins: bool,
+        (visual, (left, right), link): (usize, (Length, Length), (Length, Length)),
+    ) {
         let start = text_offset(self.text.len());
         self.text.push(ch);
         let end = text_offset(self.text.len());
@@ -233,6 +283,7 @@ impl Reading {
                 cluster.end = end;
                 cluster.left = cluster.left.min(left);
                 cluster.right = cluster.right.max(right);
+                cluster.link = (cluster.link.0.min(link.0), cluster.link.1.max(link.1));
             }
             None => self.clusters.push((
                 visual,
@@ -241,6 +292,7 @@ impl Reading {
                     end,
                     left,
                     right,
+                    link,
                 },
             )),
         }
@@ -256,7 +308,7 @@ impl Reading {
             LineTextEnd::LineBreak | LineTextEnd::PageBreak | LineTextEnd::ColumnBreak
         );
         if breaks && !self.text.ends_with('\n') {
-            self.add('\n', false, (usize::MAX, (right, right)));
+            self.add('\n', false, (usize::MAX, (right, right), (right, right)));
         }
         let clusters: Vec<TextCluster> = self
             .clusters
@@ -273,6 +325,7 @@ impl Reading {
             turn: None,
             runs: self.runs,
             label: self.label,
+            kept_before: Length::ZERO,
         }
     }
 }

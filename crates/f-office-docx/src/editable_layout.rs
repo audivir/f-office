@@ -436,7 +436,7 @@ impl EditableLayoutEngine {
                 &self.parsed.sections,
                 (&self.parsed.notes, &self.parsed.endnotes),
             ),
-            crate::layout::break_texts(&self.parsed.quirks),
+            crate::layout::text_rules(&self.parsed.quirks),
             &[],
             Vec::new(),
         );
@@ -2411,7 +2411,7 @@ impl EditableLayoutEngine {
         );
         let text_map = TextMap::new(
             story_paragraphs,
-            crate::layout::break_texts(&self.parsed.quirks),
+            crate::layout::text_rules(&self.parsed.quirks),
             &upright,
             turned,
         );

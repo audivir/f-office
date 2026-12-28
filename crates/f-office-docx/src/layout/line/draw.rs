@@ -702,6 +702,8 @@ impl Layout<'_> {
         }
         .or_else(|| self.check_box_end(line, exact, written));
         steps.drawn.edges = piece_edges(line, exact, std::mem::take(&mut self.glyph_places));
+        steps.drawn.link_edges = decisions::link_box_pad(&self.context.quirks)
+            .map_or_else(Vec::new, |pad| piece_link_edges(line, exact, pad));
         (steps.drawn, end, edge_steps.tabs)
     }
 
@@ -3709,6 +3711,17 @@ fn piece_edges(
         .collect()
 }
 
+/// The edges of the box of a link over each piece of `line`, in the order of drawing, where the
+/// target's PDF writer widens a link's box past the layout places of its characters: from the
+/// piece's exact place in `exact` less `pad` to the end of its advance and stretch there and
+/// `pad` more.
+fn piece_link_edges(line: &Line, exact: &[(Length, Length)], pad: Length) -> Vec<(Length, Length)> {
+    (line.placed.iter())
+        .zip(exact)
+        .map(|(placed, &(x, stretch))| (x - pad, x + placed.advance + stretch + pad))
+        .collect()
+}
+
 /// What lies before each glyph that a line draws, and what the line records of the glyph, in
 /// the order of drawing.
 #[derive(Clone, Debug, Default)]
@@ -3720,6 +3733,9 @@ pub(in crate::layout) struct DrawnSteps {
     /// The exact left and right edge on the page of each piece of the line, in the order of
     /// drawing.
     pub(in crate::layout) edges: Vec<(Length, Length)>,
+    /// The left and right edge of the box of a link over each piece of the line, in the order
+    /// of drawing; empty where they are the piece's edges in `edges`.
+    pub(in crate::layout) link_edges: Vec<(Length, Length)>,
     /// For each piece in the order of drawing, its index in the line's own order; empty when
     /// the two orders are the same.
     pub(in crate::layout) order: Vec<usize>,

@@ -3085,6 +3085,12 @@ value = "HalfBefore"
 [quirks.SyntheticBoldFace]
 value = "WeightClass"
 
+# Word for Windows writes the box of a link 2.25 pt past the layout places of the linked text on
+# each side, over the space before on a paragraph's first line, and a link's destination at the
+# corner of its target's box in whole points.
+[quirks.LinkBoxes]
+value = "LayoutPlaces"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main

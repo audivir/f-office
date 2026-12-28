@@ -6152,6 +6152,16 @@ pub const FIXED_COLUMN_FLOOR_EXTRA: Length = points(1);
 /// - status: limit
 pub const MAX_NESTED_TABLE_MEASURE_DEPTH: usize = 8;
 
+// Links.
+
+/// How far the box of a link annotation reaches past the layout places of the linked
+/// characters, before the first and after the end of their advances, where the target's PDF
+/// writer widens it: 1/32 inch.
+///
+/// - unit: pt
+/// - status: measured
+pub const LINK_BOX_PAD: Length = point_parts(9, 4);
+
 // Notes.
 
 /// The length of a note separator's rule: 2 inches.

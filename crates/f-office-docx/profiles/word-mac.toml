@@ -2408,6 +2408,11 @@ value = "AllAfter"
 [quirks.SyntheticBoldFace]
 value = "BothWeights"
 
+# A link's box covers its drawn glyphs on their line, and a link goes to the start of its
+# target's line.
+[quirks.LinkBoxes]
+value = "GlyphEdges"
+
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of
 # its subject, else that of its kind; it is a warning when Word opens the file, and an error when
