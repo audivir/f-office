@@ -10,7 +10,9 @@
 //! clips of its records.
 
 use f_office_drawingml::color::on_white;
-use f_office_drawingml::shape::{Geometry, outside_ring, picture_clip_path, picture_outside_ring};
+use f_office_drawingml::shape::{
+    Geometry, centered_ring, outside_ring, picture_clip_path, picture_outside_ring,
+};
 use f_office_drawingml::{Feature as DrawingMlFeature, Warning as DrawingMlWarning};
 use f_office_effects::{MaskFormat, MaskSource};
 use f_office_emf::{Drawing, FontHeight, Frame, Horizontal, Spacing, Text, Vertical};
@@ -390,14 +392,17 @@ impl Layout<'_> {
     /// ([`decisions::translucent_paint`]).
     fn picture_line(&self, picture: &Picture, x: Length, top: Length) -> Option<Item> {
         decisions::picture_line(&self.context.quirks, || {
-            let (rgb, alpha, width) = picture
-                .line
-                .as_ref()?
-                .resolve(&self.shaper.theme().shapes)?;
+            let pic_line = picture.line.as_ref()?;
+            let (rgb, alpha, width) = pic_line.resolve(&self.shaper.theme().shapes)?;
             let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
             let color = paint.color;
             if picture.geometry == Geometry::Rect {
-                let ring = outside_ring(picture.covered(x, top)?, width, color);
+                let frame = picture.covered(x, top)?;
+                let ring = if pic_line.is_centered() {
+                    centered_ring(frame, width, color)
+                } else {
+                    outside_ring(frame, width, color)
+                };
                 return picture
                     .turned_line(x, top, ring)
                     .map(|ring| paint.layered_item(ring));

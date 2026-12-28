@@ -2386,6 +2386,7 @@ pub fn picture_fill(doc: &Document, props: NodeId) -> Option<NodeId> {
 pub struct PictureLine {
     color: DrawColor,
     width: Length,
+    centered: bool,
 }
 
 impl PictureLine {
@@ -2394,6 +2395,13 @@ impl PictureLine {
     pub fn resolve(&self, theme: &ShapeTheme) -> Option<(Rgb, Opacity, Length)> {
         let (rgb, alpha) = self.color.resolve(&theme.colors)?;
         Some((rgb, alpha, self.width))
+    }
+
+    /// Whether the line is drawn centered on the picture box with sharp miter corners rather than
+    /// wholly outside with round corners.
+    #[must_use]
+    pub const fn is_centered(&self) -> bool {
+        self.centered
     }
 }
 
@@ -2528,8 +2536,9 @@ pub fn picture_properties(
         }
         fixed
     });
+    let centered = effect::has_scene_and_sp3d(doc, props);
     let line = doc.child(props, A, "ln").and_then(|ln| {
-        let line = picture_line(doc, ln, warnings);
+        let line = picture_line(doc, ln, centered, warnings);
         let filled = color_holder(doc, ln).is_some() || other_fill(doc, ln).is_some();
         if line.is_none() && filled {
             warnings.push(Warning::FeatureNotSupported {
@@ -2553,6 +2562,7 @@ pub fn picture_properties(
 fn picture_line(
     doc: &Document,
     ln: NodeId,
+    centered: bool,
     warnings: &mut Warnings<Warning>,
 ) -> Option<PictureLine> {
     let (holder, None) = color_holder(doc, ln)? else {
@@ -2568,7 +2578,34 @@ fn picture_line(
     Some(PictureLine {
         color: DrawColor::read(doc, holder, warnings)?,
         width,
+        centered,
     })
+}
+
+/// The ring of a line of `width` drawn centered on the box `frame` with sharp miter corners (both
+/// outer and inner corners square). A line of width 0 is drawn one dot of a 300 dpi grid wide.
+#[must_use]
+pub fn centered_ring(frame: Edges<Length>, width: Length, color: Rgb) -> Item {
+    let width = width.max(THINNEST);
+    let half = width.div_toward_zero(2);
+    let inset = width - half;
+    let outer = Edges {
+        left: frame.left - half,
+        top: frame.top - half,
+        right: frame.right + half,
+        bottom: frame.bottom + half,
+    };
+    let inner = Edges {
+        left: frame.left + inset,
+        top: frame.top + inset,
+        right: frame.right - inset,
+        bottom: frame.bottom - inset,
+    };
+    let mut ring = rounded(outer, Length::ZERO);
+    if inner.left < inner.right && inner.top < inner.bottom {
+        ring.extend(rounded(inner, Length::ZERO));
+    }
+    path(ring, color, FillRule::EvenOdd)
 }
 
 /// The ring of a line of `width` drawn wholly outside the box `frame`, as a stroke with round

@@ -972,6 +972,35 @@ fn features(
     features
 }
 
+/// Whether `props` carries both `a:scene3d` and an `a:sp3d` with a non-zero bevel (`a:bevelT` or
+/// `a:bevelB`, where an omitted `w` or `h` takes the default size), extrusion (`extrusionH`), or
+/// contour (`contourW`). Quietly parses without adding warnings because callers also read `props`
+/// through [`picture_effects_of`].
+pub(crate) fn has_scene_and_sp3d(doc: &Document, props: NodeId) -> bool {
+    if doc.child(props, A, "scene3d").is_none() {
+        return false;
+    }
+    let Some(sp3d) = doc.child(props, A, "sp3d") else {
+        return false;
+    };
+    let non_zero = |node: NodeId, name: &str| {
+        doc.attribute(node, None, name)
+            .and_then(|text| text.trim().parse::<i64>().ok())
+            .is_some_and(|v| v != 0)
+    };
+    let non_zero_bevel = |name: &str| {
+        doc.child(sp3d, A, name).is_some_and(|bevel| {
+            ["w", "h"]
+                .iter()
+                .any(|n| doc.attribute(bevel, None, n).is_none() || non_zero(bevel, n))
+        })
+    };
+    non_zero_bevel("bevelT")
+        || non_zero_bevel("bevelB")
+        || non_zero(sp3d, "extrusionH")
+        || non_zero(sp3d, "contourW")
+}
+
 /// Whether the properties `props` give a 3-D look (ECMA-376 Part 1, 20.1.5): a camera
 /// (`a:scene3d/a:camera`) other than the flat view from the front (`orthographicFront`) or
 /// turned by its `a:rot`, or a shape with a bevel (`a:bevelT`, `a:bevelB`) of some size, an

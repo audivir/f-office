@@ -1021,6 +1021,126 @@ fn draws_a_picture_line_outside_the_box_with_round_outer_corners() {
 }
 
 #[test]
+fn marks_picture_line_centered_only_with_scene3d_and_nonzero_sp3d() {
+    const SCENE: &str = r#"<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d>"#;
+    let cases = [
+        ("", false),
+        (SCENE, false),
+        (r#"<a:sp3d><a:bevelT w="50800" h="16510"/></a:sp3d>"#, false),
+        (r#"<a:sp3d contourW="6350"/>"#, false),
+        (&format!("{SCENE}<a:sp3d/>"), false),
+        (
+            &format!(
+                r#"{SCENE}<a:sp3d extrusionH="0" contourW="0"><a:bevelT w="0" h="0"/></a:sp3d>"#
+            ),
+            false,
+        ),
+        (
+            &format!(r#"{SCENE}<a:sp3d><a:bevelT w="50800" h="16510"/></a:sp3d>"#),
+            true,
+        ),
+        (&format!(r"{SCENE}<a:sp3d><a:bevelT/></a:sp3d>"), true),
+        (
+            &format!(r#"{SCENE}<a:sp3d><a:bevelB w="50800" h="16510"/></a:sp3d>"#),
+            true,
+        ),
+        (&format!(r#"{SCENE}<a:sp3d contourW="6350"/>"#), true),
+        (&format!(r#"{SCENE}<a:sp3d extrusionH="63500"/>"#), true),
+    ];
+    for (extra, expected) in cases {
+        let xml = format!(
+            concat!(
+                r#"<pic:spPr xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+                r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+                r#"<a:ln w="190500"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#,
+                r#"{}</pic:spPr>"#,
+            ),
+            extra
+        );
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let props = doc.root().unwrap();
+        let mut warnings = Warnings::new();
+        let got = super::picture_properties(&doc, props, &mut warnings)
+            .line
+            .expect("solid line")
+            .is_centered();
+        assert_eq!(got, expected, "{extra}");
+    }
+}
+
+#[test]
+fn draws_a_centered_picture_line_with_sharp_miter_corners() {
+    let point = |p: i64| Length::from_units(p * Length::UNITS_PER_POINT);
+    let frame = Edges {
+        left: point(100),
+        top: point(100),
+        right: point(172),
+        bottom: point(127),
+    };
+    let Item::Path(ring) = super::centered_ring(frame, point(15), rgb(255, 255, 255)) else {
+        panic!("not a path");
+    };
+    assert_eq!(ring.fill_rule, FillRule::EvenOdd);
+    assert!(
+        !ring
+            .commands
+            .iter()
+            .any(|command| matches!(command, PathCommand::CubicTo(..))),
+        "centered ring must have sharp miter corners with no curves"
+    );
+    let ends: Vec<_> = ring
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some(*p),
+            _ => None,
+        })
+        .collect();
+    let xs: Vec<_> = ends.iter().map(|p| p.x).collect();
+    let ys: Vec<_> = ends.iter().map(|p| p.y).collect();
+    let half = point(15).div_toward_zero(2);
+    let inset = point(15) - half;
+    assert_eq!(
+        (
+            xs.iter().copied().min().unwrap(),
+            xs.iter().copied().max().unwrap()
+        ),
+        (point(100) - half, point(172) + half)
+    );
+    assert_eq!(
+        (
+            ys.iter().copied().min().unwrap(),
+            ys.iter().copied().max().unwrap()
+        ),
+        (point(100) - half, point(127) + half)
+    );
+    assert!(
+        ring.commands
+            .contains(&PathCommand::MoveTo(f_office_paint::Point {
+                x: point(100) + inset,
+                y: point(100) + inset
+            }))
+    );
+    // Odd width (1 unit) still keeps total stroke width equal to width.
+    let one = Length::from_units(1);
+    let Item::Path(thin) = super::centered_ring(frame, one, rgb(0, 0, 0)) else {
+        panic!("not a path");
+    };
+    let thin_xs: Vec<_> = thin
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some(p.x),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        thin_xs.iter().copied().min().unwrap(),
+        point(100) - super::THINNEST.div_toward_zero(2)
+    );
+}
+
+#[test]
 fn reads_canvas_background_fill_and_whole_outline() {
     let xml = concat!(
         r#"<wpc:wpc xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" "#,
