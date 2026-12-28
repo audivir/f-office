@@ -52,7 +52,7 @@ const SPACED_MARKS: [char; 10] = [
 /// hair space (1/18 em).
 const RELATION_SPACE: [char; 2] = [OPERATOR_SPACE, HAIR_SPACE];
 
-/// Running state threaded across consecutive adjacent inline `m:oMath` equations in a paragraph.
+/// Running state threaded across the adjacent equations of a paragraph.
 #[derive(Clone, Default)]
 pub(crate) struct EquationChain {
     state: PrevState,
@@ -60,56 +60,51 @@ pub(crate) struct EquationChain {
 }
 
 impl EquationChain {
-    /// Resets the chain when a drawn non-math run or container boundary separates equations.
+    /// Resets the chain when a drawn non-math run separates equations.
     pub(crate) fn reset(&mut self) {
         self.state = PrevState::default();
         self.space_size = None;
     }
 }
 
-/// Emits [`Run`]s for a [`ParsedEquation`], continuing `chain` across adjacent inline `m:oMath`
-/// equations and peeking `next` (the immediately following adjacent inline `m:oMath`, if any)
-/// for trailing-operator and cross-equation punctuation spacing.
+/// Emits [`Run`]s for a [`ParsedEquation`], continuing `chain` across adjacent equations and
+/// peeking `next` (the equation that follows directly, if any): Word spaces adjacent equations,
+/// also the `m:oMath` of one `m:oMathPara`, as one equation.
 pub(crate) fn emit_equation(
     eq: &ParsedEquation,
     chain: &mut EquationChain,
     next: Option<&ParsedEquation>,
     runs: &mut Vec<Run>,
 ) {
-    match eq.kind {
-        EquationKind::Inline => {
-            let start = runs.len();
-            let next_items = next.map_or(&[][..], |n| n.part.items.as_slice());
-            let outer_next = next_after_in_items(next_items, NextAfter::End);
-            let ctx = PartEmitContext {
-                script: eq.script,
-                outer_next,
-                next_peer: next_items.first(),
-                next_peer_tail: next_items.get(1..).unwrap_or(&[]),
-                part_end: PartEnd::EquationEnd,
-                outer_script_followed: false,
-            };
-            emit_part(&eq.part, &ctx, &mut chain.state, None, runs);
-            if let Some(eq_size) = &chain.space_size {
-                for run in runs.get_mut(start..).unwrap_or_default() {
-                    if run.props.math_space_size.is_some() {
-                        run.props.math_space_size = Some(eq_size.clone());
-                    }
-                }
-            } else {
-                chain.space_size = runs
-                    .get(start..)
-                    .unwrap_or_default()
-                    .iter()
-                    .find_map(|run| run.props.math_space_size.clone());
+    let start = runs.len();
+    let following = next.map_or(&[][..], |n| leading_items(&n.part.items));
+    let ctx = PartEmitContext::equation(eq.script).before(following);
+    emit_part(&eq.part, &ctx, &mut chain.state, None, runs);
+    if eq.kind == EquationKind::Container {
+        chain.space_size = None;
+        return;
+    }
+    let own = runs.get_mut(start..).unwrap_or_default();
+    if let Some(eq_size) = &chain.space_size {
+        for run in own {
+            if run.props.math_space_size.is_some() {
+                run.props.math_space_size = Some(eq_size.clone());
             }
         }
-        EquationKind::Container => {
-            chain.reset();
-            let mut local = PrevState::default();
-            let ctx = PartEmitContext::equation(eq.script);
-            emit_part(&eq.part, &ctx, &mut local, None, runs);
-        }
+    } else {
+        chain.space_size = own.iter().find_map(|run| run.props.math_space_size.clone());
+    }
+}
+
+/// `items` from the first item of the first equation with content, when they start with
+/// equations (`m:oMath` of an `m:oMathPara`), or else `items`.
+fn leading_items(items: &[MathItem]) -> &[MathItem] {
+    match items.split_first() {
+        Some((MathItem::Equation(part, _), rest)) => match leading_items(&part.items) {
+            [] => leading_items(rest),
+            own => own,
+        },
+        _ => items,
     }
 }
 
@@ -531,19 +526,39 @@ struct PartEmitContext<'a> {
     /// punctuation spacing applies (otherwise `None`).
     next_peer: Option<&'a MathItem>,
     next_peer_tail: &'a [MathItem],
+    /// The items of the equation that follows directly, when this part is a whole equation.
+    following: &'a [MathItem],
     /// Boundary kind at the end of this part when neither `rest` nor `next_peer` follows.
     part_end: PartEnd,
     /// True inside the base (`m:e`) of `sSub`/`sSup`/`sSubSup` so nested scripts keep `followed`.
     outer_script_followed: bool,
 }
 
-impl PartEmitContext<'_> {
+impl<'a> PartEmitContext<'a> {
+    /// This context for an equation that the items `following` of another follow directly.
+    fn before(self, following: &'a [MathItem]) -> Self {
+        Self {
+            outer_next: next_after_in_items(following, NextAfter::End),
+            following,
+            ..self
+        }
+    }
+
+    /// The `items` after the one at `index`, or else those of the equation that follows directly.
+    fn rest_after(&self, items: &'a [MathItem], index: usize) -> &'a [MathItem] {
+        match items.get(index + 1..) {
+            Some([]) | None => self.following,
+            Some(rest) => rest,
+        }
+    }
+
     const fn equation(script: MathScript) -> Self {
         Self {
             script,
             outer_next: NextAfter::End,
             next_peer: None,
             next_peer_tail: &[],
+            following: &[],
             part_end: PartEnd::EquationEnd,
             outer_script_followed: false,
         }
@@ -555,6 +570,7 @@ impl PartEmitContext<'_> {
             outer_next: NextAfter::End,
             next_peer: None,
             next_peer_tail: &[],
+            following: &[],
             part_end: PartEnd::ClosedInner,
             outer_script_followed: false,
         }
@@ -566,6 +582,7 @@ impl PartEmitContext<'_> {
             outer_next: NextAfter::from_continued(continued),
             next_peer: None,
             next_peer_tail: &[],
+            following: &[],
             part_end: PartEnd::ClosedInner,
             outer_script_followed: false,
         }
@@ -581,6 +598,7 @@ impl PartEmitContext<'_> {
             outer_next: NextAfter::from_continued(continued),
             next_peer: None,
             next_peer_tail: &[],
+            following: &[],
             part_end: if has_following_token {
                 PartEnd::DelimiterToken
             } else {
@@ -596,6 +614,7 @@ impl PartEmitContext<'_> {
             outer_next: NextAfter::End,
             next_peer: None,
             next_peer_tail: &[],
+            following: &[],
             part_end: PartEnd::ClosedInner,
             outer_script_followed: followed,
         }
@@ -625,7 +644,7 @@ fn emit_part(
         Vec::new()
     };
     for (index, item) in part.items.iter().enumerate() {
-        let rest = part.items.get(index + 1..).unwrap_or(&[]);
+        let rest = ctx.rest_after(&part.items, index);
         let run_start = runs.len();
         let next_item = rest.first().or(ctx.next_peer);
         let next_tail = if rest.is_empty() {
@@ -740,15 +759,9 @@ fn emit_item(
         }
         MathItem::Edge => state.on_edge(),
         MathItem::Equation(part, script) => {
-            let mut own = PrevState::default();
-            emit_part(
-                part,
-                &PartEmitContext::equation(*script),
-                &mut own,
-                None,
-                runs,
-            );
-            *state = own;
+            let following = leading_items(rest);
+            let inner = PartEmitContext::equation(*script).before(following);
+            emit_part(part, &inner, state, None, runs);
         }
         MathItem::FallbackRow(part, script) => {
             emit_part(part, &PartEmitContext::closed(*script), state, None, runs);
@@ -1398,6 +1411,7 @@ fn emit_accent(
                 outer_next: NextAfter::from_continued(ctx.outer_followed),
                 next_peer: ctx.next_item,
                 next_peer_tail: ctx.next_tail,
+                following: &[],
                 part_end: ctx.part_end,
                 outer_script_followed: false,
             };
@@ -1471,6 +1485,7 @@ fn emit_border_box(
                 outer_next: NextAfter::from_continued(ctx.outer_followed),
                 next_peer: ctx.next_item,
                 next_peer_tail: ctx.next_tail,
+                following: &[],
                 part_end: ctx.part_end,
                 outer_script_followed: false,
             };
@@ -1679,6 +1694,7 @@ fn emit_phantom(
             outer_next: NextAfter::End,
             next_peer: ctx.next_item,
             next_peer_tail: ctx.next_tail,
+            following: &[],
             part_end: ctx.part_end,
             outer_script_followed: false,
         };
@@ -2139,6 +2155,7 @@ fn emit_group_chr(
                 outer_next: NextAfter::End,
                 next_peer: ctx.next_item,
                 next_peer_tail: ctx.next_tail,
+                following: &[],
                 part_end: ctx.part_end,
                 outer_script_followed: false,
             };

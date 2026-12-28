@@ -21,12 +21,12 @@ pub(crate) struct ParsedEquation {
     pub(super) part: MathPart,
 }
 
-/// Whether a [`ParsedEquation`] came from an inline/continued `m:oMath` or an `m:oMathPara`.
+/// Whether a [`ParsedEquation`] came from an `m:oMath` or an `m:oMathPara`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EquationKind {
-    /// Single `m:oMath` element (may continue across adjacent inline `m:oMath` equations).
+    /// Single `m:oMath` element, whose spaces take the size of those of the equation before it.
     Inline,
-    /// `m:oMathPara` (or other container): walks its child equations independently.
+    /// `m:oMathPara` (or other container), whose equations keep the sizes of their own spaces.
     Container,
 }
 
