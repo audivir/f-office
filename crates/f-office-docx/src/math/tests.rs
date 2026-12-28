@@ -5288,3 +5288,51 @@ fn operator_break_keeps_half_width_only_when_typed_space_separates_structure() {
         assert_eq!(break_keeps_in(&xml, script), vec![expected], "{xml}");
     }
 }
+
+#[test]
+fn nested_limit_operator_spacing_recurses_through_limit_structures() {
+    let rel_space = "\u{a0}\u{200a}";
+    let bin_space = "\u{a0}";
+    let lim_low =
+        |e: &str, l: &str| format!("<m:limLow><m:e>{e}</m:e><m:lim>{l}</m:lim></m:limLow>");
+    let lim_upp =
+        |e: &str, l: &str| format!("<m:limUpp><m:e>{e}</m:e><m:lim>{l}</m:lim></m:limUpp>");
+    let rel = |ch: &str| format!("<m:r><m:t>{ch}</m:t></m:r>");
+    // Stacked relation keeps relation spacing on both sides, matching a single-level limit.
+    let nested_rel = format!(
+        "<m:r><m:t>x</m:t></m:r>{}<m:r><m:t>y</m:t></m:r>",
+        lim_upp(&lim_low(&rel("\u{27F6}"), &rel("n")), &rel("k"))
+    );
+    let flipped_rel = format!(
+        "<m:r><m:t>x</m:t></m:r>{}<m:r><m:t>y</m:t></m:r>",
+        lim_low(&lim_upp(&rel("\u{27F6}"), &rel("k")), &rel("n"))
+    );
+    for xml in [nested_rel, flipped_rel] {
+        let out = texts(&display_runs(&xml)).join("");
+        assert!(
+            out.contains(&format!("\u{1D465}{rel_space}\u{27F6}"))
+                && out.contains(&format!("{rel_space}\u{1D466}")),
+            "expected relation spacing around stacked ⟶: {out:?}"
+        );
+    }
+    // Stacked binary operator (×) keeps binary spacing; Sign (+) gets none.
+    let nested_bin = format!(
+        "<m:r><m:t>x</m:t></m:r>{}<m:r><m:t>y</m:t></m:r>",
+        lim_upp(&lim_low(&rel("×"), &rel("n")), &rel("k"))
+    );
+    let bin_out = texts(&display_runs(&nested_bin)).join("");
+    assert!(
+        bin_out.contains(&format!("\u{1D465}{bin_space}×"))
+            && bin_out.contains(&format!("{bin_space}\u{1D466}")),
+        "expected binary spacing around stacked ×: {bin_out:?}"
+    );
+    let nested_sign = format!(
+        "<m:r><m:t>x</m:t></m:r>{}<m:r><m:t>y</m:t></m:r>",
+        lim_upp(&lim_low(&rel("+"), &rel("n")), &rel("k"))
+    );
+    let sign_out = texts(&display_runs(&nested_sign)).join("");
+    assert!(
+        !sign_out.contains(bin_space) && !sign_out.contains('\u{200a}'),
+        "expected no binary/relation spacing around stacked + (Sign): {sign_out:?}"
+    );
+}

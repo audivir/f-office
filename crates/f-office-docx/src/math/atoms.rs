@@ -571,6 +571,9 @@ impl MathPart {
             }
             MathItem::Structure(s) => match &s.kind {
                 StructureKind::GroupChr(gc) if gc.single_op.is_some() => Some(LimitBaseSpace::Thin),
+                StructureKind::Limit(inner) => {
+                    inner.base.as_ref().and_then(Self::single_operator_base)
+                }
                 _ => None,
             },
             _ => None,
