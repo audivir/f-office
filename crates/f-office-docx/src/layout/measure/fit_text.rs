@@ -194,7 +194,7 @@ fn fit_multi_span(
         adjust_span_tail(shaper, pieces, last_idx, last_ext_auto, deficit);
     } else if compressed && deficit > FIT_TEXT_RESIDUAL_FLOOR {
         expand_compressed_residual(shaper, pieces, glyphs, deficit, last_idx, last_ext_auto);
-    } else if !compressed && deficit > Length::ZERO {
+    } else if !compressed && deficit > FIT_TEXT_RESIDUAL_FLOOR {
         expand_span(shaper, pieces, glyphs, deficit, last_idx);
     }
 }
@@ -338,11 +338,8 @@ fn restore_original_fit(
             let cells = saved_spacing_cells(shaper, glyph, full);
             let own_adv = glyph.advance - auto_part;
             let extra = (sp * cells).max(-own_adv);
-            shaper.record_own_width(glyph);
-            glyph.advance += extra;
-            if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
-                glyph.spacing += own;
-            }
+            let rounded = (extra == sp * cells).then_some((sp, cells));
+            apply_fit_spacing(shaper, glyph, extra, rounded);
         }
     }
 }
@@ -419,12 +416,13 @@ fn span_natural_width(
         } else {
             auto_part
         };
-        total += scaled + spacing + internal_auto;
+        total += scaled + g.counted + spacing + internal_auto;
     }
     total
 }
 
-/// Sum of the current glyph advances inside `glyphs`, excluding external `last_ext_auto`.
+/// Sum of the current glyph advances inside `glyphs`, excluding external `last_ext_auto` and
+/// including each synthetic bold glyph's counted font unit (`Glyph::counted`).
 fn span_current_width(
     pieces: &[Piece],
     glyphs: &[(usize, bool)],
@@ -434,11 +432,12 @@ fn span_current_width(
     let mut total = Length::ZERO;
     for &(idx, _) in glyphs {
         if let Some(Piece::Glyph(g)) = pieces.get(idx) {
-            total += if idx == last_idx {
+            let own = if idx == last_idx {
                 g.advance - last_ext_auto
             } else {
                 g.advance
             };
+            total += own + g.counted;
         }
     }
     total
@@ -514,11 +513,7 @@ fn expand_compressed_residual(
             };
             let cells = if balanced && full { 2 } else { 1 };
             let extra = step * cells;
-            shaper.record_own_width(glyph);
-            glyph.advance += extra;
-            if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
-                glyph.spacing += own;
-            }
+            apply_fit_spacing(shaper, glyph, extra, Some((step, cells)));
             added += extra;
         }
     }
@@ -581,6 +576,7 @@ fn expand_span(
     if unit_twips <= 0 {
         return;
     }
+    let step = Length::from_units(unit_twips * Length::UNITS_PER_TWIP);
     let mut added = Length::ZERO;
     for (&(idx, _), &weight) in inner.iter().zip(&weights) {
         let extra = Length::from_units(
@@ -595,22 +591,44 @@ fn expand_span(
         }
         added += extra;
         if let Some(Piece::Glyph(glyph)) = pieces.get_mut(idx) {
-            shaper.record_own_width(glyph);
-            glyph.advance += extra;
-            if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
-                glyph.spacing += own;
-            }
+            apply_fit_spacing(shaper, glyph, extra, rounded_spacing_cells(extra, step));
         }
     }
     let remainder = deficit - added;
     if remainder > Length::ZERO
         && let Some(Piece::Glyph(last)) = pieces.get_mut(last_idx)
     {
-        shaper.record_own_width(last);
-        last.advance += remainder;
-        if let Some(own) = shaper.settings().spacing_on_its_own(remainder) {
-            last.spacing += own;
-        }
+        apply_fit_spacing(shaper, last, remainder, None);
+    }
+}
+
+/// Returns `(step, cells)` when `extra` is an exact 1- or 2-cell multiple of `step`.
+fn rounded_spacing_cells(extra: Length, step: Length) -> Option<(Length, i64)> {
+    if extra == step * 2 {
+        Some((step, 2))
+    } else if extra == step {
+        Some((step, 1))
+    } else {
+        None
+    }
+}
+
+/// Adds `extra` spacing to `glyph` inside a `w:fitText` span, recording the base half-cell
+/// `run_spacing` and line-fit rounding when `rounded` gives `(step, cells)`.
+fn apply_fit_spacing(
+    shaper: &Shaper<'_>,
+    glyph: &mut crate::text::Glyph,
+    extra: Length,
+    rounded: Option<(Length, i64)>,
+) {
+    shaper.record_own_width(glyph);
+    if let Some((step, cells)) = rounded {
+        glyph.run_spacing = step;
+        glyph.fit_rounding += shaper.settings().spacing_fit_rounding(step, cells);
+    }
+    glyph.advance += extra;
+    if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
+        glyph.spacing += own;
     }
 }
 

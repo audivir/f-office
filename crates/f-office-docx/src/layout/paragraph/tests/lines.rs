@@ -3050,24 +3050,30 @@ fn glyph_xs_by_line(list: &f_office_paint::DisplayList) -> Vec<Vec<i64>> {
     xs_by_line
 }
 
+struct FullEmEastAsian;
+
+impl crate::Fonts for FullEmEastAsian {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        crate::layout::testing::Fake.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        crate::layout::testing::Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph > 0xFF { 1000 } else { 500 })
+    }
+}
+
 /// The places of the glyphs of each line of `body`, in an East Asian face with full-em and half-em
 /// glyphs, under `w:balanceSingleByteDoubleByteWidth` and `w:useFELayout`.
 fn balanced_full_em_lines(body: &str) -> Vec<Vec<i64>> {
-    use f_office_fonts::{FamilyName, FontId};
-
-    struct FullEmEastAsian;
-    impl crate::Fonts for FullEmEastAsian {
-        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
-            crate::layout::testing::Fake.face(family, bold, italic)
-        }
-        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
-            crate::layout::testing::Fake.glyph(font, ch)
-        }
-        fn advance(&self, _font: FontId, glyph: u32) -> Option<u16> {
-            Some(if glyph > 0xFF { 1000 } else { 500 })
-        }
-    }
-
     let styles = format!(
         r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
     );
@@ -3124,6 +3130,113 @@ fn fit_text_counts_the_saved_spacing_of_a_balanced_space_twice() {
     // The fit misses 920 twips: the 80 twips that the unspaced glyphs leave spread by 13 for each
     // half cell.
     assert_eq!(fitted(920), [0, 266, 412, 678, 920]);
+}
+
+#[test]
+fn fit_text_rounds_doubled_cell_spacing_per_half_cell_and_respects_residual_floor() {
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let (_, mut quirks) = crate::layout::testing::on_base();
+    quirks.device_advance = crate::quirks::DeviceAdvance::ExtrasOnTheirOwn;
+    let device = crate::grid::Device::per_inch_with(600, |p| {
+        p.with_variant(crate::quirks::DeviceAdvance::ExtrasOnTheirOwn)
+    });
+    let mut shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
+
+    // 6 full-em 12 pt chars = 1440 twips; 5 inner gaps * 2 * 15 twips = 150 twips -> 1590 twips.
+    // On a 600-dpi device (1 dot = 0.12 pt = 3048 units), 15 twips = 6.25 dots -> 2 * round(6.25)
+    // = 12 dots (not round(12.5) = 13 dots), so the first step is 100 + 12 = 112 dots for plain,
+    // pre-fitted, and freshly expanded spans alike. And a 10-twip (0.50 pt) fresh deficit does
+    // not expand.
+    let body = concat!(
+        r#"<w:p><w:r><w:rPr><w:spacing w:val="15"/><w:fitText w:val="1590" w:id="1"/></w:rPr><w:t>漢漢漢漢漢</w:t></w:r><w:r><w:rPr><w:fitText w:val="1590" w:id="1"/></w:rPr><w:t>字</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:fitText w:val="1590" w:id="2"/></w:rPr><w:t>漢漢漢漢漢字</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:spacing w:val="15"/></w:rPr><w:t>漢漢漢漢漢</w:t></w:r><w:r><w:t>字</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:fitText w:val="1450" w:id="3"/></w:rPr><w:t>漢漢漢漢漢字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    let list = crate::layout::testing::pass_on(
+        body,
+        (&styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&FullEmEastAsian as &dyn crate::Fonts, shaper),
+    )
+    .list;
+    let lines = glyph_xs_by_line(&list);
+    let dot = device.dots(1).units();
+    assert_eq!(lines.len(), 4);
+    assert_eq!((lines[0][1] - lines[0][0]) / dot, 112);
+    assert_eq!((lines[1][1] - lines[1][0]) / dot, 112);
+    assert_eq!((lines[2][1] - lines[2][0]) / dot, 112);
+    // Fresh deficit == 0.50 pt (FIT_TEXT_RESIDUAL_FLOOR): stays unexpanded (6 * 100 = 600 dots).
+    assert_eq!((lines[3][6] - lines[3][0]) / dot, 600);
+}
+
+#[test]
+fn fit_text_counts_synthetic_bold_font_unit_in_prefit_width() {
+    use f_office_fonts::{FamilyName, FontId};
+
+    struct SyntheticBold256;
+    impl crate::Fonts for SyntheticBold256 {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
+            face.metrics.units_per_em = 256;
+            face.synthetic_bold = bold;
+            Some(face)
+        }
+        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, _font: FontId, glyph: u32) -> Option<u16> {
+            Some(if glyph > 0xFF { 256 } else { 128 })
+        }
+    }
+
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let (device, mut quirks) = crate::layout::testing::on_base();
+    quirks.synthetic_bold_width = crate::quirks::SyntheticBoldWidth::CountsAFontUnit;
+    let mut shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
+
+    // 9 full-em 20 pt chars in a 256-UPM synthetic bold face:
+    //   9 * 400 twips + 9 * (400 / 256) twips (14.0625 twips) + 8 * 2 * 151 twips = 6030.0625 twips.
+    // Without counting the 9 bold font units (0.703 pt > 0.50 pt floor), prefit misses target=6030,
+    // refits, and dumps a +0.70 pt remainder onto the final glyph's advance.
+    let body = r#"<w:p><w:r><w:rPr><w:b/><w:spacing w:val="151"/><w:fitText w:val="6030" w:id="1"/></w:rPr><w:t>漢漢漢漢漢漢漢漢</w:t></w:r><w:r><w:rPr><w:b/><w:fitText w:val="6030" w:id="1"/></w:rPr><w:t>字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#;
+    let list = crate::layout::testing::pass_on(
+        body,
+        (&styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&SyntheticBold256 as &dyn crate::Fonts, shaper),
+    )
+    .list;
+    let lines = glyph_xs_by_line(&list);
+    assert_eq!(lines.len(), 1);
+    let xs = &lines[0];
+    // Final glyph advance (`|` - `字`) stays 20 pt (not 20.70 pt from a dumped expansion remainder).
+    let last_step = xs[9] - xs[8];
+    let em = 20 * 25_400;
+    assert!(
+        (last_step - em).abs() <= 25_400 / 10,
+        "expected unexpanded 20 pt final glyph advance, got {last_step} (em={em})"
+    );
 }
 
 /// The run of an inline rectangle filled black, 1 inch wide and `high` twips high.
