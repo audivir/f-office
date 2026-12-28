@@ -42,6 +42,9 @@ use super::{Layout, Resolved, Within};
 pub(super) struct MeasuredParagraph {
     direction: ParagraphDirection,
     rule_room: RuleRoom,
+    /// The room of an equation array that fills its column. `None` keeps the array as wide as
+    /// its cells: without a room yet ([`RuleRoom::Open`]), and beside right-to-left text.
+    array_room: Option<ColumnRoom>,
 }
 
 /// The measured pieces of a paragraph's runs together with per-run grid, fit-text, and
@@ -98,12 +101,13 @@ mod snap_cells;
 mod structures;
 mod warichu;
 
-use gap_minimums::Stacked;
 pub(super) use gap_minimums::bar_edges;
+use gap_minimums::{Between, Stacked};
 use grown_delimiters::Grown;
 use horizontal_rules::RuleRoom;
 pub(super) use hyphen_points::HyphenRun;
 use hyphen_points::WordRules;
+use matrices::ColumnRoom;
 use structures::{OpenStructures, close_equation_end, last_italic_correction};
 
 /// The most that each space of a justified line may shrink: a quarter of its width. To take one
@@ -737,6 +741,27 @@ pub(super) struct OpenStack {
     second: Option<usize>,
     align: StackAlign,
     lead: Length,
+    /// How far the bar runs past the wider part on each side.
+    beyond: Length,
+    /// The face and the gap minimum of a fraction without a bar.
+    barless: Option<(FaceIndex, GapMinimum)>,
+}
+
+impl OpenStack {
+    /// A stack without a bar whose first part starts at the end of `pieces`, after a shift.
+    fn without_bar(pieces: &mut Vec<Piece>, align: StackAlign, lead: Length) -> Self {
+        let first = pieces.len();
+        pieces.push(Piece::Shift(Length::ZERO));
+        Self {
+            bar: None,
+            first,
+            second: None,
+            align,
+            lead,
+            beyond: Length::ZERO,
+            barless: None,
+        }
+    }
 }
 
 /// Places the mark of a stack of two parts in `pieces`, such as a stacked fraction or the
@@ -760,7 +785,26 @@ pub(super) fn stack(
     mark: StackMark,
     (face, lead, correction): (Option<FaceIndex>, Length, &SpanCorrection<'_>),
 ) -> Option<Stacked> {
+    let (mark, beyond) = match mark {
+        StackMark::StartAroundFraction(minimum) => (
+            StackMark::Start {
+                bar: Some(minimum),
+                centered: true,
+            },
+            lead,
+        ),
+        mark => (mark, Length::ZERO),
+    };
     match mark {
+        StackMark::StartAroundFraction(_) => None,
+        StackMark::StartWithoutBar(minimum) => {
+            let stack = OpenStack::without_bar(pieces, StackAlign::Center, Length::ZERO);
+            open.push(OpenStack {
+                barless: face.map(|face| (face, minimum)),
+                ..stack
+            });
+            None
+        }
         StackMark::Start { bar, centered } => {
             let bar = bar.zip(face).map(|(minimum, face)| {
                 pieces.push(Piece::Bar {
@@ -779,30 +823,22 @@ pub(super) fn stack(
                     StackAlign::Left
                 },
                 lead: Length::ZERO,
+                beyond,
+                barless: None,
             });
             pieces.push(Piece::Shift(Length::ZERO));
             None
         }
         StackMark::StartBeside(_) => {
-            open.push(OpenStack {
-                bar: None,
-                first: pieces.len(),
-                second: None,
-                align: StackAlign::Left,
-                lead,
-            });
-            pieces.push(Piece::Shift(Length::ZERO));
+            open.push(OpenStack::without_bar(pieces, StackAlign::Left, lead));
             None
         }
         StackMark::StartRight => {
-            open.push(OpenStack {
-                bar: None,
-                first: pieces.len(),
-                second: None,
-                align: StackAlign::Right,
-                lead: Length::ZERO,
-            });
-            pieces.push(Piece::Shift(Length::ZERO));
+            open.push(OpenStack::without_bar(
+                pieces,
+                StackAlign::Right,
+                Length::ZERO,
+            ));
             None
         }
         StackMark::Middle => {
@@ -812,53 +848,65 @@ pub(super) fn stack(
             pieces.push(Piece::Shift(Length::ZERO));
             None
         }
-        StackMark::End => {
-            let stack = open.pop()?;
-            let end = pieces.len();
-            let middle = stack.second.unwrap_or(end);
-            let parts = end;
-            // Each part's advance and the correction past it.
-            let width = |range: std::ops::Range<usize>| -> (Length, Length) {
-                let span = pieces.get(range).unwrap_or(&[]);
-                let past = stack.bar.map_or(Length::ZERO, |_| correction(span));
-                (span.iter().map(advance).sum(), past)
-            };
-            let (first, first_past) = width(stack.first + 1..middle);
-            let (second, second_past) = width((middle + 1).min(end)..end);
-            let wide = (first + first_past).max(second + second_past);
-            let before = |part: Length| match stack.align {
-                StackAlign::Left => Length::ZERO,
-                StackAlign::Center => (wide - part).div_toward_zero(2),
-                StackAlign::Right => wide - part,
-            };
-            let (before_first, before_second) = (
-                before(first + first_past) - stack.lead,
-                before(second + second_past),
-            );
-            // The wider part ends at `wide` unless the first part starts to the left.
-            let end = (before_first + first + first_past).max(before_second + second + second_past);
-            let shift = |at: usize, by: Length, pieces: &mut Vec<Piece>| {
-                if let Some(piece) = pieces.get_mut(at) {
-                    *piece = Piece::Shift(by);
-                }
-            };
-            shift(stack.first, before_first, pieces);
-            if let Some(middle) = stack.second {
-                shift(middle, before_second - before_first - first, pieces);
-            }
-            pieces.push(Piece::Shift(end - before_second - second));
-            if let Some(Piece::Bar { width, .. }) = stack.bar.and_then(|(at, _)| pieces.get_mut(at))
-            {
-                *width = end;
-            }
-            stack.bar.map(|(bar, minimum)| Stacked {
-                bar,
-                minimum,
-                numerator: stack.first + 1..middle,
-                denominator: (middle + 1).min(parts)..parts,
-            })
-        }
+        StackMark::End => close_stack(&open.pop()?, pieces, correction),
     }
+}
+
+/// Places the parts of `stack`, which ends at the end of `pieces`, with the `correction` past
+/// each part of a stack with a bar.
+fn close_stack(
+    stack: &OpenStack,
+    pieces: &mut Vec<Piece>,
+    correction: &SpanCorrection<'_>,
+) -> Option<Stacked> {
+    let end = pieces.len();
+    let middle = stack.second.unwrap_or(end);
+    let parts = end;
+    // Each part's advance and the correction past it.
+    let width = |range: std::ops::Range<usize>| -> (Length, Length) {
+        let span = pieces.get(range).unwrap_or(&[]);
+        let past = stack.bar.map_or(Length::ZERO, |_| correction(span));
+        (span.iter().map(advance).sum(), past)
+    };
+    let (first, first_past) = width(stack.first + 1..middle);
+    let (second, second_past) = width((middle + 1).min(end)..end);
+    let wide = (first + first_past).max(second + second_past) + stack.beyond * 2;
+    let before = |part: Length| match stack.align {
+        StackAlign::Left => Length::ZERO,
+        StackAlign::Center => (wide - part).div_toward_zero(2),
+        StackAlign::Right => wide - part,
+    };
+    let (before_first, before_second) = (
+        before(first + first_past) - stack.lead,
+        before(second + second_past),
+    );
+    // The wider part ends at `wide` unless the first part starts to the left.
+    let end = (before_first + first + first_past).max(before_second + second + second_past)
+        + stack.beyond;
+    let shift = |at: usize, by: Length, pieces: &mut Vec<Piece>| {
+        if let Some(piece) = pieces.get_mut(at) {
+            *piece = Piece::Shift(by);
+        }
+    };
+    shift(stack.first, before_first, pieces);
+    if let Some(middle) = stack.second {
+        shift(middle, before_second - before_first - first, pieces);
+    }
+    pieces.push(Piece::Shift(end - before_second - second));
+    if let Some(Piece::Bar { width, .. }) = stack.bar.and_then(|(at, _)| pieces.get_mut(at)) {
+        *width = end;
+    }
+    let between = match (stack.bar, stack.barless) {
+        (Some((bar, minimum)), _) => Some((Between::Bar(bar), minimum)),
+        (None, Some((face, minimum))) => Some((Between::Gap(face), minimum)),
+        (None, None) => None,
+    };
+    between.map(|(between, minimum)| Stacked {
+        between,
+        minimum,
+        numerator: stack.first + 1..middle,
+        denominator: (middle + 1).min(parts)..parts,
+    })
 }
 
 /// Returns the `(first, end)` glyph spans of all auto-numbered footnote and endnote references
@@ -1490,11 +1538,45 @@ fn without_extension(name: &str) -> &str {
 }
 
 impl Layout<'_> {
+    /// Resolves the cascade ([`Self::resolve_shared`]). A display equation loses its indents
+    /// when a part of it without a place to break is wider than the room that they leave in
+    /// the column.
+    pub(super) fn resolve(&mut self, paragraph: &Paragraph) -> Resolved {
+        let mut resolved = self.resolve_shared(paragraph);
+        if self.outgrows_its_indents(paragraph, &resolved) {
+            let props = Rc::make_mut(&mut resolved.props);
+            props.indent_left = None;
+            props.indent_right = None;
+            props.indent_first = None;
+        }
+        resolved
+    }
+
+    /// Whether `paragraph` is a display equation with indents, of which a part without a place
+    /// to break does not fit on its line.
+    fn outgrows_its_indents(&mut self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
+        let props = &resolved.props;
+        let indents = [props.indent_left, props.indent_right, props.indent_first];
+        let indented = (indents.into_iter().flatten()).any(|indent| indent != Length::ZERO);
+        if !indented || !props.internal.display_equation() {
+            return false;
+        }
+        let (pieces, _, _, dropped_lead) =
+            self.paragraph_pieces(paragraph, resolved, false, self.rule_room_of(props));
+        // negative indents do not widen the room beyond the column.
+        let mut frame = self.frame_with(resolved, dropped_lead);
+        frame.first_width = frame.first_width.min(self.column.width);
+        frame.width = frame.width.min(self.column.width);
+        break_lines(&pieces, &frame)
+            .iter()
+            .any(|line| line.kept.is_some_and(|fit| !fit.fits()))
+    }
+
     /// Resolves the cascade. A list level's paragraph properties come after the paragraph style
     /// and before the direct properties. A paragraph with the inputs of the last paragraph
     /// whose cascade another may share ([`Self::resolve_cascade`]) shares that paragraph's
     /// properties ([`super::ResolvedReuse`]).
-    pub(super) fn resolve(&mut self, paragraph: &Paragraph) -> Resolved {
+    fn resolve_shared(&mut self, paragraph: &Paragraph) -> Resolved {
         let line_pitch = self.section.spacing_line_pitch;
         if let Some(reuse) = self
             .resolved_reuse
@@ -1884,19 +1966,21 @@ impl Layout<'_> {
     /// In compatibility mode 15+ (`aligns_table_edge`), negative right indents are ignored; in
     /// earlier modes, negative right indents reduce the cell's right margin and list paragraphs
     /// add their hanging indent. Returns `None` for an empty paragraph. A horizontal rule has no
-    /// room yet ([`RuleRoom::Open`]).
+    /// room yet, and an equation array that fills its column takes `grid_width`, the width that
+    /// the table's grid gives the cell's content ([`RuleRoom::Cell`]).
     pub(super) fn least_width(
         &mut self,
         paragraph: &Paragraph,
         resolved: &Resolved,
         margin_left: Length,
         margin_right: Length,
+        grid_width: Length,
     ) -> Option<Length> {
         let (pieces, _, _, dropped_lead) = self.paragraph_pieces(
             paragraph,
             resolved,
             self.drops_leading_break_space(),
-            RuleRoom::Open,
+            RuleRoom::Cell(grid_width),
         );
         let mut frame = self.frame_with(resolved, dropped_lead);
         // A paragraph that names no East Asian language can break East Asian text in its least
@@ -2022,18 +2106,20 @@ impl Layout<'_> {
     /// [`Self::unbroken_width`] (for textboxes), an empty or space-only paragraph contributes zero
     /// rather than a pilcrow (`¶`) or space advance, negative left indents beyond `margin_left`
     /// reduce the line width, and negative right indents are ignored. A horizontal rule has no
-    /// room yet ([`RuleRoom::Open`]).
+    /// room yet, and an equation array that fills its column takes `grid_width`, as in
+    /// [`Self::least_width`].
     pub(super) fn cell_unbroken_width(
         &mut self,
         paragraph: &Paragraph,
         resolved: &Resolved,
         margin_left: Length,
+        grid_width: Length,
     ) -> Length {
         let (pieces, _, _, dropped_lead) = self.paragraph_pieces(
             paragraph,
             resolved,
             self.drops_leading_break_space(),
-            RuleRoom::Open,
+            RuleRoom::Cell(grid_width),
         );
         if pieces.is_empty() || crate::lines::is_empty_list_pieces(&pieces) {
             return Length::ZERO;
@@ -2141,6 +2227,18 @@ impl Layout<'_> {
         )
     }
 
+    /// The room of the equation arrays of a paragraph with `props`, whose lines take the room
+    /// `rule_room`. A right-to-left paragraph has one only as a display equation.
+    fn paragraph_array_room(&self, props: &ParaProps, rule_room: RuleRoom) -> Option<ColumnRoom> {
+        let width = match rule_room {
+            RuleRoom::Open => return None,
+            RuleRoom::Cell(width) => width,
+            RuleRoom::Line { .. } => self.column.width,
+        };
+        (!props.flags().bidi || props.internal.display_equation())
+            .then(|| self.array_room_of(props, width))
+    }
+
     /// Measures a paragraph into its pieces, with its list label, and returns them with the
     /// face of its paragraph mark and the features that its runs and its label that draw text
     /// show. A horizontal rule of the paragraph takes the room `rule_room`.
@@ -2185,6 +2283,7 @@ impl Layout<'_> {
         let measured = MeasuredParagraph {
             direction,
             rule_room,
+            array_room: self.paragraph_array_room(&resolved.props, rule_room),
         };
         let outer_measured = std::mem::replace(&mut self.measured, measured);
         let offset = pieces.len();
@@ -2584,6 +2683,19 @@ impl Layout<'_> {
         self.frame_with(resolved, false)
     }
 
+    /// The paragraph's indents at the start and at the end of its lines. Those of a display
+    /// equation in a right-to-left paragraph change places on a target that leaves them on the
+    /// sides of their names (`DisplayEquationIndents::AsWritten`), except in a table cell.
+    fn side_indents(&self, props: &ParaProps) -> (Length, Length) {
+        let left = props.indent_left.unwrap_or(Length::ZERO);
+        let right = props.indent_right.unwrap_or(Length::ZERO);
+        if self.column.cell.is_none() && props.flags().bidi && props.internal.display_equation() {
+            decisions::display_equation_side_indents(&self.context.quirks, (left, right))
+        } else {
+            (left, right)
+        }
+    }
+
     /// Physical `(left, right)` display-equation margins (`m:lMargin`/`m:rMargin`), swapped into
     /// logical frame indents under `<w:bidi/>` so `Frame::on_page` restores physical left/right.
     fn display_math_margins(&self, props: &ParaProps) -> (Length, Length) {
@@ -2599,6 +2711,21 @@ impl Layout<'_> {
         } else {
             (left, right)
         }
+    }
+
+    /// The room of an equation array that fills its column (`m:maxDist`) in a paragraph of the
+    /// properties `props`, in a column `width` wide.
+    fn array_room_of(&self, props: &ParaProps, width: Length) -> ColumnRoom {
+        let (math_left, math_right) = self.display_math_margins(props);
+        let (indent_left, indent_right) = self.side_indents(props);
+        let start = indent_left + math_left;
+        let end = indent_right + self.grid_right_indent(props) + math_right;
+        let (left, right) = if props.flags().bidi {
+            (end, start)
+        } else {
+            (start, end)
+        };
+        ColumnRoom { width, left, right }
     }
 
     /// Where the paragraph's equations stand ([`EquationLines`]): in lines of text, or in a
@@ -2665,9 +2792,9 @@ impl Layout<'_> {
         let (indent_after_custom, no_hanging_stop) = self.numbering_indent_compat();
         let indent_last = !dropped_lead && resolved.label.is_some() && indent_after_custom;
         let (math_left, math_right) = self.display_math_margins(props);
-        let left = props.indent_left.unwrap_or(Length::ZERO) + math_left;
-        let right =
-            props.indent_right.unwrap_or(Length::ZERO) + self.grid_right_indent(props) + math_right;
+        let (indent_left, indent_right) = self.side_indents(props);
+        let left = indent_left + math_left;
+        let right = indent_right + self.grid_right_indent(props) + math_right;
         // A label that ends or is centered at the start of the first line starts before it.
         let first = if dropped_lead {
             Length::ZERO
@@ -2676,10 +2803,9 @@ impl Layout<'_> {
         };
         // The first line of a run-on paragraph can take the indents of its lead.
         let opening = resolved.first_line_props().unwrap_or(props);
-        let opening_left = opening.indent_left.unwrap_or(Length::ZERO) + math_left;
-        let opening_right = opening.indent_right.unwrap_or(Length::ZERO)
-            + self.grid_right_indent(opening)
-            + math_right;
+        let (indent_left, indent_right) = self.side_indents(opening);
+        let opening_left = indent_left + math_left;
+        let opening_right = indent_right + self.grid_right_indent(opening) + math_right;
         let opening_first = if dropped_lead {
             Length::ZERO
         } else {
@@ -3231,6 +3357,13 @@ impl Layout<'_> {
                     _ => None,
                 })
                 .unwrap_or_else(|| self.shaper.italic_correction(face, operator)),
+            (StackMark::StartAroundFraction(_), Some(face)) => {
+                let (num, den) = crate::params::FRACTION_AROUND_FRACTION;
+                self.shaper
+                    .faces()
+                    .get(face)
+                    .map_or(Length::ZERO, |face| (face.size * num).div_round(den))
+            }
             _ => Length::ZERO,
         };
         let correction = |part: &[Piece]| last_italic_correction(&self.shaper, part);
@@ -3901,7 +4034,7 @@ impl Layout<'_> {
             (&mut self.shaper, self.device, &self.context.quirks),
             pieces,
             content,
-            props,
+            (props, self.measured.array_room),
         );
     }
 

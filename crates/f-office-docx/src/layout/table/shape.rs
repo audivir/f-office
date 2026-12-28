@@ -237,6 +237,8 @@ pub(super) struct CellMeasureStyle {
     pub(super) style: TableStyle,
     pub(super) margin_left: Length,
     pub(super) margin_right: Length,
+    /// The width of the cell's grid columns between its margins.
+    pub(super) grid_width: Length,
 }
 
 /// Computes the resolved [`CellMeasureStyle`] for every cell of `table` before column widths are
@@ -259,11 +261,18 @@ pub(super) fn cell_styles_and_margins(
                         style: grid.region_style(row, *span),
                         margin_left: margins.left,
                         margin_right: margins.right,
+                        grid_width: grid_width(table, *span) - margins.left - margins.right,
                     }
                 })
                 .collect()
         })
         .collect()
+}
+
+/// The width that the grid of `table` gives the columns of `span`.
+fn grid_width(table: &Table, span: Span) -> Length {
+    let columns = table.grid.get(span.first..span.end.min(table.grid.len()));
+    columns.unwrap_or_default().iter().copied().sum()
 }
 
 /// Computes the resolved [`CellMeasureStyle`] for a single cell `(row, cell)` of `table` before
@@ -282,6 +291,7 @@ pub(super) fn cell_style_and_margins(
         style: grid.region_style(row, span),
         margin_left: margins.left,
         margin_right: margins.right,
+        grid_width: grid_width(table, span) - margins.left - margins.right,
     })
 }
 

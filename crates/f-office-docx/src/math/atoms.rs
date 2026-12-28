@@ -207,7 +207,9 @@ impl StructureKind {
                 .into_iter()
                 .flatten()
                 .collect(),
-            Self::Grid(g) => g.rows.iter_mut().flatten().map(|(_, part)| part).collect(),
+            Self::Grid(g) => (g.rows.iter_mut().flatten().map(|(_, part)| part))
+                .chain(g.numbers.iter_mut().flatten())
+                .collect(),
             Self::Script(s) => match &mut s.parts {
                 ScriptParts::Single(children) => children
                     .iter_mut()
@@ -373,6 +375,8 @@ pub(super) struct GridAtom {
     pub(super) placeholder_empty: bool,
     pub(super) aligned: bool,
     pub(super) rows: Vec<Vec<(CellJustification, MathPart)>>,
+    /// The equation number of each row of an equation array: what follows its first `#`.
+    pub(super) numbers: Vec<Option<MathPart>>,
 }
 
 /// Child element of an `m:sSub` or `m:sSup` structure in document order.
@@ -520,6 +524,22 @@ impl MathPart {
     /// Whether the last non-space item of this part is a fraction (`m:f`).
     pub(super) fn ends_with_fraction(&self) -> bool {
         self.last_non_space().is_some_and(MathItem::is_fraction)
+    }
+
+    /// Whether this part is one fraction with a drawn bar alone.
+    pub(super) fn is_barred_fraction(&self) -> bool {
+        let item = self.first_non_space();
+        let mut items = self.items.iter();
+        let alone = items.all(|other| {
+            item.is_some_and(|item| std::ptr::eq(item, other))
+                || matches!(other, MathItem::MathRun(run) if run.text.trim().is_empty())
+        });
+        alone
+            && matches!(
+                item,
+                Some(MathItem::Structure(s))
+                    if matches!(&s.kind, StructureKind::Fraction(f) if f.kind == FractionKind::Bar)
+            )
     }
 
     /// If this part holds a single math run whose shown text is one binary or relation operator,

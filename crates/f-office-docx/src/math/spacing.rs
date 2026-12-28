@@ -26,7 +26,8 @@ use super::atoms::{
 };
 use super::classes::{OperatorClass, operator_class, ranks_low};
 use super::{
-    EM_QUAD, EN_QUAD, FRACTION_SLASH, HAIR_SPACE, OPERATOR_SPACE, THIN_SPACE, letter, shown,
+    EM_QUAD, EN_QUAD, FRACTION_SLASH, HAIR_SPACE, NUMBER_SIGN, OPERATOR_SPACE, THIN_SPACE, letter,
+    shown,
 };
 
 /// The invisible placeholder glyph (DOTTED SQUARE, U+2B1A) reserved for an unhidden empty math
@@ -915,7 +916,7 @@ fn without_taken_spaces(text: &str, before: TrailingPunct) -> &str {
     }
 }
 
-fn run_text(run: &Run) -> Option<&str> {
+pub(super) fn run_text(run: &Run) -> Option<&str> {
     run.content.iter().find_map(|c| match c {
         Content::Text(t) => Some(t.as_str()),
         _ => None,
@@ -1289,11 +1290,20 @@ fn emit_stacked_fraction(
     } else {
         crate::body::GapMinimum::Line
     };
-    let bar = drawn_bar.then_some(minimum);
-    runs.push(control.mark(Content::Stack(StackMark::Start {
-        bar,
-        centered: true,
-    })));
+    let mut parts = [&f.num, &f.den].into_iter().flatten();
+    let start = if drawn_bar {
+        if parts.any(MathPart::is_barred_fraction) {
+            StackMark::StartAroundFraction(minimum)
+        } else {
+            StackMark::Start {
+                bar: Some(minimum),
+                centered: true,
+            }
+        }
+    } else {
+        StackMark::StartWithoutBar(minimum)
+    };
+    runs.push(control.mark(Content::Stack(start)));
     state.on_closed_mark(false);
     if let Some(num) = &f.num {
         emit_part_or_placeholder(
@@ -2271,9 +2281,92 @@ fn emit_grid(control: &ControlStyle, g: &GridAtom, state: &mut PrevState, runs: 
             state.on_closed_mark(false);
         }
         emit_grid_row(control, g, row, state, runs);
+        if let Some(number) = g.numbers.get(row_idx).and_then(Option::as_ref) {
+            hide_number_sign(runs);
+            let start = runs.len();
+            // the sign takes no place: with a space before it, none comes after it.
+            let spaced = runs.iter().rev().find_map(last_letter);
+            let ctx = PartEmitContext::closed(control.script);
+            emit_part(number, &ctx, state, None, runs);
+            // a further sign at the start of the number, taken out of its run, keeps the space
+            // after it in the number.
+            let signed = matches!(
+                number.items.first(),
+                Some(MathItem::MathRun(run)) if run.text.is_empty()
+            );
+            let mut at = if signed {
+                start
+            } else {
+                split_after_leading_spaces(runs, start)
+            };
+            if !signed && spaced.is_some_and(is_math_space) {
+                runs.drain(start..at);
+                at = start;
+            }
+            runs.insert(at, control.mark(Content::Matrix(MatrixMark::Number)));
+        }
     }
     runs.push(control.mark(Content::Matrix(MatrixMark::End)));
     state.on_closed_mark(true);
+}
+
+/// Takes the `#` that ends the equation of a numbered row out of the last text of `runs`: it is
+/// not drawn, and only spaces what comes before it.
+fn hide_number_sign(runs: &mut [Run]) {
+    let last = runs.last_mut().and_then(|run| run.content.last_mut());
+    if let Some(Content::Text(text)) = last {
+        let kept = text.trim_end_matches(NUMBER_SIGN).len();
+        text.truncate(kept);
+    }
+}
+
+/// The last character of the text that `run` ends in, before the marks of a grown delimiter.
+fn last_letter(run: &Run) -> Option<char> {
+    let mut content = run.content.iter().rev();
+    match content.find(|part| !matches!(part, Content::Grown(_)))? {
+        Content::Text(text) => text.chars().next_back(),
+        _ => None,
+    }
+}
+
+/// Moves the math spaces at the start of the equation number, whose runs start at `start` of
+/// `runs`, before the rest of it, and gives the index of the rest. The number follows its `#` as it
+/// follows a letter, and the space between them belongs to the equation before the `#`, also
+/// where the number starts with a base with scripts, which holds the space.
+fn split_after_leading_spaces(runs: &mut Vec<Run>, start: usize) -> usize {
+    let mut at = start;
+    let mut index = start;
+    while let Some(run) = runs.get_mut(index) {
+        let text = match run.content.first_mut() {
+            Some(Content::Text(text)) => text,
+            Some(Content::Scripts(_)) => {
+                index += 1;
+                continue;
+            }
+            _ => break,
+        };
+        let rest = text.trim_start_matches(is_math_space);
+        let spaces = text.len() - rest.len();
+        if spaces == 0 {
+            break;
+        }
+        if rest.is_empty() {
+            let space = runs.remove(index);
+            runs.insert(at, space);
+            at += 1;
+            index += 1;
+            continue;
+        }
+        let rest = text.split_off(spaces);
+        let mut before = run.clone();
+        before.content.truncate(1);
+        if let Some(Content::Text(text)) = run.content.first_mut() {
+            *text = rest;
+        }
+        runs.insert(at, before);
+        return at + 1;
+    }
+    at
 }
 
 fn emit_grid_row(
@@ -3558,7 +3651,7 @@ fn midline_ellipsis_trigger(ch: char) -> bool {
 fn decimal(before: Option<char>, mark: char, next: char) -> bool {
     matches!(mark, ',' | '.')
         && next.is_ascii_digit()
-        && before.is_some_and(|c| c.is_ascii_digit() || !ends_operand(c))
+        && before.is_some_and(|c| c.is_ascii_digit() || c == NUMBER_SIGN || !ends_operand(c))
 }
 
 fn is_open_fence(ch: char) -> bool {

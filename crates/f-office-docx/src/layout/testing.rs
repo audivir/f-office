@@ -231,6 +231,34 @@ impl Fonts for Gapped {
     }
 }
 
+/// [`FakeMath`] fonts with a typographic line gap of 100 of the em's 1000 units, which the `hhea`
+/// table lacks.
+pub(super) struct TypoGapped;
+
+impl Fonts for TypoGapped {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
+        let mut face = FakeMath.face(family, bold, italic)?;
+        face.metrics.typo_line_gap = 100;
+        Some(face)
+    }
+
+    fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+        FakeMath.glyph(font, ch)
+    }
+
+    fn advance(&self, font: FontId, glyph: u32) -> Option<u16> {
+        FakeMath.advance(font, glyph)
+    }
+
+    fn ink(&self, font: FontId, glyph: u32) -> Result<Option<(i32, i32)>, OutlineError> {
+        FakeMath.ink(font, glyph)
+    }
+
+    fn math_limits(&self, font: FontId) -> Option<MathLimits> {
+        FakeMath.math_limits(font)
+    }
+}
+
 impl Fonts for Fake {
     fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
         Some(ChosenFace {
@@ -240,6 +268,7 @@ impl Fonts for Fake {
                 hhea_ascender: 800,
                 hhea_descender: -200,
                 hhea_line_gap: 0,
+                typo_line_gap: 0,
                 descent: 200,
                 underline_position: -100,
                 underline_thickness: 50,

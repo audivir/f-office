@@ -6432,6 +6432,311 @@ fn mixed_paragraph_bare_omath_after_br_centers_while_cr_stays_left() {
     );
 }
 
+fn glyph_xs(body: &str) -> Vec<i64> {
+    use crate::testing::WordParts;
+    let bytes = crate::testing::docx(body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let mut xs = Vec::new();
+    collect_glyph_xs(list.pages()[0].items(), &mut xs);
+    xs
+}
+
+/// Adds the horizontal places of the glyphs of `items` to `xs`, with those in groups.
+fn collect_glyph_xs(items: &[f_office_paint::Item], xs: &mut Vec<i64>) {
+    for item in items {
+        match item {
+            f_office_paint::Item::Glyphs(run) => xs.extend(run.glyphs.iter().map(|g| g.x.units())),
+            f_office_paint::Item::Group(group) => collect_glyph_xs(&group.items, xs),
+            _ => {}
+        }
+    }
+}
+
+/// The baseline of the text in the paragraph after the display equation `math`, with `fonts`.
+fn baseline_below(math: &str, fonts: &dyn crate::Fonts) -> Length {
+    use crate::testing::WordParts;
+    let body = format!(
+        concat!(
+            r#"<w:p><m:oMathPara xmlns:m="{}"><m:oMath>{}</m:oMath></m:oMathPara></w:p>"#,
+            "<w:p><w:r><w:t>x</w:t></w:r></w:p>",
+        ),
+        crate::ns::M,
+        math
+    );
+    let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (fonts, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let glyphs = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Glyphs(run) => run.glyphs.first().map(|g| g.y),
+            _ => None,
+        });
+    glyphs.max().unwrap()
+}
+
+/// The size of the equations of the tests of lines with matrices, larger than the mark of their
+/// paragraph.
+const LARGE: &str = r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#;
+
+/// An equation array of `rows` at the size [`LARGE`].
+fn large_array(rows: &[String]) -> String {
+    let rows = rows.join("</m:e><m:e>");
+    format!(
+        "<m:eqArr><m:eqArrPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:eqArrPr><m:e>{rows}</m:e></m:eqArr>"
+    )
+}
+
+#[test]
+fn matrix_alone_on_its_line_takes_the_height_of_a_line_of_its_equation() {
+    // the ink of this glyph takes less room than a line of its font.
+    let short = super::testing::SHALLOW_SHORT;
+    let run = format!("<m:r>{LARGE}<m:t>{short}</m:t></m:r>");
+    let matrix = format!(
+        "<m:m><m:mPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:mPr><m:mr><m:e>{run}</m:e></m:mr></m:m>"
+    );
+    let below = |math: &str| baseline_below(math, &super::testing::FakeScripts);
+    assert_eq!(below(&matrix), below(&run));
+}
+
+#[test]
+fn ampersand_of_an_equation_array_makes_its_row_as_high_as_itself() {
+    let short = super::testing::SHALLOW_SHORT;
+    let array = |first: &str| {
+        let row = |text: &str| format!("<m:r>{LARGE}<m:t>{text}</m:t></m:r>");
+        let rows = [row(first), row(&short.to_string())];
+        baseline_below(&large_array(&rows), &super::testing::FakeScripts)
+    };
+    let without = array(&format!("{short}{short}"));
+    let with = array(&format!("{short}&amp;{short}"));
+    assert!(with > without, "{with:?} is not below {without:?}");
+    // the ink of the letter is as high as that of the ampersand.
+    assert_eq!(with, array(&format!("{short}a{short}")));
+}
+
+#[test]
+fn root_in_a_row_keeps_the_room_above_its_bar() {
+    let root = format!(
+        "<m:rad><m:radPr><m:degHide/><m:ctrlPr>{LARGE}</m:ctrlPr></m:radPr><m:deg/><m:e><m:r>{LARGE}<m:t>a</m:t></m:r></m:e></m:rad>"
+    );
+    let below = |math: &str| baseline_below(math, &super::testing::FakeMath);
+    assert_eq!(
+        below(&large_array(std::slice::from_ref(&root))),
+        below(&root)
+    );
+}
+
+#[test]
+fn normal_text_in_a_row_takes_the_room_of_its_ink() {
+    // the ink of the letter is as high in the text's font as in the equation's, and that font's
+    // lines are higher.
+    let array = |normal: &str| {
+        let row = format!("<m:r>{normal}{LARGE}<m:t>a</m:t></m:r>");
+        baseline_below(
+            &large_array(&[row.clone(), row]),
+            &super::testing::FakeMathText,
+        )
+    };
+    assert_eq!(array("<m:rPr><m:nor/></m:rPr>"), array(""));
+}
+
+#[test]
+fn rows_whose_ink_needs_more_than_a_line_keep_the_typographic_line_gap() {
+    // two brackets need more than a line; one row has no gap.
+    let row = format!("<m:r>{LARGE}<m:t>)</m:t></m:r>");
+    let gap = |rows: usize| {
+        let array = large_array(&vec![row.clone(); rows]);
+        baseline_below(&array, &super::testing::TypoGapped)
+            - baseline_below(&array, &super::testing::FakeMath)
+    };
+    assert_eq!(gap(1), Length::ZERO);
+    let expected = Length::from_points(3).unwrap();
+    let dot = Length::UNITS_PER_POINT / 4;
+    assert!(
+        (gap(2) - expected).units().abs() <= dot,
+        "{:?} is not {expected:?}",
+        gap(2)
+    );
+}
+
+/// An equation array that fills its column, with the row `row`.
+fn filling_array(row: &str) -> String {
+    format!(
+        "<m:eqArr><m:eqArrPr><m:maxDist/></m:eqArrPr><m:e><m:r><m:t>{row}</m:t></m:r></m:e></m:eqArr>"
+    )
+}
+
+/// A paragraph of the display equation `math`.
+fn display(math: &str) -> String {
+    let m = crate::ns::M;
+    format!(r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>{math}</m:oMath></m:oMathPara></w:p>"#)
+}
+
+#[test]
+fn array_that_fills_its_column_keeps_what_surrounds_it_on_its_line() {
+    let below = |math: &str| baseline_below(math, &super::testing::FakeMath);
+    let array = filling_array("x#7");
+    let alone = below(&array);
+    let narrow = array.replace("<m:maxDist/>", "");
+    let delimited = |math: &str| below(&format!("<m:d><m:e>{math}</m:e></m:d>"));
+    assert_eq!(delimited(&array), delimited(&narrow));
+    assert_eq!(below(&format!("{array}{array}")), alone);
+}
+
+#[test]
+fn display_equation_in_a_right_to_left_paragraph_keeps_the_sides_of_its_indents_outside_cells() {
+    let start = |bidi: &str, [left, right]: [u32; 2], in_cell: bool| {
+        let indents = format!(r#"<w:ind w:left="{left}" w:right="{right}"/>"#);
+        let properties = format!("<w:p><w:pPr>{bidi}{indents}</w:pPr>");
+        let equation = display("<m:r><m:t>x</m:t></m:r>").replacen("<w:p>", &properties, 1);
+        let body = if in_cell {
+            let table = r#"<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#;
+            let cell = r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#;
+            format!("{table}{cell}{equation}</w:tc></w:tr></w:tbl><w:p/>")
+        } else {
+            equation
+        };
+        glyph_xs(&body)[0]
+    };
+    let (written, mirrored) = ([1000, 300], [300, 1000]);
+    assert_eq!(
+        start("<w:bidi/>", written, false),
+        start("", written, false)
+    );
+    assert_eq!(start("<w:bidi/>", written, true), start("", mirrored, true));
+}
+
+#[test]
+fn display_equation_wider_than_its_indents_leave_loses_them() {
+    let start = |letters: usize, indents: &str| {
+        let equation = display(&format!("<m:r><m:t>{}</m:t></m:r>", "x".repeat(letters)));
+        let properties = format!("<w:p><w:pPr>{indents}</w:pPr>");
+        glyph_xs(&equation.replacen("<w:p>", &properties, 1))[0]
+    };
+    let one_sided = r#"<w:ind w:left="4000"/>"#;
+    let widest = (1..200)
+        .take_while(|&letters| start(letters, one_sided) != start(letters, ""))
+        .last()
+        .unwrap();
+    // it still fits between the indents there, so that it ends at the end of the column.
+    assert!(widest > 1 && start(widest, one_sided) > start(widest, ""));
+    assert_eq!(start(widest + 1, one_sided), start(widest + 1, ""));
+}
+
+#[test]
+fn row_without_an_alignment_point_stands_in_the_middle_of_the_first_pair() {
+    let xs = |rows: [&str; 2]| {
+        let rows = rows.map(|row| format!("<m:e><m:r><m:t>{row}</m:t></m:r></m:e>"));
+        glyph_xs(&display(&format!("<m:eqArr>{}</m:eqArr>", rows.concat())))
+    };
+    // the third letter of the wider row stands in its middle.
+    for (rows, middle, narrow) in [(["aaaa&amp;b", "c"], 2, 5), (["c&amp;", "aaaab"], 3, 0)] {
+        let xs = xs(rows);
+        assert!(
+            (xs[middle] - xs[narrow]).abs() <= Length::UNITS_PER_POINT,
+            "{xs:?}"
+        );
+    }
+}
+
+#[test]
+fn row_with_an_empty_number_spreads_as_with_one_more_pair() {
+    let start = |row: &str| {
+        let text = "<w:p><w:r><w:t>x</w:t></w:r></w:p>";
+        let xs = glyph_xs(&format!("{text}{}", display(&filling_array(row))));
+        xs[1] - xs[0]
+    };
+    // an equation with a number has its free room before and after it, and one with an empty
+    // number a third part of it.
+    let (numbered, empty) = (start("x#7"), start("x#"));
+    let tolerance = Length::UNITS_PER_POINT;
+    assert!(
+        (numbered * 2 - empty * 3).abs() <= 3 * tolerance,
+        "{numbered} {empty}"
+    );
+}
+
+#[test]
+fn array_that_fills_its_column_keeps_the_grid_width_of_its_cell() {
+    let second = |math: &str| {
+        let cell = |content: &str| {
+            format!(r#"<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>{content}</w:tc>"#)
+        };
+        let xs = glyph_xs(&format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>"#,
+                r#"<w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>{}{}</w:tr>"#,
+                "</w:tbl><w:p/>",
+            ),
+            cell(&display(math)),
+            cell("<w:p><w:r><w:t>x</w:t></w:r></w:p>")
+        ));
+        xs.iter().max().unwrap() - xs.iter().min().unwrap()
+    };
+    let grid = Length::from_twips(3000).unwrap().units();
+    let half = grid / 2;
+    // from the middle of the first cell to the start of the second one.
+    let filled = second(&filling_array("x"));
+    assert!(
+        (filled - half).abs() <= 10 * Length::UNITS_PER_POINT,
+        "{filled} {half}"
+    );
+    assert!(second("<m:r><m:t>x</m:t></m:r>") < half / 2);
+}
+
+#[test]
+fn numbered_equation_stands_centered_with_its_number_at_the_right_edge_of_the_column() {
+    let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    let numbered = |indents: &str, settings: &str| {
+        glyph_xs(&format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>7</w:t></w:r></w:p>"#,
+                "<w:p><w:pPr>{}</w:pPr><m:oMathPara {}><m:oMath>",
+                "<m:eqArr><m:eqArrPr>{}</m:eqArrPr><m:e><m:r><m:t>x#7</m:t></m:r></m:e></m:eqArr>",
+                "</m:oMath></m:oMathPara></w:p>",
+            ),
+            indents, m, settings
+        ))
+    };
+    let tolerance = Length::UNITS_PER_POINT / 4;
+    // neither the indents nor the direction of the paragraph move a numbered equation.
+    for indents in [
+        "",
+        r#"<w:ind w:left="1000" w:right="600"/>"#,
+        "<w:bidi/>",
+        r#"<w:bidi/><w:ind w:left="1000" w:right="600"/>"#,
+    ] {
+        let xs = numbered(indents, "<m:maxDist/>");
+        let [center, right, equation, number] = xs.as_slice() else {
+            panic!("expected 4 glyphs, got {xs:?}");
+        };
+        assert!(
+            (center - equation).abs() <= tolerance && (right - number).abs() <= tolerance,
+            "unexpected places with {indents:?}: {xs:?}"
+        );
+    }
+    let xs = numbered("", "");
+    let [_, right, equation, number] = xs.as_slice() else {
+        panic!("expected 4 glyphs, got {xs:?}");
+    };
+    assert!(number > equation && right - number > 100 * Length::UNITS_PER_POINT);
+}
+
 fn first_glyph_xs_with_settings(body: &str, settings_inner: &str) -> Vec<i64> {
     use crate::testing::WordParts;
     let bytes = crate::testing::docx(body)
@@ -6726,6 +7031,15 @@ fn display_equation_loses_its_indent_when_a_part_does_not_fit_a_later_line() {
     assert_eq!(lines[0].len(), 1, "{lines:?}");
     assert_eq!(lines[0][0].0, MATH_Y, "{lines:?}");
     assert_eq!(lines[1][0].0, '=', "{lines:?}");
+}
+
+#[test]
+fn display_equation_loses_its_indent_when_its_first_part_is_wider_than_the_column() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    let lines = display_wrap_lines(&format!("{}+a", letter_list(100)), &settings);
+    let column_start = Length::from_twips(1440).unwrap().units();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(within_twip(lines[1][0].1, column_start), "{lines:?}");
 }
 
 #[test]

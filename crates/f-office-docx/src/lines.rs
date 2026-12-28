@@ -2268,7 +2268,7 @@ fn same_piece(piece: &Piece, placed: &Piece) -> bool {
 
 /// Breaks pieces without anchor marks into lines.
 /// Breaks pieces into lines with [`break_pieces_once`]. When a part of a display equation that
-/// has no place to break does not fit a later line at the wrap indent, the display loses the
+/// has no place to break does not fit a line that it starts, the display loses the wrap
 /// indent: its pieces break again with no indent ([`Frame::display_wrap`]), and each of its
 /// lines says so ([`WrapIndent::Dropped`]).
 fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
@@ -2288,7 +2288,7 @@ fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
 }
 
 /// Breaks pieces into lines for `frame`, with whether a part of a display equation did not fit
-/// a later line at the wrap indent.
+/// a line that it started.
 fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) {
     let non_space_end = pieces
         .iter()
@@ -2358,14 +2358,14 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
     (breaker.lines, breaker.indent_fit)
 }
 
-/// Whether a part of a display equation that has no place to break, placed whole on a later
-/// line of the display, fit that line at the wrap indent ([`Frame::display_wrap`]).
+/// Whether each part of a display equation that has no place to break fit the line that it
+/// starts, a later line at the wrap indent ([`Frame::display_wrap`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum IndentFit {
     /// Every part fit, or the display has no later line at an indent.
     #[default]
     Fits,
-    /// A part did not fit a later line at the indent.
+    /// A part did not fit the line that it starts.
     Overflows,
 }
 
@@ -3765,7 +3765,9 @@ impl Breaker<'_> {
         (visible, rounding): (Length, i64),
         wider: bool,
     ) {
-        if wider && self.continuation_indent() > Length::ZERO {
+        // an equation array can fill the first line, and only its rounding goes past it.
+        let overflows = self.continuation_indent() > Length::ZERO || visible > self.width();
+        if wider && overflows && self.frame.display_wrap() > Some(Length::ZERO) {
             self.indent_fit = IndentFit::Overflows;
         }
         self.line.kept = Some(self.fit(visible, rounding));
@@ -5123,6 +5125,7 @@ fn word_end_with_joined(
             Some(
                 Piece::BorderPad(_)
                 | Piece::Shift(_)
+                | Piece::Strut(_)
                 | Piece::Bar { .. }
                 | Piece::Vinculum { .. }
                 | Piece::Diagonal { .. }

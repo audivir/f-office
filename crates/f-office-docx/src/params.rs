@@ -5679,6 +5679,22 @@ pub const MATH_STACK_TOP_SHIFT_UP: (i64, i64) = (940, 2048);
 /// - status: derived
 pub const MATH_STACK_BOTTOM_SHIFT_DOWN: (i64, i64) = (770, 2048);
 
+/// The smallest gap between the ink of the two parts of a fraction without a bar, in any style
+/// but display style: the `StackGapMin` of Cambria Math's `MATH` table, in font units of its em
+/// of 2048, at the size of the fraction.
+///
+/// - unit: font units per em
+/// - status: derived
+pub const MATH_STACK_GAP_MIN: (i64, i64) = (400, 2048);
+
+/// The smallest gap between the ink of the two parts of a fraction without a bar in display
+/// style: the `StackDisplayStyleGapMin` of Cambria Math's `MATH` table, in font units of its em
+/// of 2048, at the size of the fraction.
+///
+/// - unit: font units per em
+/// - status: derived
+pub const MATH_STACK_DISPLAY_GAP_MIN: (i64, i64) = (660, 2048);
+
 /// The smallest gap between the ink of a part of a fraction and the edge of its bar, for a
 /// fraction in any style but display style: the `FractionNumeratorGapMin` and the
 /// `FractionDenominatorGapMin` of Cambria Math's `MATH` table, which are equal, in font units
@@ -6347,3 +6363,10 @@ pub const SVG_EMF_BOX_X: (i128, i128, i128) = (72, 17, 51);
 /// - unit: integer ratio parts
 /// - status: derived
 pub const SVG_EMF_BOX_Y: (i128, i128, i128) = (93, 22, 66);
+
+/// How far the bar of a fraction runs past its wider part on each side where one of its parts is
+/// another fraction with a bar alone, as a share `(num, den)` of the font size (`1/10`).
+///
+/// - unit: share of font size
+/// - status: derived
+pub const FRACTION_AROUND_FRACTION: (i64, i64) = (1, 10);

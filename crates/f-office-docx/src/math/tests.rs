@@ -1277,6 +1277,7 @@ fn marks_the_cells_and_rows_of_a_matrix_with_its_settings() {
                 columns: ColumnSpacing::Exactly(Length::from_twips(240).unwrap()),
                 column_width: Length::from_twips(720).unwrap(),
                 aligned: false,
+                fills_column: false,
             }),
             MatrixMark::Cell(left),
             MatrixMark::Cell(right),
@@ -1316,6 +1317,7 @@ fn reads_the_default_settings_and_the_row_spacing_rules_of_a_matrix() {
             columns: ColumnSpacing::Single,
             column_width: Length::ZERO,
             aligned: false,
+            fills_column: false,
         }))
     );
 }
@@ -2131,6 +2133,7 @@ fn stacks_the_rows_of_an_equation_array_as_a_matrix_of_one_centered_column() {
                 columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: false,
+                fills_column: false,
             }),
             MatrixMark::Cell(center),
             MatrixMark::Row,
@@ -3583,6 +3586,7 @@ fn splits_eqarr_rows_on_ampersand_into_alternating_right_left_columns() {
                 columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: true,
+                fills_column: false,
             }),
             MatrixMark::Cell(right),
             MatrixMark::Cell(left),
@@ -3596,6 +3600,56 @@ fn splits_eqarr_rows_on_ampersand_into_alternating_right_left_columns() {
     assert!(!text(&aligned).contains('&'));
     // Outside `m:eqArr`, `&` is drawn literally.
     assert!(text(&runs("<m:r><m:t>a&amp;b</m:t></m:r>")).contains('&'));
+}
+
+#[test]
+fn spaces_an_operator_after_an_ampersand_of_its_own_run_as_in_one_run() {
+    let array = |rows: [&[&str]; 2]| {
+        let rows = rows.map(|row| {
+            let run = |text: &&str| format!("<m:r><m:t>{text}</m:t></m:r>");
+            format!("<m:e>{}</m:e>", row.iter().map(run).collect::<String>())
+        });
+        text(&runs(&format!("<m:eqArr>{}</m:eqArr>", rows.concat())))
+    };
+    let one = array([&["a&amp;=b"], &["&amp;=d"]]);
+    assert_eq!(
+        array([&["a", "&amp;", "=", "b"], &["&amp;", "=", "d"]]),
+        one
+    );
+    assert_eq!(array([&["a&amp;", "=b"], &["&amp;", "=d"]]), one);
+}
+
+#[test]
+fn ends_a_row_of_an_equation_array_in_its_number_after_the_first_hash() {
+    let numbered = runs(concat!(
+        r#"<m:eqArr><m:eqArrPr><m:maxDist m:val="1"/></m:eqArrPr>"#,
+        r#"<m:e><w:ins w:author="A"><m:r><m:t>x#7</m:t></m:r></w:ins><m:r><m:t>8</m:t></m:r></m:e>"#,
+        "<m:e><m:r><m:t>y</m:t></m:r></m:e></m:eqArr>",
+    ));
+    let marks = matrix_marks(&numbered);
+    assert!(matches!(
+        marks.as_slice(),
+        [
+            MatrixMark::Start(MatrixSettings {
+                fills_column: true,
+                ..
+            }),
+            MatrixMark::Cell(_),
+            MatrixMark::Number,
+            MatrixMark::Row,
+            MatrixMark::Cell(_),
+            MatrixMark::End,
+        ]
+    ));
+    assert_eq!(text(&numbered), "??\u{1D465}?78??\u{1D466}?");
+    // the insertion holds the parts on both sides of the `#`, and not the digit after it.
+    let inserted: Vec<bool> = (numbered.iter())
+        .filter(|run| matches!(run.content.first(), Some(Content::Text(_))))
+        .map(|run| run.props.changed == Some(true))
+        .collect();
+    assert_eq!(inserted, [true, true, false, false]);
+    // outside an equation array, `#` is drawn.
+    assert_eq!(text(&runs("<m:r><m:t>1#7</m:t></m:r>")), "1#7");
 }
 
 #[test]
@@ -4873,6 +4927,127 @@ fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
     assert!(out.iter().all(|r| {
         r.props.math_space_size.as_deref() == Some(&crate::props::MathSpaceSize::HalfPoints(36))
     }));
+}
+
+#[test]
+fn hides_every_hash_of_a_numbered_row_and_spaces_around_it_as_around_a_letter() {
+    let array = |row: &str| text(&runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>")));
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    assert_eq!(array(&run("x#1#2")), array(&run("x#12")));
+    // the operator keeps the space after it, which it has none of at the end of a row.
+    let spaced = array(&run("x+#7"));
+    let end = array(&run("x+"));
+    assert!(
+        spaced.chars().count() > end.chars().count() + 2,
+        "{spaced:?} {end:?}"
+    );
+}
+
+#[test]
+fn spaces_a_number_after_its_hash_as_after_a_letter_in_the_cell_of_the_equation() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let fraction = format!("<m:f><m:num>{0}</m:num><m:den>{0}</m:den></m:f>", run("a"));
+    let spaces_before = |number: &str| {
+        let row = format!("{}{number}", run("x#"));
+        let runs = runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>"));
+        let at = (runs.iter())
+            .position(|run| run.content == [Content::Matrix(MatrixMark::Number)])
+            .expect("the row has a number");
+        text(&runs[..at])
+            .trim_end_matches('?')
+            .chars()
+            .rev()
+            .take_while(|ch| !ch.is_alphanumeric())
+            .count()
+    };
+    assert!(spaces_before(&fraction) > spaces_before(&run("1")));
+    assert!(spaces_before(&run("=1")) > spaces_before(&run("1")));
+    assert_eq!(spaces_before(&run(",1")), spaces_before(&run("1")));
+    // a base with scripts holds the space of the fraction that starts it.
+    let raised = format!(
+        "<m:sSup><m:e>{fraction}</m:e><m:sup>{}</m:sup></m:sSup>",
+        run("2")
+    );
+    assert_eq!(spaces_before(&raised), spaces_before(&fraction));
+    // the space after a second hash belongs to the number.
+    let doubled = format!("{}{fraction}", run("#"));
+    assert_eq!(spaces_before(&doubled), spaces_before(&run("1")));
+    // a typed space belongs to the number.
+    assert_eq!(
+        spaces_before(&format!("{}{fraction}", run(" "))),
+        spaces_before(&run("1"))
+    );
+}
+
+#[test]
+fn hides_a_lone_hash_or_ampersand_of_normal_text_in_an_equation_array() {
+    let normal = |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>");
+    let array = |middle: &str| {
+        let row = format!("<m:r><m:t>x</m:t></m:r>{middle}<m:r><m:t>y</m:t></m:r>");
+        text(&runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>")))
+    };
+    assert!(!array(&normal("#")).contains('#'));
+    assert!(!array(&normal("&amp;")).contains('&'));
+    // more normal text beside it shows it.
+    assert!(array(&normal("a#")).contains("a#"));
+    assert!(array(&[normal("a"), normal("#")].concat()).contains('#'));
+    assert!(text(&runs(&normal("#"))).contains('#'));
+}
+
+#[test]
+fn hash_takes_no_place_between_an_equation_and_its_number() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let fraction = format!("<m:f><m:num>{0}</m:num><m:den>{0}</m:den></m:f>", run("a"));
+    let spaces = |row: &str| {
+        let runs = runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>"));
+        let text = text(&runs);
+        text.chars()
+            .filter(|ch| ('\u{2000}'..='\u{205f}').contains(ch))
+            .count()
+    };
+    // the space after an operator or a fraction is the only one before a fraction.
+    let after = |equation: &str| spaces(&format!("{equation}{}{fraction}", run("#")));
+    assert_eq!(after(&run("x+")), spaces(&run("x+#1")));
+    assert_eq!(after(&fraction), after(&run("x")));
+    let tall = format!("<m:d><m:e>{fraction}</m:e></m:d>");
+    assert_eq!(
+        spaces(&format!("{tall}{}{tall}", run("#"))),
+        spaces(&format!("{tall}{tall}"))
+    );
+    // a comma or a period that starts a number is a decimal mark.
+    assert_eq!(spaces(&run("x#,1")), spaces(&run("x#1")));
+    assert_eq!(spaces(&run("x#.1")), spaces(&run("x#1")));
+}
+
+#[test]
+fn widens_the_bar_only_around_a_barred_fraction_alone_in_a_part() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let of = |kind: &str, num: &str, den: &str| {
+        format!("<m:f>{kind}<m:num>{num}</m:num><m:den>{den}</m:den></m:f>")
+    };
+    let no_bar = r#"<m:fPr><m:type m:val="noBar"/></m:fPr>"#;
+    let (a, b) = (run("a"), run("b"));
+    let inner = of("", &a, &b);
+    let widened = |math: &str| {
+        let runs = runs(math);
+        let mut marks = runs.iter().flat_map(|run| &run.content);
+        marks.any(|c| matches!(c, Content::Stack(StackMark::StartAroundFraction(_))))
+    };
+    assert!(widened(&of("", &inner, &b)));
+    assert!(widened(&of("", &a, &inner)));
+    assert!(!widened(&of("", &format!("{}{inner}", run("1+")), &b)));
+    assert!(!widened(&of(no_bar, &inner, &b)));
+    assert!(!widened(&of("", &of(no_bar, &a, &b), &b)));
+}
+
+#[test]
+fn steps_only_a_fraction_without_a_bar_down_inside_a_display_fraction() {
+    use crate::props::{MathScript, MathStep, MathStyle};
+    let display = MathScript::display();
+    let text = |step| display.step_style(MathStyle::Text, step);
+    assert_eq!(text(MathStep::Numerator), MathStyle::Text);
+    assert_eq!(text(MathStep::StackTop), MathStyle::Script);
+    assert_eq!(text(MathStep::StackBottom), MathStyle::Script);
 }
 
 fn break_keeps_in(inner: &str, script: MathScript) -> Vec<crate::text::OperatorBreakKeep> {

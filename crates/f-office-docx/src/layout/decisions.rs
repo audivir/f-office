@@ -5964,3 +5964,17 @@ pub(in crate::layout) fn comment_bracket(
         }
     }
 }
+
+/// The `(start, end)` indents of a display equation in a right-to-left paragraph outside a table
+/// cell: mirrored as text (`DisplayEquationIndents::Mirrored`), or kept on the sides of their
+/// names (`DisplayEquationIndents::AsWritten`).
+pub(in crate::layout) const fn display_equation_side_indents(
+    quirks: &Quirks,
+    (left, right): (Length, Length),
+) -> (Length, Length) {
+    match quirks.display_equation_indents {
+        crate::quirks::DisplayEquationIndents::Mirrored => (left, right),
+        // quirk: DisplayEquationIndents::AsWritten (src/quirks.rs)
+        crate::quirks::DisplayEquationIndents::AsWritten => (right, left),
+    }
+}

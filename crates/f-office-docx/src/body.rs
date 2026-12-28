@@ -285,6 +285,12 @@ pub enum StackMark {
         /// starts where the wider one starts, as a script does.
         centered: bool,
     },
+    /// The start of a fraction with a bar, with the gap minimum of its parts, one of whose parts
+    /// is another fraction with a bar alone: its bar runs past its wider part on both sides.
+    StartAroundFraction(GapMinimum),
+    /// The start of a fraction without a bar, with the gap minimum that its parts keep from each
+    /// other.
+    StartWithoutBar(GapMinimum),
     /// The start of the stack of the limits beside an n-ary operator that a display draws with
     /// the larger variant of its glyph, with the operator's character: the first part, the
     /// lower limit, starts the italic correction of that glyph left of the second, and the
@@ -654,6 +660,10 @@ pub enum MatrixMark {
     Start(MatrixSettings),
     /// The start of a cell, with its column's justification.
     Cell(CellJustification),
+    /// A `#` or `&` of a row of an equation array, which is not drawn.
+    HiddenSign(char),
+    /// The start of the equation number that ends a row, after the `#` of an equation array.
+    Number,
     /// The start of a row after the first.
     Row,
     /// The end of the matrix.
@@ -688,6 +698,9 @@ pub struct MatrixSettings {
     /// Whether columns touch with no inter-column gap (`m:eqArr` `&` alignment columns) rather
     /// than standing an em apart (`m:m` matrices).
     pub aligned: bool,
+    /// Whether an equation array takes the whole width of its column (`m:maxDist`), its columns
+    /// spread over it and its equation numbers at the right edge.
+    pub fills_column: bool,
 }
 
 /// Where a matrix of an equation stands on its line (`m:baseJc`).

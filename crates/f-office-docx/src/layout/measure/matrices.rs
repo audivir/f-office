@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use f_office_units::Length;
 
-use super::gap_minimums::{exact_ink, ink, lift_part_with_leading, move_part_exactly};
+use super::gap_minimums::{boxed, exact_box, lift_row, move_part_exactly};
 use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{
     CellJustification, ColumnSpacing, GridKind, MatrixBase, MatrixMark, MatrixSettings,
@@ -29,15 +29,36 @@ pub(in crate::layout) struct OpenMatrix {
     cells: Vec<Cell>,
     row: usize,
     column: usize,
+    room: Option<ColumnRoom>,
 }
 
-/// A cell of a matrix: its row, its column, its column's justification, and the index of the
-/// shift before its first piece among a paragraph's pieces.
+/// The room of the text column for the lines of a paragraph: its width, and the indents of the
+/// lines at its left and right, over which an equation array that fills the column goes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::layout) struct ColumnRoom {
+    pub(in crate::layout) width: Length,
+    pub(in crate::layout) left: Length,
+    pub(in crate::layout) right: Length,
+}
+
+/// A cell of a matrix: its row, its place in the row, and the index of the shift before its
+/// first piece among a paragraph's pieces.
 struct Cell {
     row: usize,
-    column: usize,
-    justification: CellJustification,
+    place: CellPlace,
     at: usize,
+}
+
+/// Where a cell of a matrix stands in its row.
+#[derive(Clone, Copy)]
+enum CellPlace {
+    /// In a column of the matrix, by the column's justification.
+    Column(usize, CellJustification),
+    /// In the middle of the first pair of columns of an aligned equation array, as a row without
+    /// an alignment point.
+    FirstPair,
+    /// After the columns, as the equation number of the row.
+    Number,
 }
 
 /// Places a mark of a matrix in a paragraph's `pieces`, with the properties `props` of its run.
@@ -46,7 +67,7 @@ pub(in crate::layout) fn mark(
     (shaper, device): (&mut Shaper, Device),
     (open, pieces): (&mut Vec<OpenMatrix>, &mut Vec<Piece>),
     mark: MatrixMark,
-    props: &RunProps,
+    (props, room): (&RunProps, Option<ColumnRoom>),
 ) {
     match mark {
         MatrixMark::Start(settings) => {
@@ -70,6 +91,7 @@ pub(in crate::layout) fn mark(
                 cells: Vec::new(),
                 row: 0,
                 column: 0,
+                room,
             });
         }
         MatrixMark::Row => {
@@ -80,22 +102,81 @@ pub(in crate::layout) fn mark(
         }
         MatrixMark::Cell(justification) => {
             if let Some(matrix) = open.last_mut() {
-                matrix.cells.push(Cell {
-                    row: matrix.row,
-                    column: matrix.column,
-                    justification,
-                    at: pieces.len(),
-                });
-                matrix.column += 1;
-                pieces.push(Piece::Shift(Length::ZERO));
+                matrix.start_column(shaper, justification, pieces);
+            }
+        }
+        MatrixMark::HiddenSign(sign) => {
+            pieces.extend(
+                open.last()
+                    .and_then(|matrix| matrix.hidden_sign(shaper, sign)),
+            );
+        }
+        MatrixMark::Number => {
+            if let Some(matrix) = open.last_mut() {
+                matrix.start_cell(CellPlace::Number, pieces);
+                pieces.extend(matrix.hidden_sign(shaper, crate::math::NUMBER_SIGN));
             }
         }
         MatrixMark::End => {
             if let Some(matrix) = open.pop() {
                 end((shaper, device), pieces, &matrix);
+                pieces.extend(line_strut(shaper, &matrix));
             }
         }
     }
+}
+
+impl OpenMatrix {
+    /// The room of the text column that the matrix fills, if it does.
+    fn array_room(&self) -> Option<ColumnRoom> {
+        self.room.filter(|_| self.settings.fills_column)
+    }
+
+    /// The sign `ch` between two cells of a row, which is not drawn, but makes its row as high as
+    /// itself.
+    fn hidden_sign(&self, shaper: &mut Shaper, ch: char) -> Option<Piece> {
+        let glyph = self.face.and_then(|face| shaper.hidden_glyph(face, ch));
+        glyph.map(Piece::Glyph)
+    }
+
+    /// Starts the next cell in a column of the current row by `justification`, after `pieces`.
+    fn start_column(
+        &mut self,
+        shaper: &mut Shaper,
+        justification: CellJustification,
+        pieces: &mut Vec<Piece>,
+    ) {
+        let aligned = self.settings.aligned;
+        let place = if aligned && justification == CellJustification::Center {
+            CellPlace::FirstPair
+        } else {
+            CellPlace::Column(self.column, justification)
+        };
+        self.column += 1;
+        self.start_cell(place, pieces);
+        if aligned && self.column > 1 {
+            pieces.extend(self.hidden_sign(shaper, '&'));
+        }
+    }
+
+    /// Starts the next cell of the current row at `place`, after `pieces`.
+    fn start_cell(&mut self, place: CellPlace, pieces: &mut Vec<Piece>) {
+        self.cells.push(Cell {
+            row: self.row,
+            place,
+            at: pieces.len(),
+        });
+        pieces.push(Piece::Shift(Length::ZERO));
+    }
+}
+
+/// The strut that gives the line of `matrix` the room of the equation's font, as its text does
+/// beside a matrix. A matrix in a raised, lowered or smaller part of a line has none.
+fn line_strut(shaper: &Shaper, matrix: &OpenMatrix) -> Option<Piece> {
+    let index = matrix.face?;
+    let face = shaper.faces().get(index)?;
+    let on_line = face.rise == Length::ZERO && !in_smaller_part(matrix.style);
+    on_line.then_some(Piece::Strut(index))
 }
 
 /// Whether a part of `style` is drawn smaller than its equation: a script, or a part of a
@@ -136,7 +217,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
     let (size, base) = (face.size, device.shift_dots(face.rise));
     let line = rows_line(matrix, size, line);
     let gap =
-        face.scale(i64::from(face.metrics.hhea_line_gap)) + matrix.leading.unwrap_or(Length::ZERO);
+        face.scale(i64::from(face.metrics.typo_line_gap)) + matrix.leading.unwrap_or(Length::ZERO);
     let ranges: Vec<Range<usize>> = matrix
         .cells
         .iter()
@@ -153,8 +234,8 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
         .map(|range| {
             let row = pieces.get(range.clone()).unwrap_or(&[]);
             match device.matrix_row_ink() {
-                RowInk::Drawn => ink(shaper, &device, row),
-                RowInk::Exact => exact_ink(shaper, row),
+                RowInk::Drawn => boxed(shaper, &device, row),
+                RowInk::Exact => exact_box(shaper, row),
             }
         })
         .collect();
@@ -169,7 +250,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
         if let Some(row) = pieces.get_mut(range) {
             let leading = matrix.equation_leading.unwrap_or(Length::ZERO);
             let exact = by + baseline;
-            lift_part_with_leading((shaper, device), row, exact, leading);
+            lift_row((shaper, device), row, exact, leading);
             // A row measured at the exact places of its glyphs takes the room of its ink there
             // on the line too: its rest from the nearest dot joins its glyphs' shift rests.
             if device.matrix_row_ink() == RowInk::Exact {
@@ -208,44 +289,158 @@ fn place_columns(
             *advance + last_italic_correction(shaper, pieces.get(range.clone()).unwrap_or(&[]))
         })
         .collect();
-    let (starts, columns) = columns(matrix, &widths, size);
-    let last = columns.len().checked_sub(1);
+    let columns = Columns::of(matrix, &widths, size);
+    let room = matrix.array_room();
     let mut end = Length::ZERO;
-    let mut pen = Length::ZERO;
+    // an array that fills the column starts at its edge, not at the indent of the line.
+    let mut pen = room.map_or(Length::ZERO, |room| room.left);
     for ((cell, width), advance) in matrix.cells.iter().zip(&widths).zip(&advances) {
-        let (Some(&start), Some(&column)) = (starts.get(cell.column), columns.get(cell.column))
-        else {
+        let Some((place, last)) = columns.place(cell.place, *width) else {
             continue;
         };
-        let place = start
-            + match cell.justification {
-                CellJustification::Left => Length::ZERO,
-                CellJustification::Center => (column - *width).div_toward_zero(2),
-                CellJustification::Right => column - *width,
-            };
         if let Some(piece) = pieces.get_mut(cell.at) {
             *piece = Piece::Shift(place - pen);
         }
         pen = place + *advance;
-        if Some(cell.column) == last {
+        if last {
             end = end.max(place + *width);
         }
     }
+    if let Some(room) = room {
+        end = end.max(room.width) - room.right;
+    }
     pieces.push(Piece::Shift(end - pen));
+}
+
+/// The columns of a matrix: the start and the width of each, and the start of the equation
+/// numbers after them.
+struct Columns {
+    starts: Vec<Length>,
+    widths: Vec<Length>,
+    numbers: Length,
+    /// The start and the width of the room in which the rows of [`CellPlace::FirstPair`] stand.
+    first_pair: (Length, Length),
+}
+
+impl Columns {
+    /// The columns of `matrix`, whose cells are `widths` wide, at its `size`: spread over the
+    /// text column when the matrix fills it, with the equation numbers after them.
+    fn of(matrix: &OpenMatrix, widths: &[Length], size: Length) -> Self {
+        let (mut starts, columns) = columns(matrix, widths, size);
+        // the first pair of columns stands in the middle of a wider row without an alignment
+        // point.
+        let pair: Length = columns.iter().take(2).copied().sum();
+        let row = widest_first_pair(matrix, widths);
+        let wider = row.map_or(Length::ZERO, |row| (row - pair).max(Length::ZERO));
+        let lead = wider.div_toward_zero(2);
+        for (index, start) in starts.iter_mut().enumerate() {
+            *start += if index < 2 { lead } else { wider };
+        }
+        let numbers = (matrix.cells.iter().zip(widths))
+            .filter(|(cell, _)| matches!(cell.place, CellPlace::Number))
+            .map(|(_, width)| *width)
+            .max();
+        let numbers = match (matrix.array_room(), starts.last(), columns.last()) {
+            (Some(room), ..) => {
+                let room = (room.width, wider, numbers);
+                spread_columns(&mut starts, &columns, room)
+            }
+            (None, Some(&start), Some(&width)) => start + width + (wider - lead),
+            _ => Length::ZERO,
+        };
+        let first = starts.first().map_or(Length::ZERO, |start| *start - lead);
+        Self {
+            starts,
+            widths: columns,
+            numbers,
+            first_pair: (first, row.unwrap_or(Length::ZERO)),
+        }
+    }
+
+    /// Where a cell `width` wide starts at its `place`, and whether nothing of its row can come
+    /// after it.
+    fn place(&self, place: CellPlace, width: Length) -> Option<(Length, bool)> {
+        let (index, justification) = match place {
+            CellPlace::Column(index, justification) => (index, justification),
+            CellPlace::FirstPair => {
+                let (start, room) = self.first_pair;
+                let start = start + (room - width).div_toward_zero(2);
+                return Some((start, self.widths.len() <= 2));
+            }
+            CellPlace::Number => return Some((self.numbers, true)),
+        };
+        let (start, column) = (*self.starts.get(index)?, *self.widths.get(index)?);
+        let start = match justification {
+            CellJustification::Left => start,
+            CellJustification::Center => start + (column - width).div_toward_zero(2),
+            CellJustification::Right => start + column - width,
+        };
+        Some((start, index + 1 == self.widths.len()))
+    }
+}
+
+/// The width of the widest row of an aligned equation array in its first pair of columns, or none
+/// when each row has an alignment point.
+fn widest_first_pair(matrix: &OpenMatrix, widths: &[Length]) -> Option<Length> {
+    let mut rows: Vec<Length> = Vec::new();
+    let mut unaligned = false;
+    for (cell, width) in matrix.cells.iter().zip(widths) {
+        if rows.len() <= cell.row {
+            rows.resize(cell.row + 1, Length::ZERO);
+        }
+        unaligned |= matches!(cell.place, CellPlace::FirstPair);
+        if matches!(
+            cell.place,
+            CellPlace::FirstPair | CellPlace::Column(0 | 1, _)
+        ) && let Some(row) = rows.get_mut(cell.row)
+        {
+            *row += *width;
+        }
+    }
+    rows.into_iter().max().filter(|_| unaligned)
+}
+
+/// Spreads the columns of an equation array, of the widths `columns` and `wider` more
+/// room beside the first pair, over the `width` of the text column, and gives where its equation numbers, `numbers` wide, start. The free room goes
+/// in equal gaps before, between and after the aligned pairs of columns. The numbers end at the
+/// right edge, in the last gap when they take at most half of it. Else the pairs spread over
+/// the room left of the numbers. Numbers without a width (`Some` zero) are one more pair.
+fn spread_columns(
+    starts: &mut [Length],
+    columns: &[Length],
+    (width, wider, numbers): (Length, Length, Option<Length>),
+) -> Length {
+    let used = columns.iter().copied().sum::<Length>() + wider;
+    let pairs = columns.len().div_ceil(2) + usize::from(numbers == Some(Length::ZERO));
+    let gaps = i64::try_from(pairs + 1).unwrap_or(i64::MAX);
+    let numbers = numbers.unwrap_or(Length::ZERO);
+    let gap_in = |room: Length| (room - used).max(Length::ZERO).div_toward_zero(gaps);
+    let mut gap = gap_in(width);
+    if numbers * 2 > gap {
+        gap = gap_in(width - numbers);
+    }
+    let mut before = Length::ZERO;
+    for (index, start) in starts.iter_mut().enumerate() {
+        if index % 2 == 0 {
+            before += gap;
+        }
+        *start += before;
+    }
+    (width - numbers).max(used + before)
 }
 
 /// The start and the width of each column of `matrix`, whose cells are `widths` wide, at its
 /// `size`.
 fn columns(matrix: &OpenMatrix, widths: &[Length], size: Length) -> (Vec<Length>, Vec<Length>) {
-    let count = matrix
-        .cells
-        .iter()
-        .map(|cell| cell.column + 1)
-        .max()
-        .unwrap_or(0);
-    let mut columns = vec![matrix.settings.column_width; count];
+    let mut columns: Vec<Length> = Vec::new();
     for (cell, width) in matrix.cells.iter().zip(widths) {
-        if let Some(column) = columns.get_mut(cell.column) {
+        let CellPlace::Column(index, _) = cell.place else {
+            continue;
+        };
+        if columns.len() <= index {
+            columns.resize(index + 1, matrix.settings.column_width);
+        }
+        if let Some(column) = columns.get_mut(index) {
             *column = (*column).max(*width);
         }
     }
@@ -254,7 +449,7 @@ fn columns(matrix: &OpenMatrix, widths: &[Length], size: Length) -> (Vec<Length>
     } else {
         column_gap(matrix.settings.columns, size)
     };
-    let mut starts = Vec::with_capacity(count);
+    let mut starts = Vec::with_capacity(columns.len());
     let mut x = Length::ZERO;
     for width in &columns {
         starts.push(x);
@@ -344,7 +539,9 @@ fn centered(size: Length, baselines: &[Length], inks: &[Option<(Length, Length)>
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, OpenMatrix, baselines, column_gap, columns, rows_line};
+    use super::{
+        Cell, CellPlace, OpenMatrix, baselines, column_gap, columns, rows_line, spread_columns,
+    };
     use crate::body::{CellJustification, ColumnSpacing, GridKind, MatrixSettings, RowSpacing};
     use crate::props::MathStyle;
     use f_office_units::Length;
@@ -375,8 +572,7 @@ mod tests {
     fn makes_each_column_as_wide_as_its_widest_cell_and_its_least_width_an_em_apart() {
         let cell = |row, column| Cell {
             row,
-            column,
-            justification: CellJustification::Center,
+            place: CellPlace::Column(column, CellJustification::Center),
             at: 0,
         };
         let matrix = OpenMatrix {
@@ -387,6 +583,7 @@ mod tests {
                 columns: ColumnSpacing::Single,
                 column_width: pt(8),
                 aligned: false,
+                fills_column: false,
             },
             face: None,
             style: MathStyle::Text,
@@ -395,11 +592,38 @@ mod tests {
             cells: vec![cell(0, 0), cell(0, 1), cell(1, 0), cell(1, 1)],
             row: 0,
             column: 0,
+            room: None,
         };
         let widths = [pt(5), pt(20), pt(12), pt(3)];
         let (starts, columns) = columns(&matrix, &widths, pt(10));
         assert_eq!(columns, [pt(12), pt(20)]);
         assert_eq!(starts, [pt(0), pt(22)]);
+    }
+
+    #[test]
+    fn spreads_the_columns_over_the_room_that_a_wide_number_leaves() {
+        let spread = |columns: &[Length], numbers| {
+            let mut starts = vec![Length::ZERO; columns.len()];
+            for index in 1..columns.len() {
+                starts[index] = starts[index - 1] + columns[index - 1];
+            }
+            let number =
+                spread_columns(&mut starts, columns, (pt(100), Length::ZERO, Some(numbers)));
+            (starts, number)
+        };
+        // A number of half the gap of 30 pt keeps the equation in the middle of the column. A
+        // wider one moves it to the middle of the room left of the number.
+        assert_eq!(spread(&[pt(40)], pt(15)), (vec![pt(30)], pt(85)));
+        assert_eq!(spread(&[pt(40)], pt(20)), (vec![pt(20)], pt(80)));
+        // Two aligned pairs stand in equal gaps, and the columns of a pair stay together.
+        assert_eq!(
+            spread(&[pt(10), pt(5), pt(20), pt(5)], pt(1)),
+            (vec![pt(20), pt(30), pt(55), pt(75)], pt(99))
+        );
+        // An empty number takes the place of one more pair.
+        assert_eq!(spread(&[pt(40)], Length::ZERO), (vec![pt(20)], pt(100)));
+        // Without room, the number follows the equation.
+        assert_eq!(spread(&[pt(95)], pt(15)), (vec![pt(0)], pt(95)));
     }
 
     #[test]
@@ -428,6 +652,7 @@ mod tests {
                 columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: false,
+                fills_column: false,
             },
             face: None,
             style,
@@ -436,6 +661,7 @@ mod tests {
             cells: Vec::new(),
             row: 0,
             column: 0,
+            room: None,
         };
         // Rows of 2048 EMU: an array's rows stand 1695 and 1726 EMU apart at the script and
         // scriptscript sizes, and a matrix's and an array's on the line keep the line.

@@ -403,6 +403,11 @@ value = "ByKind"
 [quirks.MathBarDots]
 value = "SixtyFourths"
 
+# The indents of a display equation in a right-to-left paragraph keep their sides,
+# except in a table cell.
+[quirks.DisplayEquationIndents]
+value = "AsWritten"
+
 # The steps start again at the first glyph of an equation's math text after spaces of the
 # equation, such as the spaces around an operator: it goes to the dot nearest to its exact place.
 [quirks.EquationSpaceStarts]

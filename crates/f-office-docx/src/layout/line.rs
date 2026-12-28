@@ -1609,7 +1609,9 @@ impl Layout<'_> {
             highlight_band: Some(self.highlight_band(line, props, &size, place.last, base)),
             text_from: self.text_from(line),
             mark: place.last,
-            right_to_left: props.flags().bidi.then(|| self.right_to_left_shift(left)),
+            // an equation reads from the left also in a right-to-left paragraph.
+            right_to_left: (props.flags().bidi && !props.internal.display_equation())
+                .then(|| self.right_to_left_shift(left)),
             starts_at_indent: alignment.starts_at_indent(),
             centered: alignment == Alignment::Center,
             segment_rest: Length::ZERO,
@@ -1621,8 +1623,7 @@ impl Layout<'_> {
         };
         let (free_space, free_rounding_thousandths) =
             self.free_space_and_rounding(line, &shift, origin.space_extra);
-        let item = self.record_item();
-        let entry_start = self.items.len();
+        let (item, entry_start) = (self.record_item(), self.items.len());
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
