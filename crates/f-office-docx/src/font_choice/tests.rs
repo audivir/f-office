@@ -449,6 +449,29 @@ fn a_family_that_the_configuration_installs_counts_as_listed() {
 }
 
 #[test]
+fn a_family_that_the_configuration_installs_by_a_localized_name_is_drawn() {
+    let names = [
+        (1, "HGKyokashotai".to_owned()),
+        (1, "HG教科書体".to_owned()),
+        (2, "Regular".to_owned()),
+        (4, "HGKyokashotai".to_owned()),
+        (6, "HGKyokashotai".to_owned()),
+    ];
+    let mut db = FontDb::new();
+    let font = db.add_font(with_name_table(CARLITO, &names)).unwrap()[0];
+    assert_eq!(db.info(font).unwrap().family, "HGKyokashotai");
+    let localized = FamilyName::from_static("HG教科書体");
+    let drawn = |profile: &Profile| {
+        FontChoice::new(&db, profile.font_environment(), profile)
+            .face(&localized, false, false)
+            .map(|chosen| chosen.font)
+    };
+    let target = crate::Target::all().find(|target| listed(*target)).unwrap();
+    assert_eq!(drawn(&Profile::of(target).unwrap()), None);
+    assert_eq!(drawn(&with_installed(target, "HG教科書体")), Some(font));
+}
+
+#[test]
 fn a_target_without_a_full_listing_takes_an_added_family_as_every_other() {
     // A target without a full listing takes every name, and an added name changes nothing.
     let mut db = FontDb::new();

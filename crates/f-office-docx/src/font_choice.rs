@@ -1112,7 +1112,7 @@ impl<'a> FontChoice<'a> {
         let info = self.db.info(font)?;
         if self.db.origin(font) != Some(FaceOrigin::Embedded)
             && self.environment.lacks(&info.family)
-            && !self.added(&info.family)
+            && !self.added(info)
             && !self.reference_stand_in(info)
         {
             return None;
@@ -1323,13 +1323,17 @@ impl<'a> FontChoice<'a> {
         info.postscript_name
             .as_deref()
             .is_none_or(|name| self.environment.permits(name))
-            || self.added(&info.family)
+            || self.added(info)
             || self.reference_stand_in(info)
     }
 
-    /// Whether the configuration adds the family `family` to the fonts of Word's machine.
-    fn added(&self, family: &str) -> bool {
-        self.added_families.iter().any(|added| added.is(family))
+    /// Whether the configuration adds the family of `info` to the fonts of Word's machine, by any
+    /// of its names: a document can name `HG教科書体` where the font's English name is
+    /// `HGKyokashotai`.
+    fn added(&self, info: &FaceInfo) -> bool {
+        self.added_families.iter().any(|added| {
+            added.is(&info.family) || info.family_names.iter().any(|name| added.is(name))
+        })
     }
 
     /// Whether `info` is an exact target file listed by the target's font environment.
