@@ -28,7 +28,7 @@ pub use document::{DocumentEditor, SaveError};
 pub use f_office::transaction::TriState;
 pub use host::{DocHost, HostAction, HostActionKind, HostCapabilities, NullHost, SyncStatus};
 pub use layout_host::LayoutHost;
-pub use ranges::{RangeError, RangeId, UnsupportedRange, Utf16Range};
+pub use ranges::{RangeError, RangeId, RangeSide, UnsupportedRange, Utf16Range};
 pub use refusal::EditRefusal;
 pub use selection::Selection;
 pub use session::{EditorSession, OpenError};

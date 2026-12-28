@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **More of Word's objects for macros (`f-office-macros-word`)**: a macro can now use `Range.InsertBefore`, `InsertAfter`, `Duplicate`, `Collapse`, `SetRange`, `IsEqual` and `InRange`, assign `Range.Start` and `Range.End`, and read and set `Font.Italic`. `wdToggle` works for bold and italic. Each does what Word did in recorded runs.
+- **Ranges of a document editor (`f-office-docs`)**: `insert_at_range`, `move_range`, `collapse_range`, `duplicate_range`, `range_italic` and `set_range_italic` of `DocumentEditor`.
 - **Word's objects for macros (`f-office-macros-word`)**: `run_macro` runs one macro of a Word document on a `DocumentEditor`, with all of its edits in one undo step. The macro sees `ActiveDocument`, `ThisDocument`, `Application` and `Selection`, and the members `Range`, `Content`, `Text`, `Start`, `End`, `Font.Bold` and `Close`. A macro that uses another member stops there. No `foffice` command runs macros yet.
 - **Handle table (`f-office-macros`)**: `HandleTable` keeps the objects that a host gives to a macro, and refuses the handle of an object that is gone.
 - **Macro inspection (`foffice macros inspect`, `f-office-macros`)**: `foffice macros inspect FILE` prints the modules, macros, event procedures and uses of the computer of a `.docm`, `.dotm`, `.xlsm` or `.xlam` file without running a macro. It needs the Visual Blood engine file `visualblood.wasm` beside `foffice` or in `--engine`.
@@ -16,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **Macro engine (`f-office-macros`)**: the crate needs a newer Visual Blood engine file and refuses the earlier one. A host can exchange arrays of rows and columns (`HostValue::Array2D`) and error values (`HostValue::Error`) with a macro.
+- **Bold on an empty range (`f-office-docs`)**: `set_range_bold` leaves an empty range as it is, as Word does, and `UnsupportedRange::EmptyFormat` is gone.
 - **Optional `collab` feature in `f-office-wasm`**: made `f-office-docs-collab` an optional `collab` Cargo feature (enabled by default) so render-only WebAssembly builds can omit collaborative CRDT support with `--no-default-features --features woff2` or `node packages/core/scripts/build.mjs --no-collab`, and recorded the active Cargo features in `dist/wasm/build.json` (thanks @benben-user).
 
 ## [0.15.0] - 2026-12-26

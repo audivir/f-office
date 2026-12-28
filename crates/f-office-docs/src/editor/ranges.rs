@@ -14,7 +14,7 @@ use std::fmt;
 
 use f_office::transaction::{
     Affinity, Commit, DocumentProtection, Edit, EditPosition, EditRange, HistoryMode, PositionMap,
-    PropertyOwner, RunProperty, SourceDocument, TriState,
+    PropertyOwner, RunProperty, SelectionFormat, SourceDocument, TriState,
 };
 
 use self::index::TextIndex;
@@ -44,6 +44,16 @@ pub struct Utf16Range {
     pub end: usize,
 }
 
+/// One end of a range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(clippy::exhaustive_enums, reason = "a range has two ends")]
+pub enum RangeSide {
+    /// Its start.
+    Start,
+    /// Its end.
+    End,
+}
+
 /// What a document editor does not do for a tracked range, because what Word does there is not
 /// known: it says so instead of making a guess.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,8 +67,6 @@ pub enum UnsupportedRange {
     /// The new text holds a control character other than a paragraph's end, a line break and a
     /// tab.
     ControlCharacter,
-    /// The range is empty, and the formatting would go to no text.
-    EmptyFormat,
     /// The document's protection allows only tracked changes, and it does not track them.
     TrackedOnly,
 }
@@ -97,7 +105,6 @@ impl fmt::Display for RangeError {
                 UnsupportedRange::ControlCharacter => {
                     "the text holds a control character that is not supported"
                 }
-                UnsupportedRange::EmptyFormat => "formatting an empty range is not supported",
                 UnsupportedRange::TrackedOnly => {
                     "the document's protection allows only tracked changes"
                 }
@@ -288,6 +295,50 @@ impl<H: SourceHost> DocumentEditor<H> {
         Ok(self.ranges.hold(ends))
     }
 
+    /// Holds a second range where the range `id` lies. From then on each goes its own way.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError::Released`].
+    pub fn duplicate_range(&mut self, id: RangeId) -> Result<RangeId, RangeError> {
+        let ends = self.ranges.ends(id)?;
+        Ok(self.ranges.hold(ends))
+    }
+
+    /// Moves the range `id` to the text `bounds` of the body, and leaves the text as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError::Released`] and the errors of [`Self::track_range`].
+    pub fn move_range(&mut self, id: RangeId, bounds: Utf16Range) -> Result<(), RangeError> {
+        self.ranges.ends(id)?;
+        let moved = self.track_range(bounds)?;
+        let ends = self.ranges.ends(moved)?;
+        self.release_range(moved);
+        self.ranges.held.insert(id, ends);
+        Ok(())
+    }
+
+    /// Moves the end of the range `id` to its start, or its start to its end. A range that holds
+    /// the end of the last paragraph then lies before that end, as in Word.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError::Released`].
+    pub fn collapse_range(&mut self, id: RangeId, side: RangeSide) -> Result<(), RangeError> {
+        let [start, end] = self.ranges.ends(id)?;
+        let place = match side {
+            RangeSide::Start => start,
+            RangeSide::End => end,
+        };
+        let place = Place {
+            past_end: false,
+            ..place
+        };
+        self.ranges.held.insert(id, [place; 2]);
+        Ok(())
+    }
+
     /// Holds the text `range` of the source, as [`Self::track_range`] does, also where the
     /// places of the text do not count, such as in a table.
     ///
@@ -392,6 +443,44 @@ impl<H: SourceHost> DocumentEditor<H> {
         Ok(())
     }
 
+    /// Puts `text` in at one end of the range `id`, as one transaction, and widens the range over
+    /// the new text. Text that goes in after the end of the last paragraph goes in before it, as
+    /// that end always stays. The new text looks as [`Self::set_range_text`] has it for an empty
+    /// range at that place, and the selection and the other ranges move as there.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_range_text`].
+    pub fn insert_at_range(
+        &mut self,
+        id: RangeId,
+        side: RangeSide,
+        text: &str,
+    ) -> Result<(), RangeError> {
+        let [start, end] = self.ranges.ends(id)?;
+        let place = match side {
+            RangeSide::Start => start,
+            RangeSide::End => Place {
+                past_end: false,
+                ..end
+            },
+        };
+        let new = self.ranges.hold([place; 2]);
+        let written = self.set_range_text(new, text);
+        let ends = self.ranges.ends(new);
+        self.release_range(new);
+        written?;
+        // An end where the text went in stayed in front of it.
+        let was_empty = start == end;
+        if (side == RangeSide::End && !end.past_end) || was_empty {
+            let after = ends?[1];
+            if let Some(ends) = self.ranges.held.get_mut(&id) {
+                ends[1] = after;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the text of the range `id` is bold: the characters and the paragraph ends that it
     /// holds, or for an empty range the text that new text there looks like.
     ///
@@ -399,13 +488,31 @@ impl<H: SourceHost> DocumentEditor<H> {
     ///
     /// Returns [`RangeError::Released`] and the refusal of the source.
     pub fn range_bold(&self, id: RangeId) -> Result<TriState, RangeError> {
+        self.range_switch(id, |format| format.bold)
+    }
+
+    /// Whether the text of the range `id` is italic, as [`Self::range_bold`] says it of bold.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::range_bold`].
+    pub fn range_italic(&self, id: RangeId) -> Result<TriState, RangeError> {
+        self.range_switch(id, |format| format.italic)
+    }
+
+    /// The switch `of` of the formatting of the range `id`.
+    fn range_switch(
+        &self,
+        id: RangeId,
+        of: fn(&SelectionFormat) -> TriState,
+    ) -> Result<TriState, RangeError> {
         let [start, end] = self.ranges.ends(id)?;
         let source = self.source();
         let range = EditRange::new(start.at, end.character_end());
         let text = || {
             source
                 .selection_format(range)
-                .map(|format| format.bold)
+                .map(|format| of(&format))
                 .map_err(|refusal| RangeError::Refused(refusal.into()))
         };
         if !end.past_end {
@@ -413,8 +520,8 @@ impl<H: SourceHost> DocumentEditor<H> {
         }
         let mark = source
             .mark_format(end.at.paragraph)
-            .map_err(EditRefusal::from)?
-            .bold;
+            .map_err(EditRefusal::from)?;
+        let mark = of(&mark);
         if is_empty(range) {
             return Ok(mark);
         }
@@ -423,14 +530,36 @@ impl<H: SourceHost> DocumentEditor<H> {
     }
 
     /// Makes the text of the range `id` bold or not bold, with the paragraph ends that it
-    /// holds, as one transaction. As in Word, a protected document stays as it is, without an
-    /// error.
+    /// holds, as one transaction. As in Word, a protected document and an empty range stay as
+    /// they are, without an error.
     ///
     /// # Errors
     ///
-    /// Returns [`UnsupportedRange::HalfCharacter`] and [`UnsupportedRange::EmptyFormat`] for
-    /// ranges that the edit does not take, and the refusal of the source.
+    /// Returns [`UnsupportedRange::HalfCharacter`] for a range that the edit does not take, and
+    /// the refusal of the source.
     pub fn set_range_bold(&mut self, id: RangeId, bold: bool) -> Result<(), RangeError> {
+        self.set_range_switch(id, RunProperty::Bold(Some(bold)), "b", bold)
+    }
+
+    /// Makes the text of the range `id` italic or not italic, as [`Self::set_range_bold`] makes
+    /// it bold.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_range_bold`].
+    pub fn set_range_italic(&mut self, id: RangeId, italic: bool) -> Result<(), RangeError> {
+        self.set_range_switch(id, RunProperty::Italic(Some(italic)), "i", italic)
+    }
+
+    /// Turns `property` of the text of the range `id` on or off, which is the element `w:name`
+    /// of the end of a paragraph.
+    fn set_range_switch(
+        &mut self,
+        id: RangeId,
+        property: RunProperty,
+        name: &str,
+        is_on: bool,
+    ) -> Result<(), RangeError> {
         let [start, end] = self.ranges.ends(id)?;
         if self.protected()? {
             return Ok(());
@@ -443,19 +572,19 @@ impl<H: SourceHost> DocumentEditor<H> {
         if !is_empty(range) {
             edits.push(Edit::SetRunProperties {
                 range,
-                properties: vec![RunProperty::Bold(Some(bold))],
+                properties: vec![property],
             });
         }
         if end.past_end {
-            let value = if bold { "" } else { r#" w:val="0""# };
+            let value = if is_on { "" } else { r#" w:val="0""# };
             edits.push(Edit::SetPropertyElement {
                 owner: PropertyOwner::Mark(end.at.paragraph),
-                name: "w:b".to_owned(),
-                xml: Some(format!("<w:b{value}/>")),
+                name: format!("w:{name}"),
+                xml: Some(format!("<w:{name}{value}/>")),
             });
         }
         if edits.is_empty() {
-            return Err(RangeError::Unsupported(UnsupportedRange::EmptyFormat));
+            return Ok(());
         }
         self.edit_text(&edits)?;
         Ok(())

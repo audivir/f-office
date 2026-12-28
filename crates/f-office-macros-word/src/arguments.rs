@@ -1,6 +1,9 @@
 //! The arguments of a macro's call, as VBA converts them for Word.
 
+use f_office_docs::editor::RangeSide;
 use f_office_macros::{HostError, HostValue, NamedArgument};
+
+use crate::host::vba;
 
 /// The value that says nothing, for an argument that the macro left out.
 const MISSING: HostValue = HostValue::Missing;
@@ -108,8 +111,24 @@ pub(crate) fn text(what: &str, value: &HostValue) -> Result<String, HostError> {
     }
 }
 
+/// The side to which `value` collapses a range for `what`: `wdCollapseEnd` (0), or
+/// `wdCollapseStart` (1), which is also the default. Word has an error for another number.
+pub(crate) fn side(what: &str, value: &HostValue) -> Result<RangeSide, HostError> {
+    match (value, whole(value)) {
+        (HostValue::Missing, _) | (_, Some(1)) => Ok(RangeSide::Start),
+        (HostValue::Bool(false), _) | (_, Some(0)) => Ok(RangeSide::End),
+        (HostValue::Bool(true), _) | (_, Some(_)) => Err(vba(4120, "Bad parameter")),
+        _ => Err(refused(what, value)),
+    }
+}
+
+/// Whether `value` is Word's `wdToggle`.
+pub(crate) fn is_toggle(value: &HostValue) -> bool {
+    whole(value) == Some(9_999_998)
+}
+
 /// The switch that `value` gives for `what`: a `Boolean`, or 0, 1 or -1 as Word's own constants
-/// have it. The other numbers, such as `wdToggle`, are not supported.
+/// have it. The other numbers are not supported.
 pub(crate) fn switch(what: &str, value: &HostValue) -> Result<bool, HostError> {
     match (value, whole(value)) {
         (HostValue::Bool(on), _) => Ok(*on),

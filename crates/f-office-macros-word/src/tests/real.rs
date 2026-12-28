@@ -1,10 +1,10 @@
 //! Macro tests run through the real engine, whose file the variable `F_OFFICE_MACRO_ENGINE`
-//! names. `macros.bin` holds the test modules `WordMacro`, `WordScenarios`, and `HostTests`;
-//! `renamed.bin` holds `Renamed`.
+//! names. `macros.bin` holds the test modules `WordMacro`, `WordScenarios`, `HostTests`, and
+//! `WordMembers`; `renamed.bin` holds `Renamed`.
 
 use serde_json::{Map, Value, json};
 
-use super::recorded::{Recorder, SESSION, Scenario, calls, scenarios};
+use super::recorded::{RECORDED, Recorded, Recorder, SESSION, Scenario};
 use super::*;
 
 const PROJECT: &[u8] = include_bytes!("scenarios/macros.bin");
@@ -57,18 +57,36 @@ fn record(engine: &Engine, scenario: &Scenario, editor: &mut DocumentEditor) -> 
     (Value::Array(host.calls), host.host.is_closed())
 }
 
-/// Each macro returns what it returned in Word and leaves the document, the selection and the
-/// range that it holds as Word had them, also in the saved file. The calls to the host are those
-/// of `calls.json`; the test prints them when they differ, to be put in its place.
+/// Each macro of `set` returns what it returned in Word and leaves the document, the selection and
+/// the range that it holds as Word had them, also in the saved file. The calls to the host are
+/// those of the set's file; the test prints them when they differ, to be put in its place.
+fn check_against_word(set: &Recorded) {
+    let recorded = Value::Object(run_all(&engine(), set.scenarios()));
+    if recorded != set.calls() {
+        println!("{}\t{recorded}", set.name);
+        panic!("{} does not hold these calls", set.name);
+    }
+}
+
 #[test]
 #[ignore = "needs the engine's file in F_OFFICE_MACRO_ENGINE"]
 fn the_recorded_macros_do_what_word_did() {
-    let engine = engine();
+    check_against_word(&RECORDED[0]);
+}
+
+#[test]
+#[ignore = "needs the engine's file in F_OFFICE_MACRO_ENGINE"]
+fn the_recorded_macros_of_more_members_do_what_word_did() {
+    check_against_word(&RECORDED[1]);
+}
+
+/// The calls to the host of each of `scenarios`, whose results it checks against Word's.
+fn run_all(engine: &Engine, scenarios: Vec<Scenario>) -> Map<String, Value> {
     let mut recorded = Map::new();
-    for scenario in scenarios() {
+    for scenario in scenarios {
         let name = &scenario.name;
         let mut editor = scenario.open();
-        let (calls, closed) = record(&engine, &scenario, &mut editor);
+        let (calls, closed) = record(engine, &scenario, &mut editor);
         recorded.insert(name.clone(), calls);
         if closed {
             assert!(scenario.word.get("closed").is_some(), "{name}");
@@ -82,11 +100,7 @@ fn the_recorded_macros_do_what_word_did() {
             assert_eq!(&found, word, "{name}: reopened");
         }
     }
-    let recorded = Value::Object(recorded);
-    if recorded != calls() {
-        println!("{recorded}");
-        panic!("calls.json does not hold these calls");
-    }
+    recorded
 }
 
 #[test]

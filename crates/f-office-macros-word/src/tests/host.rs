@@ -76,6 +76,9 @@ fn each_member_says_what_it_reaches() {
         (part, "TEXT", PropertyLet, Effect::EditDocument),
         (font, "Bold", PropertyGet, Effect::Read),
         (font, "Bold", PropertyLet, Effect::EditDocument),
+        (part, "InsertAfter", Method, Effect::EditDocument),
+        (part, "Collapse", Method, Effect::Read),
+        (part, "SetRange", Method, Effect::Read),
         (document, "Close", Method, Effect::Outside),
         (document, "SaveAs2", Method, Effect::Read),
     ];
@@ -84,8 +87,8 @@ fn each_member_says_what_it_reaches() {
     }
     let unknown = [
         (document, "SaveAs2", Method, "Document.SaveAs2"),
-        (part, "Start", PropertyLet, "assigning Range.Start"),
-        (font, "Italic", PropertyGet, "Font.Italic"),
+        (part, "Duplicate", PropertyLet, "assigning Range.Duplicate"),
+        (font, "Underline", PropertyGet, "Font.Underline"),
     ];
     for (receiver, member, kind, name) in unknown {
         let error = HostError::UnknownMember(name.to_owned());
@@ -175,12 +178,9 @@ fn what_the_editor_does_not_do_is_no_error_of_word() {
     let bell = [HostValue::Text("\u{7}".to_owned())];
     let answer = use_of(&mut host, part, "Text", PropertyLet, &bell);
     assert!(matches!(answer, Err(HostError::InvalidArguments(_))));
-    let empty = range(&mut host, 2, 2);
-    let font = object(use_of(&mut host, empty, "Font", PropertyGet, &[]));
-    for value in [HostValue::Bool(true), HostValue::Long(9_999_998)] {
-        let answer = use_of(&mut host, font, "Bold", PropertyLet, &[value]);
-        assert!(matches!(answer, Err(HostError::InvalidArguments(_))));
-    }
+    let font = object(use_of(&mut host, part, "Font", PropertyGet, &[]));
+    let answer = use_of(&mut host, font, "Bold", PropertyLet, &[HostValue::Long(2)]);
+    assert!(matches!(answer, Err(HostError::InvalidArguments(_))));
     drop(host);
     assert_eq!(content(&mut editor).0, "draft\r");
 }
@@ -217,4 +217,70 @@ fn a_closed_document_gives_its_ranges_the_error_of_word_and_no_root() {
         use_of(&mut host, application, "ActiveDocument", PropertyGet, &[]),
     ];
     assert_eq!(answers, [const { Err(HostError::StaleHandle) }; 3]);
+}
+
+/// Where `part` lies.
+fn places(
+    host: &mut WordHost<'_, impl f_office_docs::editor::SourceHost>,
+    part: HostHandle,
+) -> [HostValue; 2] {
+    ["Start", "End"].map(|end| use_of(host, part, end, PropertyGet, &[]).unwrap())
+}
+
+#[test]
+fn a_duplicate_is_a_range_of_its_own() {
+    let mut editor = document("draft", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let part = range(&mut host, 1, 3);
+    let copy = object(use_of(&mut host, part, "Duplicate", PropertyGet, &[]));
+    assert_ne!(copy, part);
+    use_of(&mut host, copy, "Collapse", Method, &[HostValue::Long(0)]).unwrap();
+    assert_eq!(places(&mut host, copy), [const { HostValue::Long(3) }; 2]);
+    let first = [HostValue::Long(1), HostValue::Long(3)];
+    assert_eq!(places(&mut host, part), first);
+    host.release_handle(part);
+    host.release_handle(copy);
+    assert_eq!(host.editor().held_ranges(), 0);
+}
+
+#[test]
+fn a_range_compares_with_a_range_only() {
+    let mut editor = document("draft", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let part = range(&mut host, 1, 3);
+    let others = [
+        HostValue::Object(host.document()),
+        HostValue::Nothing,
+        HostValue::Missing,
+    ];
+    for other in others {
+        let answer = use_of(&mut host, part, "IsEqual", Method, &[other]);
+        assert!(matches!(answer, Err(HostError::InvalidArguments(_))));
+    }
+}
+
+#[test]
+fn new_text_at_an_end_belongs_to_the_range() {
+    let mut editor = document("draft", false);
+    let mut host = WordHost::new(&mut editor, 1);
+    let part = range(&mut host, 1, 3);
+    for (member, text) in [("InsertAfter", "XY"), ("InsertBefore", "-")] {
+        let text = [HostValue::Text(text.to_owned())];
+        use_of(&mut host, part, member, Method, &text).unwrap();
+    }
+    let text = use_of(&mut host, part, "Text", PropertyGet, &[]);
+    assert_eq!(text, Ok(HostValue::Text("-raXY".to_owned())));
+    let font = object(use_of(&mut host, part, "Font", PropertyGet, &[]));
+    use_of(
+        &mut host,
+        font,
+        "Italic",
+        PropertyLet,
+        &[HostValue::Bool(true)],
+    )
+    .unwrap();
+    let italic = use_of(&mut host, font, "Italic", PropertyGet, &[]);
+    assert_eq!(italic, Ok(HostValue::Long(-1)));
+    drop(host);
+    assert_eq!(content(&mut editor).0, "d-raXYft\r");
 }

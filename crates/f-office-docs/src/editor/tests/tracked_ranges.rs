@@ -250,8 +250,7 @@ fn a_range_says_why_it_does_nothing() {
     let control = RangeError::Unsupported(UnsupportedRange::ControlCharacter);
     assert_eq!(document.set_range_text(range, "a\nb"), Err(control));
     let empty = document.track_range(at(1, 1)).unwrap();
-    let no_text = RangeError::Unsupported(UnsupportedRange::EmptyFormat);
-    assert_eq!(document.set_range_bold(empty, true), Err(no_text));
+    assert_eq!(document.set_range_bold(empty, true), Ok(()));
     assert_eq!(document.revision(), 0);
     assert!(document.release_range(range));
     assert!(!document.release_range(range));
@@ -316,4 +315,148 @@ fn a_range_in_a_removed_table_goes_to_the_text_after_it() {
         EditorCommand::EditTable(TableEdit::DeleteTable),
     );
     assert_eq!(session.document().range_bounds(held), Ok(at(19, 19)));
+}
+
+/// New text at an end of a range widens it, and an end of another range where the text goes in
+/// stays in front of it.
+#[test]
+fn text_goes_in_at_either_end_of_a_range() {
+    // The side, the range, then the text, the range and the ranges 0 to 3 and 3 to 5 after it.
+    let cases = [
+        (
+            RangeSide::End,
+            at(1, 3),
+            "firXYst",
+            at(1, 5),
+            at(0, 3),
+            at(3, 7),
+        ),
+        (
+            RangeSide::Start,
+            at(3, 5),
+            "firXYst",
+            at(3, 7),
+            at(0, 3),
+            at(3, 7),
+        ),
+        (
+            RangeSide::End,
+            at(3, 3),
+            "firXYst",
+            at(3, 5),
+            at(0, 3),
+            at(3, 7),
+        ),
+        (
+            RangeSide::Start,
+            at(3, 3),
+            "firXYst",
+            at(3, 5),
+            at(0, 3),
+            at(3, 7),
+        ),
+    ];
+    for (side, bounds, text, widened, before, after) in cases {
+        let mut document = editor_of("<w:p><w:r><w:t>first</w:t></w:r></w:p>");
+        let range = document.track_range(bounds).unwrap();
+        let others = [at(0, 3), at(3, 5)].map(|other| document.track_range(other).unwrap());
+        document.insert_at_range(range, side, "XY").unwrap();
+        assert_eq!(whole_text(&document), text);
+        assert_eq!(document.range_bounds(range), Ok(widened), "{side:?}");
+        let moved = others.map(|other| document.range_bounds(other).unwrap());
+        assert_eq!(moved, [before, after], "{side:?}");
+        assert_eq!(document.held_ranges(), 3);
+        document.undo().unwrap();
+        assert_eq!(whole_text(&document), "first");
+    }
+}
+
+#[test]
+fn text_after_the_last_paragraph_goes_in_before_its_end() {
+    let mut document = editor_of(TWO);
+    let whole = document.track_range(at(0, 19)).unwrap();
+    document
+        .insert_at_range(whole, RangeSide::End, " one\rthird")
+        .unwrap();
+    assert_eq!(whole_text(&document), "first words\nsecond one\nthird");
+    assert_eq!(document.range_bounds(whole), Ok(at(0, 29)));
+
+    // The end of a paragraph that is not the last is the start of the next one.
+    let first = document.track_range(at(0, 12)).unwrap();
+    document
+        .insert_at_range(first, RangeSide::End, "the ")
+        .unwrap();
+    assert_eq!(whole_text(&document), "first words\nthe second one\nthird");
+    assert_eq!(document.range_bounds(first), Ok(at(0, 16)));
+}
+
+#[test]
+fn a_refused_insert_holds_no_other_range() {
+    let protection = r#"<w:documentProtection w:edit="readOnly" w:enforcement="1"/>"#;
+    let mut document = with_settings(protection);
+    let range = document.track_range(at(0, 5)).unwrap();
+    let refused = document.insert_at_range(range, RangeSide::End, "XY");
+    assert_eq!(refused, Err(RangeError::Protected));
+    assert_eq!(document.range_bounds(range), Ok(at(0, 5)));
+    assert_eq!(document.held_ranges(), 1);
+}
+
+#[test]
+fn a_range_moves_without_its_text_and_a_second_one_goes_its_own_way() {
+    let mut document = editor_of(TWO);
+    let range = document.track_range(at(1, 3)).unwrap();
+    let copy = document.duplicate_range(range).unwrap();
+    document.move_range(copy, at(12, 18)).unwrap();
+    assert_eq!(document.range_bounds(range), Ok(at(1, 3)));
+    assert_eq!(range_text(&document, copy), "second");
+    assert_eq!(
+        document.move_range(copy, at(5, 99)),
+        Err(RangeError::OutOfRange)
+    );
+    assert_eq!(document.held_ranges(), 2);
+    document.release_range(copy);
+    assert_eq!(document.duplicate_range(copy), Err(RangeError::Released));
+    assert_eq!(
+        document.move_range(copy, at(0, 1)),
+        Err(RangeError::Released)
+    );
+}
+
+#[test]
+fn a_range_collapses_to_either_end() {
+    let mut document = editor_of(TWO);
+    // The last range holds the end of the last paragraph, and then lies before it.
+    let cases = [
+        (at(1, 3), RangeSide::Start, 1),
+        (at(1, 3), RangeSide::End, 3),
+        (at(0, 12), RangeSide::End, 12),
+        (at(12, 19), RangeSide::End, 18),
+    ];
+    for (bounds, side, place) in cases {
+        let range = document.track_range(bounds).unwrap();
+        document.collapse_range(range, side).unwrap();
+        assert_eq!(document.range_bounds(range), Ok(at(place, place)));
+    }
+}
+
+#[test]
+fn italic_and_bold_do_not_change_each_other() {
+    let mut document = editor_of(TWO);
+    let [bold, italic] = [at(0, 5), at(3, 8)].map(|part| document.track_range(part).unwrap());
+    document.set_range_bold(bold, true).unwrap();
+    document.set_range_italic(italic, true).unwrap();
+    let states = |document: &DocumentEditor, range| {
+        let bold = document.range_bold(range).unwrap();
+        (bold, document.range_italic(range).unwrap())
+    };
+    let (on, off, mixed) = (TriState::On, TriState::Off, TriState::Mixed);
+    assert_eq!(states(&document, bold), (on, mixed));
+    assert_eq!(states(&document, italic), (mixed, on));
+    document.set_range_italic(bold, false).unwrap();
+    assert_eq!(states(&document, bold), (on, off));
+
+    // The end of the last paragraph has a look of its own.
+    let end = document.track_range(at(18, 19)).unwrap();
+    document.set_range_italic(end, true).unwrap();
+    assert_eq!(states(&document, end), (off, on));
 }

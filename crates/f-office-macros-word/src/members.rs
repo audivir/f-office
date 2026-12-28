@@ -41,8 +41,19 @@ pub(crate) enum Action {
     Font,
     Bold,
     SetBold,
+    Italic,
+    SetItalic,
     SelectionRange,
     Select,
+    Duplicate,
+    Collapse,
+    SetStart,
+    SetEnd,
+    Move,
+    IsEqual,
+    IsInside,
+    InsertBefore,
+    InsertAfter,
 }
 
 /// How a macro uses a member.
@@ -95,10 +106,25 @@ const fn member(class: Class, name: &'static str, access: Access, action: Action
     }
 }
 
+/// A use of a member of a range that moves the range or compares it, and leaves the document and
+/// its selection as they are.
+const fn of_place(
+    name: &'static str,
+    access: Access,
+    action: Action,
+    parameters: &'static [&'static str],
+) -> Member {
+    Member {
+        effect: Effect::Read,
+        parameters,
+        ..member(Class::Range, name, access, action)
+    }
+}
+
 const PLACES: &[&str] = &["Start", "End"];
 
 /// Every use of a member that the host knows.
-const MEMBERS: [Member; 17] = [
+const MEMBERS: [Member; 28] = [
     member(
         Class::Application,
         "ActiveDocument",
@@ -137,11 +163,38 @@ const MEMBERS: [Member; 17] = [
     },
     member(Class::Range, "Start", Access::Get, Action::Start),
     member(Class::Range, "End", Access::Get, Action::End),
+    of_place("Start", Access::Let, Action::SetStart, &["Value"]),
+    of_place("End", Access::Let, Action::SetEnd, &["Value"]),
     member(Class::Range, "Text", Access::Get, Action::Text),
     member(Class::Range, "Text", Access::Let, Action::SetText),
     member(Class::Range, "Font", Access::Get, Action::Font),
+    member(Class::Range, "Duplicate", Access::Get, Action::Duplicate),
+    of_place("Collapse", Access::Call, Action::Collapse, &["Direction"]),
+    of_place("SetRange", Access::Call, Action::Move, PLACES),
+    of_place("IsEqual", Access::Get, Action::IsEqual, &["Range"]),
+    of_place("InRange", Access::Get, Action::IsInside, &["Range"]),
+    Member {
+        parameters: &["Text"],
+        ..member(
+            Class::Range,
+            "InsertBefore",
+            Access::Call,
+            Action::InsertBefore,
+        )
+    },
+    Member {
+        parameters: &["Text"],
+        ..member(
+            Class::Range,
+            "InsertAfter",
+            Access::Call,
+            Action::InsertAfter,
+        )
+    },
     member(Class::Font, "Bold", Access::Get, Action::Bold),
     member(Class::Font, "Bold", Access::Let, Action::SetBold),
+    member(Class::Font, "Italic", Access::Get, Action::Italic),
+    member(Class::Font, "Italic", Access::Let, Action::SetItalic),
 ];
 
 /// The use of the member `name` of a `class` object as `kind`, whatever the case of its letters.

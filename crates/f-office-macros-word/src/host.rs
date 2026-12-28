@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use f_office_docs::editor::{
-    DocumentEditor, RangeError, RangeId, SourceHost, TriState, Utf16Range,
+    DocumentEditor, RangeError, RangeId, RangeSide, SourceHost, TriState, Utf16Range,
 };
 use f_office_macros::{
     Effect, HandleTable, Host, HostError, HostHandle, HostValue, InvokeKind, NamedArgument,
     SessionOptions, TypeLibraries,
 };
 
-use crate::arguments::{Arguments, place, switch, text};
+use crate::arguments::{Arguments, is_toggle, place, side, switch, text};
 use crate::members::{Action, Class, Member, find};
 
 /// Word's `wdUndefined`, the value of a property that differs inside a range.
@@ -157,20 +157,21 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
             }
             Action::Start => long(self.bounds_of(object)?.start),
             Action::End => long(self.bounds_of(object)?.end),
-            Action::Text | Action::SetText | Action::Font | Action::Bold | Action::SetBold => {
+            action => {
                 let range = object.range().ok_or(HostError::StaleHandle)?;
-                self.act_on_range(range, member.action, arguments.at(0))
+                self.act_on_range(range, action, arguments)
             }
         }
     }
 
-    /// Does `action`, an action of the text of `range`, with `value`.
+    /// Does `action`, an action of `range` or of its font, with `arguments`.
     fn act_on_range(
         &mut self,
         range: RangeId,
         action: Action,
-        value: &HostValue,
+        arguments: &Arguments,
     ) -> Result<HostValue, HostError> {
+        let value = arguments.at(0);
         match action {
             Action::SetText => {
                 let text = text("Range.Text", value)?;
@@ -178,24 +179,152 @@ impl<'e, S: SourceHost> WordHost<'e, S> {
                 Ok(HostValue::Empty)
             }
             Action::SetBold => {
-                let bold = switch("Font.Bold", value)?;
+                let bold = self.switch_of("Font.Bold", value, range, DocumentEditor::range_bold)?;
                 self.editor.set_range_bold(range, bold).map_err(error)?;
                 Ok(HostValue::Empty)
             }
-            Action::Bold => {
-                let bold = self.editor.range_bold(range).map_err(error)?;
-                Ok(HostValue::Long(match bold {
-                    TriState::On => -1,
-                    TriState::Off => 0,
-                    _ => UNDEFINED,
+            Action::SetItalic => {
+                let italic =
+                    self.switch_of("Font.Italic", value, range, DocumentEditor::range_italic)?;
+                self.editor.set_range_italic(range, italic).map_err(error)?;
+                Ok(HostValue::Empty)
+            }
+            Action::Bold => self.editor.range_bold(range).map(state).map_err(error),
+            Action::Italic => self.editor.range_italic(range).map(state).map_err(error),
+            Action::Font => Ok(self.hold(Object::Font(range))),
+            Action::InsertBefore => {
+                self.insert(range, RangeSide::Start, &text("Range.InsertBefore", value)?)
+            }
+            Action::InsertAfter => {
+                self.insert(range, RangeSide::End, &text("Range.InsertAfter", value)?)
+            }
+            Action::Duplicate => {
+                let copy = self.editor.duplicate_range(range).map_err(error)?;
+                Ok(self.hold(Object::Range(copy)))
+            }
+            Action::Collapse => {
+                let side = side("Range.Collapse", value)?;
+                self.editor.collapse_range(range, side).map_err(error)?;
+                Ok(HostValue::Empty)
+            }
+            Action::Move => {
+                let [start, end] = [arguments.at(0), arguments.at(1)]
+                    .map(|value| place("Range.SetRange", value).map(Option::unwrap_or_default));
+                self.move_to(range, start?, end?)
+            }
+            Action::SetStart => {
+                let start = place("Range.Start", value)?.unwrap_or_default();
+                let end = self.editor.range_bounds(range).map_err(error)?.end;
+                self.move_to(range, start, end.max(start))
+            }
+            Action::SetEnd => {
+                let end = place("Range.End", value)?.unwrap_or_default();
+                let start = self.editor.range_bounds(range).map_err(error)?.start;
+                self.move_to(range, start.min(end), end)
+            }
+            Action::IsEqual | Action::IsInside => {
+                let one = self.editor.range_bounds(range).map_err(error)?;
+                let other = self.other_range(value)?;
+                // Word has an empty range at the end of another range not in it.
+                let is_inside = other.start <= one.start
+                    && one.end <= other.end
+                    && (one.start < other.end || one == other);
+                Ok(HostValue::Bool(match action {
+                    Action::IsEqual => one == other,
+                    _ => is_inside,
                 }))
             }
-            Action::Font => Ok(self.hold(Object::Font(range))),
             _ => {
                 let units = self.editor.range_text(range).map_err(error)?;
                 Ok(HostValue::Text(String::from_utf16_lossy(&units)))
             }
         }
+    }
+
+    /// Puts `text` in at the `side` of `range`, which then holds it too.
+    fn insert(
+        &mut self,
+        range: RangeId,
+        side: RangeSide,
+        text: &str,
+    ) -> Result<HostValue, HostError> {
+        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+        self.editor
+            .insert_at_range(range, side, &text)
+            .map_err(|reason| match reason {
+                RangeError::Protected => vba(
+                    4605,
+                    "This method or property is not available because the document is locked for \
+                     editing.",
+                ),
+                other => error(other),
+            })?;
+        Ok(HostValue::Empty)
+    }
+
+    /// Moves `range` to the text from `start` to `end`. As in Word, the lower place is the start,
+    /// a place past the text is its end, and a range does not start there but before the end of
+    /// the last paragraph.
+    fn move_to(
+        &mut self,
+        range: RangeId,
+        start: usize,
+        end: usize,
+    ) -> Result<HostValue, HostError> {
+        let [start, end] = [start.min(end), start.max(end)];
+        let moved = match self.editor.move_range(range, Utf16Range { start, end }) {
+            Err(RangeError::OutOfRange) => {
+                let units = self.editor.text_units().map_err(error)?;
+                let bounds = if start < units {
+                    Utf16Range { start, end: units }
+                } else {
+                    let last = units.saturating_sub(1);
+                    Utf16Range {
+                        start: last,
+                        end: last,
+                    }
+                };
+                self.editor.move_range(range, bounds)
+            }
+            moved => moved,
+        };
+        moved.map_err(error)?;
+        Ok(HostValue::Empty)
+    }
+
+    /// The switch that `value` gives for `what`, where `wdToggle` is the other state than that
+    /// of the first character of `range`, which `state` reads.
+    fn switch_of(
+        &mut self,
+        what: &str,
+        value: &HostValue,
+        range: RangeId,
+        state: fn(&DocumentEditor<S>, RangeId) -> Result<TriState, RangeError>,
+    ) -> Result<bool, HostError> {
+        if !is_toggle(value) {
+            return switch(what, value);
+        }
+        let start = self.editor.range_bounds(range).map_err(error)?.start;
+        let first = Utf16Range {
+            start,
+            end: start + 1,
+        };
+        let first = self.editor.track_range(first).map_err(error)?;
+        let is_on = state(self.editor, first);
+        self.editor.release_range(first);
+        Ok(is_on.map_err(error)? != TriState::On)
+    }
+
+    /// Where the range that a macro gives as the argument `value` lies.
+    fn other_range(&self, value: &HostValue) -> Result<Utf16Range, HostError> {
+        if let HostValue::Object(handle) = value
+            && let Object::Range(range) = *self.objects.get(*handle)?
+        {
+            return self.editor.range_bounds(range).map_err(error);
+        }
+        Err(HostError::InvalidArguments(
+            "a range compares with a Range object only".to_owned(),
+        ))
     }
 
     /// `Document.Range`: the text between two places, or without places the whole document.
@@ -334,6 +463,15 @@ fn bounds(what: &str, arguments: &Arguments) -> Result<Utf16Range, HostError> {
     }
 }
 
+/// Word's number for `state`: `True`, `False` or `wdUndefined`.
+const fn state(state: TriState) -> HostValue {
+    HostValue::Long(match state {
+        TriState::On => -1,
+        TriState::Off => 0,
+        _ => UNDEFINED,
+    })
+}
+
 /// The place `units` as a `Long`.
 fn long(units: usize) -> Result<HostValue, HostError> {
     i32::try_from(units).map(HostValue::Long).map_err(|_| {
@@ -342,7 +480,7 @@ fn long(units: usize) -> Result<HostValue, HostError> {
 }
 
 /// A runtime error of VBA.
-fn vba(number: i32, message: &str) -> HostError {
+pub(crate) fn vba(number: i32, message: &str) -> HostError {
     HostError::Vba {
         number,
         message: message.to_owned(),

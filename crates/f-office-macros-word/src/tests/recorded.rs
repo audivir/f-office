@@ -1,15 +1,51 @@
-//! Recorded Word macro scenarios (`scenarios.json` / `word.json`, with VBA modules in
-//! `macros.bin`). `calls.json` holds each host object call and response so the tests can replay
-//! them without the external macro engine.
+//! Recorded Word macro scenarios in two sets (`scenarios.json` / `word.json` and
+//! `members.json` / `members-word.json`, with VBA modules in `macros.bin`). `calls.json` and
+//! `members-calls.json` hold each host object call and response so the tests can replay them
+//! without the external macro engine.
 
 use f_office_docs::editor::SourceHost;
 use serde_json::{Value, json};
 
 use super::*;
 
-const SCENARIOS: &str = include_str!("scenarios/scenarios.json");
-const WORD: &str = include_str!("scenarios/word.json");
-const CALLS: &str = include_str!("scenarios/calls.json");
+/// A set of recorded macros.
+pub(super) struct Recorded {
+    /// The file of its calls.
+    pub(super) name: &'static str,
+    scenarios: &'static str,
+    word: &'static str,
+    calls: &'static str,
+    /// The macros that use a member which the host does not know yet.
+    unknown: &'static [&'static str],
+    len: usize,
+}
+
+pub(super) const RECORDED: [Recorded; 2] = [
+    Recorded {
+        name: "calls.json",
+        scenarios: include_str!("scenarios/scenarios.json"),
+        word: include_str!("scenarios/word.json"),
+        calls: include_str!("scenarios/calls.json"),
+        unknown: &[],
+        len: 35,
+    },
+    Recorded {
+        name: "members-calls.json",
+        scenarios: include_str!("scenarios/members.json"),
+        word: include_str!("scenarios/members-word.json"),
+        calls: include_str!("scenarios/members-calls.json"),
+        unknown: &[
+            "other-font",
+            "wrong-size",
+            "size-steps",
+            "paragraphs",
+            "paragraph-ends",
+            "paragraph-ends-before",
+            "paragraph-ends-at-the-end",
+        ],
+        len: 41,
+    },
+];
 
 /// The session of every recorded handle.
 pub(super) const SESSION: u64 = 1;
@@ -24,21 +60,30 @@ pub(super) struct Scenario {
     mode: String,
 }
 
-pub(super) fn scenarios() -> Vec<Scenario> {
-    let scenarios: Value = serde_json::from_str(SCENARIOS).unwrap();
-    let word: Value = serde_json::from_str(WORD).unwrap();
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let scenarios = scenarios["scenarios"].as_array().unwrap().iter();
-    scenarios
-        .map(|scenario| Scenario {
-            name: text(&scenario["id"]),
-            entry: text(&scenario["entry"]),
-            word: word["scenarios"][&text(&scenario["id"])].clone(),
-            text: text(&scenario["text"]),
-            caret: usize::try_from(scenario["selection"].as_u64().unwrap()).unwrap(),
-            mode: text(&scenario["mode"]),
-        })
-        .collect()
+impl Recorded {
+    /// The macros whose members the host knows.
+    pub(super) fn scenarios(&self) -> Vec<Scenario> {
+        let scenarios: Value = serde_json::from_str(self.scenarios).unwrap();
+        let word: Value = serde_json::from_str(self.word).unwrap();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let scenarios = scenarios["scenarios"].as_array().unwrap().iter();
+        scenarios
+            .map(|scenario| Scenario {
+                name: text(&scenario["id"]),
+                entry: text(&scenario["entry"]),
+                word: word["scenarios"][&text(&scenario["id"])].clone(),
+                text: text(&scenario["text"]),
+                caret: usize::try_from(scenario["selection"].as_u64().unwrap()).unwrap(),
+                mode: text(&scenario["mode"]),
+            })
+            .filter(|scenario| !self.unknown.contains(&scenario.name.as_str()))
+            .collect()
+    }
+
+    /// The recorded calls of each macro, by its name.
+    pub(super) fn calls(&self) -> Value {
+        serde_json::from_str(self.calls).unwrap()
+    }
 }
 
 impl Scenario {
@@ -172,17 +217,17 @@ fn replay<S: SourceHost>(host: &mut WordHost<'_, S>, call: &Value) {
     assert_eq!(written_answer(&answer), call[4], "{call}");
 }
 
-/// The recorded calls of each macro, by its name.
-pub(super) fn calls() -> Value {
-    serde_json::from_str(CALLS).unwrap()
-}
-
 #[test]
 fn the_calls_of_the_recorded_macros_leave_what_word_had() {
-    let calls = calls();
-    let scenarios = scenarios();
-    assert_eq!(scenarios.len(), 35);
-    for scenario in scenarios {
+    for recorded in &RECORDED {
+        assert_eq!(recorded.scenarios().len(), recorded.len);
+        replay_all(recorded);
+    }
+}
+
+fn replay_all(recorded: &Recorded) {
+    let calls = recorded.calls();
+    for scenario in recorded.scenarios() {
         let mut editor = scenario.open();
         let mut host = WordHost::new(&mut editor, SESSION);
         for call in calls[&scenario.name].as_array().unwrap() {
