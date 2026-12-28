@@ -4721,11 +4721,15 @@ impl Layout<'_> {
         let (width, height) = self
             .outline_room(drawing)
             .unwrap_or((drawing.width, drawing.height));
+        let growth = self.inline_box_growth(drawing);
         let underlined = self.object_underlined(props);
         let run_face = self.object_run_face(props);
         pieces.push(Piece::Object {
             width,
-            height: self.device.inline_room_height(height, drawing.extent),
+            height: self.device.inline_room_height(
+                height + growth,
+                drawing.extent.map(|extent| extent + growth),
+            ),
             raised: props.position.unwrap_or(Length::ZERO),
             picture: None,
             drawing: Some(index),

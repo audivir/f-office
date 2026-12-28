@@ -72,6 +72,52 @@ fn draws_a_text_box_that_fits_its_text_as_tall_as_the_text() {
 }
 
 #[test]
+fn an_inline_text_box_that_fits_its_text_takes_the_room_of_its_text() {
+    // Where the letter below an inline box of one line lies, for a box `height` EMU tall in the
+    // file.
+    let below = |height: i64, fit: &str| {
+        let inline = format!(
+            r#"<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:inline><wp:extent cx="2540000" cy="{height}"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>B</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr lIns="0" tIns="45720" rIns="0" bIns="45720">{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:t>L</w:t></w:r></w:p>"#
+        );
+        let list = lay_out(&(inline + LETTER), "", None);
+        (find(&list, 'B').2, find(&list, 'L').2)
+    };
+    let (low, tall) = (127_000, 1_270_000);
+    assert_eq!(below(low, "<a:spAutoFit/>"), below(tall, "<a:spAutoFit/>"));
+    assert!(below(low, "").1 < below(low, "<a:spAutoFit/>").1);
+    assert!(below(tall, "").1 > below(tall, "<a:spAutoFit/>").1);
+}
+
+#[test]
+fn a_page_keeps_a_text_box_that_fits_its_text_by_its_fitted_height() {
+    // A box with square wrap reaches past the foot of the page, which moves it up.
+    let line = |height: i64, fit: &str| {
+        let body = format!(r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0">{fit}</wps:bodyPr>"#);
+        let boxed = AnchoredShape {
+            across: ("margin", 0),
+            down: ("paragraph", 8_890_000),
+            size: (2_540_000, height),
+            wrap: r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+            outline: None,
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>B</w:t></w:r></w:p>",
+                body: &body,
+            }),
+        };
+        let list = lay_out(
+            &format!("<w:p><w:r>{}</w:r></w:p>{LETTER}", boxed.drawing()),
+            "",
+            None,
+        );
+        find(&list, 'B')
+    };
+    let (low, tall) = (635_000, 1_270_000);
+    assert_eq!(line(low, "<a:spAutoFit/>"), line(tall, "<a:spAutoFit/>"));
+    assert!(line(tall, "").2 < line(low, "").2);
+    assert!(line(low, "").2 < line(low, "<a:spAutoFit/>").2);
+}
+
+#[test]
 fn hangs_no_punctuation_in_a_text_box() {
     // Four cells of 5 pt fill a line of 20 pt, and the comma after them hangs past it in the
     // body. In a text box it takes the cell before it to the next line.

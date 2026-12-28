@@ -640,7 +640,13 @@ impl Layout<'_> {
         };
         let (x, y) = self.in_cell(drawing, (x, y), size);
         let x = self.within_page_width(drawing, x, size, s.width);
-        let (y, bottom_clamped) = self.below_top_margin(drawing, y, size, paragraph, p.height);
+        // The page keeps a text box that fits its text by its fitted height.
+        let kept = if drawing.wrap.is_some() {
+            size.with_height(self.drawn_height(drawing, size, (x, y)))
+        } else {
+            size
+        };
+        let (y, bottom_clamped) = self.below_top_margin(drawing, y, kept, paragraph, p.height);
         (size, x, y, p.height, cell_top.is_some(), bottom_clamped)
     }
 
@@ -1993,6 +1999,17 @@ impl Layout<'_> {
                 layout.story_in(section, &drawing.blocks, text_top, story).1
             }
         })
+    }
+
+    /// How much taller than its height in the file the inline DrawingML shape `drawing` is
+    /// drawn: a text box that fits its text (`a:spAutoFit`) takes the room of its fitted height
+    /// on its line. Another drawing gives zero, and a VML shape keeps the height of its style.
+    pub(super) fn inline_box_growth(&mut self, drawing: &crate::body::InlineDrawing) -> Length {
+        if drawing.extent.is_none() {
+            return Length::ZERO;
+        }
+        let size = Size::of(&drawing.shape);
+        self.drawn_height(&drawing.shape, size, (Length::ZERO, Length::ZERO)) - size.height
     }
 
     /// The height of the floating drawing `drawing` with its box of `size` whose top left
