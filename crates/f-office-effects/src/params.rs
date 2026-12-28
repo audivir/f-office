@@ -106,30 +106,26 @@ pub const SOFT_ROUND_RADICAND_FLOOR: f64 = 0.015;
 /// - status: fitted
 pub const SOFT_ROUND_SLOPE_SCALE: f64 = 0.85;
 
-/// Where the outer ramp of the bevel `relaxedInset` ends, inward from the edge.
+/// Semi-axis of the outer elliptical rise of the bevel `relaxedInset` from the edge (`u = 0`) to
+/// its ridge (`u = 0.5`).
 ///
 /// - unit: share of the bevel's width
 /// - status: fitted
-pub const RELAXED_INSET_OUTER_END: f64 = 0.35;
+pub const RELAXED_INSET_OUTER_RADIUS: f64 = 0.65;
 
-/// The slope of the outer ramp of the bevel `relaxedInset` at the edge.
-///
-/// - unit: share of the bevel's height over its width
-/// - status: fitted
-pub const RELAXED_INSET_OUTER_SLOPE: f64 = 1.2;
-
-/// Where the flat shelf of the bevel `relaxedInset` ends and its groove begins, inward from the
-/// edge.
+/// Where the constant downward inner slope of the bevel `relaxedInset` ends and tapers linearly
+/// to zero at the flat interior face (`u = 1.0`).
 ///
 /// - unit: share of the bevel's width
 /// - status: fitted
-pub const RELAXED_INSET_SHELF_END: f64 = 0.50;
+pub const RELAXED_INSET_RAMP_END: f64 = 0.65;
 
-/// The steepest slope of the groove of the bevel `relaxedInset`.
+/// Magnitude of the constant downward slope of the bevel `relaxedInset` between the ridge
+/// (`u = 0.5`) and [`RELAXED_INSET_RAMP_END`].
 ///
 /// - unit: share of the bevel's height over its width
 /// - status: fitted
-pub const RELAXED_INSET_GROOVE_SLOPE: f64 = 2.2;
+pub const RELAXED_INSET_INNER_SLOPE: f64 = 1.15;
 
 // The light of the flat faces of a 3-D column figure.
 

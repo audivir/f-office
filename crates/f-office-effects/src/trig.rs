@@ -26,23 +26,6 @@ pub(crate) fn sin_cos(angle: i64) -> (f64, f64) {
     }
 }
 
-/// The sine of `frac * π` for `frac` in `0.0..=1.0`, from the same power series as [`sin_cos`].
-pub(crate) fn sin_half_turn(frac: f64) -> f64 {
-    let clamped = frac.clamp(0.0, 1.0);
-    let reduced = clamped.min(1.0 - clamped);
-    small_radians(reduced * HALF_TURN_RADIANS).0
-}
-
-/// The cosine of `frac * π` for `frac` in `0.0..=1.0`, from the same power series as [`sin_cos`].
-pub(crate) fn cos_half_turn(frac: f64) -> f64 {
-    let clamped = frac.clamp(0.0, 1.0);
-    if clamped <= 0.5 {
-        small_radians(clamped * HALF_TURN_RADIANS).1
-    } else {
-        -small_radians((1.0 - clamped) * HALF_TURN_RADIANS).1
-    }
-}
-
 /// The sine and the cosine of `angle` [`DEGREE`]s, from 0 to a quarter turn.
 fn small(angle: i64) -> (f64, f64) {
     small_radians(radians(angle))

@@ -7,12 +7,12 @@ use crate::columns::dot;
 use crate::gradient::{parameter, pixel_center, sample_stops};
 use crate::math::pow_unit;
 use crate::params::{
-    BALANCED_RIG, CIRCLE_RADICAND_FLOOR, FLAT_RIG, RELAXED_INSET_GROOVE_SLOPE,
-    RELAXED_INSET_OUTER_END, RELAXED_INSET_OUTER_SLOPE, RELAXED_INSET_SHELF_END,
-    SOFT_ROUND_RADICAND_FLOOR, SOFT_ROUND_SLOPE_SCALE, THREE_PT_LIGHTS,
+    BALANCED_RIG, CIRCLE_RADICAND_FLOOR, FLAT_RIG, RELAXED_INSET_INNER_SLOPE,
+    RELAXED_INSET_OUTER_RADIUS, RELAXED_INSET_RAMP_END, SOFT_ROUND_RADICAND_FLOOR,
+    SOFT_ROUND_SLOPE_SCALE, THREE_PT_LIGHTS,
 };
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels, rasterize_outline};
-use crate::trig::{cos_half_turn, sin_cos, sin_half_turn};
+use crate::trig::sin_cos;
 use crate::{Angle, Bevel, BevelFill, BevelPreset, DrawError, LightRig};
 
 /// Unrotated specification for one directional light in `+x right, +y up, +z viewer` coordinates.
@@ -299,28 +299,16 @@ impl BevelProfile {
     }
 
     /// Normalized bevel height `z / h` in `0.0..=1.0` at normalized inward distance `u` in
-    /// `0.0..=1.0`. `Circle`, `Slope`, and `SoftRound` meet the interior top at `height(1.0) = 1.0`;
-    /// `RelaxedInset` places its raised shelf peak at `height = 1.0`.
+    /// `0.0..=1.0`. `Circle`, `Slope`, and `SoftRound` meet the interior top at `height(1.0) = 1.0`.
+    /// `RelaxedInset` rises on `[0, 0.5]` to a ridge crease and drops smoothly on `[0.5, 1.0]` to
+    /// its sunken flat interior face at `height(1.0)` (no inner vertical step).
     pub(crate) fn height(self, u: f64) -> f64 {
         let u = u.clamp(0.0, 1.0);
         match self.0 {
             BevelPreset::Circle => circle_height(u),
             BevelPreset::Slope => u,
             BevelPreset::SoftRound => 1.0 - SOFT_ROUND_SLOPE_SCALE * (1.0 - circle_height(u)),
-            BevelPreset::RelaxedInset => {
-                const OUTER_RISE: f64 = 0.5 * RELAXED_INSET_OUTER_END * RELAXED_INSET_OUTER_SLOPE;
-                if u < RELAXED_INSET_OUTER_END {
-                    let rem = 1.0 - u / RELAXED_INSET_OUTER_END;
-                    1.0 - OUTER_RISE * rem * rem
-                } else if u < RELAXED_INSET_SHELF_END {
-                    1.0
-                } else {
-                    let groove_span = 1.0 - RELAXED_INSET_SHELF_END;
-                    let s = ((u - RELAXED_INSET_SHELF_END) / groove_span).clamp(0.0, 1.0);
-                    1.0 - (RELAXED_INSET_GROOVE_SLOPE * groove_span / std::f64::consts::PI)
-                        * (1.0 - cos_half_turn(s))
-                }
-            }
+            BevelPreset::RelaxedInset => relaxed_inset_height(u),
         }
     }
 
@@ -336,19 +324,41 @@ impl BevelProfile {
             BevelPreset::SoftRound => {
                 ratio * SOFT_ROUND_SLOPE_SCALE * circle_slope(u, SOFT_ROUND_RADICAND_FLOOR)
             }
-            BevelPreset::RelaxedInset => {
-                if u < RELAXED_INSET_OUTER_END {
-                    let s = (u / RELAXED_INSET_OUTER_END).clamp(0.0, 1.0);
-                    ratio * (1.0 - s) * RELAXED_INSET_OUTER_SLOPE
-                } else if u < RELAXED_INSET_SHELF_END {
-                    0.0
-                } else {
-                    let s = ((u - RELAXED_INSET_SHELF_END) / (1.0 - RELAXED_INSET_SHELF_END))
-                        .clamp(0.0, 1.0);
-                    -ratio * RELAXED_INSET_GROOVE_SLOPE * sin_half_turn(s)
-                }
-            }
+            BevelPreset::RelaxedInset => ratio * relaxed_inset_slope(u),
         }
+    }
+}
+
+fn relaxed_inset_peak() -> f64 {
+    let t = 1.0 - 0.5 / RELAXED_INSET_OUTER_RADIUS;
+    (1.0 - t * t).max(0.0).sqrt()
+}
+
+fn relaxed_inset_height(u: f64) -> f64 {
+    if u < 0.5 {
+        let t = 1.0 - u / RELAXED_INSET_OUTER_RADIUS;
+        (1.0 - t * t).max(0.0).sqrt()
+    } else if u < RELAXED_INSET_RAMP_END {
+        relaxed_inset_peak() - RELAXED_INSET_INNER_SLOPE * (u - 0.5)
+    } else {
+        let ramp_span = 1.0 - RELAXED_INSET_RAMP_END;
+        let inner = relaxed_inset_peak()
+            - RELAXED_INSET_INNER_SLOPE * (RELAXED_INSET_RAMP_END - 0.5)
+            - 0.5 * RELAXED_INSET_INNER_SLOPE * ramp_span;
+        let s = (1.0 - u) / ramp_span;
+        inner + 0.5 * RELAXED_INSET_INNER_SLOPE * ramp_span * s * s
+    }
+}
+
+fn relaxed_inset_slope(u: f64) -> f64 {
+    if u < 0.5 {
+        let t = 1.0 - u / RELAXED_INSET_OUTER_RADIUS;
+        let rad = (1.0 - t * t).max(CIRCLE_RADICAND_FLOOR).sqrt();
+        t / (RELAXED_INSET_OUTER_RADIUS * rad)
+    } else if u < RELAXED_INSET_RAMP_END {
+        -RELAXED_INSET_INNER_SLOPE
+    } else {
+        -RELAXED_INSET_INNER_SLOPE * (1.0 - u) / (1.0 - RELAXED_INSET_RAMP_END)
     }
 }
 
@@ -517,57 +527,88 @@ mod tests {
     }
 
     #[test]
-    fn relaxed_inset_profile_matches_platform_sin() {
-        for step in 0..=20 {
-            let u = 0.50 + 0.50 * f64::from(step) / 20.0;
-            let got = BevelProfile::of(BevelPreset::RelaxedInset).slope(u, 1.0);
-            let s = ((u - 0.50) / 0.50).clamp(0.0, 1.0);
-            let expected = if u >= 1.0 {
-                0.0
-            } else {
-                -RELAXED_INSET_GROOVE_SLOPE * (s * std::f64::consts::PI).sin()
-            };
+    fn relaxed_inset_profile_is_continuous_at_ridge_and_sunken_face() {
+        let profile = BevelProfile::of(BevelPreset::RelaxedInset);
+        let eps = 1e-9;
+        let ridge_gap = (profile.height(0.5 - eps) - profile.height(0.5)).abs();
+        let height_gap = (profile.height(RELAXED_INSET_RAMP_END - eps)
+            - profile.height(RELAXED_INSET_RAMP_END))
+        .abs();
+        let slope_gap = (profile.slope(RELAXED_INSET_RAMP_END - eps, 1.0)
+            - profile.slope(RELAXED_INSET_RAMP_END, 1.0))
+        .abs();
+        assert!(profile.height(0.0).abs() <= 1e-14);
+        assert!(ridge_gap <= 1e-8 && (profile.height(0.5) - relaxed_inset_peak()).abs() <= 1e-14);
+        assert!(height_gap <= 1e-8 && slope_gap <= 1e-8);
+        assert!(profile.height(1.0) > 0.5 && profile.height(1.0) < profile.height(0.5));
+        assert!(profile.slope(1.0 - eps, 1.0).abs() <= 1e-6 && profile.slope(1.0, 1.0) == 0.0);
+    }
+
+    #[test]
+    fn bevel_profile_inner_edge_matches_flat_face_height() {
+        let eps = 1e-9;
+        for preset in [
+            BevelPreset::Circle,
+            BevelPreset::Slope,
+            BevelPreset::RelaxedInset,
+            BevelPreset::SoftRound,
+        ] {
+            let profile = BevelProfile::of(preset);
+            let inner = profile.height(1.0);
             assert!(
-                (got - expected).abs() <= 1e-14,
-                "u={u}: got {got}, expected {expected}"
+                (profile.height(1.0 - eps) - inner).abs() <= 1e-6,
+                "{preset:?}: inner edge discontinuity"
             );
+            if matches!(preset, BevelPreset::RelaxedInset) {
+                assert!(inner < 1.0, "RelaxedInset flat face sits below its ridge");
+            } else {
+                assert!((inner - 1.0).abs() <= 1e-14, "{preset:?}: expected 1.0");
+            }
+        }
+    }
+
+    fn check_preset_bounds(preset: BevelPreset) {
+        let profile = BevelProfile::of(preset);
+        for step in 0..=100 {
+            let u = f64::from(step) / 100.0;
+            let h = profile.height(u);
+            assert!(
+                (0.0..=1.0).contains(&h),
+                "{preset:?} u={u}: height {h} out of 0..=1"
+            );
+        }
+    }
+
+    fn check_preset_derivative(preset: BevelPreset) {
+        let eps = 1e-7;
+        let profile = BevelProfile::of(preset);
+        for step in 2..99 {
+            // RelaxedInset has a C0 ridge crease at u = 0.50 where the derivative jumps.
+            if matches!(preset, BevelPreset::RelaxedInset) && step == 50 {
+                continue;
+            }
+            let u = f64::from(step) / 100.0;
+            let num = (profile.height(u + eps) - profile.height(u - eps)) / (2.0 * eps);
+            let exact = profile.slope(u, 1.0);
+            assert!(
+                (num - exact).abs() <= 1e-6,
+                "{preset:?} u={u}: numerical {num} vs slope {exact}"
+            );
+            assert!((profile.slope(u, 0.5) - 0.5 * exact).abs() <= 1e-14);
+            assert!((profile.slope(u, 2.0) - 2.0 * exact).abs() <= 1e-14);
         }
     }
 
     #[test]
     fn bevel_profile_slope_matches_numerical_derivative_for_every_preset() {
-        let eps = 1e-7;
-        let presets = [
+        for preset in [
             BevelPreset::Circle,
             BevelPreset::Slope,
             BevelPreset::RelaxedInset,
             BevelPreset::SoftRound,
-        ];
-        for preset in presets {
-            let profile = BevelProfile::of(preset);
-            for step in 0..=100 {
-                let u = f64::from(step) / 100.0;
-                let h = profile.height(u);
-                assert!(
-                    (0.0..=1.0).contains(&h),
-                    "{preset:?} u={u}: height {h} out of 0..=1"
-                );
-            }
-            for step in 2..99 {
-                let u = f64::from(step) / 100.0;
-                let num = (profile.height(u + eps) - profile.height(u - eps)) / (2.0 * eps);
-                let exact = profile.slope(u, 1.0);
-                assert!(
-                    (num - exact).abs() <= 1e-6,
-                    "{preset:?} u={u}: numerical {num} vs slope {exact}"
-                );
-                for ratio in [0.5, 2.0] {
-                    assert!(
-                        (profile.slope(u, ratio) - ratio * exact).abs() <= 1e-14,
-                        "{preset:?} u={u} ratio={ratio}"
-                    );
-                }
-            }
+        ] {
+            check_preset_bounds(preset);
+            check_preset_derivative(preset);
         }
     }
 }

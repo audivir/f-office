@@ -599,8 +599,9 @@ fn paint_top(
 }
 
 /// Intersects the orthographic camera ray passing through `(lx0, ly0, 0)` with the 3-D top
-/// surface: flat at `z = 0` for `d >= w_px`, and curving down to `z = -h_px` at the outer rim
-/// (`d = 0`). Moving along local `z` shifts `(lx, ly)` by `(ray_x, ray_y) * z`.
+/// surface: following [`BevelProfile::height`] within `d < w_px` and sitting flat at
+/// `height(1.0)` for `d >= w_px` so every preset meets its interior face without an artificial
+/// step. Moving along local `z` shifts `(lx, ly)` by `(ray_x, ray_y) * z`.
 fn trace_bevel(
     (lx0, ly0): (f64, f64),
     (ray_x, ray_y): (f64, f64),
@@ -611,6 +612,8 @@ fn trace_bevel(
     flat_shade: (f64, f64),
 ) -> Option<(f64, f64)> {
     const STEPS: usize = 24;
+    let profile = BevelProfile::of(preset);
+    let inner_z = -h_px * (1.0 - profile.height(1.0));
     // Signed clearance above surface along the camera ray: negative means ray is below surface.
     let eval = |z: f64| -> Option<(f64, f64, f64)> {
         let (lx, ly) = (lx0 + ray_x * z, ly0 + ray_y * z);
@@ -618,8 +621,8 @@ fn trace_bevel(
             return None;
         }
         let surface_z = match nearest_edge_rows((lx, ly), bounded, edge_rows, w_px) {
-            Some((dist, _, _)) => -h_px * (1.0 - BevelProfile::of(preset).height(dist / w_px)),
-            None => 0.0,
+            Some((dist, _, _)) => -h_px * (1.0 - profile.height(dist / w_px)),
+            None => inner_z,
         };
         Some((z - surface_z, lx, ly))
     };
