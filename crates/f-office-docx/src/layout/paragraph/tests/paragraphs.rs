@@ -5150,7 +5150,7 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
             find(&pass.list, 'E').2 - line,
         )
     };
-    let plain = distances(&r("x"), ScriptRoom::Ink);
+    let plain = distances(&r("x"), ScriptRoom::FontLines);
     let superscript = format!(
         "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
         r("x"),
@@ -5161,9 +5161,17 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
         r("x"),
         r("(")
     );
-    // The other variant gives the scripts no room of their own.
+    // The other variant gives neither the base run nor the scripts room of their own.
     assert_eq!(distances(&superscript, ScriptRoom::FontLines), plain);
     assert_eq!(distances(&subscript, ScriptRoom::FontLines), plain);
+    // Under `ScriptRoom::Ink`, a base run in a font with a `MATH` table also expands the line's
+    // ascent by its ink plus `MathLeading` (700/1000 * 10 + 150/1000 * 10 = 8.5 pt > 8 pt), while
+    // `x`'s descent stays within the line's descent.
+    let ink_plain = distances(&r("x"), ScriptRoom::Ink);
+    assert!(
+        ink_plain.0 > plain.0 && ink_plain.1 == plain.1,
+        "{ink_plain:?} {plain:?}"
+    );
     // At 10 pt, the scripts are at 7 pt. The superscript rises 750/2048 of 10 pt, to the
     // nearest dot, and its ink reaches 700/1000 of 7 pt above its baseline, with MathLeading,
     // 150/1000 of 10 pt, over it: beyond the line's ascent of 8 pt. The subscript drops
@@ -5181,9 +5189,9 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
         (up - plain.0 - dots(above)).abs() <= 1,
         "{up} {plain:?} {above}"
     );
-    assert!((down - plain.1).abs() <= 1, "{down} {plain:?}");
+    assert!((down - ink_plain.1).abs() <= 1, "{down} {ink_plain:?}");
     let (up, down) = distances(&subscript, ScriptRoom::Ink);
-    assert!((up - plain.0).abs() <= 1, "{up} {plain:?}");
+    assert!((up - ink_plain.0).abs() <= 1, "{up} {ink_plain:?}");
     assert!(
         (down - plain.1 - dots(below)).abs() <= 1,
         "{down} {plain:?} {below}"

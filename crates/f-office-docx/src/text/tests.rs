@@ -7004,12 +7004,10 @@ fn gives_a_script_of_an_inline_equation_the_room_of_its_lines_and_its_ink_on_a_t
             MathRoom::Lines
         );
     }
-    // A script whose font and the equation's math font both lack a `MATH` table, the base of a
-    // script and a script inside a fraction, which takes the room of a fraction's part, keep
-    // their rooms.
+    // A script whose font and the equation's math font both lack a `MATH` table keeps
+    // `MathRoom::Lines`. A script inside a fraction takes the room of a fraction's part.
     let ink = ScriptRoom::Ink;
     assert_eq!(room(&Joining, superscript, ink), MathRoom::Lines);
-    assert_eq!(room(&Operators, inline, ink), MathRoom::Lines);
     let in_fraction = inline
         .inside(MathStep::Numerator, None)
         .inside(MathStep::Superscript, None);
@@ -7027,6 +7025,39 @@ fn gives_a_script_of_an_inline_equation_the_room_of_its_lines_and_its_ink_on_a_t
         MathRoom::Ink {
             leading: hundredths(100)
         }
+    );
+}
+
+#[test]
+fn gives_a_math_base_run_lines_and_ink_room_under_script_room_ink() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let room = |fonts: &dyn crate::Fonts, math: Option<bool>, variant: ScriptRoom| {
+        let settings = super::ShaperSettings::base_with(|p| p.with_variant(variant));
+        let mut shaper = super::Shaper::new(fonts, &theme, &table, &settings);
+        let props = RunProps {
+            math,
+            ..math_run(MathScript::default())
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.faces[face.0].math.room
+    };
+    let both = MathRoom::LinesAndInk {
+        leading: hundredths(150),
+    };
+    assert_eq!(room(&Operators, Some(true), ScriptRoom::Ink), both);
+    assert_eq!(room(&Joining, Some(true), ScriptRoom::Ink), MathRoom::Lines);
+    assert_eq!(
+        room(&Operators, Some(true), ScriptRoom::FontLines),
+        MathRoom::Lines
+    );
+    // Non-equation runs falling back to a MATH-table font and m:nor runs keep font-line room.
+    assert_eq!(room(&Operators, None, ScriptRoom::Ink), MathRoom::Lines);
+    assert_eq!(
+        room(&Operators, Some(false), ScriptRoom::Ink),
+        MathRoom::Lines
     );
 }
 

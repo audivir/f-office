@@ -6674,8 +6674,16 @@ impl<'a> Shaper<'a> {
             .math_script
             .is_some_and(crate::props::MathScript::in_script);
         let off_equation_size = Self::is_off_equation_size(props);
+        let is_math = props.math == Some(true);
         self.settings.math_room(
-            (operator, part, in_fraction, script, off_equation_size),
+            (
+                operator,
+                part,
+                in_fraction,
+                script,
+                off_equation_size,
+                is_math,
+            ),
             (
                 || self.math_leading(props, font, em),
                 || {

@@ -1367,12 +1367,19 @@ impl ShaperSettings {
     /// (`EquationMathFont`). The room of the ink with the leading above it for an operator, a
     /// part and, under `DisplayFractionRoom::Ink`, a part of a display's fraction; under
     /// `ScriptRoom::Ink` the room of the font's lines and of the ink for a script outside a
-    /// fraction, but of the ink alone for one of another size than its equation; without a
-    /// leading the room of the ink below the line for a part; and
-    /// otherwise the room of the font's lines.
+    /// fraction (and for any math run whose own font has a `MATH` table), but of the ink alone
+    /// for one of another size than its equation; without a leading the room of the ink below the
+    /// line for a part; and otherwise the room of the font's lines.
     pub(super) fn math_room(
         self,
-        (operator, part, in_fraction, in_script, off_equation_size): (bool, bool, bool, bool, bool),
+        (operator, part, in_fraction, in_script, off_equation_size, is_math): (
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+        ),
         (own, equation): (
             impl FnOnce() -> Option<Length>,
             impl FnOnce() -> Option<Length>,
@@ -1382,18 +1389,27 @@ impl ShaperSettings {
         let display_part =
             in_fraction && self.quirks.display_fraction_room == DisplayFractionRoom::Ink;
         // quirk: ScriptRoom::Ink (src/quirks.rs)
-        let script = !in_fraction && self.quirks.script_room == ScriptRoom::Ink && in_script;
+        let ink_room = !in_fraction && self.quirks.script_room == ScriptRoom::Ink;
+        let script = ink_room && in_script;
+        let math_base = ink_room && is_math;
         let borrows = match self.quirks.leading_font {
             // quirk: LeadingFont::ScriptsOnly (src/quirks.rs)
             LeadingFont::ScriptsOnly => in_script && !in_fraction,
             // quirk: LeadingFont::EquationMathFont (src/quirks.rs)
             LeadingFont::EquationMathFont => true,
         };
-        let leading = (operator || part || display_part || script || off_equation_size)
-            .then(|| own().or_else(|| borrows.then(equation).flatten()))
+        let explicit = operator || part || display_part || script || off_equation_size;
+        let leading = (explicit || math_base)
+            .then(|| own().or_else(|| (explicit && borrows).then(equation).flatten()))
             .flatten();
         match leading {
-            Some(leading) if script && !off_equation_size => MathRoom::LinesAndInk { leading },
+            Some(leading)
+                if (script || math_base)
+                    && !off_equation_size
+                    && !(operator || part || display_part) =>
+            {
+                MathRoom::LinesAndInk { leading }
+            }
             Some(leading) => MathRoom::Ink { leading },
             None if part => MathRoom::InkBelow,
             None => MathRoom::Lines,
