@@ -93,7 +93,7 @@ When connected via the [hosted MCP server](mcp.md) (with [F-Office Docs](https:/
 
 ## Shell-first agents (`foffice skill`)
 
-For agents that operate primarily through a shell (such as Pi, Claude Code, Codex CLI, OpenCode, Gemini CLI, or custom workflows), emit the built-in skill guide:
+For agents that operate primarily through a shell (such as Claude Code, Codex CLI, Gemini CLI, OpenCode, Pi, or custom workflows), emit the built-in skill guide:
 
 ```sh
 foffice skill
