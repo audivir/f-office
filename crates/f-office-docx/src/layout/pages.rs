@@ -22,7 +22,7 @@ use super::line::height::{REST_PARTS, twips_rest};
 use super::notes::{Footnote, Separator};
 use super::output::{BodyArea, PassOutput};
 use super::page_items::{BodyPlaces, SourcedItems, painted};
-use super::sections::Parity;
+use super::sections::{Parity, SectionIndex};
 use super::style_refs::StyledPages;
 use super::table::move_items;
 use super::{
@@ -213,12 +213,12 @@ impl<'a> Layout<'a> {
         }
     }
 
-    /// Whether a page of the current section can show the header and footer of `kind`: those
-    /// of the first page only with a title page (`w:titlePg`), those of even pages only with
-    /// even and odd headers (`w:evenAndOddHeaders`), as [`Self::kind`] chooses them.
-    fn shows(&self, kind: Kind) -> bool {
+    /// Whether a page of `section` can show the header and footer of `kind`: those of the
+    /// first page only with a title page (`w:titlePg`), those of even pages only with even and
+    /// odd headers (`w:evenAndOddHeaders`), as [`Self::kind`] chooses them.
+    const fn shows(&self, section: &Section, kind: Kind) -> bool {
         match kind {
-            Kind::First => self.section.title_page,
+            Kind::First => section.title_page,
             Kind::Even => self.settings.even_and_odd_headers,
             Kind::Default => true,
         }
@@ -233,12 +233,18 @@ impl<'a> Layout<'a> {
     }
 
     /// Where the body starts on the page of `index`, with the twips rest that the cursor takes
-    /// there.
+    /// there: on a page after the page being filled, where a continuous section started on it,
+    /// as that section's frame has it.
     pub(super) fn body_top_of(&self, index: usize) -> BodyTop {
-        self.tops
-            .get(Self::slot(self.kind(index)))
-            .copied()
-            .unwrap_or(BodyTop::Margin(self.section.top))
+        let slot = Self::slot(self.kind(index));
+        match self.pending_after(index) {
+            Some(pending) => pending.top(slot),
+            None => self
+                .tops
+                .get(slot)
+                .copied()
+                .unwrap_or(BodyTop::Margin(self.section.top)),
+        }
     }
 
     /// Where the body ends on the page being filled, or where balanced columns end.
@@ -248,12 +254,18 @@ impl<'a> Layout<'a> {
     }
 
     /// Where the body ends on the page of `index`, at the bottom margin or above a footer that
-    /// reaches past it.
+    /// reaches past it: on a page after the page being filled, where a continuous section
+    /// started on it, as that section's frame has it.
     pub(super) fn body_bottom_of(&self, index: usize) -> Length {
-        self.bottoms
-            .get(Self::slot(self.kind(index)))
-            .copied()
-            .unwrap_or(self.section.height - self.section.bottom)
+        let slot = Self::slot(self.kind(index));
+        match self.pending_after(index) {
+            Some(pending) => pending.bottom(slot),
+            None => self
+                .bottoms
+                .get(slot)
+                .copied()
+                .unwrap_or(self.section.height - self.section.bottom),
+        }
     }
 
     /// Where the body of the page being filled ends above the footnotes placed on it so far,
@@ -279,7 +291,7 @@ impl<'a> Layout<'a> {
         Self::slot(self.kind(index))
     }
 
-    const fn slot(kind: Kind) -> usize {
+    pub(super) const fn slot(kind: Kind) -> usize {
         match kind {
             Kind::First => 0,
             Kind::Even => 1,
@@ -296,29 +308,41 @@ impl<'a> Layout<'a> {
         if self.context.earlier.header_styles.0.is_some() {
             self.story_page = Some(self.first_page + self.output.pages.len());
         }
-        let kinds = [Kind::First, Kind::Even, Kind::Default];
-        self.tops = kinds.map(|kind| self.body_top(kind));
-        self.bottoms = kinds.map(|kind| self.body_bottom(kind));
+        let section = self.section;
+        (self.tops, self.bottoms) = self.measure_frame(self.section_index, &section);
         self.story_page = None;
+    }
+
+    /// Where the body starts and ends on the pages of section `index` of each kind, `[First,
+    /// Even, Default]`, with the page settings `section`, as [`Self::measure_body`] says.
+    pub(super) fn measure_frame(
+        &mut self,
+        index: SectionIndex,
+        section: &Section,
+    ) -> ([BodyTop; 3], [Length; 3]) {
+        let kinds = [Kind::First, Kind::Even, Kind::Default];
+        let tops = kinds.map(|kind| self.body_top((index, section), kind));
+        let bottoms = kinds.map(|kind| self.body_bottom((index, section), kind));
+        (tops, bottoms)
     }
 
     /// The body starts at the top margin, or below the header and the space after its last
     /// paragraph when they reach further down, with the twips rest there that the header's
     /// layout carries (`decisions::header_starts_twips`) and the space after adds.
-    fn body_top(&mut self, kind: Kind) -> BodyTop {
-        // A copy of the current section's headers, which share their blocks, so that the
-        // header's layout can read them while it writes into this layout; the same holds for
-        // the footers below.
-        let headers = self.section_layout(self.section_index).headers.clone();
-        let top = self.section.top;
+    fn body_top(&mut self, (index, section): (SectionIndex, &Section), kind: Kind) -> BodyTop {
+        // A copy of the section's headers, which share their blocks, so that the header's
+        // layout can read them while it writes into this layout; the same holds for the
+        // footers below.
+        let headers = self.section_layout(index).headers.clone();
+        let top = section.top;
         // A fixed top margin keeps the body where it is, over a header that reaches below it.
         let Some(header) = headers.get(kind) else {
             return BodyTop::Margin(top);
         };
-        if self.section.fixed.0 || !self.shows(kind) {
+        if section.fixed.0 || !self.shows(section, kind) {
             return BodyTop::Margin(top);
         }
-        let section = margin_story(&self.section);
+        let section = margin_story(section);
         let layout = self.header_layout(&section, header, section.header, StoryNumbers::PAGE_ONE);
         let after = layout.previous.as_ref().map_or(Length::ZERO, |p| p.after);
         let end = layout.y + after;
@@ -335,19 +359,20 @@ impl<'a> Layout<'a> {
 
     /// The body ends at the bottom margin, or above the footer when the footer reaches
     /// further up.
-    fn body_bottom(&mut self, kind: Kind) -> Length {
-        let footers = self.section_layout(self.section_index).footers.clone();
-        let height = self.section.height;
-        let bottom = height - self.section.bottom;
+    fn body_bottom(&mut self, (index, section): (SectionIndex, &Section), kind: Kind) -> Length {
+        let footers = self.section_layout(index).footers.clone();
+        let height = section.height;
+        let bottom = height - section.bottom;
         let Some(footer) = footers.get(kind) else {
             return bottom;
         };
-        if self.section.fixed.1 || !self.shows(kind) {
+        if section.fixed.1 || !self.shows(section, kind) {
             return bottom;
         }
-        let section = margin_story(&self.section);
+        let distance = section.footer;
+        let section = margin_story(section);
         let (footer, _) = self.footer_height(&section, footer, StoryNumbers::PAGE_ONE);
-        bottom.min(height - self.section.footer - footer)
+        bottom.min(height - distance - footer)
     }
 
     /// The height of a footer, with the space after its last paragraph, which Word keeps
@@ -1301,17 +1326,21 @@ impl<'a> Layout<'a> {
         index: usize,
     ) -> (Vec<super::Band>, Vec<super::floating::Square>) {
         let kind = self.kind(index);
-        let number = self.page_number(index);
-        let fit_page = self.story_fit_page(index, self.section_index, kind);
-        let numbers = StoryNumbers::on_page(number, number).with_fit_page(fit_page);
-        let page_section = self.section;
+        let info = self.page_info(index);
+        let fit_page = self.story_fit_page(index, info.section, kind);
+        let numbers = StoryNumbers::on_page(info.number, info.number).with_fit_page(fit_page);
+        // A page after the page being filled, where a continuous section started on it, shows
+        // that section's headers and footers in its frame.
+        let page_section = self
+            .pending_after(index)
+            .map_or(self.section, |pending| pending.section);
         let section = margin_story(&page_section);
         let body = BodyArea {
             top: self.page_top(index),
             end: self.body_bottom_of(index),
             notes: Length::ZERO,
         };
-        let part = self.section_layout(self.section_index);
+        let part = self.section_layout(info.section);
         let (headers, footers) = (part.headers.clone(), part.footers.clone());
         let (mut squares, mut bands) =
             self.with_story_margin_area(&page_section, &section, body, |layout| {
@@ -1781,9 +1810,10 @@ impl<'a> Layout<'a> {
         if !adopt_pending {
             self.pending = None;
         }
-        if let Some(index) = self.pending.take() {
+        if let Some(pending) = self.pending.take() {
             let saved = self.output.line_count;
-            self.adopt(index);
+            let index = pending.index();
+            self.adopt_pending(&pending);
             if self.needs_restart_blank_page(index) {
                 self.output.blank_pages.push(self.output.pages.len());
                 self.new_page();

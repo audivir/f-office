@@ -2016,8 +2016,9 @@ pub struct Layout<'a> {
     /// Global origin of the active section when this layout resumed from a checkpoint past the
     /// section's first page; `None` when the section was adopted within this layout pass.
     section_origin: Option<SectionOrigin>,
-    /// A section that started on this page and takes over its size from the next page on.
-    pending: Option<usize>,
+    /// A continuous section that started on this page and takes over its size and its frame
+    /// from the next page on, with that frame.
+    pending: Option<sections::PendingFrame>,
     /// The number of the table whose rows the layout places, or 0 outside tables.
     table_number: usize,
     /// Where the layout stands with the pages that start between two rows of a table of the

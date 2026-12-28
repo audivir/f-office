@@ -1433,3 +1433,84 @@ fn a_page_of_mirrored_margins_keeps_its_side_in_a_reflow_and_a_typed_letter() {
         .unwrap();
     assert_matches_layout_of(&engine, &saved, &fonts, &art);
 }
+
+/// A document whose first section, under a header of eight lines, holds `first` and ends on
+/// page 1 at a continuous break, and whose second section, under a header of one line, holds a
+/// table of one row that goes on to page 2 and then 30 lines.
+fn row_after_a_continuous_section(first: &str) -> Vec<u8> {
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
+    let row = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+        ),
+        lines(100, 80)
+    );
+    let body = format!(
+        concat!(
+            "{first}",
+            r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="h1"/>{page}</w:sectPr></w:pPr>"#,
+            "<w:r><w:t>End of the first section.</w:t></w:r></w:p>",
+            "{row}{after}",
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="h2"/><w:type w:val="continuous"/>{page}</w:sectPr>"#,
+        ),
+        first = first,
+        page = page,
+        row = row,
+        after = lines(200, 30),
+    );
+    docx(&body)
+        .plain_styles()
+        .word_part("h1", "header", "header1.xml", "hdr", &lines(900, 8))
+        .word_part(
+            "h2",
+            "header",
+            "header2.xml",
+            "hdr",
+            &para("The running head"),
+        )
+        .zip()
+        .unwrap()
+}
+
+/// A row that goes on to the page after the page on which its continuous section started goes
+/// on below the header of its own section, and the whole layout, the streaming layout and the
+/// editor's recorded layout and its reflow after an edit before the break lay it out alike.
+#[test]
+fn every_walk_goes_on_with_a_row_in_the_frame_of_its_continuous_section() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let bytes = row_after_a_continuous_section(&lines(0, 2));
+    let whole = cold_layout_of(&bytes, &fonts, &art);
+    let first_body_line = |laid_out: &LaidOut, page: usize| {
+        laid_out
+            .text_map
+            .page(page)
+            .iter()
+            .find(|line| line.story == TextStory::Body)
+            .map(|line| line.top)
+    };
+    let (first, second) = (first_body_line(&whole, 0), first_body_line(&whole, 1));
+    assert!(
+        second < first,
+        "the second page must start below the short header of the row's section: {second:?} against {first:?}"
+    );
+    for (what, budget) in [
+        ("a pause after each block", (None, 1)),
+        ("a pause after each page", (Some(1), usize::MAX)),
+    ] {
+        let stream = streamed(&bytes, (&fonts, &art), budget);
+        assert_same_layout(&stream, &whole, what);
+    }
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert_matches_layout_of(&engine, &bytes, &fonts, &art);
+    assert_each_resume_lays_out_the_full_layout(&mut engine, "the row's section", (&fonts, &art));
+
+    let update = engine
+        .update_paragraph(0, &long_paragraph(3), (&fonts, &art))
+        .unwrap();
+    assert!(!update.fast_path, "the edit must lay the pages out again");
+    let edited = row_after_a_continuous_section(&format!("{}{}", long_paragraph(3), lines(1, 1)));
+    assert_matches_layout_of(&engine, &edited, &fonts, &art);
+}

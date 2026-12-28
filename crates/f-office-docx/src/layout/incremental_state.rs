@@ -126,7 +126,7 @@ pub(crate) struct LayoutState {
     section_first_page: usize,
     section_title_page: Option<usize>,
     number_start: i64,
-    pending: Option<usize>,
+    pending: Option<super::sections::PendingFrame>,
     table_number: usize,
     cell_place: Option<CellPlace>,
     east_asian_text: super::BodyEastAsian,

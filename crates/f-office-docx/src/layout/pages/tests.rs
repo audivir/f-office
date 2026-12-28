@@ -1704,3 +1704,103 @@ fn centers_floating_shape_with_body() {
     assert!(find(&with_box, 'a').2 < find(&plain, 'a').2);
     assert!(find(&with_box, 'q').2 > 1000);
 }
+
+/// The layout, on the base profile, of a body whose first section ends on page 1 at a
+/// continuous break and whose second section holds a table of one row of `cell` lines of `c`,
+/// which goes on to the next page, and a line of `z`. Each section has a header of `header`
+/// lines of `h` and a footer of `footer` lines of `f`, by the section, as `(header, footer)`.
+fn row_after_a_continuous_section(sections: [(usize, usize); 2], cell: usize) -> DisplayList {
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
+    let references = |number: usize| {
+        format!(
+            r#"<w:headerReference w:type="default" r:id="h{number}"/><w:footerReference w:type="default" r:id="f{number}"/>"#
+        )
+    };
+    let first = format!("{}{page}", references(1));
+    let second = format!(r#"{}<w:type w:val="continuous"/>{page}"#, references(2));
+    let cell = p("c").repeat(cell);
+    let body = format!(
+        concat!(
+            "{a}{a}",
+            r#"<w:p><w:pPr><w:sectPr>{first}</w:sectPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr>{cell}</w:tc></w:tr></w:tbl>"#,
+            "{z}<w:sectPr>{second}</w:sectPr>",
+        ),
+        a = p("a"),
+        first = first,
+        cell = cell,
+        z = p("z"),
+        second = second,
+    );
+    let mut package = docx(&body).plain_styles();
+    for (number, (header, footer)) in (1..).zip(sections) {
+        package = package
+            .word_part(
+                &format!("h{number}"),
+                "header",
+                &format!("header{number}.xml"),
+                "hdr",
+                &p("h").repeat(header),
+            )
+            .word_part(
+                &format!("f{number}"),
+                "footer",
+                &format!("footer{number}.xml"),
+                "ftr",
+                &p("f").repeat(footer),
+            );
+    }
+    let bytes = package.zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    crate::layout(
+        &package,
+        (&Fake, &crate::ArtPictures::new()),
+        &crate::Options::base(),
+    )
+    .unwrap()
+    .value
+}
+
+/// The baselines of the lines of `c` on page `page`, in device dots.
+fn cell_baselines(list: &DisplayList, page: usize) -> Vec<i64> {
+    find_all(list, 'c')
+        .into_iter()
+        .filter(|&(on, _, _)| on == page)
+        .map(|(_, _, baseline)| baseline)
+        .collect()
+}
+
+/// The rest of a row that goes on to the page after the page on which its continuous section
+/// started starts below the header of its own section, also when the section before has a
+/// taller header: it starts where it starts when both sections have the short header.
+#[test]
+fn the_rest_of_a_row_after_a_continuous_section_starts_in_the_frame_of_its_section() {
+    let tall = row_after_a_continuous_section([(8, 1), (1, 1)], 90);
+    let short = row_after_a_continuous_section([(1, 1), (1, 1)], 90);
+    assert!(
+        find(&tall, 'a').2 > find(&short, 'a').2,
+        "the tall header of the first section must push the first page's body down"
+    );
+    let (tall_rest, short_rest) = (cell_baselines(&tall, 1), cell_baselines(&short, 1));
+    assert!(
+        !tall_rest.is_empty(),
+        "the row must go on to the second page"
+    );
+    assert_eq!(tall_rest.first(), short_rest.first());
+}
+
+/// The rest of a row on the page after the page on which its continuous section started ends
+/// above the footer of its own section, also when the section before has a taller footer.
+#[test]
+fn the_rest_of_a_row_after_a_continuous_section_ends_in_the_frame_of_its_section() {
+    let tall = row_after_a_continuous_section([(1, 10), (1, 1)], 160);
+    let short = row_after_a_continuous_section([(1, 1), (1, 1)], 160);
+    let (tall_rest, short_rest) = (cell_baselines(&tall, 1), cell_baselines(&short, 1));
+    assert!(
+        !cell_baselines(&short, 2).is_empty(),
+        "the row must go on past the second page"
+    );
+    assert_eq!(tall_rest.last(), short_rest.last());
+    assert_eq!(tall_rest.len(), short_rest.len());
+}
