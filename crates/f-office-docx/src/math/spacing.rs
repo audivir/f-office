@@ -647,12 +647,7 @@ fn emit_part(
     for (index, item) in part.items.iter().enumerate() {
         let rest = ctx.rest_after(&part.items, index);
         let run_start = runs.len();
-        let next_item = rest.first().or(ctx.next_peer);
-        let next_tail = if rest.is_empty() {
-            ctx.next_peer_tail
-        } else {
-            rest.get(1..).unwrap_or(&[])
-        };
+        let (next_item, next_tail) = first_meaningful(rest, ctx.next_peer, ctx.next_peer_tail);
         emit_item(
             item,
             (rest, next_item, next_tail),
@@ -933,6 +928,34 @@ fn is_normal_text(run: &Run) -> bool {
     run.props.math == Some(false) && run_text(run).is_some()
 }
 
+fn is_empty_normal_run(item: &MathItem) -> bool {
+    matches!(
+        item,
+        MathItem::NormalRun(run) if is_normal_text(run) && run_text(run).is_some_and(str::is_empty)
+    )
+}
+
+fn first_meaningful<'a>(
+    rest: &'a [MathItem],
+    peer: Option<&'a MathItem>,
+    peer_tail: &'a [MathItem],
+) -> (Option<&'a MathItem>, &'a [MathItem]) {
+    if let Some(pos) = rest.iter().position(|it| !is_empty_normal_run(it)) {
+        return (rest.get(pos), rest.get(pos + 1..).unwrap_or(&[]));
+    }
+    if let Some(p) = peer
+        && !is_empty_normal_run(p)
+    {
+        return (Some(p), peer_tail);
+    }
+    if peer.is_some()
+        && let Some(pos) = peer_tail.iter().position(|it| !is_empty_normal_run(it))
+    {
+        return (peer_tail.get(pos), peer_tail.get(pos + 1..).unwrap_or(&[]));
+    }
+    (None, &[])
+}
+
 /// The characters that decide the thin space after a grown delimiter whose end comes right
 /// before the run `first` (its text, and whether it is normal text) and the runs of `rest` after
 /// it, each with whether normal text holds it: their characters without the literal spaces of
@@ -1059,7 +1082,9 @@ fn emit_structure(
         outer_script_followed: ctx.outer_script_followed,
     };
     match &structure.kind {
-        StructureKind::Fraction(f) => emit_fraction(control, f, rest, state, runs),
+        StructureKind::Fraction(f) => {
+            emit_fraction(control, f, rest, emit_ctx.part_end, state, runs);
+        }
         StructureKind::Radical(r) => emit_radical(control, r, emit_ctx, state, runs),
         StructureKind::Accent(a) => emit_accent(control, a, emit_ctx, state, runs),
         StructureKind::Bar(b) => emit_bar(control, b, emit_ctx, state, runs),
@@ -1073,7 +1098,7 @@ fn emit_structure(
         StructureKind::Limit(l) => emit_limit(control, l, (rest, outer_followed), state, runs),
         StructureKind::Grid(g) => emit_grid(control, g, state, runs),
         StructureKind::Script(s) => emit_script(control, s, emit_ctx, state, runs),
-        StructureKind::PreScript(p) => emit_pre_script(control, p, rest, state, runs),
+        StructureKind::PreScript(p) => emit_pre_script(control, p, emit_ctx, state, runs),
     }
 }
 
@@ -1137,13 +1162,13 @@ fn emit_fraction_space_before_base(
 fn emit_fraction_space_after_base(
     control: &ControlStyle,
     base: Option<&MathPart>,
-    rest: &[MathItem],
+    (rest, part_end): (&[MathItem], PartEnd),
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
     if control.script.style() < MathStyle::Script
         && base.is_some_and(MathPart::ends_with_fraction)
-        && needs_fraction_space_after_items(rest)
+        && needs_fraction_space_after_items(rest, part_end)
     {
         emit_control_thin(control, state, runs);
     }
@@ -1261,6 +1286,7 @@ fn emit_fraction(
     control: &ControlStyle,
     f: &FractionAtom,
     rest: &[MathItem],
+    part_end: PartEnd,
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
@@ -1273,7 +1299,9 @@ fn emit_fraction(
         FractionKind::Linear => emit_slashed_fraction(control, f, SlashKind::Linear, state, runs),
         FractionKind::Skewed => emit_slashed_fraction(control, f, SlashKind::Skewed, state, runs),
     }
-    if control.script.style() < MathStyle::Script && needs_fraction_space_after_items(rest) {
+    if control.script.style() < MathStyle::Script
+        && needs_fraction_space_after_items(rest, part_end)
+    {
         emit_control_thin(control, state, runs);
     }
 }
@@ -1404,7 +1432,13 @@ fn emit_radical(
     state.wants_fraction_space = true;
     state.after_grown_end = GrownEnd::None;
     emit_base_trailing_punct_space(control, r.element.as_ref(), ctx, state, runs);
-    emit_fraction_space_after_base(control, r.element.as_ref(), ctx.rest, state, runs);
+    emit_fraction_space_after_base(
+        control,
+        r.element.as_ref(),
+        (ctx.rest, ctx.part_end),
+        state,
+        runs,
+    );
 }
 
 fn emit_accent(
@@ -1477,7 +1511,13 @@ fn emit_bar(
     state.wants_fraction_space = true;
     state.after_grown_end = GrownEnd::None;
     emit_base_trailing_punct_space(control, b.base.as_ref(), ctx, state, runs);
-    emit_fraction_space_after_base(control, b.base.as_ref(), ctx.rest, state, runs);
+    emit_fraction_space_after_base(
+        control,
+        b.base.as_ref(),
+        (ctx.rest, ctx.part_end),
+        state,
+        runs,
+    );
 }
 
 fn emit_border_box(
@@ -1518,7 +1558,13 @@ fn emit_border_box(
     }
     runs.push(control.mark(Content::MathBox(MathBoxMark::BorderEnd)));
     state.on_closed_mark(true);
-    emit_fraction_space_after_base(control, b.content.as_ref(), ctx.rest, state, runs);
+    emit_fraction_space_after_base(
+        control,
+        b.content.as_ref(),
+        (ctx.rest, ctx.part_end),
+        state,
+        runs,
+    );
 }
 
 fn emit_math_box_start(
@@ -1669,7 +1715,7 @@ fn emit_function(
     state.finish_operand_structure();
     if control.script.style() < MathStyle::Script
         && !state.ends_with_math_space()
-        && needs_fraction_space_after_items(rest)
+        && needs_fraction_space_after_items(rest, PartEnd::EquationEnd)
     {
         emit_control_thin(control, state, runs);
     }
@@ -1717,7 +1763,7 @@ fn emit_phantom(
     }
     runs.push(control.mark(Content::MathPhantom(PhantomMark::End(p.zeros))));
     if p.transparent {
-        emit_fraction_space_after_base(control, content, ctx.rest, state, runs);
+        emit_fraction_space_after_base(control, content, (ctx.rest, ctx.part_end), state, runs);
     } else {
         state.finish_operand_structure();
     }
@@ -2009,7 +2055,7 @@ fn emit_nary_element(
     state.finish_operand_structure();
     if control.script.style() < MathStyle::Script
         && !state.ends_with_math_space()
-        && needs_fraction_space_after_items(rest)
+        && needs_fraction_space_after_items(rest, PartEnd::EquationEnd)
     {
         emit_control_thin(control, state, runs);
     }
@@ -2214,7 +2260,7 @@ fn emit_group_chr(
     let trail_thin = if g.single_op.is_some() {
         !ctx.rest.is_empty()
     } else {
-        needs_fraction_space_after_items(ctx.rest)
+        needs_fraction_space_after_items(ctx.rest, ctx.part_end)
     };
     if spaced && !state.ends_with_math_space() && trail_thin {
         emit_control_thin(control, state, runs);
@@ -2690,7 +2736,7 @@ fn emit_script(
         }
     }
     emit_base_trailing_punct_space(control, s.base(), ctx, state, runs);
-    emit_fraction_space_after_base(control, s.base(), ctx.rest, state, runs);
+    emit_fraction_space_after_base(control, s.base(), (ctx.rest, ctx.part_end), state, runs);
     emit_relation_space_after_base(control, s.base(), ctx.rest, state, runs);
 }
 
@@ -2727,7 +2773,7 @@ fn emit_single_script_child(
 fn emit_pre_script(
     control: &ControlStyle,
     p: &PreScriptAtom,
-    rest: &[MathItem],
+    ctx: StructureEmitContext<'_>,
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
@@ -2768,7 +2814,13 @@ fn emit_pre_script(
     }
     runs.push(control.mark(Content::Scripts(ScriptMark::PreEnd)));
     state.after_grown_end = GrownEnd::None;
-    emit_fraction_space_after_base(control, p.base.as_ref(), rest, state, runs);
+    emit_fraction_space_after_base(
+        control,
+        p.base.as_ref(),
+        (ctx.rest, ctx.part_end),
+        state,
+        runs,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2777,6 +2829,10 @@ fn emit_pre_script(
 
 fn first_item_char(item: &MathItem) -> Option<(char, bool)> {
     match item {
+        // Word treats non-empty normal text (`m:nor`) like a leading space after punctuation:
+        // comma, period, and colon take no thin space before it, while semicolon and exclamation/
+        // question marks keep theirs.
+        MathItem::NormalRun(run) if is_normal_text(run) => Some((' ', false)),
         MathItem::NormalRun(_) => Some(('x', false)),
         MathItem::MathRun(run) => run.text.chars().next().map(|c| {
             // A digit stands in the form of the run's letters, such as a bold digit, which is
@@ -2857,7 +2913,7 @@ fn trailing_punct_needs_thin(
     // A space that starts the base of a script is math of the structure: the mark takes the
     // thin space that it takes before other math, and the space stays a plain space of the base.
     if next == ' ' && !in_script_base {
-        return matches!(mark, ';' | '?' | '!' | '\u{203C}' | '\u{00A1}' | '\u{00BF}');
+        return takes_thin_before_space(mark);
     }
     let blocked = operator_class(next) == Some(OperatorClass::Binary)
         || (operator_class(next) == Some(OperatorClass::Sign)
@@ -2959,22 +3015,22 @@ fn classify_after_items(
     }
 }
 
-fn needs_fraction_space_after_items(rest: &[MathItem]) -> bool {
-    needs_space_after_items(rest, true)
+fn needs_fraction_space_after_items(rest: &[MathItem], part_end: PartEnd) -> bool {
+    needs_space_after_items(rest, part_end, true)
 }
 
 fn needs_diff_space_after_items(rest: &[MathItem]) -> bool {
-    needs_space_after_items(rest, false)
+    needs_space_after_items(rest, PartEnd::EquationEnd, false)
 }
 
-fn needs_space_after_items(rest: &[MathItem], space_before_punct: bool) -> bool {
+fn needs_space_after_items(rest: &[MathItem], part_end: PartEnd, space_before_punct: bool) -> bool {
     for (pos, item) in rest.iter().enumerate() {
         let tail = rest.get(pos + 1..).unwrap_or(&[]);
         match item {
             MathItem::MathRun(run) => {
                 if let Some((ch, more_in_run)) = first_non_space_pair_non_space(&run.text) {
                     return (!SPACED_MARKS.contains(&ch) || space_before_punct)
-                        && fraction_space_before_run_char(tail, (ch, more_in_run));
+                        && fraction_space_before_run_char(tail, part_end, (ch, more_in_run));
                 }
             }
             MathItem::NormalRun(run) => {
@@ -2985,7 +3041,7 @@ fn needs_space_after_items(rest: &[MathItem], space_before_punct: bool) -> bool 
                     }
                 } else if let Some((ch, more_in_run)) = first_non_space_pair_non_space(text) {
                     return (!SPACED_MARKS.contains(&ch) || space_before_punct)
-                        && fraction_space_before_run_char(tail, (ch, more_in_run));
+                        && fraction_space_before_run_char(tail, part_end, (ch, more_in_run));
                 }
             }
             MathItem::Structure(s) => return fraction_space_before_structure_atom(s),
@@ -3001,11 +3057,19 @@ fn first_non_space_pair_non_space(text: &str) -> Option<(char, bool)> {
     Some((first, non_space.next().is_some()))
 }
 
-fn fraction_space_before_run_char(tail: &[MathItem], (ch, more_in_run): (char, bool)) -> bool {
+fn fraction_space_before_run_char(
+    tail: &[MathItem],
+    part_end: PartEnd,
+    (ch, more_in_run): (char, bool),
+) -> bool {
     if is_close_fence(ch) || ch.is_whitespace() {
         return false;
     }
-    if SPACED_MARKS.contains(&ch) && !more_in_run && !tail.iter().any(MathItem::has_non_space) {
+    if part_end == PartEnd::EquationEnd
+        && SPACED_MARKS.contains(&ch)
+        && !more_in_run
+        && !tail.iter().any(MathItem::has_non_space)
+    {
         return false;
     }
     let shown = shown(ch);
@@ -3472,7 +3536,7 @@ fn punctuation_space(
         return false;
     }
     if next == ' ' {
-        return matches!(ch, ';' | '?' | '!' | '\u{203C}' | '\u{00A1}' | '\u{00BF}')
+        return takes_thin_before_space(ch)
             && chars
                 .get(index + 2..)
                 .is_some_and(|tail| tail.iter().any(|&c| c != ' '));
@@ -3707,6 +3771,14 @@ fn is_close_fence(ch: char) -> bool {
 
 fn is_operator_close_fence(ch: char) -> bool {
     is_close_fence(ch) && ch != '\u{2016}'
+}
+
+/// Punctuation marks that keep a thin space even before a literal space or `m:nor` run.
+const fn takes_thin_before_space(ch: char) -> bool {
+    matches!(
+        ch,
+        ';' | '?' | '!' | '\u{203C}' | '\u{00A1}' | '\u{00BF}' | '\u{2063}'
+    )
 }
 
 fn is_stop_punctuation(ch: char, after: Option<char>) -> bool {

@@ -4902,6 +4902,127 @@ fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
 }
 
 #[test]
+fn punctuation_before_normal_text_follows_leading_space_rule() {
+    let thin = '\u{2009}';
+    let nor = |t: &str| {
+        format!(r#"<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve">{t}</m:t></m:r>"#)
+    };
+    // Comma, period, and colon take no thin space before m:nor (even with zero leading spaces);
+    // semicolon, exclamation, question, double exclamation, inverted exclamation/question, and
+    // invisible separator keep theirs.
+    let cases = [
+        (",", "", ""),
+        (",", " ", ""),
+        (",", "  ", ""),
+        (".", "", ""),
+        (".", " ", ""),
+        (".", "  ", ""),
+        (":", "", ""),
+        (":", " ", ""),
+        (":", "  ", ""),
+        (";", "", "\u{2009}"),
+        (";", " ", "\u{2009}"),
+        ("!", "", "\u{2009}"),
+        ("!", " ", "\u{2009}"),
+        ("?", "", "\u{2009}"),
+        ("?", " ", "\u{2009}"),
+        ("\u{203C}", "", "\u{2009}"),
+        ("\u{203C}", " ", "\u{2009}"),
+        ("\u{00A1}", "", "\u{2009}"),
+        ("\u{00A1}", " ", "\u{2009}"),
+        ("\u{00BF}", "", "\u{2009}"),
+        ("\u{00BF}", " ", "\u{2009}"),
+        ("\u{2063}", "", "\u{2009}"),
+        ("\u{2063}", " ", "\u{2009}"),
+    ];
+    for (mark, lead, sep) in cases {
+        let out = display_runs(&format!(
+            "<m:r><m:t>2{mark}</m:t></m:r>{}",
+            nor(&format!("{lead}if"))
+        ));
+        assert_eq!(
+            texts(&out).join(""),
+            format!("2{mark}{sep}{lead}if"),
+            "punct {mark:?} before m:nor({lead:?})"
+        );
+    }
+    // U+2063 also keeps its thin space before a literal math space (cross-run and same-run).
+    for xml in [
+        r#"<m:r><m:t>2&#x2063;</m:t></m:r><m:r><m:t xml:space="preserve"> x</m:t></m:r>"#,
+        r#"<m:r><m:t xml:space="preserve">2&#x2063; x</m:t></m:r>"#,
+    ] {
+        assert_eq!(
+            texts(&display_runs(xml)).join(""),
+            format!("2\u{2063}{thin} \u{1D465}")
+        );
+    }
+    // An empty m:nor run is transparent to the punctuation spacing check.
+    assert_eq!(
+        texts(&display_runs(&format!(
+            "<m:r><m:t>2,</m:t></m:r>{}<m:r><m:t>x</m:t></m:r>",
+            nor("")
+        )))
+        .join(""),
+        format!("2,{thin}\u{1D465}")
+    );
+}
+
+#[test]
+fn keeps_fraction_trailing_thin_space_before_punct_inside_containers() {
+    let thin = '\u{2009}';
+    let frac =
+        "<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>";
+    // Top-level equation end omits the thin space before a lone trailing punctuation mark.
+    assert_eq!(
+        texts(&display_runs(&format!("{frac}<m:r><m:t>,</m:t></m:r>"))).join(""),
+        "\u{1D44E}\u{1D44F},"
+    );
+    // Inside closed containers (m:eqArr, m:d, m:m, m:num, m:bar, or m:rad wrapping a fraction),
+    // the fraction keeps its trailing thin space before the lone punctuation mark.
+    for (label, xml) in [
+        (
+            "eqArr comma",
+            format!("<m:eqArr><m:e>{frac}<m:r><m:t>,</m:t></m:r></m:e></m:eqArr>"),
+        ),
+        (
+            "eqArr semi",
+            format!("<m:eqArr><m:e>{frac}<m:r><m:t>;</m:t></m:r></m:e></m:eqArr>"),
+        ),
+        (
+            "delim",
+            format!("<m:d><m:e>{frac}<m:r><m:t>,</m:t></m:r></m:e></m:d>"),
+        ),
+        (
+            "matrix",
+            format!("<m:m><m:mr><m:e>{frac}<m:r><m:t>,</m:t></m:r></m:e></m:mr></m:m>"),
+        ),
+        (
+            "num",
+            format!(
+                "<m:f><m:num>{frac}<m:r><m:t>,</m:t></m:r></m:num><m:den><m:r><m:t>1</m:t></m:r></m:den></m:f>"
+            ),
+        ),
+        (
+            "bar",
+            format!("<m:bar><m:e>{frac}<m:r><m:t>,</m:t></m:r></m:e></m:bar>"),
+        ),
+        (
+            "rad",
+            format!(
+                "<m:eqArr><m:e><m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{frac}</m:e></m:rad><m:r><m:t>,</m:t></m:r></m:e></m:eqArr>"
+            ),
+        ),
+    ] {
+        let joined = texts(&display_runs(&xml)).join("");
+        assert!(
+            joined.contains(&format!("\u{1D44F}{thin},"))
+                || joined.contains(&format!("\u{1D44F}{thin};")),
+            "{label}: expected thin space after fraction before trailing punct, got {joined:?}"
+        );
+    }
+}
+
+#[test]
 fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
     // 1. `<m:r>` and `<m:nor/>` inside an equation share the same `math_space_size`. Non-italic
     // `<m:r>` still absorbs a following matching `<m:nor/>` (keeping `ssty`), while `<m:nor/>`
