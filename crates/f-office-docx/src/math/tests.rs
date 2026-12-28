@@ -5336,3 +5336,38 @@ fn nested_limit_operator_spacing_recurses_through_limit_structures() {
         "expected no binary/relation spacing around stacked + (Sign): {sign_out:?}"
     );
 }
+
+#[test]
+fn leading_thin_space_before_func_nary_group_chr_uses_fraction_space_state() {
+    let thin = '\u{2009}';
+    let func = "<m:func><m:fName><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>";
+    let nary = "<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:sub/><m:sup/><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary>";
+    let group = "<m:groupChr><m:groupChrPr><m:chr m:val=\"⏞\"/><m:pos m:val=\"top\"/></m:groupChrPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr>";
+    let run = |t: &str| format!(r#"<m:r><m:t xml:space="preserve">{t}</m:t></m:r>"#);
+    // Stop punctuation (`,`, `.`, `;`) with >=3 trailing literal spaces, and unary `+`/`−` with
+    // trailing literal spaces, emit a thin space before `m:func`, `m:nary`, and `m:groupChr`.
+    for pref in ["1,   ", "1.   ", "1;   "] {
+        for (kind, body) in [("func", func), ("nary", nary), ("groupChr", group)] {
+            let out = texts(&display_runs(&format!("{}{body}", run(pref)))).join("");
+            assert!(
+                out.starts_with(&format!("{pref}{thin}")),
+                "expected thin space after {pref:?} before {kind}: {out:?}"
+            );
+        }
+    }
+    for pref in ["+   ", "−   "] {
+        let out = texts(&display_runs(&format!("{}{func}", run(pref)))).join("");
+        assert!(
+            out.starts_with(&format!("{pref}{thin}")),
+            "expected thin space after unary {pref:?} before func: {out:?}"
+        );
+    }
+    // Open fence and binary/relation operators keep no extra thin space before `m:func`.
+    for pref in ["(   ", "1+   ", "1=   "] {
+        let out = texts(&display_runs(&format!("{}{func}", run(pref)))).join("");
+        assert!(
+            !out.starts_with(&format!("{pref}{thin}")),
+            "expected no extra thin space after {pref:?} before func: {out:?}"
+        );
+    }
+}

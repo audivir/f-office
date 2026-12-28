@@ -194,6 +194,8 @@ enum Preceding {
     Other,
     /// A unary `Sign` (`+`, `−`, `±`, `∓`).
     UnarySign,
+    /// Stop punctuation (`,`, `.`, `;`), optionally followed by literal `' '` spaces.
+    StopPunct,
     /// The literal spaces of a run whose border shows or frames it, after which the math starts
     /// as at the start of the equation, but for an operator after them, which keeps the class of
     /// one after an operand.
@@ -236,6 +238,10 @@ impl PrevState {
 
     const fn after_unary_sign(&self) -> bool {
         matches!(self.preceding, Preceding::UnarySign)
+    }
+
+    const fn after_stop_punct(&self) -> bool {
+        matches!(self.preceding, Preceding::StopPunct)
     }
 
     fn restore_operand(&mut self, was_operand: bool) {
@@ -374,14 +380,23 @@ impl PrevState {
         } else if !is_math_space(ch) {
             self.after_structure = AfterStructure::None;
         }
+        self.update_preceding(ch, force_unary);
+        self.update_operand(ch);
+    }
+
+    fn update_preceding(&mut self, ch: char, force_unary: bool) {
         self.preceding = if (!self.after_operand() || force_unary)
             && operator_class(ch) == Some(OperatorClass::Sign)
         {
             Preceding::UnarySign
+        } else if matches!(ch, ',' | '.' | ';') {
+            Preceding::StopPunct
+        } else if ch == ' ' && matches!(self.preceding, Preceding::UnarySign | Preceding::StopPunct)
+        {
+            self.preceding
         } else {
             Preceding::Other
         };
-        self.update_operand(ch);
     }
 
     fn update_trailing_space(&mut self, ch: char) {
@@ -1666,7 +1681,8 @@ fn emit_function(
     runs: &mut Vec<Run>,
 ) {
     let lead_thin = state.after_operand()
-        || (control.script.style() < MathStyle::Script && state.after_unary_sign());
+        || (control.script.style() < MathStyle::Script
+            && (state.after_unary_sign() || state.after_stop_punct()));
     if lead_thin && !state.ends_with_math_space() {
         emit_control_thin(control, state, runs);
     }
@@ -1999,7 +2015,9 @@ fn emit_nary(
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
-    if (state.after_operand() || state.after_unary_sign()) && !state.ends_with_math_space() {
+    if (state.after_operand() || state.after_unary_sign() || state.after_stop_punct())
+        && !state.ends_with_math_space()
+    {
         emit_control_thin(control, state, runs);
     }
     let over_and_under = matches!(n.layout, NaryLayout::DisplayOverUnder);
@@ -2234,7 +2252,10 @@ fn emit_group_chr(
         return;
     }
     let spaced = control.script.style() < MathStyle::Script;
-    if spaced && state.after_operand() && !state.ends_with_math_space() {
+    if spaced
+        && (state.after_operand() || state.after_stop_punct())
+        && !state.ends_with_math_space()
+    {
         emit_control_thin(control, state, runs);
     }
     runs.push(control.mark(Content::GroupChr(GroupChrMark::Start(g.placement))));
