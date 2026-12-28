@@ -7,7 +7,7 @@ use super::LinePlace;
 use crate::character_class::CharacterClass;
 use crate::layout::measure::JUSTIFIED_SHRINK;
 use crate::layout::{Layout, decisions};
-use crate::lines::{Line, LineEnd, OverflowPunct, Piece, shrinks_space, stretches};
+use crate::lines::{Line, LineEnd, OverflowPunct, Piece, is_label_piece, shrinks_space, stretches};
 use crate::mode::ShareRounding;
 use crate::params;
 use crate::props::{Alignment, ParaProps};
@@ -487,7 +487,8 @@ fn open_glyph(line: &Line, index: usize) -> Option<char> {
 fn blank_halves_before(line: &Line, index: usize, sides: MarkSides) -> i64 {
     let closing =
         index > 0 && open_glyph(line, index - 1).is_some_and(|ch| sides.has_trailing_half(ch));
-    let opening = open_glyph(line, index).is_some_and(|ch| sides.has_leading_half(ch));
+    let opening = index > line.text_start()
+        && open_glyph(line, index).is_some_and(|ch| sides.has_leading_half(ch));
     i64::from(closing) + i64::from(opening)
 }
 
@@ -718,17 +719,8 @@ fn staying_in(
     if rest > quarter {
         return None;
     }
-    let (first, at) = (line.first_stretched(), line.last_visible()?);
-    let characters = i64::try_from(at.checked_sub(first)?).ok()? + 1;
-    let dots = (rest.units() + dot.units() / 2) / dot.units().max(1);
-    let share = EndMarkShare {
-        at,
-        widened: usize::try_from(dots % characters - 1).unwrap_or(0),
-        each: -dot,
-        first,
-        every: -(dot * (dots / characters)),
-        ..EndMarkShare::default()
-    };
+    let share = dot_spread_gaps(line.first_stretched(), line.last_visible()?, -rest, dot)
+        .unwrap_or_default();
     let shrink = if halves > 0 {
         MarkShrink::Floor(Length::ZERO)
     } else {
@@ -744,6 +736,29 @@ fn staying_in(
     ))
 }
 
+/// Distributes `delta` in whole device `dot`s across the character gaps from `first` through `at`
+/// (widening when `delta > 0`, narrowing when `delta < 0`), placing `dots / characters` dots on
+/// every gap and one extra dot on the last `(dots % characters) - 1` gaps.
+fn dot_spread_gaps(first: usize, at: usize, delta: Length, dot: Length) -> Option<EndMarkShare> {
+    if delta == Length::ZERO {
+        return None;
+    }
+    let characters = i64::try_from(at.checked_sub(first)?).ok()? + 1;
+    let dots = (delta.units().abs() + dot.units() / 2) / dot.units().max(1);
+    if dots <= 0 {
+        return None;
+    }
+    let step = if delta > Length::ZERO { dot } else { -dot };
+    Some(EndMarkShare {
+        at,
+        widened: usize::try_from((dots % characters) - 1).unwrap_or(0),
+        each: step,
+        first,
+        every: step * (dots / characters),
+        ..EndMarkShare::default()
+    })
+}
+
 /// How a line that lets its end mark's blank right part hang past the margin widens its gaps
 /// in whole `dot`s when the end mark's blank part exceeds the overrun by `room` (above zero) on
 /// an unjustified line (or a last line before mode 15): the sign-flipped mirror of the character
@@ -753,23 +768,45 @@ pub(in crate::layout) fn widen_end_mark_room(
     room: Length,
     dot: Length,
 ) -> Option<EndMarkShare> {
-    if room <= Length::ZERO {
+    (room > Length::ZERO)
+        .then(|| dot_spread_gaps(line.first_stretched(), line.last_visible()?, room, dot))
+        .flatten()
+}
+
+/// Whole-dot character narrowing from [`Line::text_start`] through [`Line::last_visible`] when an
+/// overfull line begins its text with an opening punctuation mark after a `suff="nothing"` list
+/// label: line breaking counts that mark's blank half, while placement keeps the mark unshifted
+/// and distributes any residual overrun past the inner marks and automatic spaces across the
+/// line's text characters in whole device `dot`s.
+pub(in crate::layout) fn narrow_unshrunk_start_overrun(
+    line: &Line,
+    remaining: Length,
+    marks: MarkShares,
+    auto_space: AutoSpaceSpread,
+    dot: Length,
+) -> Option<EndMarkShare> {
+    if remaining >= Length::ZERO {
         return None;
     }
-    let (first, at) = (line.first_stretched(), line.last_visible()?);
-    let characters = i64::try_from(at.checked_sub(first)?).ok()? + 1;
-    let dots = (room.units() + dot.units() / 2) / dot.units().max(1);
-    if dots <= 0 {
+    let (first, start) = (line.first_stretched(), line.text_start());
+    if start <= first
+        || line.placed.get(first..start).is_some_and(|prefix| {
+            prefix
+                .iter()
+                .any(|p| matches!(p.piece, Piece::Object { label: true, .. }))
+        })
+    {
         return None;
     }
-    Some(EndMarkShare {
-        at,
-        widened: usize::try_from((dots % characters) - 1).unwrap_or(0),
-        each: dot,
-        first,
-        every: dot * (dots / characters),
-        ..EndMarkShare::default()
-    })
+    let (ch, start_half) = open_glyph_half(line, start)?;
+    if !marks.sides.has_leading_half(ch) {
+        return None;
+    }
+    let rest = -remaining - (inner_blank_half_capacity(line, marks) - auto_space.taken);
+    if rest <= Length::ZERO || rest > start_half {
+        return None;
+    }
+    dot_spread_gaps(start, line.last_visible()?, -rest, dot)
 }
 
 /// How a justified line from compatibility mode 15 whose end mark stands in the middle of its em
@@ -1035,6 +1072,7 @@ pub(in crate::layout) fn inner_mark_shrink_leading(
     if let Some(s) = split_mark_shrink(line, index, shrink, marks) {
         s.div_toward_zero(2)
     } else if inner_piece(line, index)
+        && index > line.text_start()
         && let Some((ch, half)) = open_glyph_half(line, index)
         && marks.sides.has_leading_half(ch)
     {
@@ -1092,12 +1130,12 @@ pub(super) fn inner_piece(line: &Line, index: usize) -> bool {
     index > line.first_stretched() && line.last_visible().is_some_and(|v| index <= v)
 }
 
-/// Whether the piece at `index` of `line` is a list-label glyph.
+/// Whether the piece at `index` of `line` belongs to a list label (a label glyph or a label
+/// space/legacy gap object).
 fn labeled_glyph(line: &Line, index: usize) -> bool {
-    matches!(
-        line.placed.get(index).map(|p| p.piece),
-        Some(Piece::Glyph(g)) if g.label
-    )
+    line.placed
+        .get(index)
+        .is_some_and(|p| is_label_piece(&p.piece))
 }
 
 /// Whether the piece at `index` of `line` is a non-label East Asian gap-spread island glyph
@@ -1738,7 +1776,8 @@ fn inner_blank_half_capacity(line: &Line, marks: MarkShares) -> Length {
         {
             cap += blank;
         }
-        if let Some((ch, half)) = open_glyph_half(line, index)
+        if index > line.text_start()
+            && let Some((ch, half)) = open_glyph_half(line, index)
             && marks.sides.has_leading_half(ch)
         {
             cap += half;
@@ -1787,9 +1826,12 @@ pub(in crate::layout) fn compressed_marks_and_auto_space(
     let auto_total = total_auto_space(line);
     if halves > 0 {
         let cap = inner_blank_half_capacity(line, marks);
-        if auto_total > Length::ZERO && cap > Length::ZERO && -free > cap {
-            let remaining = free + cap;
-            let auto_taken = remaining.max(-auto_total);
+        if cap > Length::ZERO && -free > cap {
+            let auto_taken = if auto_total > Length::ZERO {
+                (free + cap).max(-auto_total)
+            } else {
+                Length::ZERO
+            };
             return Some((
                 MarkShrink::Floor(Length::ZERO),
                 AutoSpaceSpread {

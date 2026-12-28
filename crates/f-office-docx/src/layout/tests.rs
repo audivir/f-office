@@ -11,8 +11,8 @@ use super::line::shift::{
     SpaceShares, StartShare, aligned_as_last, centered_end_mode15, compressed_marks,
     compressed_marks_and_auto_space, distribute_gap_spread, east_asian_gap_spread, end_mark_blank,
     end_mark_share, inner_mark_shrink_before, inner_mark_shrink_leading,
-    inner_mark_shrink_trailing, inner_shrink_capacity, shift, spread_gap_in, spread_over_gaps,
-    widen_end_mark_room,
+    inner_mark_shrink_trailing, inner_shrink_capacity, narrow_unshrunk_start_overrun, shift,
+    spread_gap, spread_gap_in, spread_over_gaps, widen_end_mark_room,
 };
 use super::measure::{
     JUSTIFIED_SHRINK, WORD_PERFECT_SHRINK, balanced_spaces, balanced_spaces_with_fields,
@@ -8278,4 +8278,92 @@ fn balanced_columns_with_visible_section_end_count_trailing_space_after() {
     // spacing drops it, they balance 2 and 3 (line 3 in col 2).
     assert!(third_in_col1(false));
     assert!(!third_in_col1(true));
+}
+
+fn list_label_line(text: &str, with_space_gap: bool) -> Line {
+    let u = Length::from_units;
+    let mut line = line_of(&format!("1、{text}"));
+    for placed in line.placed.iter_mut().take(2) {
+        if let Piece::Glyph(g) = &mut placed.piece {
+            g.label = true;
+        }
+    }
+    if with_space_gap {
+        let x = line.placed.get(2).map_or(Length::ZERO, |p| p.x);
+        let gap = Piece::Object {
+            width: u(3),
+            height: Length::ZERO,
+            raised: Length::ZERO,
+            picture: None,
+            drawing: None,
+            underlined: false,
+            run_face: None,
+            joins_before: false,
+            label: true,
+        };
+        line.placed.insert(
+            2,
+            Placed {
+                piece: gap,
+                x,
+                advance: u(3),
+                tab: None,
+                leader: None,
+            },
+        );
+        for placed in line.placed.iter_mut().skip(3) {
+            placed.x += u(3);
+        }
+    }
+    line
+}
+
+#[test]
+fn first_opening_mark_after_list_label_stays_unshifted() {
+    let u = Length::from_units;
+    let marks = MarkShares::whole(MarkSides::BlankHalf);
+    let with_commas = list_label_line("「永，永，永", false);
+    let (shrink, _, _) = compressed_marks_and_auto_space(&with_commas, u(-6), marks, true).unwrap();
+    assert_eq!(
+        (
+            with_commas.text_start(),
+            inner_shrink_capacity(&with_commas, marks),
+            inner_mark_shrink_leading(&with_commas, 2, shrink, marks),
+            inner_mark_shrink_trailing(&with_commas, 4, shrink, marks),
+        ),
+        (2, u(10), Length::ZERO, u(-3))
+    );
+}
+
+#[test]
+fn residual_overrun_after_suff_nothing_narrows_text_and_suff_space_excludes_gap_spread() {
+    let u = Length::from_units;
+    let marks = MarkShares::whole(MarkSides::BlankHalf);
+    let one_comma = list_label_line("「永，永", false);
+    let (capped, auto, _) =
+        compressed_marks_and_auto_space(&one_comma, u(-7), marks, true).unwrap();
+    let share = narrow_unshrunk_start_overrun(&one_comma, u(-7), marks, auto, u(1)).unwrap();
+    assert_eq!(
+        (
+            inner_mark_shrink_trailing(&one_comma, 4, capped, marks),
+            share.before(2),
+            share.before(5),
+        ),
+        (u(-5), Length::ZERO, u(-1))
+    );
+    let space_gap = list_label_line("「永，永", true);
+    assert_eq!(
+        (
+            space_gap.text_start(),
+            spread_gap(&space_gap, 3, true),
+            narrow_unshrunk_start_overrun(
+                &space_gap,
+                u(-3),
+                marks,
+                AutoSpaceSpread::default(),
+                u(1)
+            ),
+        ),
+        (3, false, None)
+    );
 }

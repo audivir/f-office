@@ -690,7 +690,7 @@ impl Line {
     }
 
     /// The index of the first piece of the line's own text: the first one from
-    /// [`Self::first_stretched`] on that is neither a glyph of the paragraph's label nor a space.
+    /// [`Self::first_stretched`] on that is neither part of the paragraph's label nor a space.
     #[must_use]
     pub fn text_start(&self) -> usize {
         let first = self.first_stretched();
@@ -698,7 +698,7 @@ impl Line {
         first
             + rest
                 .iter()
-                .position(|p| !is_space(&p.piece) && !matches!(p.piece, Piece::Glyph(g) if g.label))
+                .position(|p| !is_space(&p.piece) && !is_label_piece(&p.piece))
                 .unwrap_or(rest.len())
     }
 
@@ -5049,7 +5049,7 @@ impl Breaker<'_> {
     /// Whether the blank half of `piece`, the piece just placed, counts on this line: an opening
     /// mark that starts the line (including after leading ASCII spaces) never gives up its blank
     /// half, and under [`OpeningWithoutHalf::LineOrTabStart`] neither does one that stands first
-    /// after the line's last tab.
+    /// after the line's last tab or list-label space/legacy gap.
     fn blank_counts(&self, piece: &Piece) -> bool {
         let is_opening = self
             .frame
@@ -5072,12 +5072,24 @@ impl Breaker<'_> {
                 !(at_tab_start
                     && matches!(
                         p.piece,
-                        Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
+                        Piece::Tab(_)
+                            | Piece::LabelTab(_)
+                            | Piece::PositionTab(..)
+                            | Piece::Object { label: true, .. }
                     ))
             })
             .all(|p| is_space(&p.piece));
         !opens
     }
+}
+
+/// Whether `piece` belongs to a paragraph's list label: either a label glyph or a label-suffix
+/// gap object (`suff="space"` or legacy indent gap).
+pub(crate) const fn is_label_piece(piece: &Piece) -> bool {
+    matches!(
+        piece,
+        Piece::Glyph(Glyph { label: true, .. }) | Piece::Object { label: true, .. }
+    )
 }
 
 /// The end of the word that starts at `i`: its other glyphs, then the spaces after it. A word
@@ -9317,6 +9329,57 @@ mod tests {
         let inner = after_tab("永「永永永永永永永永");
         assert_eq!(break_lines(&inner, &counts).len(), 1);
         assert_eq!(break_lines(&inner, &line_like).len(), 1);
+    }
+
+    #[test]
+    fn opening_mark_after_list_label_space_gap_gives_up_nothing_under_line_or_tab_start() {
+        let f = |width| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::FREE),
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::All,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineOrTabStart,
+                split_start: super::SplitStart::Whole,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+                cap: super::ShrinkCap::EachHalf,
+            }),
+            ..frame(width)
+        };
+        let label_pieces = |with_space_gap: bool| {
+            let mut pieces = glyphs("1、");
+            for piece in &mut pieces {
+                if let Piece::Glyph(g) = piece {
+                    g.label = true;
+                }
+            }
+            if with_space_gap {
+                pieces.push(Piece::Object {
+                    width: Length::from_units(3),
+                    height: Length::ZERO,
+                    raised: Length::ZERO,
+                    picture: None,
+                    drawing: None,
+                    underlined: false,
+                    run_face: None,
+                    joins_before: false,
+                    label: true,
+                });
+            }
+            pieces.extend(glyphs("「永永永永永永永永永"));
+            pieces
+        };
+        // `suff="space"` (20 label + 3 gap + 100 body = 123; width 122 -> overrun 1): the opening
+        // mark after the label space gap gives up no blank half, so the line wraps.
+        let space_lines = break_lines(&label_pieces(true), &f(122));
+        assert_eq!(space_lines.len(), 2);
+        assert_eq!(space_lines[0].text_start(), 3);
+        // `suff="nothing"` (20 label + 100 body = 120; width 119 -> overrun 1): line breaking
+        // still counts the opening mark's half, keeping the text on one line.
+        let nothing_lines = break_lines(&label_pieces(false), &f(119));
+        assert_eq!(nothing_lines.len(), 1);
+        assert_eq!(nothing_lines[0].text_start(), 2);
     }
 
     #[test]

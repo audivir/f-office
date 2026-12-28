@@ -39,7 +39,8 @@ use shift::{
     AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShares, MarkShrink, MarkSides,
     Shift, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
     east_asian_gap_spread, end_mark_blank, end_mark_share, has_centered_end_mark, has_thai_glyph,
-    inner_shrink_capacity, thai_distribute_gap_spread, widen_end_mark_room,
+    inner_shrink_capacity, narrow_unshrunk_start_overrun, thai_distribute_gap_spread,
+    widen_end_mark_room,
 };
 
 /// Where a line goes across the column: its start and width from the column edge, whether it is
@@ -927,18 +928,26 @@ impl Layout<'_> {
         let (mark_shrink, auto_space, excess) =
             compressed_marks_and_auto_space(line, remaining, self.mark_shares(), !every_line)
                 .unwrap_or_default();
+        let end_share = if excess > Length::ZERO {
+            widen_end_mark_room(line, excess, self.device.dots(1)).unwrap_or_default()
+        } else {
+            narrow_unshrunk_start_overrun(
+                line,
+                remaining,
+                self.mark_shares(),
+                auto_space,
+                self.device.dots(1),
+            )
+            .unwrap_or_default()
+        };
         if past == Length::ZERO
             && mark_shrink.is_zero()
             && auto_space == AutoSpaceSpread::default()
+            && end_share == EndMarkShare::default()
             && remaining < Length::ZERO
         {
             return EastAsianSteps::default();
         }
-        let end_share = if excess > Length::ZERO {
-            widen_end_mark_room(line, excess, self.device.dots(1)).unwrap_or_default()
-        } else {
-            EndMarkShare::default()
-        };
         EastAsianSteps {
             mark_shrink,
             auto_space,
