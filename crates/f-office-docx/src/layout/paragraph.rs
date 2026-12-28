@@ -1670,7 +1670,10 @@ impl Layout<'_> {
         (mut y, mut space_before): (Length, Length),
         (bottom, whole): (Length, bool),
     ) -> Option<(Length, bool)> {
-        let (lines, mark, _) = self.prepare(paragraph, r);
+        let (lines, mark, _, (_, dropped_indents)) =
+            self.prepare_with(paragraph, r, self.drops_leading_break_space());
+        let r = r.without_indents_if(dropped_indents);
+        let r = r.as_ref();
         if self.lines_footnote_lands_on_page(&lines, r, mark, y, bottom) {
             return None;
         }
@@ -2284,8 +2287,13 @@ impl Layout<'_> {
             .section
             .line_pitch
             .filter(|_| props.flags().snap_to_grid && cell_grid && line_grid);
-        let (lines, mark_face, features, dropped_lead) =
+        let (lines, mark_face, features, (dropped_lead, dropped_indents)) =
             self.prepare_with(paragraph, resolved, self.drops_leading_break_space());
+        let resolved = resolved.without_indents_if(dropped_indents);
+        let resolved = resolved.as_ref();
+        if dropped_indents {
+            props = ParaProps::clone(&resolved.props);
+        }
         if dropped_lead {
             props.before = Some(Length::ZERO);
             props.before_auto = Some(false);

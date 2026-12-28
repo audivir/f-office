@@ -338,6 +338,7 @@ impl Stories {
 /// A paragraph's properties after the cascade, and its list label. Paragraphs whose cascade
 /// gives equal properties share them ([`ResolvedReuse`]): a change copies them first
 /// ([`Rc::make_mut`]).
+#[derive(Clone)]
 struct Resolved {
     props: Rc<ParaProps>,
     run: Rc<RunProps>,

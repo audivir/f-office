@@ -1538,38 +1538,9 @@ fn without_extension(name: &str) -> &str {
 }
 
 impl Layout<'_> {
-    /// Resolves the cascade ([`Self::resolve_shared`]). A display equation loses its indents
-    /// when a part of it without a place to break is wider than the room that they leave in
-    /// the column.
+    /// Resolves the cascade ([`Self::resolve_shared`]).
     pub(super) fn resolve(&mut self, paragraph: &Paragraph) -> Resolved {
-        let mut resolved = self.resolve_shared(paragraph);
-        if self.outgrows_its_indents(paragraph, &resolved) {
-            let props = Rc::make_mut(&mut resolved.props);
-            props.indent_left = None;
-            props.indent_right = None;
-            props.indent_first = None;
-        }
-        resolved
-    }
-
-    /// Whether `paragraph` is a display equation with indents, of which a part without a place
-    /// to break does not fit on its line.
-    fn outgrows_its_indents(&mut self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
-        let props = &resolved.props;
-        let indents = [props.indent_left, props.indent_right, props.indent_first];
-        let indented = (indents.into_iter().flatten()).any(|indent| indent != Length::ZERO);
-        if !indented || !props.internal.display_equation() {
-            return false;
-        }
-        let (pieces, _, _, dropped_lead) =
-            self.paragraph_pieces(paragraph, resolved, false, self.rule_room_of(props));
-        // negative indents do not widen the room beyond the column.
-        let mut frame = self.frame_with(resolved, dropped_lead);
-        frame.first_width = frame.first_width.min(self.column.width);
-        frame.width = frame.width.min(self.column.width);
-        break_lines(&pieces, &frame)
-            .iter()
-            .any(|line| line.kept.is_some_and(|fit| !fit.fits()))
+        self.resolve_shared(paragraph)
     }
 
     /// Resolves the cascade. A list level's paragraph properties come after the paragraph style
@@ -1901,24 +1872,77 @@ impl Layout<'_> {
         (lines, mark_face, features)
     }
 
+    /// Clears the paragraph indents of `props` (for a display equation that outgrows them).
+    pub(super) fn clear_indents(props: &mut ParaProps) {
+        props.indent_left = None;
+        props.indent_right = None;
+        props.indent_first = None;
+    }
+
+    /// Whether a display equation with indents has a part without a place to break that does not
+    /// fit within the room left by its indents (negative indents do not widen beyond the column).
+    fn equation_outgrows_indents(
+        &self,
+        pieces: &[Piece],
+        frame: &Frame,
+        lines: &[Line],
+        resolved: &Resolved,
+    ) -> bool {
+        let props = &resolved.props;
+        let indented = [props.indent_left, props.indent_right, props.indent_first]
+            .into_iter()
+            .flatten()
+            .any(|indent| indent != Length::ZERO);
+        if !indented || !props.internal.display_equation() {
+            return false;
+        }
+        if frame.first_width > self.column.width || frame.width > self.column.width {
+            let mut clamped = frame.clone();
+            clamped.first_width = clamped.first_width.min(self.column.width);
+            clamped.width = clamped.width.min(self.column.width);
+            return break_lines(pieces, &clamped)
+                .iter()
+                .any(|line| line.kept.is_some_and(|fit| !fit.fits()));
+        }
+        lines
+            .iter()
+            .any(|line| line.kept.is_some_and(|fit| !fit.fits()))
+    }
+
     /// As [`Self::prepare`], also returning whether a leading page or column break in a table
     /// cell was ignored in a mode that drops leading space before, list label, and first-line
-    /// indent (`drops_cell_lead`).
+    /// indent (`drops_cell_lead`), and whether a display equation dropped its indents because a
+    /// part without a break outgrew them (`dropped_indents`).
     pub(super) fn prepare_with(
         &mut self,
         paragraph: &Paragraph,
         resolved: &Resolved,
         drops_cell_lead: bool,
-    ) -> (Vec<Line>, Option<FaceIndex>, RunFeatures, bool) {
-        let (pieces, mark_face, features, dropped_lead) = self.paragraph_pieces(
+    ) -> (Vec<Line>, Option<FaceIndex>, RunFeatures, (bool, bool)) {
+        let (mut pieces, mark_face, features, dropped_lead) = self.paragraph_pieces(
             paragraph,
             resolved,
             drops_cell_lead,
             self.rule_room_of(&resolved.props),
         );
-        let frame = self.frame_with(resolved, dropped_lead);
-        self.note_earlier_tab(&pieces, &frame);
+        let mut frame = self.frame_with(resolved, dropped_lead);
         let mut lines = break_lines(&pieces, &frame);
+        let dropped_indents = self.equation_outgrows_indents(&pieces, &frame, &lines, resolved);
+        if dropped_indents {
+            let mut flat = resolved.clone();
+            Self::clear_indents(Rc::make_mut(&mut flat.props));
+            pieces = self
+                .paragraph_pieces(
+                    paragraph,
+                    &flat,
+                    drops_cell_lead,
+                    self.rule_room_of(&flat.props),
+                )
+                .0;
+            frame = self.frame_with(&flat, dropped_lead);
+            lines = break_lines(&pieces, &frame);
+        }
+        self.note_earlier_tab(&pieces, &frame);
         self.reset_line_start_sticky_fallback(&mut lines);
         if self.column.cell.is_none() && self.story.is_none() {
             if resolved.props.flags().continuous_break_end {
@@ -1930,7 +1954,7 @@ impl Layout<'_> {
                 super::paragraph::clear_trailing_continuous_page_break(&mut lines);
             }
         }
-        (lines, mark_face, features, dropped_lead)
+        (lines, mark_face, features, (dropped_lead, dropped_indents))
     }
 
     /// Records in the numbering that the flow has laid out an earlier tab, when the paragraph of

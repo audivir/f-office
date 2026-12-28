@@ -1660,12 +1660,16 @@ impl Layout<'_> {
         let props = ParaProps::clone(&resolved.props);
         let run_script = resolved.run.east_asian_script();
         self.set_body_grid_pitch(&props);
-        let (lines, mark_face, _, dropped_lead) =
+        let (lines, mark_face, _, (dropped_lead, dropped_indents)) =
             self.prepare_with(para, resolved, self.drops_leading_break_space());
         if !self.fast_numbering_ok(slot, &pstate, para, check_earlier_tab) {
             return Err(FastPathBailout::NumberingChanged);
         }
-        if dropped_lead || lines.is_empty() || self.has_non_plain_multipage_line(&lines) {
+        if dropped_lead
+            || dropped_indents
+            || lines.is_empty()
+            || self.has_non_plain_multipage_line(&lines)
+        {
             return Err(FastPathBailout::HeightChanged);
         }
         let frame = self.frame_with(resolved, false);
@@ -3290,10 +3294,12 @@ impl Layout<'_> {
         let last_flat_range = self.items.flat_range(0..items_end)?;
         let para_lines_len = lines_end.checked_sub(snap.lines_start)?;
         let page_line_ranges = self.group_multipage_lines(snap, page_after, para_lines_len)?;
-        let (prepared, mark_face, _, dropped_lead) = self.layout_without_warnings(|this| {
-            this.prepare_with(para, resolved, this.drops_leading_break_space())
-        });
+        let (prepared, mark_face, _, (dropped_lead, dropped_indents)) = self
+            .layout_without_warnings(|this| {
+                this.prepare_with(para, resolved, this.drops_leading_break_space())
+            });
         if dropped_lead
+            || dropped_indents
             || prepared.len() != para_lines_len
             || self.has_non_plain_multipage_line(&prepared)
         {
