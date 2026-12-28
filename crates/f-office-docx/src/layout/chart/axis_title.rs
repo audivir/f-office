@@ -369,7 +369,7 @@ impl Layout<'_> {
         let fits =
             trimmed.is_empty() || self.downward_text(letters, props, trimmed)?.width() <= limit;
         if fits {
-            return Some(vec![self.downward_text(letters, props, paragraph)?]);
+            return Some(vec![self.downward_text(letters, props, trimmed)?]);
         }
         let spans = wrap_word_spans(trimmed, limit, look.breaks, |start, end| {
             self.downward_text(letters, props, trimmed.get(start..end)?)

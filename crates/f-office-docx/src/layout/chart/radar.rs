@@ -398,11 +398,7 @@ impl Layout<'_> {
         (center, radius): (Point, Length),
         items: &mut Vec<Item>,
     ) -> Option<()> {
-        let val_color = chart
-            .value_label_fill
-            .as_ref()
-            .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-            .map_or(Rgb::BLACK, |(rgb, _)| rgb);
+        let val_color = self.label_color(chart.value_label_fill.as_ref());
         let right_x = center.x - CHART_RADAR_VALUE_LABEL_GAP;
         for tick in axis.labels() {
             let dist = radial_distance(axis, radius, tick)?;
@@ -427,11 +423,7 @@ impl Layout<'_> {
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let cat_props = super::category_props(chart, chart.label_size);
-        let cat_color = chart
-            .category_label_fill
-            .as_ref()
-            .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-            .map_or(Rgb::BLACK, |(rgb, _)| rgb);
+        let cat_color = self.label_color(chart.category_label_fill.as_ref());
         let (gap_num, gap_den) = CHART_RADAR_CATEGORY_GAP;
         let gap = Length::from_units(radius.units() * gap_num / gap_den);
         let r_lbl = radius + gap;
@@ -485,11 +477,7 @@ impl Layout<'_> {
                 ok = false;
                 continue;
             };
-            let dl_color = labels
-                .fill
-                .as_ref()
-                .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-                .map_or(Rgb::BLACK, |(rgb, _)| rgb);
+            let dl_color = self.label_color(labels.fill.as_ref());
             for (k, val) in series.values.iter().take(n).enumerate() {
                 let Some(val) = *val else {
                     continue;

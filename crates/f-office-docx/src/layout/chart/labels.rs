@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use f_office_drawingml::color::{DrawColor, on_white};
+use f_office_drawingml::color::{DrawColor, SchemeSlot, on_white};
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_fonts::FontId;
 use f_office_paint::{Glyph, GlyphRun, Item, Point, Rgb};
@@ -221,8 +221,7 @@ impl Layout<'_> {
     /// applies any per-point manual layout, and pushes its painted items into `items`: the
     /// leader line of `leader` when the manual layout moves an upright label and the target
     /// draws one ([`Self::label_leader_items`]), the legend key in `key_fill` where the label
-    /// shows it ([`LabelKey`]), and its text. An upright label that the manual layout moves
-    /// keeps its text box ([`label_text_box`]) inside the chart frame `frame`
+    /// shows it ([`LabelKey`]), and its text. An upright label keeps its text box ([`label_text_box`]) inside the chart frame `frame`
     /// ([`kept_in_frame`]). `None` when the label shows a key and `key_fill` is `None`.
     pub(super) fn push_resolved_label(
         &mut self,
@@ -241,13 +240,12 @@ impl Layout<'_> {
             (labels.insets, label.lines),
             label.manual_height(),
         )?;
-        let moved = layout != PointLabelLayout::Automatic && label.turn == DataLabelTurn::None;
         let mut place = place;
-        if moved {
+        if label.turn == DataLabelTurn::None {
             let text_box = label.text_box_rect(place)?;
             let (text_box, (across, down)) = kept_in_frame(text_box, frame);
             place = (place.0 + across, place.1 + down);
-            if let Some(leader) = leader {
+            if let Some(leader) = leader.filter(|_| layout != PointLabelLayout::Automatic) {
                 items.extend(self.label_leader_items(leader, text_box, CHART_BAR_LEADER_WIDTH));
             }
         }
@@ -557,11 +555,7 @@ impl Layout<'_> {
         wrap_override: Option<Length>,
     ) -> Option<Vec<LabelLine>> {
         let sides = labels.insets.left + labels.insets.right;
-        let wrap = match (manual_box, wrap_override) {
-            (Some((box_w, _)), _) => Some((box_w - sides).max(Length::ZERO)),
-            (None, Some(limit)) => Some(limit),
-            (None, None) => decisions::chart_label_wrap(&self.context.quirks, frame_width, sides),
-        };
+        let (wrap, rules) = self.label_breaks((frame_width, sides), manual_box, wrap_override);
         let overflow = manual_box.map(|(box_w, box_h)| {
             let inner_w = (box_w - sides).max(Length::ZERO);
             let inner_h = (box_h - labels.insets.top - labels.insets.bottom).max(Length::ZERO);
@@ -574,23 +568,48 @@ impl Layout<'_> {
             (inner_w, max_lines)
         });
         if let Some(rich) = point.rich_lines {
-            return self.shape_rich_label_lines(props, (labels, point, rich), wrap, overflow);
+            return self.shape_rich_label_lines(
+                props,
+                (labels, point, rich),
+                (wrap, rules),
+                overflow,
+            );
         }
         if labels.parts.is_value_only() && manual_box.is_none() {
-            return Some(vec![Some(self.written_text(
-                props,
-                (labels.format_for(point.category_index), point.value),
-            )?)]);
+            let format = labels.format_for(point.category_index);
+            let whole = self.written_text(props, (format, point.value))?;
+            if wrap.is_none_or(|wrap| whole.0.width() <= wrap) {
+                return Some(vec![Some(whole)]);
+            }
         }
         let (joined, own_color) = format_label_parts(labels, point)?;
         let mut raw_rows = Vec::new();
         for raw_line in joined.split('\n') {
             let line = raw_line.trim_end_matches('\r');
-            for row in self.label_rows(props, line, wrap)? {
-                raw_rows.push(Some((row, own_color)));
+            for row in self.label_rows(props, line, (wrap, rules))? {
+                raw_rows.push((!row.is_empty()).then_some((row, own_color)));
             }
         }
         self.shape_raw_label_rows(props, raw_rows, overflow)
+    }
+
+    /// The widest line of a data label whose left and right insets together are `sides`, in a chart
+    /// frame `frame_width` wide, and how its lines break: a label whose room the file or the
+    /// slice of a pie gives breaks at its spaces alone, and any other label also inside a word.
+    fn label_breaks(
+        &self,
+        (frame_width, sides): (Length, Length),
+        manual_box: Option<(Length, Length)>,
+        wrap_override: Option<Length>,
+    ) -> (Option<Length>, WrapRules) {
+        let given = manual_box.map(|(box_w, _)| (box_w - sides).max(Length::ZERO));
+        match given.or(wrap_override) {
+            Some(room) => (Some(room), WrapRules::CATEGORY_OR_DATA),
+            None => (
+                decisions::chart_label_wrap(&self.context.quirks, frame_width, sides),
+                WrapRules::DATA_LABEL,
+            ),
+        }
     }
 
     /// Expands, splits, wraps, and shapes the paragraphs of a custom rich-text data label.
@@ -598,7 +617,7 @@ impl Layout<'_> {
         &mut self,
         props: &RunProps,
         (labels, point, rich): (&DataLabelText, &LabelPoint<'_>, &[RichLabelParagraph]),
-        wrap: Option<Length>,
+        (wrap, rules): (Option<Length>, WrapRules),
         overflow: Option<(Length, usize)>,
     ) -> Option<Vec<LabelLine>> {
         let mut raw_rows = Vec::with_capacity(rich.len());
@@ -609,8 +628,8 @@ impl Layout<'_> {
                 if line.is_empty() {
                     raw_rows.push(None);
                 } else {
-                    for row in self.label_rows(props, line, wrap)? {
-                        raw_rows.push(Some((row, own_color)));
+                    for row in self.label_rows(props, line, (wrap, rules))? {
+                        raw_rows.push((!row.is_empty()).then_some((row, own_color)));
                     }
                 }
             }
@@ -666,35 +685,42 @@ impl Layout<'_> {
         }
     }
 
-    /// The rows of one line of a data label's text: the line wrapped at its spaces into rows
+    /// The rows of one line of a data label's text: the line broken as `rules` say into rows
     /// whose width at the label's size is at most `wrap` ([`wrap_text`]), or the line itself
-    /// without a width, without a space, or when one of its words alone is wider.
+    /// without a width, or when `rules` break it nowhere and one of its words is wider. A blank
+    /// before a word that is wider alone keeps a row of its own, which is empty.
     fn label_rows(
         &mut self,
         props: &RunProps,
         line: &str,
-        wrap: Option<Length>,
+        (wrap, rules): (Option<Length>, WrapRules),
     ) -> Option<Vec<String>> {
-        let Some(width) = wrap.filter(|_| line.contains(' ')) else {
+        let Some(width) = wrap else {
             return Some(vec![line.to_owned()]);
         };
-        let wrap = wrap_text(line, width, WrapRules::CATEGORY_OR_DATA, |text| {
+        let wrap = wrap_text(line, width, rules, |text| {
             if text.is_empty() {
                 return Some(Length::ZERO);
             }
             Some(self.chart_text(props, text)?.width())
         })?;
         Some(match wrap {
-            WrapOutcome::Lines(wrapped) => wrapped.lines,
-            WrapOutcome::Wider => vec![line.to_owned()],
+            WrapOutcome::Lines(wrapped) if wrapped.lines.len() > 1 => {
+                let rows = wrapped.lines.iter().map(|row| row.trim_end_matches(' '));
+                rows.map(str::to_owned).collect()
+            }
+            WrapOutcome::Lines(_) | WrapOutcome::Wider => vec![line.to_owned()],
         })
     }
 
-    /// The color of a label's text: its fill, or black for the automatic color.
+    /// The color of a label's text: its fill, or the theme's text color for the automatic color.
     pub(super) fn label_color(&self, fill: Option<&DrawColor>) -> Rgb {
         let theme = &self.shaper.theme().shapes;
         fill.and_then(|fill| fill.resolve(&theme.colors))
-            .map_or(Rgb::BLACK, |(rgb, alpha)| on_white(rgb, alpha))
+            .map_or_else(
+                || theme.colors.get(SchemeSlot::Dark1).unwrap_or(Rgb::BLACK),
+                |(rgb, alpha)| on_white(rgb, alpha),
+            )
     }
 
     /// The glyph run(s) of a label's `text` in the chart's font at the label size, drawn at the
@@ -1172,7 +1198,7 @@ pub(super) struct LabelExtent {
     pub(super) manual_height: Option<Length>,
 }
 
-/// The box `text_box` of a moved data label moved the least way that keeps it inside the chart
+/// The box `text_box` of a data label moved the least way that keeps it inside the chart
 /// frame `frame`, its left and top sides first when it is wider or taller than the frame, and
 /// the `(across, down)` shift that takes a place of the label along.
 pub(super) fn kept_in_frame(

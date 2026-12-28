@@ -404,7 +404,7 @@ impl Layout<'_> {
         if width > limit {
             return self.wrap_styled_paragraph(para, look, limit, out);
         }
-        let all = (0, full.len(), full.len());
+        let all = (0, trimmed.len(), full.len());
         out.push(self.shape_styled_range(para, (&full, &run_of_byte), all, look)?);
         Some(())
     }

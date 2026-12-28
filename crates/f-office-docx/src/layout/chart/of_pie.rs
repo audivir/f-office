@@ -844,13 +844,7 @@ impl Layout<'_> {
         let width = shaped.width();
         let left = center.x - width.div_toward_zero(2);
         let baseline = center.y + lines.top - lines.line.div_toward_zero(2);
-        let color = own_color.unwrap_or_else(|| {
-            labels
-                .fill
-                .as_ref()
-                .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-                .map_or(f_office_paint::Rgb::BLACK, |(rgb, _)| rgb)
-        });
+        let color = own_color.unwrap_or_else(|| self.label_color(labels.fill.as_ref()));
         if let Some(box_look) = &labels.box_look {
             let (in_x, in_y) = CHART_DATA_LABEL_INSETS;
             let rect = Edges {

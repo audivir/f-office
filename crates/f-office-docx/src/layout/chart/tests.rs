@@ -4885,6 +4885,49 @@ fn draws_axis_titles_beside_the_plot_area() {
 }
 
 #[test]
+fn centers_an_axis_title_without_the_spaces_at_its_end() {
+    use crate::chart::AxisTitles;
+    let (_, both, _) = axis_title_charts();
+    let AxisTitles::Drawn { value, category } = &both.axis_titles else {
+        panic!("the chart has titles");
+    };
+    let mut spaced = both.clone();
+    let with_spaces = |title: &Option<Box<crate::chart::AxisTitle>>| {
+        title.clone().map(|mut title| {
+            for line in &mut title.text.lines {
+                line.push_str("   ");
+            }
+            title
+        })
+    };
+    spaced.axis_titles = AxisTitles::Drawn {
+        value: with_spaces(value),
+        category: with_spaces(category),
+    };
+    let frame = axis_title_frame();
+    let places = |chart: &Columns| {
+        let mut places = Vec::new();
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let axis = ValueAxis::of(chart).unwrap();
+                let plot = layout.font_line_plot(chart, &axis, frame).unwrap();
+                let items = layout.axis_title_items(chart, (&axis, plot), frame);
+                for item in items.unwrap() {
+                    if let Item::Glyphs(run) = item {
+                        places.extend(run.glyphs.first().map(|glyph| (glyph.x, glyph.y)));
+                    }
+                }
+            },
+        );
+        places
+    };
+    let plain = places(&both);
+    assert_eq!(plain.len(), 2);
+    assert_eq!(places(&spaced), plain);
+}
+
+#[test]
 fn draws_multiline_and_trailing_empty_axis_titles() {
     use crate::chart::{AxisTitle, AxisTitles, TitleAlong, TitleText};
     use crate::layout::testing::Gapped;
@@ -7707,16 +7750,67 @@ fn wraps_a_data_label_of_its_parts_in_a_fifth_of_the_frame_where_the_target_does
         rows.iter()
             .all(|(_, width)| *width <= points(432).div_toward_zero(5))
     );
-    // A name without a space, or one that fits, keeps its one line.
+    // A name that fits keeps its one line.
     assert_eq!(
         label_rows_of("short name", ChartLabelWrap::FifthOfFrame).len(),
         1
     );
+}
+
+#[test]
+fn breaks_a_word_of_a_data_label_that_is_wider_than_its_room() {
+    use crate::quirks::ChartLabelWrap;
     let unbroken = "x".repeat(40);
-    assert_eq!(
-        label_rows_of(&unbroken, ChartLabelWrap::FifthOfFrame).len(),
-        1
+    let rows = label_rows_of(&unbroken, ChartLabelWrap::FifthOfFrame);
+    assert!(rows.len() > 1);
+    let joined: String = rows.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(joined, unbroken);
+}
+
+#[test]
+fn keeps_a_level_data_label_inside_the_frame() {
+    // The text box of a label with 150 pt above its text would pass the frame's top. It stands
+    // at the top, so that ten more points above the text move the text ten points down.
+    let baseline = |top| {
+        let chart = labelled_columns(ABOVE, (points(top), Length::ZERO));
+        let (runs, all) = data_label_runs(&chart, ChartDataLabels::OuterEnd, "2.25");
+        assert_eq!((runs.len(), all), (2, Some(true)));
+        runs[0].1
+    };
+    assert_eq!(baseline(160) - baseline(150), points(10));
+    // A label with room above its bar stands at the bar, and its inset moves it up.
+    assert_eq!(baseline(1) - baseline(3), points(2));
+}
+
+#[test]
+fn takes_the_text_color_of_the_theme_for_a_label_without_a_color() {
+    use f_office_drawingml::color::SchemeColors;
+    let (blue, red) = (
+        Rgb {
+            r: 31,
+            g: 78,
+            b: 121,
+        },
+        Rgb { r: 192, g: 0, b: 0 },
     );
+    let mut theme = crate::styles::Theme::default();
+    let color_of = |theme: &crate::styles::Theme, fill: Option<DrawColor>| {
+        let mut color = None;
+        crate::layout::testing::with_layout_theme(
+            &crate::layout::testing::Fake,
+            theme,
+            Clone::clone,
+            |layout| color = Some(layout.label_color(fill.as_ref())),
+        );
+        color
+    };
+    // A theme without colors leaves the text black.
+    assert_eq!(color_of(&theme, None), Some(Rgb::BLACK));
+    let mut colors = [Rgb::WHITE; 12];
+    colors[0] = blue;
+    theme.shapes.colors = SchemeColors::new(colors);
+    assert_eq!(color_of(&theme, None), Some(blue));
+    assert_eq!(color_of(&theme, Some(DrawColor::rgb(red))), Some(red));
 }
 
 /// The squares and the glyph runs of the value `2.25` that [`labelled_columns`] without a legend
