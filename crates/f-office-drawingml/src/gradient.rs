@@ -315,6 +315,32 @@ fn tile_linear_axis(
     Some((axis, stops))
 }
 
+/// Applies `<a:tileRect>` insets `[l, t, r, b]` (in `DRAWING_WHOLE` units) to `frame` edges.
+pub(crate) fn tile_box_edges(frame: Edges<Length>, tile: [i64; 4]) -> Option<Edges<Length>> {
+    let (tl, br) = tile_box(
+        (
+            Point {
+                x: frame.left,
+                y: frame.top,
+            },
+            Point {
+                x: frame.right,
+                y: frame.bottom,
+            },
+        ),
+        tile,
+    )?;
+    if br.x <= tl.x || br.y <= tl.y {
+        return None;
+    }
+    Some(Edges {
+        left: tl.x,
+        top: tl.y,
+        right: br.x,
+        bottom: br.y,
+    })
+}
+
 /// Applies `<a:tileRect>` insets `[l, t, r, b]` (in `DRAWING_WHOLE` units) to `corners`.
 fn tile_box((top_left, bottom_right): (Point, Point), tile: [i64; 4]) -> Option<(Point, Point)> {
     let width = i128::from((bottom_right.x - top_left.x).units());
@@ -457,6 +483,9 @@ pub(crate) struct EffectGradient {
     stops: Vec<(i64, DrawColor)>,
     kind: EffectGradientKind,
     rot_with_shape: bool,
+    /// Optional `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units for radial circle
+    /// gradients (`path="circle"`).
+    tile_rect: Option<TileRect>,
 }
 
 impl EffectGradient {
@@ -468,6 +497,11 @@ impl EffectGradient {
     /// Whether the gradient rotates and flips with its shape (`rotWithShape`).
     pub(crate) const fn rot_with_shape(&self) -> bool {
         self.rot_with_shape
+    }
+
+    /// Optional `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units.
+    pub(crate) fn tile_rect(&self) -> Option<[i64; 4]> {
+        self.tile_rect.as_deref().copied()
     }
 
     /// Resolves the gradient's stops into `(place_millionths, [r, g, b, a])` entries against
@@ -538,11 +572,22 @@ impl ShapeFillGradient {
                     tile_rect,
                 }))
             }
-            kind if tile_rect.is_none() => Some(Self::Effect(EffectGradient {
-                stops,
-                kind,
-                rot_with_shape,
-            })),
+            kind if tile_rect.is_none()
+                || matches!(
+                    kind,
+                    EffectGradientKind::Path {
+                        kind: PathGradientKind::Circle,
+                        ..
+                    }
+                ) =>
+            {
+                Some(Self::Effect(EffectGradient {
+                    stops,
+                    kind,
+                    rot_with_shape,
+                    tile_rect,
+                }))
+            }
             _ => None,
         }
     }
@@ -571,6 +616,7 @@ impl ShapeFillGradient {
                 stops,
                 kind: EffectGradientKind::Linear { angle, scaled },
                 rot_with_shape,
+                tile_rect: None,
             }))
         }
     }
@@ -591,6 +637,7 @@ impl ShapeFillGradient {
                 focus,
             },
             rot_with_shape,
+            tile_rect: None,
         }))
     }
 
@@ -814,7 +861,10 @@ fn read_shape_head(
         .attribute(fill, None, "rotWithShape")
         .is_none_or(crate::boolean);
     if let Some(path) = doc.child(fill, A, "path") {
-        if tile_rect.is_some() || !whole_tile(doc, fill) {
+        let flips = doc
+            .attribute(fill, None, "flip")
+            .is_some_and(|flip| flip != "none");
+        if flips {
             return None;
         }
         let kind = match doc.attribute(path, None, "path") {
@@ -823,11 +873,14 @@ fn read_shape_head(
             Some("shape") => PathGradientKind::Shape,
             _ => return None,
         };
+        if tile_rect.is_some() && kind != PathGradientKind::Circle {
+            return None;
+        }
         let focus = read_fill_to_rect(doc, path, warnings);
         return Some((
             EffectGradientKind::Path { kind, focus },
             rot_with_shape,
-            None,
+            tile_rect.filter(|_| kind == PathGradientKind::Circle),
         ));
     }
     if tile_rect.is_none() && !whole_tile(doc, fill) {
@@ -1036,11 +1089,22 @@ impl ThemeGradient {
                     tile_rect: self.tile_rect.clone(),
                 }))
             }
-            kind if self.tile_rect.is_none() => Some(ShapeFillGradient::Effect(EffectGradient {
-                stops,
-                kind,
-                rot_with_shape: self.rot_with_shape,
-            })),
+            kind if self.tile_rect.is_none()
+                || matches!(
+                    kind,
+                    EffectGradientKind::Path {
+                        kind: PathGradientKind::Circle,
+                        ..
+                    }
+                ) =>
+            {
+                Some(ShapeFillGradient::Effect(EffectGradient {
+                    stops,
+                    kind,
+                    rot_with_shape: self.rot_with_shape,
+                    tile_rect: self.tile_rect.clone(),
+                }))
+            }
             _ => None,
         }
     }

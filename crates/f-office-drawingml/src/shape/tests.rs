@@ -1374,6 +1374,54 @@ fn resolves_path_effect_gradients() {
 }
 
 #[test]
+fn resolves_tiled_radial_circle_gradient_and_rejects_tiled_rect_or_shape() {
+    use crate::gradient::ResolvedEffectGradientKind;
+    use f_office_paint::Point;
+
+    let pt = |points: i64| Length::from_emus(points * 12_700).unwrap();
+    let frame = Edges::placed(pt(0), pt(0), pt(200), pt(100)).unwrap();
+    let check_circle = |grad: &str, box_: Edges<Length>, (cx, cy): (i64, i64), r_milli_pt: i64| {
+        let (look, theme, warnings) = shape_warned(&format!("{RECT}{grad}"), "");
+        assert_eq!(warnings, vec![]);
+        let resolved = look.resolve_effect_gradient(&theme, box_).unwrap().unwrap();
+        let ResolvedEffectGradientKind::Radial { center, rx, ry } = resolved.kind else {
+            panic!("expected radial gradient");
+        };
+        assert_eq!(
+            center,
+            Point {
+                x: pt(cx),
+                y: pt(cy)
+            }
+        );
+        assert_eq!(rx, ry);
+        assert!((rx.units() - r_milli_pt * 254 / 10).abs() < 254);
+    };
+
+    // Bottom-right corner radial circle with tileRect r=-100000, b=-100000 -> r = hypot(200, 100).
+    let br_tile = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="1A3E92"/></a:gs><a:gs pos="56000"><a:srgbClr val="001B50"/></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="100000" t="100000"/></a:path><a:tileRect r="-100000" b="-100000"/></a:gradFill>"#;
+    check_circle(br_tile, frame, (200, 100), 223_607);
+
+    // Positive tileRect insets shrink the circle around the tile box center.
+    let tile50 = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:path path="circle"/><a:tileRect l="25000" r="25000"/></a:gradFill>"#;
+    check_circle(tile50, frame, (100, 50), 70_711);
+
+    // Asymmetric negative tileRect ignoring fillToRect.
+    let asym = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="00AA44"/></a:gs><a:gs pos="100000"><a:srgbClr val="000033"/></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="10000" t="20000"/></a:path><a:tileRect l="-20000" t="10000" r="-40000" b="-30000"/></a:gradFill>"#;
+    let asym_frame = Edges::placed(pt(0), pt(0), pt(180), pt(90)).unwrap();
+    check_circle(asym, asym_frame, (108, 63), 153_792);
+
+    // Non-circle path gradients with non-zero tileRect remain unsupported.
+    let rect_tiled = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:path path="rect"/><a:tileRect r="-100000" b="-100000"/></a:gradFill>"#;
+    let (look, theme, _) = shape_warned(&format!("{RECT}{rect_tiled}"), "");
+    assert!(
+        look.resolve_effect_gradient(&theme, frame)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn resolves_shape_and_translucent_effect_gradients() {
     use crate::gradient::ResolvedEffectGradientKind;
     use f_office_paint::Point;

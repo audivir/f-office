@@ -17,7 +17,7 @@ use crate::dash::{DashStyle, LineDash, MAX_DASHES, ReadDash, read_cap, read_dash
 use crate::effect::{Glow, InnerShadow, OuterShadow, Reflection};
 use crate::gradient::{
     EffectGradient, EffectGradientKind, PathGradientKind, ResolvedEffectGradient,
-    ResolvedEffectGradientKind, ShapeFillGradient, linear_axis,
+    ResolvedEffectGradientKind, ShapeFillGradient, linear_axis, tile_box_edges,
 };
 use crate::line_end::{LineEnds, ReadEnds, read_ends, trim_polyline};
 use crate::pattern::PatternFill;
@@ -1236,11 +1236,28 @@ impl ShapeLook {
                 kind: PathGradientKind::Circle,
                 ..
             } => {
-                let center = box_center(shown);
-                let radius = hypot_length(
-                    grad_frame.width().div_toward_zero(2),
-                    grad_frame.height().div_toward_zero(2),
-                );
+                let (center, radius) = match grad.tile_rect() {
+                    Some(tile) => {
+                        let Some(tiled) = tile_box_edges(shown, tile) else {
+                            return Ok(None);
+                        };
+                        let tiled_frame = tile_box_edges(grad_frame, tile).unwrap_or(tiled);
+                        (
+                            box_center(tiled),
+                            hypot_length(
+                                tiled_frame.width().div_toward_zero(2),
+                                tiled_frame.height().div_toward_zero(2),
+                            ),
+                        )
+                    }
+                    None => (
+                        box_center(shown),
+                        hypot_length(
+                            grad_frame.width().div_toward_zero(2),
+                            grad_frame.height().div_toward_zero(2),
+                        ),
+                    ),
+                };
                 ResolvedEffectGradientKind::Radial {
                     center,
                     rx: radius,
