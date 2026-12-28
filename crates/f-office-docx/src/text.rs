@@ -1955,8 +1955,15 @@ impl BalancedAs {
     fn space_kind(self, widened: bool) -> SpaceKind {
         match self {
             Self::Free => SpaceKind::Free,
-            Self::OfFace { mark_unwidened } if widened || mark_unwidened => SpaceKind::Balanced,
-            Self::OfFace { .. } => SpaceKind::BalancedStretch,
+            Self::OfFace {
+                mark_unwidened: true,
+            } => SpaceKind::Balanced,
+            Self::OfFace {
+                mark_unwidened: false,
+            } if widened => SpaceKind::BalancedWord,
+            Self::OfFace {
+                mark_unwidened: false,
+            } => SpaceKind::BalancedStretch,
         }
     }
 }
@@ -2545,7 +2552,10 @@ impl<'a> Shaper<'a> {
         if glyph.ch == ' '
             && matches!(
                 glyph.space,
-                SpaceKind::Balanced | SpaceKind::BalancedStretch | SpaceKind::BalancedShrink
+                SpaceKind::Balanced
+                    | SpaceKind::BalancedWord
+                    | SpaceKind::BalancedStretch
+                    | SpaceKind::BalancedShrink
             )
         {
             return None;
@@ -5413,7 +5423,10 @@ impl<'a> Shaper<'a> {
             && face.balance_width == face::BalanceWidth::HalfEm
             && matches!(
                 glyph.space,
-                SpaceKind::Balanced | SpaceKind::BalancedStretch | SpaceKind::BalancedShrink
+                SpaceKind::Balanced
+                    | SpaceKind::BalancedWord
+                    | SpaceKind::BalancedStretch
+                    | SpaceKind::BalancedShrink
             );
         if balanced_half_em {
             let upm = i64::from(face.balance_bold_upm?);

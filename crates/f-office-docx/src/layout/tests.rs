@@ -3362,7 +3362,9 @@ fn distribute_gap_spread_covers_all_inner_gaps_and_skips_arabic() {
     let u = Length::from_units;
     // Single Latin word: 3 inner character gaps (`A|B`, `B|C`, `C|D`), no spaces.
     let word = line_of("ABCD");
-    let (wa, wg, ws) = distribute_gap_spread(&word, u(30), None, |_| Length::ZERO);
+    let (wa, wg, ws) = distribute_gap_spread(&word, u(30), None, crate::text::Faces::EMPTY, |_| {
+        Length::ZERO
+    });
     assert_eq!(
         (wa, wg.width, ws),
         (AutoSpaceSpread::default(), u(10), None)
@@ -3371,15 +3373,26 @@ fn distribute_gap_spread_covers_all_inner_gaps_and_skips_arabic() {
     // sides of the space (`a|b`, `b| `, ` |c`, `c|d`).
     let words = line_of("ab cd");
     // Spread fitting within Phase-1 space cap stays completely in the space.
-    let (za, zg, zs) = distribute_gap_spread(&words, u(5), None, |_| Length::ZERO);
+    let (za, zg, zs) = distribute_gap_spread(&words, u(5), None, crate::text::Faces::EMPTY, |_| {
+        Length::ZERO
+    });
     assert_eq!(
         (za, zg.width, zs),
         (AutoSpaceSpread::default(), Length::ZERO, None)
     );
     // Beyond cap: mode 15+ caps space at 5 and spreads 20 across all 4 gaps (5 each);
     // pre-mode-15 caps space at supplied cap 10 and spreads 16 across all 4 gaps (4 each).
-    let (a15, g15, s15) = distribute_gap_spread(&words, u(25), None, |_| Length::ZERO);
-    let (a14, g14, s14) = distribute_gap_spread(&words, u(26), Some(u(10)), |_| Length::ZERO);
+    let (a15, g15, s15) =
+        distribute_gap_spread(&words, u(25), None, crate::text::Faces::EMPTY, |_| {
+            Length::ZERO
+        });
+    let (a14, g14, s14) = distribute_gap_spread(
+        &words,
+        u(26),
+        Some(u(10)),
+        crate::text::Faces::EMPTY,
+        |_| Length::ZERO,
+    );
     assert_eq!(
         ((a15, g15.width, s15), (a14, g14.width, s14)),
         (
@@ -3393,7 +3406,10 @@ fn distribute_gap_spread_covers_all_inner_gaps_and_skips_arabic() {
     let arabic_gaps = (0..arabic.placed.len())
         .filter(|&i| spread_gap_in(&arabic, i, GapSpreadMode::AllInner))
         .count();
-    let (aa, ag, asp) = distribute_gap_spread(&arabic, u(100), None, |_| Length::ZERO);
+    let (aa, ag, asp) =
+        distribute_gap_spread(&arabic, u(100), None, crate::text::Faces::EMPTY, |_| {
+            Length::ZERO
+        });
     assert_eq!(
         (arabic_gaps, (aa, ag.width, asp)),
         (0, (AutoSpaceSpread::default(), Length::ZERO, None))
@@ -3807,6 +3823,194 @@ fn east_asian_gap_spread_skips_phase25_on_pure_cjk() {
             sp_cjk,
         ),
         (Length::ZERO, u(50), u(50), None)
+    );
+}
+
+#[test]
+fn distribute_gap_spread_mode15_runs_phase25_unconditionally_on_mixed_sizes() {
+    use crate::text::{Face, FaceIndex, Faces};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36)), Face::for_tests(pt(12))];
+    let faces = Faces::from_slice(&faces_vec);
+    let lead36 = pt(36).div_toward_zero(64);
+    let lead12 = pt(12).div_toward_zero(64);
+
+    let mut mixed = line_of("甲乙丙");
+    for (idx, face_i) in [(0, 0), (1, 1), (2, 1)] {
+        if let Piece::Glyph(g) = &mut mixed.placed[idx].piece {
+            g.face = FaceIndex::nth(face_i);
+        }
+    }
+    let (_, gm15, _) = distribute_gap_spread(
+        &mixed,
+        lead36 + lead12 + Length::from_units(200),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            gm15.before(&mixed, 1, faces),
+            gm15.before(&mixed, 2, faces),
+            gm15.lead_total,
+        ),
+        (
+            lead36 + Length::from_units(100),
+            lead12 + Length::from_units(100),
+            lead36 + lead12,
+        )
+    );
+    let (_, gm14, _) = distribute_gap_spread(
+        &mixed,
+        Length::from_units(200),
+        Some(Length::ZERO),
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            gm14.lead_total,
+            gm14.before(&mixed, 1, faces),
+            gm14.before(&mixed, 2, faces),
+        ),
+        (
+            Length::ZERO,
+            Length::from_units(100),
+            Length::from_units(100)
+        )
+    );
+}
+
+#[test]
+fn distribute_gap_spread_mode15_balanced_word_takes_zero_phase25_lead() {
+    use crate::text::{Face, FaceIndex, Faces, SpaceKind};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36))];
+    let faces = Faces::from_slice(&faces_vec);
+
+    let mut two_sp = line_of("甲  乙");
+    for (idx, piece) in two_sp.placed.iter_mut().enumerate() {
+        if let Piece::Glyph(g) = &mut piece.piece {
+            g.face = FaceIndex::nth(0);
+            if idx == 1 || idx == 2 {
+                g.space = SpaceKind::BalancedWord;
+            } else {
+                g.spacing = pt(12);
+                g.grid_pitch = pt(4);
+            }
+        }
+    }
+    let lead_cell = pt(36 + 12 + 4).div_toward_zero(64);
+    let (_, g_word, sp_word) = distribute_gap_spread(
+        &two_sp,
+        lead_cell + Length::from_units(300),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            sp_word,
+            g_word.lead_total,
+            g_word.before(&two_sp, 1, faces),
+            g_word.before(&two_sp, 2, faces),
+            g_word.before(&two_sp, 3, faces),
+        ),
+        (
+            None,
+            lead_cell,
+            lead_cell + Length::from_units(100),
+            Length::from_units(100),
+            Length::from_units(100),
+        )
+    );
+}
+
+#[test]
+fn distribute_gap_spread_mode15_isolated_balanced_space_uses_full_cell_lead() {
+    use crate::text::{Face, FaceIndex, Faces, SpaceKind};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36))];
+    let faces = Faces::from_slice(&faces_vec);
+
+    let mut one_sp = line_of("甲 乙");
+    for (idx, piece) in one_sp.placed.iter_mut().enumerate() {
+        if let Piece::Glyph(g) = &mut piece.piece {
+            g.face = FaceIndex::nth(0);
+            g.run_spacing = -pt(6);
+            if idx == 1 {
+                g.space = SpaceKind::Balanced;
+                g.spacing = Length::ZERO;
+                g.grid_pitch = pt(2);
+            } else {
+                g.spacing = -pt(12);
+                g.grid_pitch = pt(4);
+            }
+        }
+    }
+    let lead_bal = pt(36 - 12 + 4).div_toward_zero(64);
+    let (_, g_bal, _) = distribute_gap_spread(
+        &one_sp,
+        lead_bal * 2 + Length::from_units(200),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            g_bal.before(&one_sp, 1, faces),
+            g_bal.before(&one_sp, 2, faces),
+        ),
+        (
+            lead_bal + Length::from_units(100),
+            lead_bal + Length::from_units(100),
+        )
+    );
+}
+
+#[test]
+fn east_asian_gap_spread_triggers_phase25_for_balanced_word_spaces() {
+    use crate::text::{Face, FaceIndex, Faces, SpaceKind};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36))];
+    let faces = Faces::from_slice(&faces_vec);
+    let lead36 = pt(36).div_toward_zero(64);
+
+    let mut both_two = line_of("甲  乙");
+    for (idx, piece) in both_two.placed.iter_mut().enumerate() {
+        if let Piece::Glyph(g) = &mut piece.piece {
+            g.face = FaceIndex::nth(0);
+            if idx == 1 || idx == 2 {
+                g.space = SpaceKind::BalancedWord;
+            }
+        }
+    }
+    let (_, gb, spb) = east_asian_gap_spread(
+        &both_two,
+        lead36 + Length::from_units(300),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            spb,
+            gb.lead_total,
+            gb.before(&both_two, 1, faces),
+            gb.before(&both_two, 2, faces),
+            gb.before(&both_two, 3, faces),
+        ),
+        (
+            None,
+            lead36,
+            lead36 + Length::from_units(100),
+            Length::from_units(100),
+            Length::from_units(100),
+        )
     );
 }
 

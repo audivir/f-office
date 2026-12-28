@@ -1272,7 +1272,9 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
             Some(Piece::Glyph(g))
                 if matches!(
                     g.space,
-                    crate::text::SpaceKind::Balanced | crate::text::SpaceKind::BalancedShrink
+                    crate::text::SpaceKind::Balanced
+                        | crate::text::SpaceKind::BalancedWord
+                        | crate::text::SpaceKind::BalancedShrink
                 )
         )
     };
@@ -1325,6 +1327,7 @@ fn has_east_asian_spread_piece(line: &Line) -> bool {
                             || matches!(
                                 g.space,
                                 crate::text::SpaceKind::Balanced
+                                    | crate::text::SpaceKind::BalancedWord
                                     | crate::text::SpaceKind::BalancedShrink
                             )
                 )
@@ -1442,29 +1445,54 @@ fn is_arabic_piece(line: &Line, index: usize) -> bool {
     )
 }
 
+/// Whether the piece at `index` of `line` is a widened non-East-Asian-isolated balanced space
+/// (`SpaceKind::BalancedWord`) inside the line's inner justified span.
+fn is_balanced_word_space(line: &Line, index: usize) -> bool {
+    let bounds = (line.first_stretched(), line.last_visible());
+    index >= bounds.0
+        && bounds.1.is_some_and(|v| index <= v)
+        && matches!(
+            line.placed.get(index).map(|p| p.piece),
+            Some(Piece::Glyph(g))
+                if g.ch == ' ' && g.space == crate::text::SpaceKind::BalancedWord
+        )
+}
+
 /// Phase-2.5 gap-only threshold before the piece at `index` of `line` in mode 15+ East Asian
-/// justified spillover: `1 / EAST_ASIAN_GAP_LEAD_DENOMINATOR` (`em / 64`) of the preceding
-/// glyph's nominal em (`Face::line_size`) for each qualifying gap that did not already expand in
-/// Phase 2 (`autoSpaceDE` / `autoSpaceDN`).
+/// justified spillover (`GapSpreadMode::EastAsian`) and mode 15+ distributed alignment
+/// (`GapSpreadMode::AllInner`): `1 / EAST_ASIAN_GAP_LEAD_DENOMINATOR` (`1/64`) of the preceding
+/// glyph's effective cell size (`Face::line_size + spacing + grid_pitch`, clamped at zero) for
+/// each qualifying non-word-space gap that did not already expand in Phase 2 (`autoSpaceDE` /
+/// `autoSpaceDN`).
 fn phase25_gap_lead(
     line: &Line,
     index: usize,
     mode: GapSpreadMode,
     faces: crate::text::Faces<'_>,
 ) -> Length {
-    if mode != GapSpreadMode::EastAsian
+    if !matches!(mode, GapSpreadMode::EastAsian | GapSpreadMode::AllInner)
         || !spread_gap_in(line, index, mode)
         || auto_space_before(line, index) > Length::ZERO
     {
         return Length::ZERO;
     }
-    let Some(Piece::Glyph(g)) = line.placed.get(index.wrapping_sub(1)).map(|p| p.piece) else {
+    let prev = index.wrapping_sub(1);
+    let Some(Piece::Glyph(g)) = line.placed.get(prev).map(|p| p.piece) else {
         return Length::ZERO;
     };
+    if is_stretched(line, prev) || is_balanced_word_space(line, prev) {
+        return Length::ZERO;
+    }
     let Some(face) = faces.get(g.face) else {
         return Length::ZERO;
     };
-    face.line_size
+    let (spacing, grid_pitch) = if g.space == crate::text::SpaceKind::Balanced {
+        (g.run_spacing * 2, g.grid_pitch * 2)
+    } else {
+        (g.spacing, g.grid_pitch)
+    };
+    (face.line_size + spacing + grid_pitch)
+        .max(Length::ZERO)
         .div_toward_zero(crate::params::EAST_ASIAN_GAP_LEAD_DENOMINATOR)
 }
 
@@ -1649,14 +1677,18 @@ fn gap_spread(
     let after_spaces = spread - space_cap;
     let auto_taken = after_spaces.min(auto_total);
     let after_auto = after_spaces - auto_taken;
-    let lead_total: Length =
-        if mode == GapSpreadMode::EastAsian && (n_spaces > 0 || auto_total > Length::ZERO) {
-            (0..line.placed.len())
-                .map(|index| phase25_gap_lead(line, index, mode, faces))
-                .sum()
-        } else {
-            Length::ZERO
-        };
+    let has_phase25_trigger = mode == GapSpreadMode::AllInner
+        || (mode == GapSpreadMode::EastAsian
+            && (n_spaces > 0
+                || auto_total > Length::ZERO
+                || (0..line.placed.len()).any(|index| is_balanced_word_space(line, index))));
+    let lead_total: Length = if has_phase25_trigger {
+        (0..line.placed.len())
+            .map(|index| phase25_gap_lead(line, index, mode, faces))
+            .sum()
+    } else {
+        Length::ZERO
+    };
     let lead_taken = after_auto.min(lead_total);
     let remaining = after_auto - lead_taken;
     let space_shares = if mode == GapSpreadMode::EastAsian {
@@ -1687,11 +1719,12 @@ fn gap_spread(
     )
 }
 
-/// Distributed-alignment (`w:jc="distribute"`) three-phase expansion of `spread` (> 0).
+/// Distributed-alignment (`w:jc="distribute"`) multi-phase expansion of `spread` (> 0).
 pub(in crate::layout) fn distribute_gap_spread(
     line: &Line,
     spread: Length,
     pre_mode15_space_cap: Option<Length>,
+    faces: crate::text::Faces<'_>,
     legacy_kerning: impl FnMut(Piece) -> Length,
 ) -> (AutoSpaceSpread, GapExtra, Option<Length>) {
     let mode = if pre_mode15_space_cap.is_some() {
@@ -1704,7 +1737,7 @@ pub(in crate::layout) fn distribute_gap_spread(
         spread,
         mode,
         pre_mode15_space_cap,
-        crate::text::Faces::EMPTY,
+        faces,
         legacy_kerning,
     )
 }

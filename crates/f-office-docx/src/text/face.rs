@@ -1162,7 +1162,8 @@ pub(crate) enum GlyphSource {
 pub struct Faces<'s>(pub(super) &'s [Face]);
 
 impl<'s> Faces<'s> {
-    /// An empty face table for callers or tests without face metrics.
+    /// An empty face table for unit tests without face metrics.
+    #[cfg(test)]
     pub(crate) const EMPTY: Self = Self(&[]);
 
     /// Wraps a slice of faces for unit tests.
@@ -1217,9 +1218,18 @@ pub enum SpaceKind {
     /// An en space (`U+2002`) inside a `FORMTEXT` form field result, Word's visible form blank:
     /// a fixed space that also sizes its line as any other glyph does.
     FormBlank,
-    /// A space widened under `w:balanceSingleByteDoubleByteWidth`: a line may break at it and
-    /// strip or hang it at line end, but a justified line neither stretches nor shrinks it.
+    /// A space widened under `w:balanceSingleByteDoubleByteWidth` that stands alone between two
+    /// East Asian characters (or in pre-mode-15): a line may break at it and strip or hang it at
+    /// line end, and a justified or distributed line treats it as an East Asian cell rather than a
+    /// word space (neither stretching nor shrinking it, nor excluding it from Mode-15 Phase-2.5
+    /// gap lead).
     Balanced,
+    /// A space widened under mode 15+ `w:balanceSingleByteDoubleByteWidth` that is not isolated
+    /// between two East Asian characters (such as consecutive spaces or a space adjacent to Latin
+    /// or digits): a line may break at it and strip or hang it at line end, and a justified line
+    /// neither stretches it in Phase 1 nor shrinks it, while Mode-15 distributed alignment
+    /// (`w:jc="distribute"`) still excludes it from Phase-2.5 gap lead as a word space.
+    BalancedWord,
     /// A native half-em East Asian space under mode 15+ `w:balanceSingleByteDoubleByteWidth`
     /// that is not isolated between two East Asian characters: a line may break at it and strip
     /// or hang it at line end, and a justified line stretches it when expanding (`spread > 0`),
@@ -1285,6 +1295,7 @@ impl SpaceKind {
             self,
             Self::Free
                 | Self::Balanced
+                | Self::BalancedWord
                 | Self::BalancedStretch
                 | Self::BalancedShrink
                 | Self::InlineEdge
