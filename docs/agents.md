@@ -8,7 +8,7 @@ order: 5
 
 AI agents work reliably on Word documents when they edit stable block addresses instead of rewriting raw OOXML XML by hand. F-Office reads paragraphs, tables, headers, and footers into deterministic addresses, applies atomic edits without disturbing untouched styles or images, and renders changed pages to PNG so the agent can verify its own work visually.
 
-This page shows the structured editing model, real JSON edit and redline examples, the four-step visual verification loop, live co-editing with open editor tabs, and the built-in CLI skill. To connect an agent over MCP (hosted OAuth 2.1 or local stdio), see [MCP Server](mcp.md). For full command flags and exit codes, see [CLI Reference](cli.md).
+This page shows the structured editing model, real JSON edit and redline examples, the four-step visual verification loop, live co-editing with open editor tabs, and the built-in CLI skill. To connect an agent over MCP (hosted or local), see [MCP Server](mcp.md). For full command flags and exit codes, see [CLI Reference](cli.md).
 
 ## Why structured addresses beat raw XML
 
