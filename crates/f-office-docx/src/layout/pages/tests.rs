@@ -125,6 +125,31 @@ fn footnote_over_two_pages(props: &str) -> DisplayList {
     .value
 }
 
+/// The pages of the package `bytes` on `target`, at the device's places, with the gap from the
+/// top of the first page's first rule to the baseline of the character `n`, in device dots, and
+/// the rule's left edge, in units.
+fn gap_below_the_first_rule(bytes: &[u8], target: crate::Target) -> (DisplayList, i64, i64) {
+    let package = f_office_opc::Package::open(bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        configuration: crate::Configuration::of(target),
+        device_places: true,
+        ..crate::Options::base()
+    };
+    let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
+        .unwrap()
+        .value;
+    let (top, left) = list.pages()[0]
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            f_office_paint::Item::Rect(r) => Some((r.y.units(), r.x.units())),
+            _ => None,
+        })
+        .unwrap();
+    let (_, _, baseline) = find(&list, 'n');
+    (list, baseline - top / crate::grid::DOT, left)
+}
+
 /// On `target`, with a style `Normal` of the paragraph properties `normal` and settings that
 /// list no separators: the gap from the top of the rule of Word's own footnote separator to the
 /// baseline of the footnote's character `n`, in device dots, and the rule's left edge less the
@@ -142,29 +167,9 @@ fn own_separator_gap(target: crate::Target, normal: &str) -> (i64, i64) {
         .word_part("t1", "styles", "styles.xml", "styles", &styles)
         .zip()
         .unwrap();
-    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let options = crate::Options {
-        configuration: crate::Configuration::of(target),
-        device_places: true,
-        ..crate::Options::base()
-    };
-    let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
-        .unwrap()
-        .value;
-    let rule = list.pages()[0]
-        .items()
-        .iter()
-        .find_map(|item| match item {
-            f_office_paint::Item::Rect(r) => Some(r),
-            _ => None,
-        })
-        .unwrap();
-    let (_, _, baseline) = find(&list, 'n');
+    let (list, gap, rule_left) = gap_below_the_first_rule(&bytes, target);
     let (_, start, _) = find(&list, 'a');
-    (
-        baseline - rule.y.units() / crate::grid::DOT,
-        rule.x.units() - start,
-    )
+    (gap, rule_left - start)
 }
 
 #[test]
@@ -190,6 +195,50 @@ fn lays_out_words_own_separator_without_the_spacing_of_normal_where_the_target_d
             OwnSeparatorSpacing::Inherited => assert!(spaced_gap > unspaced_gap, "{variant:?}"),
             // It keeps single lines with nothing before or after.
             OwnSeparatorSpacing::Plain => assert_eq!(spaced_gap, unspaced_gap),
+        }
+    }
+}
+
+/// On `target`, with settings that list no special endnotes and written separators whose
+/// paragraphs have the properties `separator`: the gap from the top of the rule above the
+/// endnotes to the baseline of the endnote's character `n`, in device dots.
+fn endnote_separator_gap(target: crate::Target, separator: &str) -> i64 {
+    let plain = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let notes = format!(
+        r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:pPr>{separator}</w:pPr><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr>{separator}</w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:endnote><w:endnote w:id="1"><w:p><w:pPr>{plain}</w:pPr><w:r><w:t>n</w:t></w:r></w:p></w:endnote>"#
+    );
+    let reference = format!(
+        r#"<w:p><w:pPr>{plain}</w:pPr><w:r><w:t>a</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>"#
+    );
+    let bytes = docx(&reference)
+        .plain_styles()
+        .word_part("t0", "endnotes", "endnotes.xml", "endnotes", &notes)
+        .zip()
+        .unwrap();
+    gap_below_the_first_rule(&bytes, target).1
+}
+
+#[test]
+fn draws_words_own_endnote_separator_where_the_settings_list_none_and_the_target_does() {
+    use crate::quirks::UnlistedEndnoteSeparator;
+    // Written separators with 20 pt after and 1.5 lines, and with single lines and nothing
+    // after.
+    let spaced = r#"<w:spacing w:before="0" w:after="400" w:line="360" w:lineRule="auto"/>"#;
+    let unspaced = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    for variant in [
+        UnlistedEndnoteSeparator::Written,
+        UnlistedEndnoteSeparator::Own,
+    ] {
+        let target = target_where(|quirks| quirks.unlisted_endnote_separator == variant);
+        let spaced_gap = endnote_separator_gap(target, spaced);
+        let unspaced_gap = endnote_separator_gap(target, unspaced);
+        match variant {
+            // The written separator's space after and lines stand above the endnote.
+            UnlistedEndnoteSeparator::Written => {
+                assert!(spaced_gap > unspaced_gap, "{variant:?}");
+            }
+            // Word's own separator stands there, and the written one changes nothing.
+            UnlistedEndnoteSeparator::Own => assert_eq!(spaced_gap, unspaced_gap),
         }
     }
 }

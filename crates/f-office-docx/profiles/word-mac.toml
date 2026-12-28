@@ -2047,6 +2047,11 @@ value = "Exact"
 [quirks.OwnSeparatorSpacing]
 value = "Inherited"
 
+# The separators of the endnotes part stand above the endnotes, whether the settings list them
+# or not.
+[quirks.UnlistedEndnoteSeparator]
+value = "Written"
+
 # Widow control counts a paragraph's lines at the column's whole width, also beside a drawing.
 [quirks.WidowForecast]
 value = "WholeWidth"

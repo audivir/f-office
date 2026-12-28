@@ -2324,13 +2324,21 @@ fn read_footnotes_and_endnotes(
         parts,
         reading,
     )?;
-    // The written separator counts only when the settings list it.
-    let notes = match settings.footnote_separators {
+    // The written separator counts only when the settings list it, and for endnotes only where
+    // the target draws its own separator without the list.
+    let separated = |notes: body::Notes, separators| match separators {
         styles::NoteSeparators::Listed => notes,
         styles::NoteSeparators::Own => {
             notes.with_own_separator(reading.ids, &reading.settings.own_separator_props())
         }
     };
+    let notes = separated(notes, settings.footnote_separators);
+    let endnotes = separated(
+        endnotes,
+        reading
+            .settings
+            .endnote_separators(settings.endnote_separators),
+    );
     // The parts read after the notes check each note reference against them.
     reading.notes = Some(note_setup::ByNoteKind {
         footnotes: notes.ids(),

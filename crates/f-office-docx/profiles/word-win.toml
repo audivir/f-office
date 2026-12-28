@@ -2481,6 +2481,11 @@ value = "KeptPastStart"
 [quirks.OwnSeparatorSpacing]
 value = "Plain"
 
+# Where the settings list no special endnotes, Word draws its own separator and continuation
+# separator above the endnotes, as above such footnotes, and the written ones change nothing.
+[quirks.UnlistedEndnoteSeparator]
+value = "Own"
+
 # Widow control counts a paragraph's lines as the drawings beside it break them: when only the
 # last line would go to the next page, the line before it goes too, once.
 [quirks.WidowForecast]

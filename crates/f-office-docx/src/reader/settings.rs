@@ -51,10 +51,11 @@ use crate::quirks::{
     ParagraphStyleReference, ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns,
     Quirks, RepeatedNoteId, RunStyleReference, SavedDateWithoutPicture, SectionEndFoot,
     ShadingOverride, SmallPageSides, SnapToCharsGrid, TemplateTheme, TocLinkStyle, UnderlineForms,
-    VerticalSection, VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
+    UnlistedEndnoteSeparator, VerticalSection, VmlPictureRoom, VmlPreviewRoom, VmlTextPath,
+    ZeroFontSize,
 };
 use crate::reader::PartReader;
-use crate::styles::{Styles, TemplateStyles, Theme};
+use crate::styles::{NoteSeparators, Styles, TemplateStyles, Theme};
 use crate::warnings::{ChartReason, Feature};
 
 /// The reader's settings of a target, made from its resolved quirks.
@@ -93,6 +94,7 @@ pub(crate) struct ReaderSettings {
     list_levels: ListLevels,
     plot_rules: PlotRules,
     own_separator_spacing: OwnSeparatorSpacing,
+    unlisted_endnote_separator: UnlistedEndnoteSeparator,
     saved_date_without_picture: SavedDateWithoutPicture,
     turned_pictures: TurnedPictures,
     nary_limits: NaryLimits,
@@ -150,6 +152,7 @@ impl ReaderSettings {
             list_levels: ListLevels::of(quirks),
             plot_rules: PlotRules::of(quirks),
             own_separator_spacing: quirks.own_separator_spacing,
+            unlisted_endnote_separator: quirks.unlisted_endnote_separator,
             saved_date_without_picture: quirks.saved_date_without_picture,
             turned_pictures: TurnedPictures::of(quirks),
             nary_limits: NaryLimits::of(quirks),
@@ -472,7 +475,7 @@ impl ReaderSettings {
         }
     }
 
-    /// The paragraph properties of the footnote separator that Word draws itself when the
+    /// The paragraph properties of the note separator that Word draws itself when the
     /// settings list no separators. Under `OwnSeparatorSpacing::Inherited` it has none of its
     /// own, so it takes all of `Normal` and the defaults; under `Plain` it has no space before
     /// or after and single lines, and takes the rest from them.
@@ -486,6 +489,18 @@ impl ReaderSettings {
                 line: Some(LineSpacing::SINGLE),
                 ..ParaProps::default()
             },
+        }
+    }
+
+    /// Which separators stand above the endnotes, where the settings list the special endnotes
+    /// or not (`listed`): the endnotes part's own where they list them; where they list none,
+    /// still the endnotes part's under `UnlistedEndnoteSeparator::Written`, and Word's own under
+    /// `Own`.
+    pub(crate) const fn endnote_separators(self, listed: NoteSeparators) -> NoteSeparators {
+        match self.unlisted_endnote_separator {
+            UnlistedEndnoteSeparator::Written => NoteSeparators::Listed,
+            // quirk: UnlistedEndnoteSeparator::Own (src/quirks.rs)
+            UnlistedEndnoteSeparator::Own => listed,
         }
     }
 

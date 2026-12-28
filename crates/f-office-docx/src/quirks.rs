@@ -11101,6 +11101,26 @@ pub enum OwnSeparatorSpacing {
 }
 quirk!(OwnSeparatorSpacing: Inherited, Plain);
 
+/// Which separator stands above the endnotes when the settings list no special endnotes
+/// (`w:endnotePr` without a `w:endnote`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnlistedEndnoteSeparator {
+    /// The separator and the continuation separator of the endnotes part, as where the settings
+    /// list them. This is F-Office's earlier reading.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Written,
+    /// Word's own separator and continuation separator, as above footnotes whose separators the
+    /// settings do not list: paragraphs that hold the rules, with the spacing that
+    /// `OwnSeparatorSpacing` gives, so that the written separators change nothing.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Own,
+}
+quirk!(UnlistedEndnoteSeparator: Written, Own);
+
 /// Which lines a paragraph's widow control (`w:widowControl`) counts when a drawing beside the
 /// paragraph breaks its lines again, narrower or wider than at the column's whole width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12906,6 +12926,8 @@ pub struct Quirks {
     pub(crate) mark_shrink_before_15: MarkShrinkBefore15,
     /// See [`OwnSeparatorSpacing`].
     pub(crate) own_separator_spacing: OwnSeparatorSpacing,
+    /// See [`UnlistedEndnoteSeparator`].
+    pub(crate) unlisted_endnote_separator: UnlistedEndnoteSeparator,
     /// See [`WidowForecast`].
     pub(crate) widow_forecast: WidowForecast,
     /// See [`LastPageBalance`].
@@ -13564,6 +13586,7 @@ pub const NAMES: &[&str] = &[
     PolygonPlace::NAME,
     MarkShrinkBefore15::NAME,
     OwnSeparatorSpacing::NAME,
+    UnlistedEndnoteSeparator::NAME,
     WidowForecast::NAME,
     LastPageBalance::NAME,
     ColumnBalanceBefore15::NAME,
@@ -14116,6 +14139,7 @@ impl Quirks {
             polygon_place: one(variant)?,
             mark_shrink_before_15: one(variant)?,
             own_separator_spacing: one(variant)?,
+            unlisted_endnote_separator: one(variant)?,
             widow_forecast: one(variant)?,
             last_page_balance: one(variant)?,
             column_balance_before_15: one(variant)?,
@@ -14636,6 +14660,7 @@ impl Quirks {
             |quirks| chosen(quirks.polygon_place),
             |quirks| chosen(quirks.mark_shrink_before_15),
             |quirks| chosen(quirks.own_separator_spacing),
+            |quirks| chosen(quirks.unlisted_endnote_separator),
             |quirks| chosen(quirks.widow_forecast),
             |quirks| chosen(quirks.last_page_balance),
             |quirks| chosen(quirks.column_balance_before_15),

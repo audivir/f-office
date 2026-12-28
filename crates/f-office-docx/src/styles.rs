@@ -2082,6 +2082,10 @@ pub struct Settings {
     pub(crate) outside_page_border: OutsidePageBorder,
     /// Which separator stands above the footnotes of a page.
     pub footnote_separators: NoteSeparators,
+    /// Whether the settings list the special endnotes, which makes the separators of the
+    /// endnotes part the ones above the endnotes; where they list none, the target decides
+    /// which separator stands there.
+    pub endnote_separators: NoteSeparators,
     /// Special footnote IDs listed under `<w:settings><w:footnotePr><w:footnote w:id="..."/>`.
     pub(crate) listed_footnotes: ListedSpecialNotes,
     /// Special endnote IDs listed under `<w:settings><w:endnotePr><w:endnote w:id="..."/>`.
@@ -2317,24 +2321,26 @@ impl ListedSpecialNotes {
     }
 }
 
-/// Which separator stands above the footnotes of a page.
+/// Which separator stands above the notes of one kind, footnotes or endnotes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NoteSeparators {
-    /// The settings list no special footnotes, so the separator is the application's own
-    /// and not the one that the footnotes part has.
+    /// The settings list no special notes of the kind, so the separator is the application's
+    /// own and not the one that the notes part has.
     #[default]
     Own,
-    /// The settings list special footnotes (`w:footnotePr` with `w:footnote`), which are the
-    /// separators of the footnotes part.
+    /// The settings list special notes of the kind (`w:footnotePr` with `w:footnote`, or
+    /// `w:endnotePr` with `w:endnote`), which are the separators of the notes part.
     Listed,
 }
 
 impl NoteSeparators {
-    /// Reads which separator the settings under `root` ask for.
-    fn read(doc: &Document, root: NodeId) -> Self {
+    /// Reads which separator the settings under `root` ask for, from their note properties
+    /// `properties` (`footnotePr` or `endnotePr`) and the special notes `special` that those
+    /// list (`footnote` or `endnote`).
+    fn read(doc: &Document, root: NodeId, properties: &str, special: &str) -> Self {
         let listed = doc
-            .child(root, W, "footnotePr")
-            .is_some_and(|list| doc.child(list, W, "footnote").is_some());
+            .child(root, W, properties)
+            .is_some_and(|list| doc.child(list, W, special).is_some());
         if listed { Self::Listed } else { Self::Own }
     }
 }
@@ -2614,6 +2620,7 @@ impl Default for Settings {
             side_margins: SideMargins::Section,
             outside_page_border: OutsidePageBorder::default(),
             footnote_separators: NoteSeparators::Own,
+            endnote_separators: NoteSeparators::Own,
             listed_footnotes: ListedSpecialNotes::default(),
             listed_endnotes: ListedSpecialNotes::default(),
             east_asian_script: None,
@@ -2787,7 +2794,8 @@ impl Settings {
             gutter_at_top: on_off::child_off_only_for_0_or_false(doc, root, "gutterAtTop"),
             side_margins: SideMargins::read(doc, root),
             outside_page_border: OutsidePageBorder::read(doc, root),
-            footnote_separators: NoteSeparators::read(doc, root),
+            footnote_separators: NoteSeparators::read(doc, root, "footnotePr", "footnote"),
+            endnote_separators: NoteSeparators::read(doc, root, "endnotePr", "endnote"),
             listed_footnotes: ListedSpecialNotes::read(reader, root, "footnotePr", "footnote"),
             listed_endnotes: ListedSpecialNotes::read(reader, root, "endnotePr", "endnote"),
             template_styles: TemplateStyles::read(doc, root),

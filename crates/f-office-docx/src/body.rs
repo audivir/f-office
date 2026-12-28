@@ -2683,9 +2683,9 @@ impl Notes {
         out
     }
 
-    /// The notes with the separator that Word draws when the settings list no special
-    /// footnotes: not the written one, but a paragraph of the properties `props` that holds the
-    /// rule. Each of the two paragraphs takes an ID from `ids`.
+    /// The notes with the separators that Word draws when the settings list no special notes
+    /// of their kind: not the written ones, but paragraphs of the properties `props` that hold
+    /// the rules. Each of the two paragraphs takes an ID from `ids`.
     #[must_use]
     pub fn with_own_separator(mut self, ids: &ParagraphIds, props: &ParaProps) -> Self {
         let holds = |rule: Content| {
