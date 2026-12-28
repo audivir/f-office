@@ -716,7 +716,7 @@ type Act =
     }
   | { op: "close" }
   | { op: "goto-page"; page: number }
-  | { op: "set-target"; target: "word-win" | "word-mac" | "word-web" }
+  | { op: "set-target"; target: "word-win" | "another" }
   | { op: "set-font-source"; slow: boolean; fail: boolean; withWarm: boolean }
   | { op: "disconnect" }
   | { op: "reconnect" }
@@ -1482,7 +1482,7 @@ function choices(snap: Snap): Choice<Act>[] {
       "set-target",
       g.object({
         op: "set-target",
-        target: g.element(["word-win", "word-mac", "word-web"] as const),
+        target: g.element(["word-win", "another"] as const),
       }),
       2,
     ),

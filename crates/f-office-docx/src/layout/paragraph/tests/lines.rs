@@ -245,7 +245,7 @@ fn skips_east_asian_auto_space_around_header_and_footer_page_fields() {
 }
 
 /// How far `b` lies from `a` in a filled justified line that starts with `a`, a no-break space
-/// and `b`, laid out with `styles` in compatibility `mode` on the base target with the variant
+/// and `b`, laid out with `styles` in compatibility `mode` on the test device with the variant
 /// `share`.
 fn no_break_gap(styles: &str, mode: u32, share: NoBreakSpaceShare) -> i64 {
     no_break_gap_after(r#"<w:r><w:t xml:space="preserve">a"#, styles, mode, share)
@@ -808,7 +808,7 @@ fn grid_section(pitch: u32) -> String {
     )
 }
 
-/// The base target with the quirks that place grid lines of multiple spacing below a space
+/// The test device with the quirks that place grid lines of multiple spacing below a space
 /// before: lengths of whole twips at the nearest 1/4096 pt, single lines and lines of multiple
 /// spacing in rounded parts, the tops of steps by the cursor's sum, and the pitch entered as
 /// `unit`.
@@ -1003,12 +1003,13 @@ fn adds_the_heights_of_lines_of_faces_of_2048_units_per_em_in_the_targets_unit()
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let unit = profile.quirks().line_height_unit;
         let dot = profile.device_dot().units();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1064,8 +1065,8 @@ fn adds_a_list_labels_rise_in_whole_4096ths_where_the_target_holds_heights_in_th
     let whole = 63_488 * 3_175;
     let exact = 126_975 * 3_175 / 2;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let unit = profile.quirks().line_height_unit;
         seen.push(unit);
         if unit != LineHeightUnit::Whole4096ths {
@@ -1093,15 +1094,23 @@ fn adds_a_list_labels_rise_in_whole_4096ths_where_the_target_holds_heights_in_th
 
 /// The baseline of the first glyph of each glyph run on the first page of `package`, laid out
 /// for `target` with the faces of 2,048 units per em.
-fn first_page_baselines(package: &f_office_opc::Package, target: crate::Target) -> Vec<i64> {
+fn first_page_baselines(
+    package: &f_office_opc::Package,
+    target: crate::profile::testing::Machine,
+) -> Vec<i64> {
     page_baselines(package, target, 0)
 }
 
 /// The baseline of the first glyph of each glyph run on the page `page` of `package`, laid out
 /// for `target` with the faces of 2,048 units per em.
-fn page_baselines(package: &f_office_opc::Package, target: crate::Target, page: usize) -> Vec<i64> {
+fn page_baselines(
+    package: &f_office_opc::Package,
+    target: crate::profile::testing::Machine,
+    page: usize,
+) -> Vec<i64> {
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
+        overrides: target.overrides(),
         ..crate::Options::default()
     };
     let list = crate::layout(package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1132,13 +1141,11 @@ fn spaced_exact_lines_centre_between_rounded_before_and_after_in_body_and_cells(
     );
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let target = crate::Target::default();
-    let dot = crate::profile::Profile::of(target)
-        .unwrap()
-        .device_dot()
-        .units();
+    let target = crate::profile::testing::Machine::Word;
+    let dot = target.profile().unwrap().device_dot().units();
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
+        overrides: target.overrides(),
         ..crate::Options::default()
     };
     let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1200,8 +1207,8 @@ fn adds_lengths_of_whole_twips_down_the_page_in_the_targets_unit() {
                 (line * twip, after * twip)
             }
         };
-        for target in crate::Target::all() {
-            let profile = crate::profile::Profile::of(target).unwrap();
+        for target in crate::profile::testing::Machine::all() {
+            let profile = target.profile().unwrap();
             let unit = profile.quirks().twip_length_unit;
             let dot = profile.device_dot().units();
             // A spaced exact line rounds its top and its height on their own where the target
@@ -1254,11 +1261,11 @@ fn stack_moves(top: i64, (first, line): (i64, i64), dot: i64, count: i64) -> Vec
 /// target's unit, in which a line is `parts` parts of 1/4096 pt, and returns the unit.
 fn check_long_stack(
     package: &f_office_opc::Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
     (twips, parts, count): (i64, i64, i64),
 ) -> crate::quirks::TwipLengthUnit {
     use crate::quirks::{ExactBaseline, TwipLengthUnit};
-    let profile = crate::profile::Profile::of(target).unwrap();
+    let profile = target.profile().unwrap();
     let quirks = profile.quirks();
     let dot = profile.device_dot().units();
     let height = twips * Length::UNITS_PER_TWIP;
@@ -1314,7 +1321,7 @@ fn carries_a_long_sum_of_lengths_of_whole_twips_across_half_a_dot() {
         let bytes = crate::tests::package(&body, "", page);
         let package =
             f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-        for target in crate::Target::all() {
+        for target in crate::profile::testing::Machine::all() {
             seen.push(check_long_stack(&package, target, case));
         }
     }
@@ -1340,8 +1347,8 @@ fn starts_the_twips_rest_again_on_the_page_of_a_new_section() {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP * 512;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let unit = profile.quirks().twip_length_unit;
         let dot = profile.device_dot().units();
         let line = match unit {
@@ -1378,8 +1385,8 @@ fn carries_the_twips_rest_past_a_line_of_whole_4096ths() {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP * 512 + 5_000 * 3_175;
     let mut tested = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.twip_length_unit != TwipLengthUnit::Nearest4096ths
             || quirks.line_height_unit != LineHeightUnit::Whole4096ths
@@ -1446,8 +1453,8 @@ fn carries_the_height_rest_from_row_to_row_of_a_table() {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP * 512;
     let mut tested = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.twip_length_unit != TwipLengthUnit::Nearest4096ths
             || quirks.line_height_unit != LineHeightUnit::Whole4096ths
@@ -1462,7 +1469,8 @@ fn carries_the_height_rest_from_row_to_row_of_a_table() {
         let carried = moves(55_000 * 3_175);
         assert_ne!(carried, moves(341_064 * 512), "{target}");
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1490,7 +1498,7 @@ fn adds_the_heights_of_lines_of_a_minimum_below_their_single_line_as_lines_of_si
     // other dots at the bottom of the 44th line, so the at-least lines lie as the lines of
     // single spacing only when they add their heights in the same unit.
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>"#;
-    let baselines = |spacing: &str, target| {
+    let baselines = |spacing: &str, target: crate::profile::testing::Machine| {
         let paragraph = format!(
             r#"<w:p><w:pPr><w:spacing w:after="0" {spacing}/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>q</w:t></w:r></w:p>"#
         );
@@ -1498,7 +1506,8 @@ fn adds_the_heights_of_lines_of_a_minimum_below_their_single_line_as_lines_of_si
         let package =
             f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1513,7 +1522,7 @@ fn adds_the_heights_of_lines_of_a_minimum_below_their_single_line_as_lines_of_si
             })
             .collect::<Vec<i64>>()
     };
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let single = baselines(r#"w:line="240" w:lineRule="auto""#, target);
         assert_eq!(single.len(), 48, "{target}");
         assert_eq!(
@@ -1550,13 +1559,11 @@ fn rounds_a_line_in_a_table_cell_with_its_space_after_where_the_target_holds_it(
         })
         .collect();
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let held = crate::profile::Profile::of(target)
-            .unwrap()
-            .quirks()
-            .cell_space_after;
+    for target in crate::profile::testing::Machine::all() {
+        let held = target.profile().unwrap().quirks().cell_space_after;
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let baselines: BTreeSet<i64> = packages
@@ -1600,14 +1607,15 @@ fn rounds_an_at_least_line_with_its_space_after_where_the_target_holds_it() {
     // 5 + 57 = 62, and the descent part is 125 - 50 - 14 = 61, so the baseline lies a dot
     // lower. The exact baseline, 61.25 dots, as one length would round to 61. The top lies
     // on 600 dots, so the move from 661 to 662 also crosses a whole `DOT` of the test.
-    let baseline = |after: i64, target| {
+    let baseline = |after: i64, target: crate::profile::testing::Machine| {
         let body = format!(
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="{after}" w:line="181" w:lineRule="atLeast"/></w:pPr><w:r><w:rPr><w:sz w:val="17"/></w:rPr><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p>"#
         );
         let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>"#;
         let bytes = crate::tests::package(&body, "", page);
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let limits = f_office_opc::Limits::default();
@@ -1618,11 +1626,8 @@ fn rounds_an_at_least_line_with_its_space_after_where_the_target_holds_it() {
         find(&list, 'a').2
     };
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let held = crate::profile::Profile::of(target)
-            .unwrap()
-            .quirks()
-            .at_least_space_after;
+    for target in crate::profile::testing::Machine::all() {
+        let held = target.profile().unwrap().quirks().at_least_space_after;
         let lower = baseline(120, target) - baseline(0, target);
         match held {
             AtLeastSpaceAfter::Outside => assert_eq!(lower, 0, "{target}"),
@@ -3130,8 +3135,8 @@ pub(super) fn black_box_run(high: i64) -> String {
 }
 
 /// The page of a line of an exact height of `above` twips that holds `a`, above a paragraph of
-/// single spacing whose line holds `text` and [`black_box_run`] of `high` twips, on the base
-/// target with the profile's `change`.
+/// single spacing whose line holds `text` and [`black_box_run`] of `high` twips, on the
+/// test device with the profile's `change`.
 fn box_after_exact_line(
     (above, high): (i64, i64),
     text: &str,
@@ -3329,7 +3334,7 @@ fn starts_a_run_s_underline_after_the_lead_of_a_line_start_mark_where_its_lines_
 }
 
 /// The left and right ends, in dots, of the rectangles on the first page of `body` laid out in
-/// mode 15 on the base target with the variant `variant`, under the document setting
+/// mode 15 on the test device with the variant `variant`, under the document setting
 /// `w:ulTrailSpace` as `flag`.
 fn trailing_marks(
     body: &str,

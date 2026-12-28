@@ -753,13 +753,11 @@ fn leaves_out_the_lines_and_cells_outside_the_page_on_targets_that_leave_them_ou
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let quirk = crate::profile::Profile::of(target)
-            .unwrap()
-            .quirks()
-            .off_page_objects;
+    for target in crate::profile::testing::Machine::all() {
+        let quirk = target.profile().unwrap().quirks().off_page_objects;
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -3390,10 +3388,11 @@ fn draws_a_check_box_with_the_stroke_side_and_sizing_run_of_each_target() {
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let (mut sides, mut formats, mut strokes) = (Vec::new(), Vec::new(), Vec::new());
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -3448,11 +3447,12 @@ fn draws_a_check_box_of_a_right_to_left_paragraph_where_each_target_puts_it() {
     let point = Length::from_points(1).unwrap();
     let line_end = point * 540;
     let mut places = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let (device, quirks) = (profile.device(), profile.quirks());
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -3899,11 +3899,12 @@ fn a_right_to_left_paragraph_counts_its_fill_ends_from_the_column_right_edge() {
         let bytes = crate::tests::package(&body, "", &page);
         let package =
             f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-        crate::Target::all()
+        crate::profile::testing::Machine::all()
             .map(|target| {
-                let device = crate::profile::Profile::of(target).unwrap().device();
+                let device = target.profile().unwrap().device();
                 let options = crate::Options {
-                    configuration: crate::Configuration::of(target),
+                    configuration: target.configuration(),
+                    overrides: target.overrides(),
                     ..crate::Options::default()
                 };
                 let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4036,8 +4037,8 @@ fn steps_a_leader_as_the_quirk_says() {
     let body = r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="8640"/></w:tabs></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r></w:p>"#;
     let size = Length::from_units(11 * Length::UNITS_PER_POINT);
     let mut stepped = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let step = common_dot_step(&wide_dots_page(body, target));
         if let Some(width) = device_leader_step(&profile, &device, size) {
@@ -4135,12 +4136,13 @@ fn ends_a_leader_with_no_text_after_its_tab_on_the_dot_of_its_stop() {
 
 /// The display list of the body `body` on a Letter page with margins of 1 inch, laid out for
 /// `target` with the fonts of [`WideDots`].
-fn wide_dots_page(body: &str, target: crate::Target) -> DisplayList {
+fn wide_dots_page(body: &str, target: crate::profile::testing::Machine) -> DisplayList {
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
+        overrides: target.overrides(),
         ..crate::Options::default()
     };
     crate::layout(&package, (&WideDots, &crate::ArtPictures::new()), &options)
@@ -4150,10 +4152,10 @@ fn wide_dots_page(body: &str, target: crate::Target) -> DisplayList {
 
 /// The targets, with their devices, that step glyphs by whole dots and draw a leader between
 /// the drawn places of the text around its tab (`LeaderEnds::DrawnText`).
-fn drawn_leader_targets() -> Vec<(crate::Target, crate::grid::Device)> {
-    let targets: Vec<_> = crate::Target::all()
+fn drawn_leader_targets() -> Vec<(crate::profile::testing::Machine, crate::grid::Device)> {
+    let targets: Vec<_> = crate::profile::testing::Machine::all()
         .filter_map(|target| {
-            let profile = crate::profile::Profile::of(target).ok()?;
+            let profile = target.profile().ok()?;
             let device = profile.device();
             let whole_dots = matches!(device.advances(), crate::grid::Advances::RightEdge { .. });
             let drawn = profile.quirks().leader_ends == crate::quirks::LeaderEnds::DrawnText;
@@ -4234,15 +4236,16 @@ fn steps_the_glyphs_of_right_to_left_text_as_the_quirk_says() {
         steps
     };
     let mut stepped = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         if !matches!(device.advances(), crate::grid::Advances::RightEdge { .. }) {
             continue;
         }
         let quirk = profile.quirks().right_to_left_steps;
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let with = |fonts: &dyn crate::Fonts| {
@@ -4284,10 +4287,10 @@ fn right_to_left_steps_hold(
 }
 
 /// The targets whose right-to-left lines start on whole dots, each with its device's dot.
-fn right_to_left_whole_dots_targets() -> Vec<(crate::Target, i64)> {
-    crate::Target::all()
+fn right_to_left_whole_dots_targets() -> Vec<(crate::profile::testing::Machine, i64)> {
+    crate::profile::testing::Machine::all()
         .filter_map(|target| {
-            let profile = crate::profile::Profile::of(target).unwrap();
+            let profile = target.profile().unwrap();
             let quirks = profile.quirks();
             (quirks.right_to_left_line_start == crate::quirks::RightToLeftLineStart::WholeDots
                 && quirks.aligned_ends == crate::quirks::AlignedEnds::OnDots)
@@ -4300,27 +4303,22 @@ fn right_to_left_whole_dots_targets() -> Vec<(crate::Target, i64)> {
 /// the top, and in each line from the left.
 fn letter_lines(
     package: &f_office_opc::Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
     letters: &[char],
 ) -> Vec<Vec<i64>> {
-    letter_lines_in(
-        package,
-        target,
-        crate::profile::Overrides::default(),
-        letters,
-    )
+    letter_lines_in(package, target, target.overrides(), letters)
 }
 
 /// The places of the glyphs of `letters` in the layout of `package` for `target` with the
 /// development override `overrides`, by line from the top, and in each line from the left.
 fn letter_lines_in(
     package: &f_office_opc::Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
     overrides: crate::profile::Overrides,
     letters: &[char],
 ) -> Vec<Vec<i64>> {
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
         overrides,
         ..crate::Options::default()
     };
@@ -4390,10 +4388,11 @@ fn a_centered_right_to_left_paragraph_puts_only_its_last_line_on_dots() {
     let package = letter_page(&format!(
         r#"<w:p><w:pPr><w:bidi/><w:ind w:right="2"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rtl/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
     ));
-    let targets: Vec<(crate::Target, i64)> = right_to_left_whole_dots_targets()
+    let targets: Vec<(crate::profile::testing::Machine, i64)> = right_to_left_whole_dots_targets()
         .into_iter()
         .filter(|&(target, _)| {
-            crate::profile::Profile::of(target)
+            target
+                .profile()
                 .unwrap()
                 .quirks()
                 .right_to_left_centered_line
@@ -4403,8 +4402,9 @@ fn a_centered_right_to_left_paragraph_puts_only_its_last_line_on_dots() {
     assert_ne!(targets, []);
     for (target, dot) in targets {
         let on_dots = letter_lines(&package, target, &HEBREW);
-        let exact =
-            crate::profile::Overrides::default().with_quirk("RightToLeftCenteredLine", "Exact");
+        let exact = target
+            .overrides()
+            .with_quirk("RightToLeftCenteredLine", "Exact");
         let exact = letter_lines_in(&package, target, exact, &HEBREW);
         assert_eq!(on_dots.len(), 2, "{target}");
         assert_eq!(on_dots[0], exact[0], "{target}");
@@ -4506,14 +4506,11 @@ fn a_start_indent_that_keeps_the_dot_of_its_right_edge_keeps_a_right_to_left_lin
     let page = r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&(paragraph(720) + &paragraph(721)), "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let targets: Vec<crate::Target> = right_to_left_whole_dots_targets()
+    let targets: Vec<crate::profile::testing::Machine> = right_to_left_whole_dots_targets()
         .into_iter()
         .map(|(target, _)| target)
         .filter(|&target| {
-            crate::profile::Profile::of(target)
-                .unwrap()
-                .quirks()
-                .right_to_left_line_edge
+            target.profile().unwrap().quirks().right_to_left_line_edge
                 == crate::quirks::RightToLeftLineEdge::FromColumnRight
         })
         .collect();
@@ -4544,10 +4541,11 @@ fn a_justified_right_to_left_line_moves_up_to_the_dot_of_its_right_edge() {
     let body = paragraph(r#"<w:jc w:val="both"/>"#) + &paragraph("");
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let targets: Vec<(crate::Target, i64)> = right_to_left_whole_dots_targets()
+    let targets: Vec<(crate::profile::testing::Machine, i64)> = right_to_left_whole_dots_targets()
         .into_iter()
         .filter(|&(target, _)| {
-            crate::profile::Profile::of(target)
+            target
+                .profile()
                 .unwrap()
                 .quirks()
                 .right_to_left_justified_line
@@ -4593,9 +4591,10 @@ fn a_justified_right_to_left_line_before_a_soft_break_moves_up_to_its_right_edge
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let targets: Vec<crate::Target> = crate::Target::all()
+    let targets: Vec<crate::profile::testing::Machine> = crate::profile::testing::Machine::all()
         .filter(|&target| {
-            crate::profile::Profile::of(target)
+            target
+                .profile()
                 .unwrap()
                 .quirks()
                 .right_to_left_justified_line
@@ -4604,11 +4603,7 @@ fn a_justified_right_to_left_line_before_a_soft_break_moves_up_to_its_right_edge
         .collect();
     assert_ne!(targets, []);
     for target in targets {
-        let dot = crate::profile::Profile::of(target)
-            .unwrap()
-            .device()
-            .dots(1)
-            .units();
+        let dot = target.profile().unwrap().device().dots(1).units();
         let lines = letter_lines(&package, target, &HEBREW);
         assert_eq!(lines[0].len(), 9, "{target}");
         let moved = lines[0][0] - lines[2][0];
@@ -4659,8 +4654,8 @@ fn assert_the_twelve_lines_start_on_one_dot(body: &str) {
     let page = r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="851" w:bottom="1440" w:left="851" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.aligned_ends != crate::quirks::AlignedEnds::OnDots
             || quirks.aligned_line_edge != crate::quirks::AlignedLineEdge::FromColumnEdge
@@ -4668,7 +4663,8 @@ fn assert_the_twelve_lines_start_on_one_dot(body: &str) {
             continue;
         }
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4715,10 +4711,11 @@ fn a_right_aligned_and_a_centered_line_keep_the_glyph_places_of_the_left_aligned
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1417" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4772,13 +4769,14 @@ fn starts_the_text_after_a_right_or_a_center_stop_as_an_aligned_line() {
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         if profile.quirks().aligned_ends != crate::quirks::AlignedEnds::OnDots {
             continue;
         }
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4818,8 +4816,8 @@ fn ends_an_aligned_line_of_only_a_label_and_its_tab_at_the_dot_after_the_tab() {
             r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr><w:ind w:left="0" w:right="{right}" w:firstLine="0"/><w:jc w:val="{jc}"/></w:pPr></w:p>"#
         )
     };
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         if profile.quirks().aligned_tab_end != crate::quirks::AlignedTabEnd::StopDot {
             continue;
         }
@@ -4881,15 +4879,16 @@ fn lands_the_text_after_a_tab_in_a_centered_line_where_a_start_aligned_line_land
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1701" w:bottom="1440" w:left="1701" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         if profile.quirks().aligned_line_segments
             != crate::quirks::AlignedLineSegments::FromExactStart
         {
             continue;
         }
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -5836,7 +5835,7 @@ fn equation_list(equation: &str, fonts: &dyn crate::Fonts) -> DisplayList {
 }
 
 /// The display list of a 10 pt line of text with the equation `equation`, with the fonts
-/// `fonts`, on the base target with the quirk variants of `change`, in the layout and in the
+/// `fonts`, on the test device with the quirk variants of `change`, in the layout and in the
 /// shaper alike.
 fn equation_list_on(
     equation: &str,
@@ -6967,7 +6966,7 @@ fn dots_at_600_mode(body: &str, mode: Option<u32>, chars: &[char]) -> Vec<(usize
 
 /// The page and the dot from the page's left edge of the first glyph of each of `chars` in
 /// `body`, laid out at 600 dots an inch in compatibility mode `mode` for the profile that
-/// `change` makes of the base profile.
+/// `change` makes of the test device.
 fn dots_at_600_with(
     body: &str,
     mode: Option<u32>,
@@ -8346,8 +8345,8 @@ fn thai_mode_14_places(unit: &str, slots: crate::quirks::ThaiDeviceSlots) -> (i6
     let body = format!(
         r#"<w:p><w:pPr><w:ind w:right="60"/><w:jc w:val="thaiDistribute"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
     );
-    let steps = crate::Target::all()
-        .map(|target| crate::profile::Profile::of(target).unwrap())
+    let steps = crate::profile::testing::Machine::all()
+        .map(|target| target.profile().unwrap())
         .find(|profile| {
             profile.quirks().grid_advances == crate::quirks::GridAdvances::RightEdgeSteps
         })

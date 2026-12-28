@@ -16,7 +16,7 @@ fn frame_line_left(frame: &str, rule: FrameLeft) -> Option<Length> {
 }
 
 /// The left edge of the column of the first line of a frame with the frame properties `frame`,
-/// on the base target's profile with the quirks that `change` sets.
+/// on the test device's profile with the quirks that `change` sets.
 fn frame_line_left_with(frame: &str, change: impl FnOnce(&Profile) -> Profile) -> Option<Length> {
     let body = format!(
         r#"<w:p><w:pPr><w:framePr w:wrap="notBeside" w:vAnchor="text" {frame}/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>{}"#,

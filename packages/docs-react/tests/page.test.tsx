@@ -23,7 +23,7 @@ afterEach(leavePage);
 
 describe("DocsApp", () => {
   it("parses URL target, picks first DOCX file, and builds zoom options", () => {
-    expect(urlTarget("?target=word-mac")).toBe("word-mac");
+    expect(urlTarget("?target=word-win")).toBe("word-win");
     expect(urlTarget("?target=other")).toBe("word-win");
     expect(urlTarget("")).toBe("word-win");
     expect(docxFile(files("a.txt", "B.DOCX", "c.docx"))?.name).toBe("B.DOCX");
@@ -59,9 +59,9 @@ describe("DocsApp", () => {
       ),
     ).toBeDefined();
     fireEvent.change(screen.getByRole("combobox", { name: "Target" }), {
-      target: { value: "word-web" },
+      target: { value: "word-win" },
     });
-    expect(window.location.search).toBe("?target=word-web");
+    expect(window.location.search).toBe("?target=word-win");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -75,7 +75,7 @@ describe("DocsApp", () => {
     await waitFor(() => {
       expect(open).toHaveBeenCalledWith(expect.anything(), "report.docx");
     });
-    expect(viewer().target).toBe("word-web");
+    expect(viewer().target).toBe("word-win");
     expect(document.title).toBe("report.docx — F-Office Docs");
     expect(screen.getByRole("heading", { name: "report" })).toBeDefined();
     expect(screen.queryByText(START)).toBeNull();

@@ -1,8 +1,6 @@
 /** The targets whose pages the viewer can draw, the first by default. */
 export const TARGETS = [
   { id: "word-win", label: "Word for Windows" },
-  { id: "word-web", label: "Word for the web" },
-  { id: "word-mac", label: "Word for Mac" },
 ] as const;
 
 /** The target of the page's URL, or the first target. */

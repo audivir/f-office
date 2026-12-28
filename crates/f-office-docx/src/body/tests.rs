@@ -437,13 +437,8 @@ const TWO_PARAGRAPHS: &str = "<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b
 
 /// The page that each target's profile gives a body without section properties.
 fn pages_of_targets() -> Vec<PageWithoutSection> {
-    crate::Target::all()
-        .map(|target| {
-            crate::profile::Profile::of(target)
-                .unwrap()
-                .quirks()
-                .page_without_section
-        })
+    crate::profile::testing::Machine::all()
+        .map(|target| target.profile().unwrap().quirks().page_without_section)
         .collect()
 }
 
@@ -1397,12 +1392,12 @@ fn reads_page_borders_without_art_borders() {
 /// border styles.
 fn top_page_side(
     doc: &Document,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
 ) -> (
     Option<super::PageSide>,
     crate::reader::settings::BorderStyles,
 ) {
-    let quirks = crate::profile::Profile::of(target).unwrap().quirks();
+    let quirks = target.profile().unwrap().quirks();
     let styles = crate::reader::settings::BorderStyles::of(&quirks);
     let read = Body::read(
         &mut PartReader::new(doc).with_border_styles(styles),
@@ -1432,7 +1427,7 @@ fn reads_a_page_border_of_a_picture_style_as_pieces_where_the_target_draws_them(
         &Limits::default(),
     )
     .unwrap();
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let (top, styles) = top_page_side(&doc, target);
         let side = super::PieceSide {
             style: crate::props::PieceStyle::DoubleWave,

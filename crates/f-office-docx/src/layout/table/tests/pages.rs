@@ -409,7 +409,7 @@ fn wide_header_cell(text: &str) -> String {
     )
 }
 
-/// Lays out a body in the compatibility mode `mode` on the base target with the variant
+/// Lays out a body in the compatibility mode `mode` on the test device with the variant
 /// `below` of the row below repeated header rows.
 fn lay_out_below_headers(body: &str, mode: Option<u32>, below: RowBelowHeaders) -> DisplayList {
     let target = on_base_with(|p| p.with_variant(below));
@@ -523,7 +523,7 @@ fn meets_the_bottom_line_of_the_repeated_header_with_the_part_of_a_split_row() {
     }
 }
 
-/// Lays out a body in the compatibility mode `mode` on the base target, where the row below
+/// Lays out a body in the compatibility mode `mode` on the test device, where the row below
 /// repeated header rows meets the last of them and the part of a split row there keeps the
 /// room of the variant `part`.
 fn lay_out_split_part(body: &str, mode: Option<u32>, part: SplitPartBelowHeaders) -> DisplayList {
@@ -1055,8 +1055,8 @@ fn moves_the_lines_that_a_merged_cell_carries_to_a_dot_on_a_target_that_does() {
         ("", &[&p("i"), &p("j")]),
     ];
     let mut checked = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).expect("the profile reads");
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().expect("the profile reads");
         let device = profile.device();
         let quirks = profile.quirks();
         if quirks.carried_merge_move != CarriedMergeMove::ToDot {
@@ -1959,8 +1959,8 @@ fn recut_vmerge_keeps_first_line_when_row_is_shorter_than_line() {
 fn on_each_page_target(body: &str, check: impl Fn(&DisplayList, &DisplayList)) {
     use crate::quirks::MergedContentPages;
     let mut checked = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).expect("the profile reads");
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().expect("the profile reads");
         if profile.quirks().merged_content_pages != MergedContentPages::EachPage {
             continue;
         }

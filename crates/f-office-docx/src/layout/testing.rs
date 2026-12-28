@@ -584,7 +584,7 @@ static NO_ART: crate::ArtPictures = crate::ArtPictures::new();
 /// No HTML div, as in a document without a web settings part.
 static NO_DIVS: crate::web_settings::HtmlDivs<'static> = crate::web_settings::HtmlDivs::none();
 
-/// The markup colors of the authors on the base target, which no author order needs.
+/// The markup colors of the authors on the test device, which no author order needs.
 static BASE_AUTHORS: std::sync::LazyLock<crate::authors::AuthorPalette> =
     std::sync::LazyLock::new(|| {
         crate::reader::settings::ReaderSettings::base()
@@ -596,7 +596,7 @@ static EMBEDDED_PATTERNS: std::sync::LazyLock<f_office_hyphenate::HyphenationPat
     std::sync::LazyLock::new(f_office_hyphenate::HyphenationPatterns::embedded);
 
 /// The context of a test's pass: the styles and settings given, no HTML divs, no lists, notes
-/// or comments, the base target's device and quirks, no date and no custom properties, no
+/// or comments, the test device's device and quirks, no date and no custom properties, no
 /// earlier pass, and an ID of its own from the tests' one source of paragraph IDs
 /// ([`crate::body::TEST_PARAGRAPH_IDS`]) for the label of a deleted cell's balloon.
 pub(super) fn base_context<'a>(styles: &'a Styles, settings: &'a Settings) -> Context<'a> {
@@ -633,7 +633,7 @@ pub(super) fn with_layout(test: impl FnOnce(&mut Layout<'_>)) {
     with_layout_on(Profile::clone, test);
 }
 
-/// Runs `test` as [`with_layout`] does, on the base target's profile with some quirks of
+/// Runs `test` as [`with_layout`] does, on the test device's profile with some quirks of
 /// another variant (`change`), for a test that names the variant that it means.
 pub(super) fn with_layout_on(
     change: impl FnOnce(&Profile) -> Profile,
@@ -704,12 +704,12 @@ pub(super) fn pass_with_header(
     )
 }
 
-/// The base target's layout device and quirks.
+/// The test device's layout device and quirks.
 pub(super) fn on_base() -> (crate::grid::Device, crate::quirks::Quirks) {
     (crate::grid::base_device(), crate::grid::base_quirks())
 }
 
-/// The layout device and quirks of the base target's profile with some quirks of another
+/// The layout device and quirks of the test device's profile with some quirks of another
 /// variant (`change`), for a test that names the variant that it means.
 pub(super) fn on_base_with(
     change: impl FnOnce(&Profile) -> Profile,
@@ -718,7 +718,7 @@ pub(super) fn on_base_with(
     (profile.device(), profile.quirks())
 }
 
-/// The device with `dots` per inch and the quirks of the base target's profile with some
+/// The device with `dots` per inch and the quirks of the test device's profile with some
 /// quirks of another variant (`change`), for tests of the device's arithmetic at other
 /// resolutions.
 pub(super) fn device_at(
@@ -747,7 +747,7 @@ pub(super) fn lay_out_with_numbering(body: &str, numbering: &str) -> DisplayList
     lay_out_with_numbering_on(body, numbering, on_base)
 }
 
-/// Lays out a body with the lists of a numbering part on the base target with one quirk's
+/// Lays out a body with the lists of a numbering part on the test device with one quirk's
 /// variant.
 pub(super) fn lay_out_with_numbering_as<Q: crate::quirks::Quirk + PartialEq>(
     body: &str,
@@ -791,7 +791,7 @@ pub(super) fn pass_with(
 }
 
 /// Lays out a body under the header `header`, with the table style [`NORMAL`], in
-/// compatibility mode `mode`, on the base target with one quirk's variant.
+/// compatibility mode `mode`, on the test device with one quirk's variant.
 pub(super) fn lay_out_as<Q: crate::quirks::Quirk + PartialEq>(
     body: &str,
     header: Option<&str>,
@@ -842,7 +842,7 @@ pub(super) fn pass_after(
 }
 
 /// Lays out a body as [`pass_after`] does, with the fonts and the settings of the shaper
-/// `fonts` instead of the fake fonts and the base target's settings.
+/// `fonts` instead of the fake fonts and the test device's settings.
 pub(super) fn pass_on(
     body: &str,
     styles_and_mode: (&str, Option<u32>),

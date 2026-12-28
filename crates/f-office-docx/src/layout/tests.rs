@@ -4435,18 +4435,14 @@ fn a_setup_that_chooses_the_targets_own_variants_gives_the_same_pages() {
     .zip()
     .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let own = (crate::profile::Profile::of(target)
-            .unwrap()
-            .variants()
-            .into_iter())
-        .fold(
-            crate::profile::Overrides::default(),
-            |overrides, (name, variant)| overrides.with_quirk(name, variant),
-        );
+    for target in crate::profile::testing::Machine::all() {
+        let own = (target.profile().unwrap().variants().into_iter())
+            .fold(target.overrides(), |overrides, (name, variant)| {
+                overrides.with_quirk(name, variant)
+            });
         let pages = |overrides: crate::profile::Overrides| {
             let options = crate::Options {
-                configuration: crate::Configuration::of(target),
+                configuration: target.configuration(),
                 overrides,
                 ..crate::Options::default()
             };
@@ -4458,11 +4454,7 @@ fn a_setup_that_chooses_the_targets_own_variants_gives_the_same_pages() {
             .unwrap()
             .value
         };
-        assert_eq!(
-            pages(own),
-            pages(crate::profile::Overrides::default()),
-            "{target:?}"
-        );
+        assert_eq!(pages(own), pages(target.overrides()), "{target:?}");
     }
 }
 
@@ -5256,12 +5248,11 @@ fn places_an_overfull_right_to_left_line_from_its_start_side_where_the_target_sa
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let pt = |n: i64| Length::from_units(n * 25_400);
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let lefts = |variant: &str| -> Vec<Length> {
             let options = crate::Options {
-                configuration: crate::Configuration::of(target),
-                overrides: crate::profile::Overrides::default()
-                    .with_quirk("OverfullLineSide", variant),
+                configuration: target.configuration(),
+                overrides: target.overrides().with_quirk("OverfullLineSide", variant),
                 ..crate::Options::default()
             };
             let list = crate::layout(
@@ -5301,12 +5292,13 @@ fn writes_the_spaces_at_the_end_of_a_right_to_left_line_at_its_left_where_the_ta
     let bytes = crate::testing::docx(body).zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let mut moved = 0;
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         // How many painted spaces lie left of every letter, and the painted letters' places.
         let spaces_at_left = |variant: &str| -> (usize, Vec<Length>) {
             let options = crate::Options {
-                configuration: crate::Configuration::of(target),
-                overrides: crate::profile::Overrides::default()
+                configuration: target.configuration(),
+                overrides: target
+                    .overrides()
                     .with_quirk("RightToLeftEndSpaceObject", variant),
                 ..crate::Options::default()
             };
@@ -5366,13 +5358,14 @@ fn writes_the_end_space_of_each_stretched_right_to_left_line_of_a_paragraph_at_o
     let bytes = crate::testing::docx(&body).zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let mut moved = 0;
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         // For each line, from the top, the place of the leftmost space that lies left of every
         // letter of the line, if one does.
         let end_spaces = |variant: &str| -> Vec<Option<Length>> {
             let options = crate::Options {
-                configuration: crate::Configuration::of(target),
-                overrides: crate::profile::Overrides::default()
+                configuration: target.configuration(),
+                overrides: target
+                    .overrides()
                     .with_quirk("RightToLeftEndSpaceObject", variant),
                 ..crate::Options::default()
             };
@@ -5452,15 +5445,12 @@ fn draws_an_inline_vml_picture_that_takes_a_scaled_size_on_the_device_s_dots() {
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let twip = Length::UNITS_PER_TWIP;
-    for target in crate::Target::all() {
-        let dot = crate::profile::Profile::of(target)
-            .unwrap()
-            .device_dot()
-            .units();
+    for target in crate::profile::testing::Machine::all() {
+        let dot = target.profile().unwrap().device_dot().units();
         let image = |room: &str| {
             let options = crate::Options {
-                configuration: crate::Configuration::of(target),
-                overrides: crate::profile::Overrides::default().with_quirk("VmlPictureRoom", room),
+                configuration: target.configuration(),
+                overrides: target.overrides().with_quirk("VmlPictureRoom", room),
                 ..crate::Options::default()
             };
             let list = crate::layout(
@@ -5667,10 +5657,10 @@ fn hanging_indent_first_line_beside_left_drawing_keeps_first_start_before_mode_1
 #[test]
 fn smartart_tall_baselines() {
     use super::decisions::SmartArtSpacing;
-    use crate::profile::{Profile, Target};
+    use crate::profile::Profile;
     use crate::quirks::SmartArtLowSpacing;
     let u = Length::from_units;
-    let mut quirks = Profile::of(Target::base()).unwrap().quirks();
+    let mut quirks = Profile::base().quirks();
     quirks.smartart_low_spacing = SmartArtLowSpacing::ScaledAscent;
     assert_eq!(
         SmartArtSpacing::of(&quirks).tall_baseline((u(80), u(20), u(150))),
@@ -7695,7 +7685,7 @@ fn the_narrower_text_of_a_phonetic_guide_spreads_over_the_wider_one() {
     let narrow = ruby_xml("distributeSpace", ("g", 20, 24), ("AB", 40)) + &run("X", 40);
     assert_eq!(x(&narrow, 'g') - x(&narrow, 'A'), (base_ab - guide_g) / 2);
     assert_eq!(x(&narrow, 'X'), left + base_ab);
-    // A guide text wider than its base text: on the base target, one base letter stands in the
+    // A guide text wider than its base text: on the test device, one base letter stands in the
     // middle of the guide text, which starts where the guide starts, and the text after the
     // guide follows the guide text, whatever the alignment.
     for align in ["distributeSpace", "center", "right"] {

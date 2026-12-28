@@ -27,6 +27,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Bold on an empty range (`f-office-docs`)**: `set_range_bold` leaves an empty range as it is, as Word does, and `UnsupportedRange::EmptyFormat` is gone.
 - **Optional `collab` feature in `f-office-wasm`**: made `f-office-docs-collab` an optional `collab` Cargo feature (enabled by default) so render-only WebAssembly builds can omit collaborative CRDT support with `--no-default-features --features woff2` or `node packages/core/scripts/build.mjs --no-collab`, and recorded the active Cargo features in `dist/wasm/build.json` (thanks @benben-user).
 
+### Removed
+
+- **Word for Mac and Word for the web targets**: Word for Windows (`word-win`) is now the only target. The preview targets `word-mac` and `word-web` and the Cargo feature `preview-targets` are gone from `f-office`, `f-office-docx`, `f-office-cli` and `f-office-wasm`. The pages of `word-win` do not change.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added

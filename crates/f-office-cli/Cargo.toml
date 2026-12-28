@@ -45,8 +45,6 @@ serve = [
 # What only F-Office's own tools use, with no promise: the instructions and the tool list of the
 # MCP server as JSON.
 development = ["mcp"]
-# Preview non-Windows targets (`word-mac`, `word-web`); off by default.
-preview-targets = ["f-office/preview-targets"]
 # The engine's extended hyphenation patterns, compiled in. A host that loads the patterns of a
 # document's languages itself, such as a page in a browser, leaves them out.
 extended-hyphenation = ["f-office/extended-hyphenation"]

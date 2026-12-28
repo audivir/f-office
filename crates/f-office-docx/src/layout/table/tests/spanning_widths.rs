@@ -62,7 +62,7 @@ fn starts_with(columns: FixedTableColumns, body: &str, letters: &[char]) -> Vec<
     starts_on(|profile| profile.with_variant(columns), body, letters)
 }
 
-/// The x of each letter of `letters` in a pass of `body` in mode 15 on the base profile as
+/// The x of each letter of `letters` in a pass of `body` in mode 15 on the test device as
 /// `change` makes it, from the x of the first.
 pub(super) fn starts_on(
     change: impl FnOnce(&Profile) -> Profile,

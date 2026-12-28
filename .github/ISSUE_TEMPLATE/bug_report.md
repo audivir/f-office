@@ -21,6 +21,5 @@ For other bugs, attach or paste a minimal hand-written DOCX (or XML snippet) tha
 ## Environment
 
 - F-Office version (`foffice --version` or crate/npm version):
-- Target (`word-win`, `word-web`, `word-mac`):
 - OS / browser:
 - Fonts used:

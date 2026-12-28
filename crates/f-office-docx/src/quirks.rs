@@ -17,10 +17,8 @@
 //! the target's behavior in every class. The statuses are those of the parameter registry, and
 //! an unknown variant counts with the unknown parameters.
 //!
-//! A quirk starts with the behavior of the base target. A target with another behavior adds a
-//! variant, its profile names it, and the code at the quirk's place reads the profile's
-//! [`Quirks`] from then on. Until then, each place
-//! cites its quirk in a comment.
+//! A target with another behavior adds a variant, its profile names it, and the code at the
+//! quirk's place reads the profile's [`Quirks`].
 
 use std::fmt;
 

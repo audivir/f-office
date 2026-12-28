@@ -29,7 +29,7 @@ fn split(props: &str, rule: ParagraphPartFrames) -> ([Vec<Rect>; 2], Vec<(usize,
 
 /// The rectangles of the first two pages, each sorted, and the page and baseline of each line
 /// of a paragraph of six lines with the properties `props`, after 60 lines that leave room
-/// for four of its lines on the first page, laid out for the base target with the quirks that
+/// for four of its lines on the first page, laid out for the test device with the quirks that
 /// `change` sets.
 fn six_lines(
     props: &str,

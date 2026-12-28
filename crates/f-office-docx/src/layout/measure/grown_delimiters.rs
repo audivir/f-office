@@ -285,7 +285,7 @@ mod tests {
     use crate::text::MathRoom;
 
     /// The glyph ID, the rise and the room of each parenthesis of the equation `math`, alone in
-    /// a paragraph, on the base target with the quirk variant `grown`.
+    /// a paragraph, on the test device with the quirk variant `grown`.
     fn parentheses(math: &str, grown: GrownDelimiters) -> Vec<(u32, i64, MathRoom)> {
         let xml = format!(
             r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath>{math}</m:oMath></w:p></w:hdr>"#

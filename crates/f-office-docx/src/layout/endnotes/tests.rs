@@ -277,7 +277,7 @@ fn separator_rules(lines: usize, variant: &str) -> (Vec<i64>, Vec<i64>) {
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default().with_quirk("EndnoteSeparatorKeep", variant),
+        overrides: crate::profile::testing::overrides().with_quirk("EndnoteSeparatorKeep", variant),
         ..crate::Options::base()
     };
     let list = crate::layout_with_fonts(&package, (&Fake, &crate::ArtPictures::new()), &options)

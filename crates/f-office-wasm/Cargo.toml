@@ -19,8 +19,6 @@ workspace = true
 default = ["woff2", "collab"]
 # Real-time collaborative editing and CRDT presence (`SharedDocument`, `AgentBatch`).
 collab = ["dep:f-office-docs-collab"]
-# Preview non-Windows targets (`word-mac`, `word-web`); off by default.
-preview-targets = ["f-office/preview-targets"]
 # Pure-Rust WOFF2 decompression in `Renderer::add_font`.
 woff2 = ["f-office-fonts/woff2"]
 

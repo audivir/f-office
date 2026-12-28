@@ -1502,7 +1502,7 @@ fn warns_of_the_outlines_colors_and_effects_that_it_does_not_draw_and_holds_no_t
         (feature(DOCUMENT, Feature::ShapedPicture), 2),
         (feature(DOCUMENT, Feature::PictureLine), 1),
         (feature(DOCUMENT, Feature::PictureEffect), 2),
-        // The picture's shadow, which the base target does not draw.
+        // The picture's shadow, which the test device does not draw.
         (feature(DOCUMENT, Feature::Shadow), 1),
         (feature(DOCUMENT, Feature::ColorModifier), 1),
         (feature(DOCUMENT, Feature::ColorModel), 1),
@@ -1724,7 +1724,7 @@ fn the_scan_names_the_face_of_a_watermark_in_a_group_that_the_layout_does_not_dr
     let package = package("", &header, &[], &[]);
     let package = Package::open(&package, &f_office_opc::Limits::default()).unwrap();
     let options = Options {
-        overrides: crate::profile::Overrides::default().with_quirk("VmlTextPath", "InkAligned"),
+        overrides: crate::profile::testing::overrides().with_quirk("VmlTextPath", "InkAligned"),
         ..Options::base()
     };
     let prepared = crate::PreparedDocx::open(package, &options).unwrap();
@@ -1768,11 +1768,12 @@ fn the_scan_names_the_face_of_the_text_of_a_metafile_picture() {
     let needs = crate::PreparedDocx::open(package, &Options::base())
         .unwrap()
         .font_needs();
-    let lost = needs
+    // The font mapper of Word's machine gives Arial for the missing font.
+    let drawn = needs
         .iter()
-        .find(|(asked, _, _)| asked.as_deref() == Some("Lost Sans"));
+        .find(|(asked, _, _)| asked.as_deref() == Some("Arial"));
     assert_eq!(
-        lost.map(|(_, _, faces)| faces.clone()),
+        drawn.map(|(_, _, faces)| faces.clone()),
         Some(vec![FaceStyle::Bold]),
         "{needs:?}"
     );
@@ -1805,7 +1806,7 @@ fn the_scan_names_the_faces_of_the_text_of_a_chart() {
         .unwrap();
     let package = Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let mut titles = 0;
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let (asked, scanned) = asked_and_scanned(&package, target);
         let faces = |family: &str| {
             (scanned.iter())
@@ -1838,11 +1839,12 @@ fn the_scan_names_the_faces_of_the_text_of_a_chart() {
 /// needs names, each with its faces.
 fn asked_and_scanned(
     package: &Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
 ) -> (Vec<String>, Vec<(String, Vec<FaceStyle>)>) {
     let options = Options {
-        configuration: crate::Configuration::of(target),
-        ..Options::base()
+        configuration: target.configuration(),
+        overrides: target.overrides(),
+        ..Options::with_markup()
     };
     let fonts = Named(&["Times New Roman"]);
     let laid_out = crate::layout(package, (&fonts, &crate::ArtPictures::new()), &options)
@@ -1876,7 +1878,7 @@ fn draws_a_watermark_without_a_warning_of_its_geometry_or_rotation() {
     let package = package("", &header, &[], &[]);
     let package = Package::open(&package, &f_office_opc::Limits::default()).unwrap();
     let options = Options {
-        overrides: crate::profile::Overrides::default().with_quirk("VmlTextPath", "InkAligned"),
+        overrides: crate::profile::testing::overrides().with_quirk("VmlTextPath", "InkAligned"),
         ..Options::base()
     };
     let laid_out = crate::layout(
@@ -2327,14 +2329,15 @@ fn warns_of_each_language_that_the_target_hyphenates_without_its_patterns() {
         Ok(true)
     );
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let options = |proofing: Option<&str>, patterns: &HyphenationPatterns| {
-            let mut configuration = crate::Configuration::of(target);
+            let mut configuration = target.configuration();
             configuration.proofing_languages = proofing.map(|tag| [tag.to_owned()].into());
             Options {
                 configuration,
+                overrides: target.overrides(),
                 hyphenation_patterns: patterns.clone(),
-                ..Options::base()
+                ..Options::with_markup()
             }
         };
         let empty = HyphenationPatterns::empty();
@@ -2397,7 +2400,10 @@ fn warns_of_each_language_that_the_target_hyphenates_without_its_patterns() {
 
 /// The warnings of features that F-Office does not draw, of a document with the settings
 /// `settings` laid out for `target`.
-fn feature_warnings_with_settings(target: crate::Target, settings: &str) -> Vec<(Warning, u32)> {
+fn feature_warnings_with_settings(
+    target: crate::profile::testing::Machine,
+    settings: &str,
+) -> Vec<(Warning, u32)> {
     let body = format!("<w:p><w:r><w:t>{TEXT}</w:t></w:r></w:p>");
     let bytes = testing::docx(&body)
         .plain_styles()
@@ -2406,8 +2412,9 @@ fn feature_warnings_with_settings(target: crate::Target, settings: &str) -> Vec<
         .unwrap();
     let package = Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = Options {
-        configuration: crate::Configuration::of(target),
-        ..Options::base()
+        configuration: target.configuration(),
+        overrides: target.overrides(),
+        ..Options::with_markup()
     };
     crate::layout(
         &package,
@@ -2426,10 +2433,11 @@ fn warns_of_automatic_hyphenation_with_the_settings_part_where_the_target_hyphen
     use crate::quirks::AutomaticHyphenation;
     use crate::warnings::Feature;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
-            ..crate::Options::base()
+            configuration: target.configuration(),
+            overrides: target.overrides(),
+            ..crate::Options::with_markup()
         };
         let (quirks, _, _, _) = crate::quirks_and_device(&options.profile().unwrap()).unwrap();
         let warned = match quirks.automatic_hyphenation {

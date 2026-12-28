@@ -5729,7 +5729,7 @@ mod tests {
     }
 
     /// What `read` gives of the pieces of the first paragraph of the story `xml`, measured
-    /// with the faces of `fonts` on the base target's profile with some quirks of another
+    /// with the faces of `fonts` on the test device's profile with some quirks of another
     /// variant (`change`), and of the layout that measured them.
     pub(super) fn measured<T>(
         xml: &str,
@@ -6377,7 +6377,7 @@ mod tests {
             ),
             W = W
         );
-        // Under the base profile (`DeviceAdvance::ExactAdvances`), `grid_pitch` stays zero and
+        // Under the test device (`DeviceAdvance::ExactAdvances`), `grid_pitch` stays zero and
         // `written` is left unchanged.
         let base_glyphs = measure_char_grid_glyphs(&xml, Some(pitch));
         assert_eq!(base_glyphs[0].grid_pitch, f_office_units::Length::ZERO);

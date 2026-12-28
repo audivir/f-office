@@ -356,7 +356,7 @@ export class FOfficeViewer extends BaseElement {
     this.#outline.setTranslator(this.#t);
     this.#text.setTranslator(this.#t);
   }
-  /** The ID of the target whose pages the viewer draws, or the engine's base target. */
+  /** The ID of the target whose pages the viewer draws, or the engine's default target. */
   get target(): string | null {
     return this.getAttribute("target");
   }

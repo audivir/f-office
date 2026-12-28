@@ -1242,7 +1242,7 @@ fn a_row_of_exact_height_adds_the_cell_margin_that_the_target_asks_for() {
     );
 }
 
-/// The quirks of the base target with `margin` as the rule for a row of exact height.
+/// The quirks of the test device with `margin` as the rule for a row of exact height.
 fn with_margin(margin: ExactRowMargin) -> crate::quirks::Quirks {
     crate::layout::testing::on_base_with(|p| p.with_variant(margin)).1
 }

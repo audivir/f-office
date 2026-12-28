@@ -6619,8 +6619,8 @@ fn device_steps(kerned: crate::quirks::KernedDeviceWidths) -> super::ShaperSetti
 fn on_steps(
     change: impl FnOnce(&crate::profile::Profile) -> crate::profile::Profile,
 ) -> super::ShaperSettings {
-    let steps = crate::Target::all()
-        .map(|target| crate::profile::Profile::of(target).unwrap())
+    let steps = crate::profile::testing::Machine::all()
+        .map(|target| target.profile().unwrap())
         .find(|profile| {
             profile.quirks().grid_advances == crate::quirks::GridAdvances::RightEdgeSteps
         })

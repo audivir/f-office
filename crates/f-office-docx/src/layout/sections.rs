@@ -624,7 +624,7 @@ mod tests {
     /// The page, from 0, of the second section's first glyph in a body of two sections under
     /// different headers of odd and even pages: the first starts its page numbers at `first`
     /// and holds `pages` pages, and the second starts on the next page and restarts its
-    /// numbers at `restart`, on the base target with the restart side `side`.
+    /// numbers at `restart`, on the test device with the restart side `side`.
     fn second_section_page(side: RestartSide, first: u32, pages: usize, restart: u32) -> usize {
         let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
         let mut body = String::new();

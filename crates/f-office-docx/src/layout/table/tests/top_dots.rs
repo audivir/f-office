@@ -26,8 +26,8 @@ fn starts_a_tables_top_line_at_the_dot_of_its_top_as_a_line_top() {
     ) + r#"<w:sectPr><w:pgMar w:top="1134"/></w:sectPr>"#;
     let top = Length::from_twips(1134).unwrap();
     let mut moved = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let list = pass_with(
             &body,
@@ -66,8 +66,8 @@ fn starts_each_line_of_a_double_top_border_at_the_dot_of_its_own_top() {
     let top = Length::from_twips(1135).unwrap();
     let second = top + Length::from_twips(30).unwrap();
     let mut rounded_twice = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let list = pass_with(
             &body,
@@ -115,8 +115,8 @@ fn starts_a_lower_rows_top_line_at_the_dot_of_its_twips_rest() {
             &[(row, &[&p("a")]), (row, &[&p("b")])],
         ) + &format!(r#"<w:sectPr><w:pgMar w:top="{margin}"/></w:sectPr>"#);
         let second = Length::from_twips(margin + 240).unwrap();
-        for target in crate::Target::all() {
-            let profile = crate::profile::Profile::of(target).unwrap();
+        for target in crate::profile::testing::Machine::all() {
+            let profile = target.profile().unwrap();
             let device = profile.device();
             let list = pass_with(
                 &body,
@@ -148,13 +148,18 @@ fn starts_a_lower_rows_top_line_at_the_dot_of_its_twips_rest() {
 }
 
 /// The tops of the lines across of the first page of `body` that lie within a dot of `near`.
-fn tops_near(body: &str, target: crate::Target, near: Length) -> Vec<Length> {
+fn tops_near(body: &str, target: crate::profile::testing::Machine, near: Length) -> Vec<Length> {
     tops_near_on(body, target, 0, near)
 }
 
 /// The tops of the lines across of page `page` of `body` that lie within a dot of `near`.
-fn tops_near_on(body: &str, target: crate::Target, page: usize, near: Length) -> Vec<Length> {
-    let profile = crate::profile::Profile::of(target).unwrap();
+fn tops_near_on(
+    body: &str,
+    target: crate::profile::testing::Machine,
+    page: usize,
+    near: Length,
+) -> Vec<Length> {
+    let profile = target.profile().unwrap();
     let device = profile.device();
     let list = pass_with(
         body,
@@ -202,8 +207,8 @@ fn ends_a_pages_part_of_a_table_at_the_dot_of_the_rest_of_the_row_that_moves_on(
     };
     let foot = Length::from_twips(1134 + 480).unwrap();
     let mut rested = false;
-    for target in crate::Target::all() {
-        let device = crate::profile::Profile::of(target).unwrap().device();
+    for target in crate::profile::testing::Machine::all() {
+        let device = target.profile().unwrap().device();
         let held = tops_near(&page(15840), target, foot);
         assert_eq!(held.len(), 1, "{target}");
         assert_eq!(tops_near(&page(3154), target, foot), held, "{target}");
@@ -229,8 +234,8 @@ fn starts_a_row_line_below_grid_lines_at_the_dot_of_their_entered_pitch() {
         + r#"<w:sectPr><w:pgMar w:top="1446"/><w:docGrid w:type="lines" w:linePitch="361"/></w:sectPr>"#;
     let top = Length::from_twips(1446 + 12 * 361).unwrap();
     let mut moved = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let list = pass_with(
             &body,
@@ -276,8 +281,8 @@ fn stacks_the_parts_of_a_table_line_of_several_lines_in_whole_dots() {
         &[("", &[&p("a")])],
     );
     let mut checked = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.compound_table_lines != crate::quirks::CompoundTableLines::WholeBorder {
             continue;
@@ -365,8 +370,8 @@ fn ends_the_first_part_of_a_split_row_at_the_dot_of_the_rest_of_its_last_line() 
     );
     let foot = Length::from_twips(1134 + 480).unwrap();
     let mut rested = false;
-    for target in crate::Target::all() {
-        let device = crate::profile::Profile::of(target).unwrap().device();
+    for target in crate::profile::testing::Machine::all() {
+        let device = target.profile().unwrap().device();
         let lines = tops_near(&held, target, foot);
         assert_eq!(lines.len(), 1, "{target}");
         assert_eq!(tops_near(&split, target, foot), lines, "{target}");
@@ -388,8 +393,8 @@ fn carries_the_rest_of_a_split_rows_last_part_to_the_rows_below_it() {
     );
     let held = lined_table(&[("", &[&exact_lines(&["b"])]), (row, &[&p("c")])], 15840);
     let mut rested = false;
-    for target in crate::Target::all() {
-        let device = crate::profile::Profile::of(target).unwrap().device();
+    for target in crate::profile::testing::Machine::all() {
+        let device = target.profile().unwrap().device();
         for end in [1134 + 240, 1134 + 480] {
             let near = Length::from_twips(end).unwrap();
             let lines = tops_near(&held, target, near);
@@ -433,7 +438,7 @@ fn carries_the_rests_of_a_split_rows_top_into_its_cells() {
     let alone = lined_table_below(&[("", &[&upper]), ("", &[&lower])], 15840, 1194);
     let foot = Length::from_twips(1194 + 480).unwrap();
     let mut apart = false;
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let lines = tops_near(&held, target, foot);
         assert_eq!(lines.len(), 1, "{target}");
         assert_eq!(tops_near(&split, target, foot), lines, "{target}");

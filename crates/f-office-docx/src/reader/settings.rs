@@ -161,7 +161,7 @@ impl ReaderSettings {
         }
     }
 
-    /// The reader's settings of the base target, with its quirk `BuiltInList` as
+    /// The reader's settings of the test device, with its quirk `BuiltInList` as
     /// `built_in_list`, as the tests choose it.
     #[cfg(test)]
     pub(crate) fn with_built_in_list(built_in_list: BuiltInList) -> Self {
@@ -171,7 +171,7 @@ impl ReaderSettings {
         }
     }
 
-    /// The reader's settings of the base target, as the tests start from them.
+    /// The reader's settings of the test device, as the tests start from them.
     #[cfg(test)]
     pub(crate) fn base() -> Self {
         Self::of(&crate::grid::base_quirks())
