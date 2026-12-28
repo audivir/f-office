@@ -263,6 +263,13 @@ pub enum OutlineCommand {
 pub trait Fonts {
     /// Returns the face for a family and style, if the caller has one.
     fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace>;
+    /// Returns a session-scoped in-memory SVG font database extended on demand with any font
+    /// families and characters referenced by one SVG's text (`needs`), or `None` when none is
+    /// provided.
+    fn svg_fonts(&self, needs: &f_office_svg::SvgTextNeeds) -> Option<f_office_svg::SvgFonts> {
+        let _ = needs;
+        None
+    }
     /// Returns the face for a family that stands for another font name, such as the first
     /// font of a name that lists fonts. Word lays out such a face with the font's own line
     /// metrics, so a caller that gives other line metrics for a family in `face` leaves them

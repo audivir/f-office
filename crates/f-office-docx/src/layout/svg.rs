@@ -1,20 +1,18 @@
 //! Vector SVG pictures (`asvg:svgBlip` dual form and bare `.svg` blips).
 //!
-//! Lowers SVG pictures via `f-office-svg` into display-list vector items (`Path`, `Gradient`,
-//! `Image`, `Group`) and shapes SVG `<text>` runs through the layout's own `Shaper`. When a
-//! dual-blip SVG fails to parse or uses an unsupported feature (such as filters, masks, or
-//! patterns), layout falls back cleanly to the paired raster image in `a:blip`.
+//! Lowers SVG pictures via `f-office-svg` (with `usvg` `features = ["text"]`) into display-list
+//! vector items (`Path`, `Gradient`, `Image`, `Group`) in SVG painting order. When a dual-blip
+//! SVG fails to parse or uses an unsupported feature (such as filters, masks, or patterns), layout
+//! falls back cleanly to the paired raster image in `a:blip`.
 
 use f_office_paint::{
-    FillRule, Glyph as PaintGlyph, GlyphRun, Group, GroupClip, GroupPlaces, ImageFormat, Item,
-    PathCommand, Point,
+    FillRule, Group, GroupClip, GroupPlaces, ImageFormat, Item, PathCommand, Point,
 };
-use f_office_svg::{Drawing, Frame, PlayOptions, SvgText, TextAnchor};
-use f_office_units::{Length, div_round, div_round_i128};
+use f_office_svg::{Drawing, Frame, PlayOptions};
+use f_office_units::{Length, div_round_i128};
 
 use super::{Layout, decisions};
 use crate::picture::Picture;
-use crate::props::{FontRef, RunProps};
 
 impl Layout<'_> {
     /// Plays an SVG picture (`asvg:svgBlip` or bare `.svg`) into a display-list group, or returns
@@ -71,7 +69,10 @@ impl Layout<'_> {
         let Some(bytes) = svg_image.load_bytes() else {
             return (!has_raster_fallback).then(Vec::new);
         };
-        let Ok(played) = decisions::play_svg(&self.context.quirks, &bytes, frame, &opts) else {
+        let fonts = self.shaper.fonts();
+        let Ok(played) = decisions::play_svg(&self.context.quirks, &bytes, frame, &opts, |needs| {
+            fonts.svg_fonts(needs)
+        }) else {
             return (!has_raster_fallback).then(Vec::new);
         };
         self.output
@@ -80,7 +81,7 @@ impl Layout<'_> {
                 part: picture.part.clone(),
                 warning,
             });
-        let items = self.svg_drawings(played.value);
+        let items = svg_drawings(played.value);
         let clip = svg_shown_clip(picture, (x, top), shown);
         Some(vec![Item::Group(Group {
             items,
@@ -90,96 +91,30 @@ impl Layout<'_> {
             mask: None,
         })])
     }
+}
 
-    /// Lowers a list of [`Drawing`] values from `f-office-svg` into display-list items.
-    fn svg_drawings(&mut self, drawings: Vec<Drawing>) -> Vec<Item> {
-        let mut items = Vec::with_capacity(drawings.len());
-        for drawing in drawings {
-            match drawing {
-                Drawing::Item(item) => items.push(item),
-                Drawing::Text(text) => {
-                    if let Some(item) = self.svg_text(&text) {
-                        items.push(item);
-                    }
+/// Lowers a list of [`Drawing`] values from `f-office-svg` into display-list items.
+fn svg_drawings(drawings: Vec<Drawing>) -> Vec<Item> {
+    let mut items = Vec::with_capacity(drawings.len());
+    for drawing in drawings {
+        match drawing {
+            Drawing::Item(item) => items.push(item),
+            Drawing::Clipped(clipped) => {
+                let inner = svg_drawings(clipped.drawings);
+                if !inner.is_empty() {
+                    items.push(Item::Group(Group {
+                        items: inner,
+                        clip: Some(clipped.clip),
+                        places: GroupPlaces::Own,
+                        opacity: f_office_paint::Opacity::FULL,
+                        mask: None,
+                    }));
                 }
-                Drawing::Clipped(clipped) => {
-                    let inner = self.svg_drawings(clipped.drawings);
-                    if !inner.is_empty() {
-                        items.push(Item::Group(Group {
-                            items: inner,
-                            clip: Some(clipped.clip),
-                            places: GroupPlaces::Own,
-                            opacity: f_office_paint::Opacity::FULL,
-                            mask: None,
-                        }));
-                    }
-                }
-                _ => {}
             }
+            _ => {}
         }
-        items
     }
-
-    /// Shapes one [`SvgText`] run using the document's font database and shaper.
-    fn svg_text(&mut self, text: &SvgText) -> Option<Item> {
-        if text.text.is_empty() || text.size <= Length::ZERO {
-            return None;
-        }
-        let props = RunProps {
-            font_ascii: Some(FontRef::Name(text.family.clone())),
-            font_hansi: Some(FontRef::Name(text.family.clone())),
-            bold: Some(text.bold),
-            italic: Some(text.italic),
-            size: Some(1),
-            ..RunProps::default()
-        };
-        let face_idx = self.shaper.line_face(&props)?;
-        let &found = self.shaper.faces().get(face_idx)?;
-        let per_em = i64::from(found.metrics.units_per_em.max(1));
-        let em = text.size.units();
-        let fonts = self.shaper.fonts();
-        let mut raw_glyphs: Vec<(u32, Length)> = Vec::new();
-        let mut total = Length::ZERO;
-        for ch in text.text.chars() {
-            let gid = fonts.glyph(found.font, ch).unwrap_or(0);
-            let adv_units = i64::from(fonts.advance(found.font, gid).unwrap_or(0));
-            let adv = Length::from_units(div_round(adv_units * em, per_em));
-            raw_glyphs.push((gid, total));
-            total += adv;
-        }
-        if raw_glyphs.is_empty() {
-            return None;
-        }
-        let anchor_shift = match text.anchor {
-            TextAnchor::Middle => -total.div_round(2),
-            TextAnchor::End => -total,
-            _ => Length::ZERO,
-        };
-        let start_x = text.x + anchor_shift;
-        let glyphs = raw_glyphs
-            .into_iter()
-            .map(|(id, offset)| PaintGlyph {
-                id,
-                x: start_x + offset,
-                y: text.y,
-                text_start: 0,
-                text_end: 0,
-            })
-            .collect();
-        // Word converts SVG <text> through its metafile path with space-only ToUnicode entries,
-        // keeping the glyphs graphic-only rather than adding document text lines.
-        Some(Item::Glyphs(GlyphRun {
-            font: found.font,
-            size: text.size,
-            color: text.color,
-            text: String::new(),
-            glyphs,
-            outline: None,
-            filled: true,
-            effect: false,
-            turn: text.turn,
-        }))
-    }
+    items
 }
 
 /// Insets an SVG [`Frame`] to match the Word for Windows 600 DPI US Letter EMF Form `XObject`

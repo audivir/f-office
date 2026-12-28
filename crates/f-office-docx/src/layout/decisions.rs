@@ -3669,6 +3669,7 @@ pub(in crate::layout) fn play_svg(
     bytes: &[u8],
     frame: f_office_svg::Frame,
     opts: &f_office_svg::PlayOptions,
+    get_fonts: impl FnOnce(&f_office_svg::SvgTextNeeds) -> Option<f_office_svg::SvgFonts>,
 ) -> Result<f_office_svg::Warned<Vec<f_office_svg::Drawing>>, f_office_svg::SvgError> {
     let frame = match emf_span(quirks, false) {
         f_office_emf::FrameSpan::InclusivePlain => {
@@ -3676,7 +3677,7 @@ pub(in crate::layout) fn play_svg(
         }
         f_office_emf::FrameSpan::Frame | f_office_emf::FrameSpan::WholePixels => frame,
     };
-    f_office_svg::play(bytes, frame, opts)
+    f_office_svg::play_with_fonts(bytes, frame, opts, get_fonts)
 }
 
 /// Plays an EMF picture into `frame` using the target's `EmfFrameSpan` rule: under

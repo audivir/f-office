@@ -102,11 +102,6 @@ impl Affine {
             y: units_to_length(py)?,
         })
     }
-
-    /// Approximate vertical scale factor (for font sizing).
-    pub(crate) fn vertical_scale(self) -> f64 {
-        self.xy.hypot(self.yy)
-    }
 }
 
 struct Lowerer<'a> {
@@ -180,7 +175,9 @@ impl Lowerer<'_> {
                 Node::Image(img) => {
                     self.lower_image(img, opacity, &mut children)?;
                 }
-                Node::Text(_) => {}
+                Node::Text(text) => {
+                    children.extend(self.lower_group(text.flattened(), opacity, depth + 1)?);
+                }
             }
         }
         if children.is_empty() {
@@ -265,7 +262,16 @@ impl Lowerer<'_> {
                         commands.extend(cmds);
                     }
                 }
-                Node::Image(_) | Node::Text(_) => {}
+                Node::Image(_) => {}
+                Node::Text(text) => {
+                    self.append_clip_nodes(
+                        text.flattened(),
+                        base_ts,
+                        depth + 1,
+                        commands,
+                        fill_rule,
+                    )?;
+                }
             }
         }
         Ok(())

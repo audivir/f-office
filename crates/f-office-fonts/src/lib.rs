@@ -351,6 +351,14 @@ impl FontDb {
         Some((face.data()?, face.index))
     }
 
+    /// Returns the bytes of the font file that holds `id` if it is already loaded in memory
+    /// (without reading a folder file from disk), with the index of the face in it.
+    #[must_use]
+    pub fn loaded_data(&self, id: FontId) -> Option<(&FontBytes, u32)> {
+        let face = self.face(id)?;
+        Some((&face.source.already_loaded()?.data, face.index))
+    }
+
     /// Returns the SHA-256 of the font file that holds a face: of the bytes that
     /// [`FontDb::data`] gives, which the faces of a collection share.
     ///

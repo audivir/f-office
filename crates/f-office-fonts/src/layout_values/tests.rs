@@ -491,7 +491,7 @@ fn keeps_the_characters_of_a_range() {
 
 /// The public methods of the database that give no layout value of a face, each with the
 /// reason.
-const NOT_LAYOUT_VALUES: [(&str, &str); 27] = [
+const NOT_LAYOUT_VALUES: [(&str, &str); 28] = [
     (
         "persian_form",
         "reads the Persian forms (locl) of the separators in the numbers of chart labels",
@@ -524,6 +524,10 @@ const NOT_LAYOUT_VALUES: [(&str, &str); 27] = [
     ("is_empty", "counts the faces"),
     ("faces", "lists the faces"),
     ("data", "gives the bytes of a face's file"),
+    (
+        "loaded_data",
+        "gives the bytes of a face's file if already loaded in memory",
+    ),
     ("file_sha256", "gives the checksum of a face's file"),
     ("origin", "says where a face came from"),
     (

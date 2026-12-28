@@ -198,6 +198,11 @@ impl FolderFile {
             .map_err(|cause| *cause)
     }
 
+    /// The loaded file only if it is already in memory, never triggering a disk read.
+    pub(crate) fn already_loaded(&self) -> Option<&LoadedFile> {
+        self.loaded.get().and_then(|res| res.as_ref().ok())
+    }
+
     /// The font that the character map of the face `index` reads from: the face's font when the
     /// file's bytes have loaded, and otherwise a font of the face's `cmap` table alone, read from
     /// the file at the first call, or `None` when that table does not read.
