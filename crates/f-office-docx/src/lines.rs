@@ -5150,10 +5150,14 @@ fn word_end_with(pieces: &[Piece], i: usize, frame: &Frame, break_auto_hyphen: b
     word_end_with_joined(pieces, i, frame, break_auto_hyphen).0
 }
 
-/// Skips zero-width equation sizing struts starting at `at`, returning the first index after
-/// them so a structure's strut stays with the structure when a word ends after it.
-fn skip_math_struts(pieces: &[Piece], mut at: usize) -> usize {
-    while matches!(pieces.get(at), Some(Piece::MathStrut(_))) {
+/// Skips the marks without width starting at `at`, the anchor and the mark of a comment and the
+/// sizing struts, returning the first index after them, so that they stay with what they follow
+/// when a word ends after it and never let a word end by themselves.
+fn skip_marks(pieces: &[Piece], mut at: usize) -> usize {
+    while matches!(
+        pieces.get(at),
+        Some(Piece::MathStrut(_) | Piece::Strut(_) | Piece::Comment(_))
+    ) {
         at += 1;
     }
     at
@@ -5181,7 +5185,7 @@ fn word_end_with_joined(
                     ) =>
             {
                 j += 1;
-                let after = skip_math_struts(pieces, j);
+                let after = skip_marks(pieces, j);
                 let breaks_after = (matches!(g.space, SpaceKind::Operator { .. })
                     && !pieces.get(after).is_some_and(is_operator_space))
                     || (break_auto_hyphen && is_hyphen_point(g.ch))
@@ -5200,6 +5204,7 @@ fn word_end_with_joined(
             Some(
                 Piece::BorderPad(_)
                 | Piece::Shift(_)
+                | Piece::Comment(_)
                 | Piece::Strut(_)
                 | Piece::Bar { .. }
                 | Piece::Vinculum { .. }
@@ -7217,6 +7222,34 @@ mod tests {
         assert_eq!(texts(&kept), vec!["日本語", "文、字"]);
         let free = break_lines(&mark, &with(Some(Kinsoku::FREE)));
         assert_eq!(texts(&free), vec!["日本語文", "、字"]);
+    }
+
+    #[test]
+    fn a_comment_changes_no_line_break() {
+        let frame = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Japanese,
+            )),
+            ..frame(40)
+        };
+        // Each text with its lines and the glyph before which the comment stands.
+        for (text, at, lines) in [
+            ("ab cdef", 5, ["ab ", "cdef"]),
+            ("日本語「文字", 4, ["日本語", "「文字"]),
+            ("日本語文、字", 4, ["日本語", "文、字"]),
+            ("日本語文字", 4, ["日本語文", "字"]),
+        ] {
+            let mut pieces = glyphs(text);
+            assert_eq!(texts(&break_lines(&pieces, &frame)), lines);
+            pieces.insert(at, Piece::Comment(super::CommentIndex::new(0)));
+            pieces.insert(at, Piece::Strut(FaceIndex::nth(0)));
+            // `texts` gives a piece without text as a bar.
+            let marked = texts(&break_lines(&pieces, &frame))
+                .iter()
+                .map(|line| line.replace('|', ""))
+                .collect::<Vec<_>>();
+            assert_eq!(marked, lines, "{text}");
+        }
     }
 
     #[test]

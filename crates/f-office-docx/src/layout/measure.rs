@@ -2453,8 +2453,9 @@ impl Layout<'_> {
     /// (`GapIsland::NoteMark`) never receive automatic spacing on either side; inline equations
     /// (`GapIsland::Equation`) do not receive automatic spacing across their boundary with outer
     /// text while keeping automatic spacing between adjacent glyphs inside the equation; and
-    /// zero-width custom-mark footnote anchors (`Piece::Note(_, 0)`) are transparent so the
-    /// following custom-mark text keeps automatic spacing. A horizontal run that stands upright
+    /// zero-width custom-mark footnote anchors (`Piece::Note(_, 0)`), the anchor and the
+    /// mark of a comment (`Piece::Comment`, `Piece::Strut`) are transparent so the following text
+    /// keeps automatic spacing. A horizontal run that stands upright
     /// takes none on either side, and neither does a phonetic guide, whose base text keeps the
     /// automatic spacing between its own letters.
     fn auto_space(
@@ -2489,7 +2490,10 @@ impl Layout<'_> {
             if rubies::meets_edge(&measured.rubies, offset, index) {
                 prev_glyph = None;
             }
-            if matches!(piece, Piece::Note(_, 0)) {
+            if matches!(
+                piece,
+                Piece::Note(_, 0) | Piece::Comment(_) | Piece::Strut(_)
+            ) {
                 continue;
             }
             let Piece::Glyph(b) = piece else {
@@ -6913,6 +6917,21 @@ mod tests {
                 ('a', false),
                 ('標', false),
             ]
+        );
+    }
+
+    #[test]
+    fn a_comment_keeps_the_auto_space_across_its_mark() {
+        let spaced = |mark: &str| {
+            measure_ea_auto_space(&format!(
+                "<w:r><w:t>氣</w:t></w:r>{mark}<w:r><w:t>1標</w:t></w:r>"
+            ))
+        };
+        let plain = spaced("");
+        assert!(plain[0].1 > f_office_units::Length::ZERO);
+        assert_eq!(
+            spaced(r#"<w:r><w:commentReference w:id="0"/></w:r>"#),
+            plain
         );
     }
 
