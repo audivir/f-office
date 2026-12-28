@@ -219,25 +219,27 @@ impl Layout<'_> {
     ) {
         // The row's drawings that lie outside their cells count from where it first lies.
         let outer = self.start_row_top();
-        self.row_in_place(shape, index, paginate, merges);
+        let first = self.row_starts_page(index, merges);
+        self.row_in_place(shape, index, paginate, merges, first);
         self.end_row_top(outer);
     }
 
     /// Lays out a row at the current place, as [`Self::row`] says. A row that the wrap of a
     /// drawing anchored in the table outside its cell meets moves beside or below the wrap,
-    /// and is laid out there again.
+    /// and is laid out there again. `first` records whether the row started the page with
+    /// nothing placed above it, and stays true across intra-page wrap moves so a row that
+    /// already started an empty page never loops onto another empty page.
     fn row_in_place(
         &mut self,
         shape: &mut Shape,
         index: usize,
         paginate: bool,
         merges: &mut Merges,
+        first: bool,
     ) {
         let mark = self.row_mark();
         let top = self.y;
         let rest = self.twips_here();
-        // Whether the row is the first thing on its page, before its own lines stand there.
-        let first = self.row_starts_page(index, merges);
         let open = merges.open.clone();
         // The vertical lines of the row above, which the trial replaces with the row's own.
         let lines_above = merges.lines.clone();
@@ -259,7 +261,10 @@ impl Layout<'_> {
         // A row that ends the page needs room for the line of its outer edge below it.
         let below = shape.foot_border(index);
         // A row ends above the footnotes of its page, as a line does.
-        let moved = self.row_move(shape, (top, height));
+        let (moved, held) = self.row_move(shape, index, (top, height), first);
+        if let Some(end) = held {
+            self.hold_row_end(end);
+        }
         let fits = moved.is_none()
             && (!paginate || self.row_fits(merges, index, (top, height, below), carries));
         let added_notes = self.notes_height() > notes_before;
@@ -282,6 +287,7 @@ impl Layout<'_> {
             && self.try_whole_row_with_note_split(
                 shape,
                 index,
+                first,
                 (
                     top,
                     rest,
@@ -296,40 +302,18 @@ impl Layout<'_> {
         if let Some(moved) = moved {
             let below_row = index > 0 && self.page_edges(index, merges).above == Above::Row;
             self.move_row(shape, (index, top, below_row), &moved);
-            return self.row_in_place(shape, index, paginate, merges);
+            return self.row_in_place(shape, index, paginate, merges, first);
         }
         // The header rows that repeat above a row with `w:cantSplit` whose rest does not fit
         // below them give way to it, where the target says so: the row starts at the page's top.
         let page = self.cant_split_page(shape, index);
         if page == Some(CantSplitPage::HeadersGiveWay) && self.leave_out_headers(index, merges) {
-            return self.row_in_place(shape, index, paginate, merges);
+            return self.row_in_place(shape, index, paginate, merges, true);
         }
         // A region of turned text does not stay open over the page break: its text turns over
         // its part on this page, and its part on the next page holds none.
         merges.cut_turned();
-        // From mode 15, `w:cantSplit` does not keep a row whole in a table with `w:tblpPr`,
-        // while a kept inline body row stays whole rather than splitting on a non-empty page.
-        // A row that is the first thing on its page splits with `w:cantSplit` or keep-next too:
-        // it is taller than the page, unless the target keeps a row with `w:cantSplit` whole
-        // there in the document's mode.
-        let placed = self.placed_row_splits(shape);
-        let (kept_whole, modern) = self.kept_row_stays_whole(shape, index);
-        let cant_split = shape
-            .grid
-            .table
-            .rows
-            .get(index)
-            .is_some_and(|row| row.cant_split);
-        let first_splits = first && page != Some(CantSplitPage::StaysWhole);
-        let splits = shape
-            .grid
-            .table
-            .rows
-            .get(index)
-            .is_some_and(|_| placed || first_splits || (!cant_split && !kept_whole))
-            && (first || self.minimum_fits(shape, (index, top), merges));
-        let defer_first_notes =
-            !placed && first && (cant_split || kept_whole) && modern && self.page_notes.is_empty();
+        let (splits, defer_first_notes) = self.row_split_policy(shape, index, merges, first, page);
         if splits
             && self.split_row(
                 shape,
@@ -352,6 +336,37 @@ impl Layout<'_> {
             return self.row_on_new_page(shape, index, paginate, merges);
         }
         self.row_here(shape, index, merges);
+    }
+
+    /// Returns `(splits, defer_first_notes)` for row `index` at `self.y`: whether the row may
+    /// split across the page break and whether part 0 defers footnotes onto part 1.
+    fn row_split_policy(
+        &self,
+        shape: &Shape,
+        index: usize,
+        merges: &Merges,
+        first: bool,
+        page: Option<CantSplitPage>,
+    ) -> (bool, bool) {
+        let placed = self.placed_row_splits(shape);
+        let (kept_whole, modern) = self.kept_row_stays_whole(shape, index);
+        let cant_split = shape
+            .grid
+            .table
+            .rows
+            .get(index)
+            .is_some_and(|row| row.cant_split);
+        let first_splits = first && page != Some(CantSplitPage::StaysWhole);
+        let splits = shape
+            .grid
+            .table
+            .rows
+            .get(index)
+            .is_some_and(|_| placed || first_splits || (!cant_split && !kept_whole))
+            && (first || self.minimum_fits(shape, (index, self.y), merges));
+        let defer_first_notes =
+            !placed && first && (cant_split || kept_whole) && modern && self.page_notes.is_empty();
+        (splits, defer_first_notes)
     }
 
     /// Whether `w:cantSplit` leaves a row whole on a non-empty page in `shape`'s table: it does
@@ -428,6 +443,7 @@ impl Layout<'_> {
         &mut self,
         shape: &mut Shape,
         index: usize,
+        first: bool,
         (top, rest, row_bottom, base_limit): (Length, Option<i64>, Length, Length),
         (mark, merges, open, lines_above): (
             &crate::layout::columns::RowMark,
@@ -441,7 +457,7 @@ impl Layout<'_> {
         let height = self.row_at(shape, index, top, merges, false);
         let state = self.whole_row_notes.take();
         let below = shape.foot_border(index);
-        let moved = self.row_move(shape, (top, height));
+        let (moved, _) = self.row_move(shape, index, (top, height), first);
         let slack = self.page_notes.part.map_or(Length::ZERO, |p| p.slack);
         let ok = moved.is_none()
             && state.is_some_and(|s| !s.invalid)
