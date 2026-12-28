@@ -3896,19 +3896,22 @@ impl<'a> Shaper<'a> {
     }
 
     /// The `FontId` and em of the math font for `props`, replacing the vertical line-height
-    /// fields of `chosen.metrics` with the math font's when a math run draws in another font.
+    /// fields of `chosen.metrics` with the math font's when a math run (including `m:nor`) draws
+    /// in another font.
     fn math_metrics_for(
         &self,
         slot: Option<&FontRef>,
         props: &RunProps,
         chosen: &mut ChosenFace,
     ) -> (FontId, i64) {
-        if props.math == Some(true)
+        if props.math.is_some()
             && !self.is_math_font_slot(slot, props)
             && let Some((math_font, math_metrics)) = self.math_font_base(props)
         {
             apply_math_line_metrics(&mut chosen.metrics, math_metrics);
-            return (math_font, i64::from(math_metrics.units_per_em.max(1)));
+            if props.math == Some(true) {
+                return (math_font, i64::from(math_metrics.units_per_em.max(1)));
+            }
         }
         (chosen.font, i64::from(chosen.metrics.units_per_em.max(1)))
     }
@@ -6658,12 +6661,13 @@ impl<'a> Shaper<'a> {
     /// the `MathLeading` of the math font `font`, with `em` units per em, at the size of the
     /// equation above it, when the font has a `MATH` table; a part of a fraction of an inline
     /// equation in a font without one, the room of its ink below the line; on a target
-    /// whose quirk variant is `ScriptRoom::Ink` a superscript or a subscript outside a
-    /// fraction, of an inline equation or a display, the room of its font's lines and of its
-    /// ink with the same `MathLeading` above it; and a math run whose full size differs from
-    /// the equation's outermost control size, the room of its ink with the same `MathLeading`.
-    /// A run in a font without a `MATH` table, such as a run of normal text, takes the
-    /// `MathLeading` of the equation's math font where the target's `LeadingFont` says.
+    /// whose quirk variant is `ScriptRoom::Ink` a superscript, subscript, or math base run
+    /// (including `m:nor`) outside a fraction, of an inline equation or a display, the room of
+    /// its font's lines and of its ink with the same `MathLeading` above it; and a math run
+    /// whose full size differs from the equation's outermost control size, the room of its ink
+    /// with the same `MathLeading`. A run in a font without a `MATH` table, such as a run of
+    /// normal text, takes the `MathLeading` of the equation's math font where the target's
+    /// `LeadingFont` says.
     fn math_room(&self, props: &RunProps, in_fraction: bool, font: FontId, em: i64) -> MathRoom {
         let operator = props
             .math_script
@@ -6673,7 +6677,7 @@ impl<'a> Shaper<'a> {
             .math_script
             .is_some_and(crate::props::MathScript::in_script);
         let off_equation_size = Self::is_off_equation_size(props);
-        let is_math = props.math == Some(true);
+        let is_math = props.math.is_some();
         self.settings.math_room(
             (
                 operator,

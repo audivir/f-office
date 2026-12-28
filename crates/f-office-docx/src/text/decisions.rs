@@ -1367,9 +1367,10 @@ impl ShaperSettings {
     /// (`EquationMathFont`). The room of the ink with the leading above it for an operator, a
     /// part and, under `DisplayFractionRoom::Ink`, a part of a display's fraction; under
     /// `ScriptRoom::Ink` the room of the font's lines and of the ink for a script outside a
-    /// fraction (and for any math run whose own font has a `MATH` table), but of the ink alone
-    /// for one of another size than its equation; without a leading the room of the ink below the
-    /// line for a part; and otherwise the room of the font's lines.
+    /// fraction (and for any math run, including `m:nor`, whose own font has a `MATH` table or
+    /// borrows the equation's math font under `LeadingFont::EquationMathFont`), but of the ink
+    /// alone for one of another size than its equation; without a leading the room of the ink
+    /// below the line for a part; and otherwise the room of the font's lines.
     pub(super) fn math_room(
         self,
         (operator, part, in_fraction, in_script, off_equation_size, is_math): (
@@ -1400,7 +1401,7 @@ impl ShaperSettings {
         };
         let explicit = operator || part || display_part || script || off_equation_size;
         let leading = (explicit || math_base)
-            .then(|| own().or_else(|| (explicit && borrows).then(equation).flatten()))
+            .then(|| own().or_else(|| borrows.then(equation).flatten()))
             .flatten();
         match leading {
             Some(leading)

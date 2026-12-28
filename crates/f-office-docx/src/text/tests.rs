@@ -7055,12 +7055,10 @@ fn gives_a_math_base_run_lines_and_ink_room_under_script_room_ink() {
         room(&Operators, Some(true), ScriptRoom::FontLines),
         MathRoom::Lines
     );
-    // Non-equation runs falling back to a MATH-table font and m:nor runs keep font-line room.
+    // Non-equation runs falling back to a MATH-table font keep font-line room, while m:nor runs
+    // inside equations enter LinesAndInk alongside plain math runs.
     assert_eq!(room(&Operators, None, ScriptRoom::Ink), MathRoom::Lines);
-    assert_eq!(
-        room(&Operators, Some(false), ScriptRoom::Ink),
-        MathRoom::Lines
-    );
+    assert_eq!(room(&Operators, Some(false), ScriptRoom::Ink), both);
 }
 
 /// Fonts with the family `Text`, without a `MATH` table, and the math font `Cambria Math`, whose
@@ -7173,12 +7171,18 @@ fn gives_a_part_and_a_limit_of_normal_text_the_leading_of_the_math_font_under_it
             ink
         );
     }
-    let superscript = MathScript::default().inside(MathStep::Superscript, None);
+    let both = MathRoom::LinesAndInk {
+        leading: hundredths(150),
+    };
+    let inline = MathScript::default();
+    assert_eq!(
+        room_of_normal_text_under(LeadingFont::EquationMathFont, inline),
+        both
+    );
+    let superscript = inline.inside(MathStep::Superscript, None);
     assert_eq!(
         room_of_normal_text_under(LeadingFont::EquationMathFont, superscript),
-        MathRoom::LinesAndInk {
-            leading: hundredths(150),
-        }
+        both
     );
 }
 
