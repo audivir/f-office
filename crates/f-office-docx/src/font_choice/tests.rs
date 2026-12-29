@@ -2346,6 +2346,23 @@ fn compatifont_word_families_lists_real_word_names_and_excludes_cf_stand_ins() {
     );
 }
 
+#[test]
+fn takes_the_hhea_line_of_a_font_with_an_empty_win_line() {
+    for (_, profile, ..) in with_symbol_widths(SymbolFont::Wingdings, 0xFC) {
+        let fonts = profile.symbol_fonts();
+        let (_, widths) = fonts.get(SymbolFont::Wingdings).unwrap();
+        let mut metrics = widths.metrics;
+        metrics.hhea.ascender = 800;
+        metrics.hhea.descender = -250;
+        metrics.hhea.line_gap = 0;
+        let os2 = metrics.os2.as_mut().unwrap();
+        (os2.win_ascent, os2.win_descent) = (0, 0);
+        os2.use_typo_metrics = false;
+        let face = super::metrics_of(&metrics);
+        assert_eq!((face.line_top, face.descent), (800, 250));
+    }
+}
+
 /// Replaces `table_tag` in `font` with `table`, updating its offset and length in the SFNT table
 /// directory (the table is appended at the end, 4-byte aligned).
 fn with_table(font: &[u8], table_tag: [u8; 4], table: &[u8]) -> Vec<u8> {

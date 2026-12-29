@@ -981,6 +981,10 @@ value = "Joins"
 [quirks.MathBarDots]
 value = "Nearest"
 
+# An emoji without a color glyph in its own font takes the emoji font of macOS.
+[quirks.EmojiFont]
+value = "AppleColorEmoji"
+
 # The indents of a display equation in a right-to-left paragraph change sides as those of its
 # text do.
 [quirks.DisplayEquationIndents]
