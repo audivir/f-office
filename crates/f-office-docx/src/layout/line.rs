@@ -1588,6 +1588,52 @@ impl Layout<'_> {
         }
     }
 
+    /// Where [`Self::placed_line_baseline`] places `line` of a paragraph with `props`, with the
+    /// drop of a display equation ([`Self::display_drop`]), at `index` in the paragraph.
+    fn dropped_line_baseline(
+        &mut self,
+        (line, index): (&Line, usize),
+        props: &ParaProps,
+        size: &LineBox,
+        before: Length,
+        rests: (i64, Option<i64>),
+    ) -> (Length, super::BaselineForm, Length) {
+        if index == 0 || self.at_body_top(before) {
+            self.display_drop = self.first_display_drop(line, props, before);
+        }
+        let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
+        let (base, form, offset) = self.placed_line_baseline(line, rule, size, before, rests);
+        (base + self.display_drop, form, offset)
+    }
+
+    /// How far below its lines a display equation is drawn, whose first line on the page, `line`,
+    /// has `before` of its paragraph's space above it. At the top of a page it stands on its
+    /// lines.
+    fn first_display_drop(&self, line: &Line, props: &ParaProps, before: Length) -> Length {
+        // quirk: DisplaySpaceBefore::Twice (src/quirks.rs)
+        let twice =
+            self.context.quirks.display_space_before == crate::quirks::DisplaySpaceBefore::Twice;
+        // a display that only shows letters of an equation elsewhere stands on its line.
+        let equation = props.internal.display_equation()
+            && (line.placed.iter()).any(|placed| {
+                matches!(&placed.piece, Piece::Glyph(glyph)
+                    if glyph.equation_text == crate::text::EquationText::Inside)
+            });
+        if twice && equation && !self.at_body_top(before) {
+            self.device.snap(before)
+        } else {
+            Length::ZERO
+        }
+    }
+
+    /// Whether a line at the cursor, below `before` of its paragraph's space, is the first of a
+    /// column that starts at the top of the page's body.
+    fn at_body_top(&self, before: Length) -> bool {
+        self.column.cell.is_none()
+            && self.column_top <= self.page_top(self.output.pages.len())
+            && self.y - before <= self.column_top
+    }
+
     /// Where the fills and lines of `line`'s runs start at the earliest, where they follow the
     /// steps of the line's glyphs ([`decisions::run_marks_follow_steps`]) and the line has a
     /// lead ([`Line::lead`]): its start without the lead, as the device lands it from the edge
@@ -1618,7 +1664,7 @@ impl Layout<'_> {
         self.pre_wrap_column_end = None;
         let rests = (self.y_rest, self.twips_here());
         let (base, form, unrounded_offset) =
-            self.placed_line_baseline(line, rule, &size, before, rests);
+            self.dropped_line_baseline((line, place.index), props, &size, before, rests);
         let (alignment, shift) = self.alignment_and_shift(line, props, place);
         let own = place.own_at_indent(alignment.starts_at_indent());
         // The left edge of the column lands on the device grid, and so does the line's start

@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Space before display equations**: on `word-win`, a display equation stands lower by the space before that its paragraph adds, and the text after it stays, as in Word for Windows. At the top of a page it stands on its line.
+- **Display equations after a page break**: a display equation that starts a page after a page break keeps the part of its space before that is larger than the space after of the paragraph before the break, as in Word, which leaves out that of text.
 - **Double and heavy lines on `word-mac`**: double, thick, dotted, and dashed underlines and double strikethrough take their own forms, as on `word-win`, instead of a single line.
 - **Colors of tracked changes on `word-mac`**: authors take Word's 20 colors in the order in which the document names them, and moved text is green with double lines, as on `word-win`.
 - **Scripts and page breaks on `word-mac`**: a superscript or subscript of a tall base, such as a fraction in parentheses, makes its line as high as its ink needs, and a paragraph with a page break before it keeps only the part of its space before that is larger than the space after of the paragraph above, as on `word-win`.
@@ -45,6 +47,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Prevent a stack overflow in compatibility mode 14 when a tall inline table row starts beside a header shape with top-and-bottom wrap.
 - Draw OpenType `cmap` format 14 variation-selector glyphs, center upright glyphs on ideograph frames, match localized installed font names, keep comments from altering line breaks or East Asian spacing, and refine Japanese and Chinese line breaking, fitted text, phonetic guides, and grid spacing (thanks @Ryujiyasu).
 - Improve equation spacing and placement for `m:nor` runs, `m:limLow`/`m:limUpp`, `m:func`, `m:nary`, `m:groupChr`, and hidden radical degrees, and preserve unbroken piece state when re-breaking lines around wraps and column changes.
+
+### Removed
+
+- Remove the preview `word-mac` and `word-web` layout targets and the `preview-targets` Cargo feature so Word for Windows (`word-win`) is the sole layout target.
 
 ## [0.15.0] - 2026-12-26
 
