@@ -33,6 +33,16 @@ use crate::tabs::Tabs;
 use crate::text::{BalancedAs, FaceIndex, RunTags, SpaceKind};
 use crate::warnings::Feature;
 
+/// Result of measuring and initially breaking a paragraph alongside its unbroken piece stream.
+pub(super) struct PreparedParagraph {
+    pub(super) lines: Vec<Line>,
+    pub(super) pieces: Vec<Piece>,
+    pub(super) para_mark_face: Option<FaceIndex>,
+    pub(super) features: RunFeatures,
+    pub(super) dropped_lead: bool,
+    pub(super) dropped_indents: bool,
+}
+
 use super::decisions;
 use super::{Layout, Resolved, Within};
 
@@ -1941,6 +1951,24 @@ impl Layout<'_> {
         resolved: &Resolved,
         drops_cell_lead: bool,
     ) -> (Vec<Line>, Option<FaceIndex>, RunFeatures, (bool, bool)) {
+        let prepared = self.prepare_with_pieces(paragraph, resolved, drops_cell_lead);
+        (
+            prepared.lines,
+            prepared.para_mark_face,
+            prepared.features,
+            (prepared.dropped_lead, prepared.dropped_indents),
+        )
+    }
+
+    /// As [`Self::prepare_with`], also returning the unbroken [`Piece`] stream so floating-wrap
+    /// and column-width re-breaks slice the original pieces instead of reconstructing them from
+    /// finalized lines.
+    pub(super) fn prepare_with_pieces(
+        &mut self,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+        drops_cell_lead: bool,
+    ) -> PreparedParagraph {
         let (mut pieces, mark_face, features, dropped_lead) = self.paragraph_pieces(
             paragraph,
             resolved,
@@ -1970,13 +1998,25 @@ impl Layout<'_> {
             if resolved.props.flags().continuous_break_end {
                 super::paragraph::drop_trailing_empty_break_line(&mut lines);
             }
-            if resolved.props.internal.continuous_page_break_end()
-                || self.suppress_trailing_page_break == Some(paragraph.id)
+            if (resolved.props.internal.continuous_page_break_end()
+                || self.suppress_trailing_page_break == Some(paragraph.id))
+                && super::paragraph::clear_trailing_continuous_page_break(&mut lines)
+                && pieces.last() == Some(&Piece::PageBreak)
             {
-                super::paragraph::clear_trailing_continuous_page_break(&mut lines);
+                pieces.pop();
+                if let Some(last) = lines.last_mut() {
+                    last.source.end = last.source.end.min(pieces.len());
+                }
             }
         }
-        (lines, mark_face, features, (dropped_lead, dropped_indents))
+        PreparedParagraph {
+            lines,
+            pieces,
+            para_mark_face: mark_face,
+            features,
+            dropped_lead,
+            dropped_indents,
+        }
     }
 
     /// Records in the numbering that the flow has laid out an earlier tab, when the paragraph of
@@ -1991,7 +2031,12 @@ impl Layout<'_> {
     /// Resets sticky East Asian glyph fallback at the start of each wrapped line (`lines[1..]`),
     /// since Word's font-linking fallback stickiness does not cross a line break.
     fn reset_line_start_sticky_fallback(&self, lines: &mut [Line]) {
-        for line in lines.iter_mut().skip(1) {
+        self.reset_line_start_sticky_fallback_from(lines, 1);
+    }
+
+    /// Resets sticky East Asian glyph fallback at the start of every line in `lines[skip..]`.
+    pub(super) fn reset_line_start_sticky_fallback_from(&self, lines: &mut [Line], skip: usize) {
+        for line in lines.iter_mut().skip(skip) {
             for placed in &mut line.placed {
                 let Piece::Glyph(glyph) = &mut placed.piece else {
                     break;

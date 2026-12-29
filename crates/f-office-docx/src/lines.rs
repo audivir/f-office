@@ -361,6 +361,10 @@ pub struct Line {
     pub(crate) operator_break_extra: Length,
     /// Whether the gaps between the line's letters take shares of its room.
     pub(crate) letter_gaps: LetterGaps,
+    /// Half-open index range into the unbroken input `pieces` slice passed to [`break_lines`]
+    /// covered by this line (including its anchor/display marks, any dropped soft hyphens, and
+    /// its ending break piece).
+    pub(crate) source: std::ops::Range<usize>,
 }
 
 /// Whether the gaps between the letters of a justified line of East Asian text take shares of its
@@ -497,6 +501,7 @@ impl Fit {
 impl Line {
     /// The pieces of `lines` in order, with the breaks that ended them, so that they can be
     /// broken into lines again.
+    #[cfg(test)]
     #[must_use]
     pub fn pieces(lines: &[Self]) -> Vec<Piece> {
         let mut pieces = Vec::new();
@@ -520,6 +525,52 @@ impl Line {
             }
         }
         pieces
+    }
+
+    /// Returns the unbroken slice of `source_pieces` covering `tail` so it can be re-broken
+    /// without losing end-of-line mutations (`trailing_auto_space`, `punctuation_half`,
+    /// `w:softHyphen`, inline border padding, or carried UAX #9 controls).
+    ///
+    /// Returns `(pieces, origin, prefix_len)` where `origin` is `tail`'s starting index in
+    /// `source_pieces` and `prefix_len` is the number of synthetic carry-over pieces prepended
+    /// (for a continued [`Piece::DisplayLine`] or open [`Piece::Bidi`] controls from earlier
+    /// lines). Pass `(origin, prefix_len)` to [`Self::shift_sources`] after re-breaking.
+    #[must_use]
+    pub(crate) fn rebreak_slice<'a>(
+        source_pieces: &'a [Piece],
+        tail: &[Self],
+    ) -> (std::borrow::Cow<'a, [Piece]>, usize, usize) {
+        let start = tail
+            .first()
+            .map_or(source_pieces.len(), |line| line.source.start);
+        let end = tail.last().map_or(start, |line| line.source.end);
+        let slice = source_pieces.get(start..end).unwrap_or_default();
+        let carry_display = tail
+            .first()
+            .and_then(|line| line.display_align)
+            .filter(|_| !matches!(slice.first(), Some(Piece::DisplayLine(_))));
+        let prefix_before = source_pieces.get(..start).unwrap_or_default();
+        let open_bidi = open_bidi_controls(prefix_before);
+        if carry_display.is_none() && open_bidi.is_empty() {
+            return (std::borrow::Cow::Borrowed(slice), start, 0);
+        }
+        let prefix_len = usize::from(carry_display.is_some()) + open_bidi.len();
+        let mut buf = Vec::with_capacity(prefix_len + slice.len());
+        if let Some(align) = carry_display {
+            buf.push(Piece::DisplayLine(align));
+        }
+        buf.extend(open_bidi.into_iter().map(Piece::Bidi));
+        buf.extend_from_slice(slice);
+        (std::borrow::Cow::Owned(buf), start, prefix_len)
+    }
+
+    /// Translates `lines`'s [`Self::source`] ranges from a re-broken slice back into the
+    /// paragraph's original `source_pieces` coordinates.
+    pub(crate) fn shift_sources(lines: &mut [Self], origin: usize, prefix_len: usize) {
+        for line in lines {
+            line.source.start = origin + line.source.start.saturating_sub(prefix_len);
+            line.source.end = origin + line.source.end.saturating_sub(prefix_len);
+        }
     }
 
     /// Whether the line is the first of several of its paragraph and holds only a page break,
@@ -2190,7 +2241,7 @@ pub fn break_lines(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
         .iter()
         .any(|piece| matches!(piece, Piece::Anchor(_) | Piece::DisplayLine(_)))
     {
-        let mut lines = break_pieces(pieces, frame);
+        let (mut lines, _) = break_pieces(pieces, frame, false);
         if has_bidi {
             carry_bidi_controls(&mut lines);
         }
@@ -2199,19 +2250,48 @@ pub fn break_lines(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
     let mut marks = Vec::new();
     let mut display_marks = Vec::new();
     let mut rest = Vec::with_capacity(pieces.len());
-    for piece in pieces {
+    let mut rest_to_orig = Vec::with_capacity(pieces.len());
+    for (orig_index, piece) in pieces.iter().enumerate() {
         match piece {
             Piece::Anchor(drawing) => marks.push((rest.len(), *drawing)),
             Piece::DisplayLine(align) => display_marks.push((rest.len(), *align)),
-            other => rest.push(*other),
+            other => {
+                rest_to_orig.push(orig_index);
+                rest.push(*other);
+            }
         }
     }
-    let mut lines = break_pieces(&rest, frame);
-    give_marks(&mut lines, &rest, &marks, &display_marks);
+    let (mut lines, placed_sources) = break_pieces(&rest, frame, !marks.is_empty());
+    give_marks(
+        &mut lines,
+        &placed_sources,
+        &marks,
+        &display_marks,
+        &rest_to_orig,
+        pieces.len(),
+    );
     if has_bidi {
         carry_bidi_controls(&mut lines);
     }
     lines
+}
+
+/// Returns still-open explicit UAX #9 bidirectional formatting controls after scanning `prefix`.
+fn open_bidi_controls(prefix: &[Piece]) -> Vec<crate::body::BidiControl> {
+    if !prefix.iter().any(|piece| matches!(piece, Piece::Bidi(_))) {
+        return Vec::new();
+    }
+    let mut open = Vec::new();
+    for piece in prefix {
+        if let Piece::Bidi(ctrl) = *piece {
+            if ctrl == crate::body::BidiControl::Pdf {
+                open.pop();
+            } else {
+                open.push(ctrl);
+            }
+        }
+    }
+    open
 }
 
 /// Prepends any still-open explicit UAX #9 bidirectional formatting controls from earlier lines
@@ -2246,72 +2326,41 @@ fn carry_bidi_controls(lines: &mut [Line]) {
 }
 
 /// Gives each anchor mark of `marks` and each per-line display-equation mark of `display_marks`
-/// (the index in `pieces` of the piece that it stands before) to the line(s) of `lines`, broken
-/// from `pieces`, that hold that piece. A line holds its placed pieces, the soft hyphens that it
-/// drops between them and the break that ends it; a mark after every piece goes to the last line.
+/// (the index in `rest` of the piece that it stands before) to the line(s) of `lines` that hold
+/// that piece, then maps each line's [`Line::source`] range from `rest` indices back to the
+/// original `pieces` indices.
 fn give_marks(
     lines: &mut [Line],
-    pieces: &[Piece],
+    placed_sources: &[Vec<usize>],
     marks: &[(usize, usize)],
     display_marks: &[(usize, DisplayLineAlign)],
+    rest_to_orig: &[usize],
+    orig_len: usize,
 ) {
-    let mut next = 0;
-    // For each line, the index in `pieces` of each placed piece and the index after its end.
-    let mut spans: Vec<(Vec<usize>, usize)> = Vec::with_capacity(lines.len());
-    for line in lines.iter() {
-        let find = |next: &mut usize, found: &dyn Fn(&Piece) -> bool| {
-            while pieces.get(*next).is_some_and(|piece| !found(piece)) {
-                *next += 1;
-            }
-            *next += 1;
-            *next - 1
-        };
-        let placed = line
-            .placed
-            .iter()
-            .map(|placed| {
-                if matches!(placed.piece, Piece::BorderPad(_)) {
-                    next
-                } else {
-                    find(&mut next, &|piece| same_piece(piece, &placed.piece))
-                }
-            })
-            .collect();
-        if line.end != LineEnd::Wrap && line.end != LineEnd::Split {
-            find(&mut next, &|piece| {
-                matches!(
-                    piece,
-                    Piece::LineBreak(_) | Piece::PageBreak | Piece::ColumnBreak
-                )
-            });
-        }
-        spans.push((placed, next));
-    }
+    let last_line = lines.len().saturating_sub(1);
     for &(before, drawing) in marks {
-        let index = spans
+        let index = lines
             .iter()
-            .position(|(_, end)| *end > before)
-            .unwrap_or(spans.len().saturating_sub(1));
-        let at = spans.get(index).map_or(0, |(placed, _)| {
-            placed.iter().filter(|&&at| at < before).count()
+            .position(|line| line.source.end > before)
+            .unwrap_or(last_line);
+        let at = placed_sources.get(index).map_or(0, |sources| {
+            sources.iter().filter(|&&at| at < before).count()
         });
         if let Some(line) = lines.get_mut(index) {
             line.anchors.push(LineAnchor { at, drawing });
         }
     }
-    give_display_marks(lines, &spans, display_marks);
+    give_display_marks(lines, display_marks);
+    remap_line_sources(lines, rest_to_orig, orig_len);
 }
 
-fn give_display_marks(
-    lines: &mut [Line],
-    spans: &[(Vec<usize>, usize)],
-    display_marks: &[(usize, DisplayLineAlign)],
-) {
+fn give_display_marks(lines: &mut [Line], display_marks: &[(usize, DisplayLineAlign)]) {
+    let last_line = lines.len().saturating_sub(1);
     for &(before, align) in display_marks {
-        let mut index = spans
+        let mut index = lines
             .iter()
-            .position(|(_, end)| *end > before)
-            .unwrap_or(spans.len().saturating_sub(1));
+            .position(|line| line.source.end > before)
+            .unwrap_or(last_line);
         while let Some(line) = lines.get_mut(index) {
             line.display_align = Some(align);
             if !matches!(line.end, LineEnd::Wrap | LineEnd::Split) {
@@ -2322,17 +2371,20 @@ fn give_display_marks(
     }
 }
 
-/// Whether a placed piece is the piece `piece` of the pieces that were broken: a soft hyphen
-/// or an automatic hyphenation point at the end of a wrapped line shows as a hyphen-minus.
-fn same_piece(piece: &Piece, placed: &Piece) -> bool {
-    match (piece, placed) {
-        (Piece::Glyph(glyph), Piece::Glyph(shown)) if is_hyphen_point(glyph.ch) => {
-            Glyph {
-                ch: shown.ch,
-                ..*glyph
-            } == *shown
-        }
-        _ => piece == placed,
+fn remap_line_sources(lines: &mut [Line], rest_to_orig: &[usize], orig_len: usize) {
+    let mut prev_orig_end = 0;
+    let total = lines.len();
+    for (k, line) in lines.iter_mut().enumerate() {
+        let rest_end = line.source.end;
+        let orig_end = if k + 1 == total {
+            orig_len
+        } else {
+            rest_end.checked_sub(1).map_or(0, |i| {
+                rest_to_orig.get(i).map_or(orig_len, |&orig| orig + 1)
+            })
+        };
+        line.source = prev_orig_end..orig_end;
+        prev_orig_end = orig_end;
     }
 }
 
@@ -2341,25 +2393,34 @@ fn same_piece(piece: &Piece, placed: &Piece) -> bool {
 /// has no place to break does not fit a line that it starts, the display loses the wrap
 /// indent: its pieces break again with no indent ([`Frame::display_wrap`]), and each of its
 /// lines says so ([`WrapIndent::Dropped`]).
-fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
-    let (lines, indent_fit) = break_pieces_once(pieces, frame);
+fn break_pieces(
+    pieces: &[Piece],
+    frame: &Frame,
+    track_placed_sources: bool,
+) -> (Vec<Line>, Vec<Vec<usize>>) {
+    let (lines, placed_sources, indent_fit) =
+        break_pieces_once(pieces, frame, track_placed_sources);
     if indent_fit == IndentFit::Fits {
-        return lines;
+        return (lines, placed_sources);
     }
     let mut flat = frame.clone();
     flat.equations = EquationLines::Display {
         wrap: Some(Length::ZERO),
     };
-    let (mut lines, _) = break_pieces_once(pieces, &flat);
+    let (mut lines, placed_sources, _) = break_pieces_once(pieces, &flat, track_placed_sources);
     for line in &mut lines {
         line.wrap_indent = WrapIndent::Dropped;
     }
-    lines
+    (lines, placed_sources)
 }
 
 /// Breaks pieces into lines for `frame`, with whether a part of a display equation did not fit
 /// a line that it started.
-fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) {
+fn break_pieces_once(
+    pieces: &[Piece],
+    frame: &Frame,
+    track_placed_sources: bool,
+) -> (Vec<Line>, Vec<Vec<usize>>, IndentFit) {
     let non_space_end = pieces
         .iter()
         .rposition(|piece| !is_trailing_space(piece))
@@ -2369,6 +2430,11 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         thai: ThaiText::None,
         lines: Vec::new(),
         line: Line::default(),
+        line_source_start: 0,
+        placed_sources: track_placed_sources.then(Vec::new),
+        finished_placed_sources: Vec::new(),
+        last_source_idx: 0,
+        last_tab_source: None,
         x: Length::ZERO,
         shrink: Length::ZERO,
         spaces: Length::ZERO,
@@ -2413,19 +2479,28 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         && breaker.line.placed.is_empty()
         && frame.breaking.page_break_mark == PageBreakMark::Dropped)
     {
-        settle_soft_hyphens(&mut breaker.line, false);
+        let mut placed_sources = breaker.placed_sources.as_mut().map(std::mem::take);
+        settle_soft_hyphens(&mut breaker.line, false, placed_sources.as_mut());
         strip_trailing_auto_space(&mut breaker.line);
-        close_line_borders(&mut breaker.line);
+        close_line_borders(&mut breaker.line, placed_sources.as_mut());
         breaker.line.operator_break_extra = breaker.leading_operator_extra;
+        breaker.line.source = breaker.line_source_start..pieces.len();
         let mut last = std::mem::take(&mut breaker.line);
         breaker.shrink_wp_tab(&mut last, false);
         breaker.lines.push(last);
+        if let Some(sources) = placed_sources {
+            breaker.finished_placed_sources.push(sources);
+        }
     }
     let letter_gaps = LetterGaps::of(frame.kinsoku);
     for line in &mut breaker.lines {
         line.letter_gaps = letter_gaps;
     }
-    (breaker.lines, breaker.indent_fit)
+    (
+        breaker.lines,
+        breaker.finished_placed_sources,
+        breaker.indent_fit,
+    )
 }
 
 /// Whether each part of a display equation that has no place to break fit the line that it
@@ -2473,6 +2548,17 @@ struct Breaker<'a> {
     thai: ThaiText,
     lines: Vec<Line>,
     line: Line,
+    /// Start index in `pieces` for the line currently being built.
+    line_source_start: usize,
+    /// Source index in `pieces` parallel to `self.line.placed`, populated (`Some`) only when the
+    /// paragraph holds anchor marks.
+    placed_sources: Option<Vec<usize>>,
+    /// Saved `placed_sources` for each finished line in `self.lines`.
+    finished_placed_sources: Vec<Vec<usize>>,
+    /// Source index of the most recently pushed real piece on the current line.
+    last_source_idx: usize,
+    /// Source index of the trailing tab at `self.line.placed.last()` if it came from `pieces`.
+    last_tab_source: Option<usize>,
     x: Length,
     /// How far the spaces placed on the line may shrink in all.
     shrink: Length,
@@ -2891,19 +2977,19 @@ struct RankMark<'a> {
 impl Breaker<'_> {
     fn step(&mut self, pieces: &[Piece], i: usize) -> usize {
         if self.forced_break == Some(i) {
-            self.finish(LineEnd::Wrap);
+            self.finish(LineEnd::Wrap, i);
         }
         match pieces.get(i) {
             Some(Piece::LineBreak(face)) => {
-                self.finish(LineEnd::Break(*face));
+                self.finish(LineEnd::Break(*face), i + 1);
                 i + 1
             }
             Some(Piece::PageBreak) => {
-                self.finish(LineEnd::PageBreak);
+                self.finish(LineEnd::PageBreak, i + 1);
                 i + 1
             }
             Some(Piece::ColumnBreak) => {
-                self.finish(LineEnd::ColumnBreak);
+                self.finish(LineEnd::ColumnBreak, i + 1);
                 i + 1
             }
             Some(piece @ (Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..))) => {
@@ -2922,7 +3008,7 @@ impl Breaker<'_> {
                 | Piece::Bidi(_)
                 | Piece::Clear),
             ) => {
-                self.push(piece, Length::ZERO);
+                self.push(piece, Length::ZERO, Some(i));
                 i + 1
             }
             Some(
@@ -2945,13 +3031,16 @@ impl Breaker<'_> {
         }
     }
 
-    fn finish(&mut self, end: LineEnd) {
+    fn finish(&mut self, end: LineEnd, source_end: usize) {
         let mut line = std::mem::take(&mut self.line);
-        settle_soft_hyphens(&mut line, false);
+        let mut placed_sources = self.placed_sources.as_mut().map(std::mem::take);
+        settle_soft_hyphens(&mut line, false, placed_sources.as_mut());
         strip_trailing_auto_space(&mut line);
         restore_trailing_punct_kerning(&mut line, self.restores_closed_punct_kern());
-        close_line_borders(&mut line);
+        close_line_borders(&mut line, placed_sources.as_mut());
         line.end = end;
+        line.source = self.line_source_start..source_end;
+        self.line_source_start = source_end;
         self.shrink_wp_tab(&mut line, end == LineEnd::Wrap);
         let (end_extra, next_extra) = if end == LineEnd::Wrap {
             trailing_operator_break_extra(&line)
@@ -2961,7 +3050,12 @@ impl Breaker<'_> {
         line.operator_break_extra = self.leading_operator_extra + end_extra;
         self.all_leading_page_breaks &= line.holds_only_page_break();
         self.lines.push(line);
+        if let Some(sources) = placed_sources {
+            self.finished_placed_sources.push(sources);
+        }
         self.leading_operator_extra = next_extra;
+        self.last_source_idx = source_end;
+        self.last_tab_source = None;
         self.x = Length::ZERO;
         self.thai = ThaiText::None;
         self.shrink = Length::ZERO;
@@ -3004,7 +3098,7 @@ impl Breaker<'_> {
             }
         }
         if tab && self.stop_past_end() {
-            self.finish(LineEnd::Wrap);
+            self.finish(LineEnd::Wrap, i);
         }
         let end = self
             .forced_break
@@ -3014,7 +3108,7 @@ impl Breaker<'_> {
         if tab {
             self.mark_past_end_text(piece, i, after);
         }
-        self.place_tab(piece, after);
+        self.place_tab(piece, Some(i), after);
         i + 1
     }
 
@@ -3058,10 +3152,12 @@ impl Breaker<'_> {
     /// A copy of the breaker without its finished lines, its mark, and its split-word cache.
     fn saved(&mut self) -> Box<Self> {
         let lines = std::mem::take(&mut self.lines);
+        let finished_sources = std::mem::take(&mut self.finished_placed_sources);
         let split_word = self.split_word.take();
         self.past_end_mark = None;
         let state = Box::new(self.clone());
         self.lines = lines;
+        self.finished_placed_sources = finished_sources;
         self.split_word = split_word;
         state
     }
@@ -3102,8 +3198,10 @@ impl Breaker<'_> {
             return None;
         }
         let lines = std::mem::take(&mut self.lines);
+        let finished_sources = std::mem::take(&mut self.finished_placed_sources);
         *self = *mark.state;
         self.lines = lines;
+        self.finished_placed_sources = finished_sources;
         self.forced_break = Some(at);
         Some(mark.index)
     }
@@ -3158,7 +3256,11 @@ impl Breaker<'_> {
         if self.continuation_indent() + self.x - hanging_operator_space(word) < indent {
             return;
         }
+        let lines = std::mem::take(&mut self.lines);
+        let finished_sources = std::mem::take(&mut self.finished_placed_sources);
         let mut state = self.clone();
+        self.lines = lines;
+        self.finished_placed_sources = finished_sources;
         state.relation_mark = None;
         self.relation_mark = Some(BreakerMark {
             index: end,
@@ -3194,8 +3296,10 @@ impl Breaker<'_> {
             Some(OperatorRank::Low) => {}
             Some(OperatorRank::Main) => {
                 let lines = std::mem::take(&mut self.lines);
+                let finished_sources = std::mem::take(&mut self.finished_placed_sources);
                 let mut state = self.clone();
                 self.lines = lines;
+                self.finished_placed_sources = finished_sources;
                 state.relation_mark = None;
                 state.rank_mark = None;
                 self.rank_mark = Some(RankMark {
@@ -3252,9 +3356,11 @@ impl Breaker<'_> {
             return None;
         }
         let finished = std::mem::take(&mut self.lines);
+        let finished_sources = std::mem::take(&mut self.finished_placed_sources);
         let indent_fit = self.indent_fit;
         *self = *state;
         self.lines = finished;
+        self.finished_placed_sources = finished_sources;
         self.indent_fit = indent_fit;
         self.forced_break = Some(index);
         Some(index)
@@ -3316,6 +3422,7 @@ impl Breaker<'_> {
         let index = self.line.placed.len();
         self.push_tab(
             &Piece::Tab(None),
+            None,
             (stop, None),
             (absolute, advance, room),
             after,
@@ -3549,7 +3656,7 @@ impl Breaker<'_> {
         (advance.max(Length::ZERO), room)
     }
 
-    fn place_tab(&mut self, piece: &Piece, after: &[Piece]) {
+    fn place_tab(&mut self, piece: &Piece, source: Option<usize>, after: &[Piece]) {
         let absolute = self.start() + self.x;
         let at_implicit = matches!(piece, Piece::Tab(_)) && self.is_at_implicit_decimal(absolute);
         if let ImplicitDecimal::Active(index) = self.implicit_decimal {
@@ -3558,7 +3665,13 @@ impl Breaker<'_> {
         let end = self.start() + self.width();
         let stop = self.stop_of(piece, absolute, at_implicit, end);
         let (advance, room) = self.tab_advance(stop, absolute, end, after);
-        self.push_tab(piece, (stop, stop.leader), (absolute, advance, room), after);
+        self.push_tab(
+            piece,
+            source,
+            (stop, stop.leader),
+            (absolute, advance, room),
+            after,
+        );
     }
 
     /// Places the tab `piece` of `advance` from `absolute` to `stop`, with `leader` filling its
@@ -3568,6 +3681,7 @@ impl Breaker<'_> {
     fn push_tab(
         &mut self,
         piece: &Piece,
+        source: Option<usize>,
         (stop, leader): (TabStop, Option<char>),
         (absolute, advance, room): (Length, Length, Length),
         after: &[Piece],
@@ -3575,7 +3689,8 @@ impl Breaker<'_> {
         let rounding = self.tab_rounding(stop, absolute, advance, after);
         self.room_rounding = self.limit_rounding(room, absolute + advance, rounding, after);
         self.room = room;
-        self.push(piece, advance);
+        self.push(piece, advance, source);
+        self.last_tab_source = source;
         self.tab_rounding = rounding;
         if let Some(placed) = self.line.placed.last_mut() {
             placed.leader = leader;
@@ -3679,7 +3794,7 @@ impl Breaker<'_> {
         }
         let end = cache.end;
         let word = pieces.get(i..end).unwrap_or(&[]);
-        Some(i + self.place_split(word))
+        Some(i + self.place_split(i, word))
     }
 
     /// Whether automatic hyphenation is active and eligible on the current empty line.
@@ -3704,7 +3819,7 @@ impl Breaker<'_> {
         had_joined_space: bool,
     ) -> usize {
         let word = pieces.get(i..end).unwrap_or(&[]);
-        let placed = self.place_split(word);
+        let placed = self.place_split(i, word);
         let next = i + placed;
         if next < end {
             let needs_cache = self
@@ -3767,7 +3882,7 @@ impl Breaker<'_> {
         let overflows = self.line.hung || !fit.fits();
         if overflows
             && !spaces
-            && self.place_hanging_word(word, (visible, rounding), ends_paragraph)
+            && self.place_hanging_word(i, word, (visible, rounding), ends_paragraph)
         {
             return end;
         }
@@ -3776,7 +3891,7 @@ impl Breaker<'_> {
             && !self.line.hung
             && let Some(point) = self.hyphen_point(word)
         {
-            return i + self.place_to_point(word, point, fit);
+            return i + self.place_to_point(i, word, point, fit);
         }
         if overflows
             && !spaces
@@ -3799,7 +3914,12 @@ impl Breaker<'_> {
         {
             return self.split_and_cache(pieces, i, end, had_joined_space || end != base_end);
         }
-        self.place_whole_word((word, pieces.get(end)), end, (visible, rounding), wider);
+        self.place_whole_word(
+            (word, pieces.get(end)),
+            (i, end),
+            (visible, rounding),
+            wider,
+        );
         end
     }
 
@@ -3833,7 +3953,7 @@ impl Breaker<'_> {
     fn place_whole_word(
         &mut self,
         (word, next): (&[Piece], Option<&Piece>),
-        end: usize,
+        (start, end): (usize, usize),
         (visible, rounding): (Length, i64),
         wider: bool,
     ) {
@@ -3843,8 +3963,8 @@ impl Breaker<'_> {
             self.indent_fit = IndentFit::Overflows;
         }
         self.line.kept = Some(self.fit(visible, rounding));
-        for piece in word {
-            self.push(piece, advance(piece));
+        for (offset, piece) in word.iter().enumerate() {
+            self.push(piece, advance(piece), Some(start + offset));
         }
         self.mark_relation_break(word, end);
         self.mark_operator_rank(word, next, end);
@@ -3966,7 +4086,13 @@ impl Breaker<'_> {
     /// Places the part of `word` up to its automatic hyphenation point at `point`, which shows
     /// a hyphen, and ends the line there. Returns the count of pieces placed. `wrapped` is the
     /// decision that the whole word did not fit.
-    fn place_to_point(&mut self, word: &[Piece], point: usize, wrapped: Fit) -> usize {
+    fn place_to_point(
+        &mut self,
+        start: usize,
+        word: &[Piece],
+        point: usize,
+        wrapped: Fit,
+    ) -> usize {
         let part = word.get(..=point).unwrap_or(&[]);
         let (_, visible) = widths(part);
         self.line.kept = Some(self.fit_with(
@@ -3974,13 +4100,13 @@ impl Breaker<'_> {
             visible_rounding(part),
             self.punctuation_over(part, WordPlace::Inside),
         ));
-        for piece in part {
-            self.push(piece, advance(piece));
+        for (offset, piece) in part.iter().enumerate() {
+            self.push(piece, advance(piece), Some(start + offset));
         }
-        settle_soft_hyphens(&mut self.line, true);
+        settle_soft_hyphens(&mut self.line, true, self.placed_sources.as_mut());
         self.line.wrapped = Some(wrapped);
         self.ends_at_point = true;
-        self.finish(LineEnd::Wrap);
+        self.finish(LineEnd::Wrap, start + part.len());
         part.len()
     }
 
@@ -3992,6 +4118,7 @@ impl Breaker<'_> {
     /// compression capacity, the line keeps the word inside the margin (`hung = false`).
     fn place_hanging_word(
         &mut self,
+        start: usize,
         word: &[Piece],
         (visible, rounding): (Length, i64),
         ends_paragraph: bool,
@@ -4017,8 +4144,8 @@ impl Breaker<'_> {
             self.stays_within(word, (visible, rounding))
         };
         self.line.kept = Some(self.fit(visible, rounding));
-        for piece in word {
-            self.push(piece, advance(piece));
+        for (offset, piece) in word.iter().enumerate() {
+            self.push(piece, advance(piece), Some(start + offset));
         }
         self.line.hung = !within;
         true
@@ -4828,19 +4955,21 @@ impl Breaker<'_> {
         // The tab immediately before a word that does not fit goes to the next line with it,
         // leaving earlier pieces (including earlier tabs) on this line.
         let tab = self.take_trailing_tab();
-        settle_soft_hyphens(&mut self.line, tab.is_none());
+        settle_soft_hyphens(&mut self.line, tab.is_none(), self.placed_sources.as_mut());
         self.line.wrapped = Some(fit);
         let _ = (word, ends_paragraph);
-        self.finish(LineEnd::Wrap);
-        if let Some(tab) = tab {
+        let source_end = tab.as_ref().and_then(|(_, src)| *src).unwrap_or(i);
+        self.finish(LineEnd::Wrap, source_end);
+        if let Some((tab, tab_source)) = tab {
             if matches!(tab, Piece::Tab(_)) {
                 self.try_implicit_decimal(&[], 0);
             }
-            self.place_tab(&tab, pieces.get(i..).unwrap_or(&[]));
+            self.place_tab(&tab, tab_source, pieces.get(i..).unwrap_or(&[]));
+            self.room == Length::ZERO
         } else {
             self.try_implicit_decimal(pieces, i);
+            false
         }
-        tab.is_some() && self.room == Length::ZERO
     }
 
     /// Whether the line holds only a single tab ([`Self::own_placed`]) and the first piece of
@@ -4896,7 +5025,7 @@ impl Breaker<'_> {
 
     /// Removes the last tab at the end of the line when at least one piece stays before it,
     /// besides an implicit decimal tab that the tab followed ([`Self::own_placed`]).
-    fn take_trailing_tab(&mut self) -> Option<Piece> {
+    fn take_trailing_tab(&mut self) -> Option<(Piece, Option<usize>)> {
         if self.own_placed().nth(1).is_some()
             && matches!(
                 self.line.placed.last().map(|p| &p.piece),
@@ -4904,8 +5033,11 @@ impl Breaker<'_> {
             )
         {
             let tab = self.line.placed.pop()?;
+            if let Some(sources) = &mut self.placed_sources {
+                sources.pop();
+            }
             self.x = tab.x;
-            Some(tab.piece)
+            Some((tab.piece, self.last_tab_source.take()))
         } else {
             None
         }
@@ -4925,7 +5057,7 @@ impl Breaker<'_> {
     /// to the next line. A word that is placed whole, such as one inline picture wider than the
     /// line, keeps the line open, so that a paragraph that ends there gets no empty line after
     /// it.
-    fn place_split(&mut self, word: &[Piece]) -> usize {
+    fn place_split(&mut self, start: usize, word: &[Piece]) -> usize {
         let mut placed = 0;
         while placed < word.len() {
             let end = cluster_end(word, placed);
@@ -4955,13 +5087,13 @@ impl Breaker<'_> {
             {
                 break;
             }
-            for piece in cluster {
-                self.push(piece, advance(piece));
+            for (offset, piece) in cluster.iter().enumerate() {
+                self.push(piece, advance(piece), Some(start + placed + offset));
             }
             placed = end;
         }
         if placed < word.len() {
-            self.finish(LineEnd::Split);
+            self.finish(LineEnd::Split, start + placed);
         }
         placed
     }
@@ -4972,12 +5104,12 @@ impl Breaker<'_> {
         if let Some((_, pad)) = self.active_border.take()
             && pad > Length::ZERO
         {
-            self.push_border_pad(pad);
+            self.push_border_pad(pad, self.last_source_idx);
         }
     }
 
     /// Appends a [`Piece::BorderPad`] of `pad` to the current line without altering stretch state.
-    fn push_border_pad(&mut self, pad: Length) {
+    fn push_border_pad(&mut self, pad: Length, source_idx: usize) {
         self.line.placed.push(Placed {
             piece: Piece::BorderPad(pad),
             x: self.x,
@@ -4985,11 +5117,14 @@ impl Breaker<'_> {
             leader: None,
             tab: None,
         });
+        if let Some(sources) = &mut self.placed_sources {
+            sources.push(source_idx);
+        }
         self.x += pad;
     }
 
     /// Emits border-edge padding when transitioning between inline character borders before `piece`.
-    fn transition_border(&mut self, piece: &Piece) {
+    fn transition_border(&mut self, piece: &Piece, next_source_idx: usize) {
         let next = border_at(piece, self.active_border);
         if self.active_border == next {
             return;
@@ -4997,12 +5132,12 @@ impl Breaker<'_> {
         if let Some((_, old_pad)) = self.active_border
             && old_pad > Length::ZERO
         {
-            self.push_border_pad(old_pad);
+            self.push_border_pad(old_pad, self.last_source_idx);
         }
         if let Some((_, new_pad)) = next
             && new_pad > Length::ZERO
         {
-            self.push_border_pad(new_pad);
+            self.push_border_pad(new_pad, next_source_idx);
         }
         self.active_border = next;
     }
@@ -5015,9 +5150,21 @@ impl Breaker<'_> {
         }
     }
 
-    fn push(&mut self, piece: &Piece, advance: Length) {
+    fn record_placed_source(&mut self, source: Option<usize>) {
+        let source_idx = source.unwrap_or(self.line_source_start);
+        if let Some(sources) = &mut self.placed_sources {
+            sources.push(source_idx);
+        }
+        if let Some(idx) = source {
+            self.last_source_idx = idx;
+        }
+        self.last_tab_source = None;
+    }
+
+    fn push(&mut self, piece: &Piece, advance: Length, source: Option<usize>) {
+        let source_idx = source.unwrap_or(self.line_source_start);
         self.start_lead(piece);
-        self.transition_border(piece);
+        self.transition_border(piece, source_idx);
         self.line.placed.push(Placed {
             piece: *piece,
             x: self.x,
@@ -5025,6 +5172,7 @@ impl Breaker<'_> {
             leader: None,
             tab: None,
         });
+        self.record_placed_source(source);
         self.x += advance;
         if is_thai(piece) {
             self.thai = ThaiText::OnLine;
@@ -5913,7 +6061,30 @@ fn border_pad(border: Option<(crate::text::RunBorderIndex, Length)>) -> Length {
 /// Finalizes inline character border padding at the end of a completed line: strips any orphan
 /// border pad preceding only wrap-end trailing spaces, and emits the closing right pad immediately
 /// after the last written bordered glyph (shifting any trailing spaces after it).
-fn close_line_borders(line: &mut Line) {
+fn strip_border_pads_from(
+    line: &mut Line,
+    from: usize,
+    mut placed_sources: Option<&mut Vec<usize>>,
+) {
+    let mut removed_width = Length::ZERO;
+    let mut idx = from;
+    while let Some(placed) = line.placed.get_mut(idx) {
+        if let Piece::BorderPad(w) = placed.piece {
+            removed_width += w;
+            line.placed.remove(idx);
+            if let Some(sources) = placed_sources.as_deref_mut()
+                && idx < sources.len()
+            {
+                sources.remove(idx);
+            }
+        } else {
+            placed.x -= removed_width;
+            idx += 1;
+        }
+    }
+}
+
+fn close_line_borders(line: &mut Line, mut placed_sources: Option<&mut Vec<usize>>) {
     let has_border = line.placed.iter().any(|p| {
         matches!(p.piece, Piece::BorderPad(_))
             || matches!(p.piece, Piece::Glyph(g) if g.run_border.is_some())
@@ -5926,8 +6097,7 @@ fn close_line_borders(line: &mut Line) {
         .iter()
         .rposition(|p| !is_trailing_space(&p.piece) && !matches!(p.piece, Piece::BorderPad(_)))
     else {
-        line.placed
-            .retain(|p| !matches!(p.piece, Piece::BorderPad(_)));
+        strip_border_pads_from(line, 0, placed_sources);
         return;
     };
     let after = last_written + 1;
@@ -5941,17 +6111,7 @@ fn close_line_borders(line: &mut Line) {
                 .any(|p| matches!(p.piece, Piece::Glyph(g) if g.run_border.is_some()))
         });
     if strip_after_pads {
-        let mut removed_width = Length::ZERO;
-        let mut idx = after;
-        while let Some(placed) = line.placed.get_mut(idx) {
-            if let Piece::BorderPad(w) = placed.piece {
-                removed_width += w;
-                line.placed.remove(idx);
-            } else {
-                placed.x -= removed_width;
-                idx += 1;
-            }
-        }
+        strip_border_pads_from(line, after, placed_sources.as_deref_mut());
     }
     if let Some((_, pad)) = trailing_border
         && let Some(last) = line.placed.get(last_written)
@@ -5967,6 +6127,12 @@ fn close_line_borders(line: &mut Line) {
                 tab: None,
             },
         );
+        if let Some(sources) = placed_sources {
+            let pad_source = sources.get(last_written).copied().unwrap_or(0);
+            if after <= sources.len() {
+                sources.insert(after, pad_source);
+            }
+        }
         for placed in line.placed.get_mut(after + 1..).unwrap_or(&mut []) {
             placed.x += pad;
         }
@@ -5979,7 +6145,11 @@ fn close_line_borders(line: &mut Line) {
 /// line marks the next glyph in reading order with [`crate::text::LeftOutBefore::FormatCharacter`]
 /// so targets under `FormatCharacterObjects::StartsObject` start a new PDF text object there
 /// without restarting device steps.
-fn settle_soft_hyphens(line: &mut Line, wrapped: bool) {
+fn settle_soft_hyphens(
+    line: &mut Line,
+    wrapped: bool,
+    mut placed_sources: Option<&mut Vec<usize>>,
+) {
     if wrapped
         && let Some(last) = line.placed.last_mut()
         && let Piece::Glyph(g) = &mut last.piece
@@ -5996,26 +6166,37 @@ fn settle_soft_hyphens(line: &mut Line, wrapped: bool) {
         line.hyphen = Some(hyphen);
     }
     let mut after_soft_hyphen = false;
-    line.placed.retain_mut(|p| match &mut p.piece {
-        Piece::Glyph(g) if is_hyphen_point(g.ch) => {
-            if g.ch == SOFT_HYPHEN {
-                after_soft_hyphen = true;
+    let mut idx = 0;
+    line.placed.retain_mut(|p| {
+        let keep = match &mut p.piece {
+            Piece::Glyph(g) if is_hyphen_point(g.ch) => {
+                if g.ch == SOFT_HYPHEN {
+                    after_soft_hyphen = true;
+                }
+                false
             }
-            false
-        }
-        Piece::Glyph(g) => {
-            if after_soft_hyphen {
-                g.left_out_before = crate::text::LeftOutBefore::FormatCharacter;
-                after_soft_hyphen = false;
+            Piece::Glyph(g) => {
+                if after_soft_hyphen {
+                    g.left_out_before = crate::text::LeftOutBefore::FormatCharacter;
+                    after_soft_hyphen = false;
+                }
+                true
             }
-            true
-        }
-        _ => {
-            if p.advance != Length::ZERO {
-                after_soft_hyphen = false;
+            _ => {
+                if p.advance != Length::ZERO {
+                    after_soft_hyphen = false;
+                }
+                true
             }
-            true
+        };
+        if keep {
+            idx += 1;
+        } else if let Some(sources) = placed_sources.as_deref_mut()
+            && idx < sources.len()
+        {
+            sources.remove(idx);
         }
+        keep
     });
 }
 
@@ -12562,5 +12743,139 @@ mod tests {
             )),
             ["甲乙，丙丁；戊己庚辛尾。"]
         );
+    }
+
+    fn cjk_pieces_with_autospace(text: &str, gap_at: usize, gap: i64) -> Vec<Piece> {
+        let mut pieces = glyphs(text);
+        for (idx, piece) in pieces.iter_mut().enumerate() {
+            if let Piece::Glyph(g) = piece {
+                g.advance = Length::from_units(if idx == gap_at { 100 + gap } else { 100 });
+                if idx == gap_at {
+                    g.auto_space = Length::from_units(gap);
+                    g.trailing_auto_space = Length::from_units(gap);
+                }
+            }
+        }
+        pieces
+    }
+
+    fn rebreak_tail(pieces: &[Piece], tail: &[Line], frame: &Frame) -> Vec<Line> {
+        let (slice, origin, prefix) = Line::rebreak_slice(pieces, tail);
+        let mut lines = break_lines(&slice, frame);
+        Line::shift_sources(&mut lines, origin, prefix);
+        lines
+    }
+
+    fn glyph_at(line: &Line, index: usize) -> Glyph {
+        match line.placed[index].piece {
+            Piece::Glyph(g) => g,
+            other => panic!("expected glyph at {index}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rebreak_slice_preserves_autospace_across_multistage_rebreaks() {
+        let pieces = cjk_pieces_with_autospace("甲乙丙加7戊己", 3, 25);
+        let cjk_frame = |width| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Simplified,
+            )),
+            ..frame(width)
+        };
+        let full = break_lines(&pieces, &cjk_frame(400));
+        assert_eq!(texts(&full), ["甲乙丙加", "7戊己"]);
+        assert_eq!(glyph_at(&full[0], 3).trailing_auto_space, Length::ZERO);
+
+        let narrow = rebreak_tail(&pieces, &full, &cjk_frame(250));
+        assert_eq!(texts(&narrow), ["甲乙", "丙加", "7戊", "己"]);
+
+        let mid = rebreak_tail(&pieces, &narrow[1..], &cjk_frame(350));
+        assert_eq!(texts(&mid), ["丙加7", "戊己"]);
+        let mid_glyph = glyph_at(&mid[0], 1);
+        assert_eq!(
+            (mid_glyph.trailing_auto_space, mid_glyph.advance),
+            (Length::from_units(25), Length::from_units(125))
+        );
+    }
+
+    #[test]
+    fn rebreak_slice_preserves_soft_hyphens_and_inline_borders() {
+        let shy_pieces = glyphs(&format!("ab cd{}ef", crate::text::SOFT_HYPHEN));
+        let wide = break_lines(&shy_pieces, &frame(100));
+        assert_eq!(texts(&wide), ["ab cdef"]);
+        let (shy_slice, _, _) = Line::rebreak_slice(&shy_pieces, &wide);
+        let narrow_shy = break_lines(&shy_slice, &frame(60));
+        assert_eq!(texts(&narrow_shy), ["ab cd-", "ef"]);
+        let (back_slice, _, _) = Line::rebreak_slice(&shy_pieces, &narrow_shy);
+        assert_eq!(texts(&break_lines(&back_slice, &frame(100))), ["ab cdef"]);
+
+        let border = Some((
+            crate::text::RunBorderIndex::from_slot(0).expect("border slot"),
+            Length::from_units(5),
+        ));
+        let bordered: Vec<Piece> = glyphs("aaaa")
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Glyph(mut g) => {
+                    g.run_border = border;
+                    Piece::Glyph(g)
+                }
+                other => other,
+            })
+            .collect();
+        let b_lines = break_lines(&bordered, &frame(100));
+        let (b_slice, _, _) = Line::rebreak_slice(&bordered, &b_lines);
+        assert_eq!(
+            break_lines(&b_slice, &frame(100))[0].width(),
+            Length::from_units(50)
+        );
+    }
+
+    #[test]
+    fn give_marks_keeps_anchors_after_stripped_autospace() {
+        let mut pieces = cjk_pieces_with_autospace("甲乙加7丙丁", 2, 25);
+        pieces.insert(5, Piece::Anchor(42));
+        let cjk_frame = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Simplified,
+            )),
+            ..frame(300)
+        };
+        let lines = break_lines(&pieces, &cjk_frame);
+        assert_eq!(texts(&lines), ["甲乙加", "7丙丁"]);
+        assert_eq!(lines[0].anchors, []);
+        assert_eq!(
+            lines[1].anchors,
+            vec![super::LineAnchor { at: 2, drawing: 42 }]
+        );
+    }
+
+    #[test]
+    fn rebreak_slice_carries_display_align_and_open_bidi_controls() {
+        let mut carried = vec![
+            Piece::DisplayLine(super::DisplayLineAlign::Center),
+            Piece::Bidi(crate::body::BidiControl::Lro),
+        ];
+        carried.extend(glyphs("aa bb"));
+        carried.push(Piece::Bidi(crate::body::BidiControl::Pdf));
+        let broken = break_lines(&carried, &frame(30));
+        assert_eq!(texts(&broken), ["|aa ", "|bb|"]);
+        assert_eq!(
+            broken[1].display_align,
+            Some(super::DisplayLineAlign::Center)
+        );
+        let (tail_slice, origin, prefix) = Line::rebreak_slice(&carried, &broken[1..]);
+        assert_eq!(prefix, 2);
+        let mut rebroken = break_lines(&tail_slice, &frame(50));
+        Line::shift_sources(&mut rebroken, origin, prefix);
+        assert_eq!(
+            rebroken[0].display_align,
+            Some(super::DisplayLineAlign::Center)
+        );
+        assert!(matches!(
+            rebroken[0].placed.first().map(|p| p.piece),
+            Some(Piece::Bidi(crate::body::BidiControl::Lro))
+        ));
+        assert_eq!(rebroken[0].source, broken[1].source);
     }
 }
