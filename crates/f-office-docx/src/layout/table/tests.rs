@@ -14,7 +14,7 @@ use crate::layout::testing::{
 use crate::layout::{EarlierPass, Layout, SectionLayout};
 use crate::numbering::Numbering;
 use crate::props::{Border, BorderParts, Color};
-use crate::quirks::{ExactRowMargin, FirstLineLeastWidth, RightToLeftEdge};
+use crate::quirks::{ContextAfterTable, ExactRowMargin, FirstLineLeastWidth, RightToLeftEdge};
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::table::{HeightRule, Region, VerticalAlign, band_region};
 use crate::tests::{HEADER_REFERENCE, package};
@@ -1659,6 +1659,86 @@ fn compares_cell_edge_contextual_spacing_against_backing_stream_neighbors() {
     assert_eq!(top_gap(&para(Some("Other"), before, "a")), 0);
     assert_eq!(top_gap(&para(None, before, "a")), du(240));
 }
+
+/// A paragraph of the style `style` (`None` for the default style) with the properties `props`
+/// and the text `text`.
+fn styled_paragraph(style: Option<&str>, props: &str, text: &str) -> String {
+    let style_xml = style.map_or_else(String::new, |s| format!(r#"<w:pStyle w:val="{s}"/>"#));
+    format!("<w:p><w:pPr>{style_xml}{props}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+}
+
+/// The distance from a table's last line to the paragraph after it, which has the style `next`,
+/// 12 pt before and contextual spacing under `variant` (none when `variant` is `None`, laid out
+/// under `ContextAfterTable::RowMark`), after a paragraph of the style `prev` and a table whose
+/// last row holds a paragraph of the style `last`; in the cell of an outer table after a
+/// paragraph of the style `Other` when `nested`.
+fn gap_after_table(
+    variant: Option<ContextAfterTable>,
+    (prev, last, next): StyleTriple<'_>,
+    nested: bool,
+) -> i64 {
+    let styles = format!("{NORMAL}{WITH_OTHER}");
+    let before = if variant.is_some() {
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#
+    } else {
+        r#"<w:spacing w:before="240"/>"#
+    };
+    let (first, end) = (p("r"), styled_paragraph(last, "", "e"));
+    let rows: [(&str, &[&str]); 2] = [("", &[first.as_str()]), ("", &[end.as_str()])];
+    let inner = styled_paragraph(prev, "", "a")
+        + &table("", &[2000], &rows)
+        + &styled_paragraph(next, before, "b");
+    let body = if nested {
+        styled_paragraph(Some("Other"), "", "x") + &table("", &[3000], &[("", &[&inner])])
+    } else {
+        inner
+    };
+    let variant = variant.unwrap_or(ContextAfterTable::RowMark);
+    let quirks = on_base_with(|profile| profile.with_variant(variant));
+    let drawn = pass_with(&body, (&styles, None), None, Numbering::default(), quirks).list;
+    at(&drawn, 'b').1 - at(&drawn, 'e').1
+}
+
+#[test]
+fn compares_the_paragraph_after_a_table_with_its_last_row_end_mark() {
+    let (other, row_mark) = (Some("Other"), Some(ContextAfterTable::RowMark));
+    for nested in [false, true] {
+        let kept = gap_after_table(None, (None, None, None), nested);
+        // A paragraph of the default style loses its space before after the row-end mark,
+        // whatever the styles of the paragraphs before the table and in its last row.
+        for (prev, last) in [(None, None), (other, None), (None, other), (other, other)] {
+            let dropped = gap_after_table(row_mark, (prev, last, None), nested);
+            assert_eq!(kept - dropped, du(240), "nested {nested} {prev:?} {last:?}");
+            // A paragraph of another style keeps it, also after its own style.
+            let other_next = gap_after_table(row_mark, (prev, last, other), nested);
+            assert_eq!(other_next, kept, "nested {nested} {prev:?} {last:?}");
+        }
+    }
+}
+
+#[test]
+fn ignores_the_end_of_a_table_for_contextual_spacing_under_ignored() {
+    // Without the rule, the paragraph after a table of the body keeps its space, and one after
+    // a nested table compares with the paragraph before its cell, here of the style `Other`.
+    let other = Some("Other");
+    let ignored = |next, nested| {
+        gap_after_table(Some(ContextAfterTable::Ignored), (None, None, next), nested)
+    };
+    assert_eq!(
+        ignored(None, false),
+        gap_after_table(None, (None, None, None), false)
+    );
+    assert_eq!(ignored(other, false), ignored(None, false));
+    assert_eq!(
+        ignored(None, true),
+        gap_after_table(None, (None, None, None), true)
+    );
+    assert_eq!(ignored(None, true) - ignored(other, true), du(240));
+}
+
+/// The styles of the paragraph before a table, of the paragraph in its last row and of the
+/// paragraph after it, `None` for the default paragraph style.
+type StyleTriple<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
 
 #[test]
 fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {

@@ -9,11 +9,11 @@ use super::{
     grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
     kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
     moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
-    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
-    top_band_rows, translucent_paint, unhung_mark_lead, unhung_mark_word,
-    unnamed_east_asian_breaks, upright_across, upright_along, upright_form, vinculum_rounding,
-    vml_metafile_shift, vml_object_step, wraps_upward,
+    property_date, row_mark_after_table, run_marks_follow_steps, screen_form_share, share_size,
+    shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line, single_underline,
+    slice_stroke, start_mark_share, top_band_rows, translucent_paint, unhung_mark_lead,
+    unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
+    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -30,11 +30,11 @@ use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, EastAsianDefaultUse, EastAsianUnderline,
-    EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap,
-    FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop, InlinePictureClip,
-    LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots,
-    NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PercentSpanLeast,
+    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse,
+    EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
+    FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
+    InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
+    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PercentSpanLeast,
     PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct,
     TranslucentPaint, TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks,
     UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
@@ -652,6 +652,15 @@ fn the_em_dash_joins_no_digits_only_under_ends_word() {
     let joins = base.with_variant(EmDashCompound::Joins).quirks();
     assert_eq!(compound_symbols(&ends_word), CompoundSymbols::ExceptEmDash);
     assert_eq!(compound_symbols(&joins), CompoundSymbols::All);
+}
+
+#[test]
+fn the_paragraph_after_a_table_meets_the_row_end_mark_only_under_row_mark() {
+    let base = Profile::base();
+    let row_mark = base.with_variant(ContextAfterTable::RowMark).quirks();
+    let ignored = base.with_variant(ContextAfterTable::Ignored).quirks();
+    assert!(row_mark_after_table(&row_mark));
+    assert!(!row_mark_after_table(&ignored));
 }
 
 #[test]

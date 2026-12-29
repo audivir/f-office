@@ -913,19 +913,19 @@ impl CellFrame {
     }
 }
 
-/// Whether the next paragraph in a table cell sits at the true top of the cell or immediately
-/// after a nested table (where `previous` is also `None`).
+/// What the next paragraph follows in the document's stream: a table that ends right before it,
+/// in the body or in a table cell, or anything else, such as the top of a cell or a paragraph
+/// (where `previous` is `None` too after a table).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum CellStart {
+enum Follows {
+    /// Anything other than a table: the top of a story or a cell, a paragraph, a break.
     #[default]
-    Top,
-    AfterTable,
-}
-
-impl CellStart {
-    const fn after_table(in_cell: bool) -> Self {
-        if in_cell { Self::AfterTable } else { Self::Top }
-    }
+    Other,
+    /// A table that does not float, whose last row's row-end mark comes right before the
+    /// paragraph.
+    Table,
+    /// A floating table.
+    FloatingTable,
 }
 
 /// The widths of the grid columns that the layout gave one table of the body, nested tables
@@ -1900,9 +1900,9 @@ pub struct Layout<'a> {
     /// the previous row's end-of-row mark as the default style, or the paragraph before the table
     /// for the first cell of its first row); `None` outside a cell.
     cell_prev_style: Option<String>,
-    /// Whether the next paragraph in the current table cell sits at the true top of the cell or
-    /// immediately after a nested table (where `previous` is also `None`).
-    cell_start: CellStart,
+    /// What the next paragraph follows: a table that ends right before it, in the body or in a
+    /// table cell, or anything else.
+    follows: Follows,
     /// While a table is laid out, the effective paragraph style ID of the paragraph immediately
     /// before the table (or the enclosing cell's predecessor style for a nested table at cell
     /// top); `None` when none preceded it.
@@ -2370,7 +2370,7 @@ impl<'a> Layout<'a> {
             row_flow: None,
             cell_sides: None,
             cell_prev_style: None,
-            cell_start: CellStart::Top,
+            follows: Follows::Other,
             table_prev_style: None,
             body_floatings: 0,
             cell_floatings: 0,

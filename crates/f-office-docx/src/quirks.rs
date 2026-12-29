@@ -9869,6 +9869,29 @@ pub enum UnhungMarkCompound {
 }
 quirk!(UnhungMarkCompound: Joins, EndsWord);
 
+/// What contextual spacing compares the paragraph right after a table that does not float with,
+/// in the body or in a table cell: Word's stream of the document ends each table row with a
+/// row-end mark, which has the default paragraph style, so that the paragraph after a table
+/// follows the row-end mark of the table's last row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextAfterTable {
+    /// The end of the table is no neighbor of the paragraph: in the body the paragraph keeps its
+    /// space before, and in a table cell it compares with the paragraph before the cell, as at the
+    /// top of the cell. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Ignored,
+    /// It compares with the row-end mark of the table's last row, so that a paragraph of the
+    /// default paragraph style with contextual spacing loses its space before after a table, and
+    /// a paragraph of another style keeps it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    RowMark,
+}
+quirk!(ContextAfterTable: Ignored, RowMark);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -12092,6 +12115,8 @@ pub struct Quirks {
     pub(crate) em_dash_compound: EmDashCompound,
     /// See [`UnhungMarkCompound`].
     pub(crate) unhung_mark_compound: UnhungMarkCompound,
+    /// See [`ContextAfterTable`].
+    pub(crate) context_after_table: ContextAfterTable,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -12620,6 +12645,7 @@ pub const NAMES: &[&str] = &[
     OpeningHalfAfterTab::NAME,
     EmDashCompound::NAME,
     UnhungMarkCompound::NAME,
+    ContextAfterTable::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13178,6 +13204,7 @@ impl Quirks {
             opening_half_after_tab: one(variant)?,
             em_dash_compound: one(variant)?,
             unhung_mark_compound: one(variant)?,
+            context_after_table: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -13704,6 +13731,7 @@ impl Quirks {
             |quirks| chosen(quirks.opening_half_after_tab),
             |quirks| chosen(quirks.em_dash_compound),
             |quirks| chosen(quirks.unhung_mark_compound),
+            |quirks| chosen(quirks.context_after_table),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

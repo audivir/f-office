@@ -1200,7 +1200,7 @@ impl Layout<'_> {
             row_flow: _,
             cell_sides: _,
             cell_prev_style: _,
-            cell_start: _,
+            follows: _,
             cell_floatings: _,
             cell_upward_earlier: _,
             cell_upward_found: _,

@@ -953,7 +953,7 @@ impl Layout<'_> {
             self.column.width = width;
         }
         self.previous = None;
-        self.cell_start = super::CellStart::after_table(self.column.cell.is_some());
+        self.follows = super::Follows::Table;
         let kept_last = table
             .rows
             .len()

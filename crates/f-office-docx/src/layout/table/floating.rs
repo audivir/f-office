@@ -153,7 +153,7 @@ impl Layout<'_> {
         let start_bottom = start_part_bottom.unwrap_or_else(|| self.body_bottom_of(start_page));
         self.table_prev_style = outer_table_prev;
         self.previous = None;
-        self.cell_start = crate::layout::CellStart::after_table(self.column.cell.is_some());
+        self.follows = crate::layout::Follows::FloatingTable;
         // In a table cell, the cell's content reaches down to the table's bottom.
         self.cell_floor = self.cell_floor.map(|floor| floor.lowered(bottom, true));
         self.finish_floating_table_wrap(
@@ -853,7 +853,7 @@ impl Layout<'_> {
         self.y += below;
         self.column = outer;
         self.previous = None;
-        self.cell_start = crate::layout::CellStart::after_table(self.column.cell.is_some());
+        self.follows = crate::layout::Follows::FloatingTable;
     }
 
     /// Lays out the rows of a floating table from `top` down, and goes back to `flow`, the

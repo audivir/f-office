@@ -34,6 +34,7 @@ use crate::quirks::BarStructureDots;
 use crate::quirks::CellTableAnchors;
 use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
+use crate::quirks::ContextAfterTable;
 use crate::quirks::EmDashCompound;
 use crate::quirks::GridBand;
 use crate::quirks::GridMultipleLine;
@@ -2827,6 +2828,19 @@ pub(in crate::layout) const fn cell_table_from_top(quirks: &Quirks) -> bool {
         CellTableAnchors::TextOnly => false,
         // quirk: CellTableAnchors::CellTop (src/quirks.rs)
         CellTableAnchors::CellTop => true,
+    }
+}
+
+/// Whether contextual spacing compares the paragraph right after a table that does not float, in
+/// the body or in a table cell, with the row-end mark of the table's last row, which has the
+/// default paragraph style (`ContextAfterTable::RowMark`), so that such a paragraph of the default
+/// style loses its space before; where not, the paragraph after a table of the body keeps its space
+/// before, and one after a table nested in a cell compares with the paragraph before the cell.
+pub(in crate::layout) const fn row_mark_after_table(quirks: &Quirks) -> bool {
+    match quirks.context_after_table {
+        ContextAfterTable::Ignored => false,
+        // quirk: ContextAfterTable::RowMark (src/quirks.rs)
+        ContextAfterTable::RowMark => true,
     }
 }
 

@@ -3059,6 +3059,12 @@ value = "EndsWord"
 [quirks.UnhungMarkCompound]
 value = "EndsWord"
 
+# Contextual spacing compares the paragraph right after a table that does not float, in the body or
+# in a table cell, with the row-end mark of the table's last row, which has the default paragraph
+# style: such a paragraph of the default style loses its space before.
+[quirks.ContextAfterTable]
+value = "RowMark"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.

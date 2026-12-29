@@ -4971,23 +4971,32 @@ impl Layout<'_> {
         }
         // So is it above the first block of a table cell (not after a nested table in the cell).
         let cell_top = self.column.cell.is_some() && self.previous.is_none();
-        let cell_start = std::mem::take(&mut self.cell_start);
-        if cell_top && cell_start == super::CellStart::Top && dropped {
+        let follows = std::mem::take(&mut self.follows);
+        if cell_top && follows == super::Follows::Other && dropped {
             return;
         }
         // At the top of a table cell, contextual spacing compares against the paragraph
         // immediately before the cell in document stream order (the previous cell's last
         // paragraph, the paragraph before the table for row 0 cell 0, or the previous row's
-        // end-of-row mark as the default paragraph style).
-        if cell_top
-            && drops_contextual_spacing(
-                flags.contextual_spacing,
-                props.style.as_deref(),
+        // end-of-row mark as the default paragraph style). Right after a table that does not
+        // float, in the body or in a cell, it compares against the row-end mark of the
+        // table's last row where the target says so.
+        let row_mark = follows == super::Follows::Table
+            && super::decisions::row_mark_after_table(&self.context.quirks);
+        let neighbor = if row_mark {
+            Some(self.styles.default_paragraph_style())
+        } else if cell_top {
+            Some(
                 self.cell_prev_style
                     .as_deref()
                     .or_else(|| self.styles.default_paragraph_style()),
             )
-        {
+        } else {
+            None
+        };
+        if neighbor.is_some_and(|style| {
+            drops_contextual_spacing(flags.contextual_spacing, props.style.as_deref(), style)
+        }) {
             return;
         }
         // A paragraph that starts a page after a page break has no space above it.
