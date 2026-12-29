@@ -742,6 +742,10 @@ impl Layout<'_> {
         // next page.
         let recut = self.recut_open_merges(shape, merges, top);
         self.align_page_part_merges(shape, index, top, merges, &recut);
+        // Each open region cuts what its part on this page draws, on a target that does.
+        if let Some(above) = index.checked_sub(1) {
+            self.clip_region_parts(shape, (above, top), &merges.open);
+        }
         self.close_page_part(shape, index, top);
         self.end_turned_regions(shape, merges, top);
         self.move_to(top);
@@ -971,6 +975,9 @@ impl Layout<'_> {
             at: top,
             rest: top_rests.map(|rests| rests.twips),
         };
+        // A region that goes on into the row from an earlier page or column starts its part
+        // here, and the part takes a clip of its own.
+        self.renew_region_clips(&slots, (row_top, inner), &mut merges.open);
         let mark = self.row_mark();
         let row_rests = self.table_twips.row;
         let carry = self.region_cut(shape, index, merges);

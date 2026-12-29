@@ -11,6 +11,7 @@ use f_office_units::{Edges, Length};
 
 use super::borders::{CellSide, LineEdge, RowTop};
 use super::merges::Open;
+use super::shape::PageEdges;
 use super::{Shape, Slot};
 use crate::item_sources::ItemSource;
 use crate::layout::page_items::ItemPlaces;
@@ -52,13 +53,14 @@ fn is_raster_picture_item(item: &Item) -> bool {
     }
 }
 
-/// The clip of a merged region's first cell, before the row that ends the region gives its
-/// bottom: the page that the region starts on, its text/fill clip rectangle (when not a spaced
-/// table), its picture clip rectangle, and the first cell's bottom margin, which the clip's
-/// bottom keeps above the region's bottom.
+/// The clip of the part of a merged region on one page or column, before the row that ends the
+/// region there, or the foot of the page or column, gives its bottom: the page and column of
+/// the part (`area`), its text/fill clip rectangle (when not a spaced table), its picture clip
+/// rectangle, and the first cell's bottom margin, which the clip's bottom keeps above the
+/// part's bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RegionClip {
-    page: usize,
+    area: (usize, usize),
     rect: Option<Edges<Length>>,
     picture_rect: Edges<Length>,
     bottom_margin: Length,
@@ -75,13 +77,19 @@ impl Layout<'_> {
         }
     }
 
+    /// The page and the column that the layout fills now, which the clip of a merged region's
+    /// part names.
+    const fn clip_area(&self) -> (usize, usize) {
+        (self.output.pages.len(), self.column_index)
+    }
+
     /// Adds the clip of each cell of row `index` whose row ends here, from the row's `top`,
     /// the top of its cells below their top lines `inner` and its `bottom`, with the items of
     /// each cell as `laid` gives them, on a target that cuts what a cell draws: the clip of
-    /// each cell outside a merged region, and that of each region in `closed`, which the row
-    /// ends, when the region started on this page. A cell of turned text gets none; a cell of a
-    /// table with cell spacing clips its inline pictures at its inner box without changing text
-    /// clips.
+    /// each cell outside a merged region, and that of the part of each region in `closed`,
+    /// which the row ends, when that part started on this page and column. A cell of turned
+    /// text gets none; a cell of a table with cell spacing clips its inline pictures at its
+    /// inner box without changing text clips.
     pub(super) fn clip_row(
         &mut self,
         (shape, index): (&Shape, usize),
@@ -98,9 +106,9 @@ impl Layout<'_> {
             }
             self.clip_cell((shape, index), slot, items.clone(), (top, inner, bottom));
         }
-        let page = self.output.pages.len();
+        let area = self.clip_area();
         for open in closed {
-            let Some(clip) = open.clip.filter(|clip| clip.page == page) else {
+            let Some(clip) = open.clip.filter(|clip| clip.area == area) else {
                 continue;
             };
             let last = slots
@@ -139,16 +147,17 @@ impl Layout<'_> {
             let inner_box = self.cell_box_inner(slot, gaps, (top.at, inner, bottom));
             (None, self.snapped_edges(inner_box))
         } else {
+            let drawn = own_line_below(shape, index, slot);
             let rect = Edges {
-                bottom: self.clip_bottom((shape, index), slot, (bottom, slot.margins.bottom)),
+                bottom: self.clip_bottom(slot, (bottom, slot.margins.bottom), drawn),
                 ..self.clip_sides(slot, (top, inner))
             };
             (Some(rect), self.snapped_edges(rect))
         }
     }
 
-    /// Computes `(text_and_fill_rect, device_snapped_picture_rect)` for a merged region closing at
-    /// row `index`.
+    /// Computes `(text_and_fill_rect, device_snapped_picture_rect)` for the part of a merged
+    /// region that closes at row `index`.
     fn closed_region_rects(
         &self,
         (shape, index): (&Shape, usize),
@@ -160,22 +169,110 @@ impl Layout<'_> {
             let end = self
                 .cell_box_inner(slot, gaps, (top.at, inner, bottom))
                 .bottom;
-            let picture_rect = Edges {
-                bottom: self.device.snap(end),
-                ..clip.picture_rect
-            };
-            (None, picture_rect)
+            (None, self.ended_picture_rect(clip, end))
         } else {
-            let bottom_edge = self.clip_bottom((shape, index), slot, (bottom, clip.bottom_margin));
-            let rect = clip.rect.map(|r| Edges {
-                bottom: bottom_edge,
-                ..r
-            });
-            let picture_rect = Edges {
-                bottom: self.device.snap(bottom_edge),
-                ..clip.picture_rect
+            let drawn = own_line_below(shape, index, slot);
+            let bottom_edge = self.clip_bottom(slot, (bottom, clip.bottom_margin), drawn);
+            self.ended_region_rects(clip, bottom_edge)
+        }
+    }
+
+    /// Computes `(text_and_fill_rect, device_snapped_picture_rect)` for the part of a merged
+    /// region whose clip is `clip`, where the page or column ends the table's part at `bottom`
+    /// and `slot` is the region's cell of the part's last row as the line at the foot of the
+    /// page or column takes it.
+    fn foot_region_rects(
+        &self,
+        slot: &Slot,
+        bottom: Length,
+        clip: RegionClip,
+    ) -> (Option<Edges<Length>>, Edges<Length>) {
+        if let Some(gaps) = slot.gaps {
+            let top = clip.picture_rect.top;
+            let end = self.cell_box_inner(slot, gaps, (top, top, bottom)).bottom;
+            (None, self.ended_picture_rect(clip, end))
+        } else {
+            let bottom_edge = self.clip_bottom(slot, (bottom, clip.bottom_margin), true);
+            self.ended_region_rects(clip, bottom_edge)
+        }
+    }
+
+    /// The rectangles of the clip `clip` of a merged region's part, ended at `bottom`: the
+    /// text/fill rectangle, where the clip has one, and the picture rectangle, whose bottom lies
+    /// on the device grid.
+    fn ended_region_rects(
+        &self,
+        clip: RegionClip,
+        bottom: Length,
+    ) -> (Option<Edges<Length>>, Edges<Length>) {
+        let rect = clip.rect.map(|rect| Edges { bottom, ..rect });
+        (rect, self.ended_picture_rect(clip, bottom))
+    }
+
+    /// The picture rectangle of the clip `clip` of a merged region's part, ended at `bottom` on
+    /// the device grid.
+    fn ended_picture_rect(&self, clip: RegionClip, bottom: Length) -> Edges<Length> {
+        Edges {
+            bottom: self.device.snap(bottom),
+            ..clip.picture_rect
+        }
+    }
+
+    /// Adds the clip of the part of each merged region of `open` that started on this page and
+    /// column, where the page or column ends the table's part at `bottom`, below row `above`,
+    /// on a target that cuts what a cell draws: from the top of the part down to where the line
+    /// at the foot starts, or the bottom margin of the region's first cell above `bottom`.
+    pub(super) fn clip_region_parts(
+        &mut self,
+        shape: &Shape,
+        (above, bottom): (usize, Length),
+        open: &[Open],
+    ) {
+        let foot = PageEdges {
+            foot: true,
+            ..PageEdges::default()
+        };
+        let slots = shape.slots_at(above, foot);
+        let Some(slots) = decisions::clipped_cells(&self.context.quirks, &*slots) else {
+            return;
+        };
+        let area = self.clip_area();
+        for open in open {
+            let Some(clip) = open.clip.filter(|clip| clip.area == area) else {
+                continue;
             };
-            (rect, picture_rect)
+            if let Some(slot) = slots.iter().find(|slot| slot.first == open.first) {
+                let (rect, picture_rect) = self.foot_region_rects(slot, bottom, clip);
+                self.items.clip_cell(open.items.clone(), rect, picture_rect);
+            }
+        }
+    }
+
+    /// Gives each merged region of `open` that goes on into a row from an earlier page or
+    /// column the clip of its part here, on a target that cuts what a cell draws: from the row's
+    /// `top` and the top of its cells below their top lines `inner`, with the region's cell of
+    /// the row among `slots`, which starts the part with its own top line. The part keeps the
+    /// bottom margin of the region's first cell.
+    pub(super) fn renew_region_clips(
+        &self,
+        slots: &[Slot],
+        (top, inner): (RowTop, Length),
+        open: &mut [Open],
+    ) {
+        let area = self.clip_area();
+        for open in open.iter_mut() {
+            let Some(old) = open.clip.filter(|clip| clip.area != area) else {
+                continue;
+            };
+            let Some(slot) =
+                (slots.iter()).find(|slot| slot.first == open.first && slot.merged_above())
+            else {
+                continue;
+            };
+            open.clip = self.region_clip(slot, (top, inner)).map(|clip| RegionClip {
+                bottom_margin: old.bottom_margin,
+                ..clip
+            });
         }
     }
 
@@ -197,7 +294,7 @@ impl Layout<'_> {
                     (Some(sides), self.snapped_edges(sides))
                 };
                 RegionClip {
-                    page: self.output.pages.len(),
+                    area: self.clip_area(),
                     rect,
                     picture_rect,
                     bottom_margin: slot.margins.bottom,
@@ -225,34 +322,34 @@ impl Layout<'_> {
         }
     }
 
-    /// The bottom of the clip of `slot`'s cell in row `index`, which ends at `bottom`, where the
-    /// cell (or the merged region that it ends) has the bottom margin `margin`. With a margin,
-    /// the bottom of the cell's text area: the row's bottom less the margin, on the device
-    /// grid. Without one, the top of the line that the cell draws below itself, in the last row
-    /// and above no cell, as it is drawn; else, with a line below the cell, where the next row's
-    /// top line starts, on the device grid; and without a line, the row's bottom itself, off
-    /// the device grid, as Word's clips show.
-    fn clip_bottom(
-        &self,
-        (shape, index): (&Shape, usize),
-        slot: &Slot,
-        (bottom, margin): (Length, Length),
-    ) -> Length {
+    /// The bottom of the clip of `slot`'s cell, which ends at `bottom`, where the cell (or the
+    /// merged region that it ends) has the bottom margin `margin`, and the cell draws its own
+    /// bottom line below itself where `drawn` holds. With a margin, the bottom of the cell's
+    /// text area: the row's bottom less the margin, on the device grid. Without one, the top of
+    /// the line that the cell draws below itself, as it is drawn; else, with a line below the
+    /// cell, where the next row's top line starts, on the device grid; and without a line, the
+    /// row's bottom itself, off the device grid, as Word's clips show.
+    fn clip_bottom(&self, slot: &Slot, (bottom, margin): (Length, Length), drawn: bool) -> Length {
         if margin > Length::ZERO {
             return self.device.snap(bottom - margin);
         }
         let Some(border) = slot.borders.bottom else {
             return bottom;
         };
-        let last = index + 1 == shape.grid.table.rows.len();
-        let drawn = (last || shape.grid.open_below(index, slot)).then(|| {
+        let start = drawn.then(|| {
             self.bottom_parts(border, bottom)
                 .into_iter()
                 .map(|part| part.start)
                 .min()
         });
-        drawn.flatten().unwrap_or_else(|| self.device.snap(bottom))
+        start.flatten().unwrap_or_else(|| self.device.snap(bottom))
     }
+}
+
+/// Whether `slot`'s cell in row `index` draws its own bottom line below itself: in the last row,
+/// and above no cell.
+fn own_line_below(shape: &Shape, index: usize, slot: &Slot) -> bool {
+    index + 1 == shape.grid.table.rows.len() || shape.grid.open_below(index, slot)
 }
 
 /// A cell's clip: the items of its content among the items being filled, its text/fill clip
