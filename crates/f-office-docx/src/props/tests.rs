@@ -2174,14 +2174,41 @@ fn reads_a_multiple_of_automatic_spacing_beyond_the_limit_as_the_limit() {
     };
     let limit = |n| (Some(LineSpacing::Auto(n)), vec![(Limit::LineMultiple, 1)]);
     assert_eq!(read("9223372036854775807"), limit(MAX_LINE_MULTIPLE));
-    assert_eq!(read("-9223372036854775808"), limit(-MAX_LINE_MULTIPLE));
-    // The limit itself, and a negative multiple within it, read as they are.
+    // The limit itself reads as it is; negative `w:line` reads as exact `|w:line|` twips,
+    // dropping values whose negation overflows `Length`.
     let within = |n| (Some(LineSpacing::Auto(n)), vec![]);
     assert_eq!(
         read(&MAX_LINE_MULTIPLE.to_string()),
         within(MAX_LINE_MULTIPLE)
     );
-    assert_eq!(read("-240"), within(-240));
+    assert_eq!(read("-9223372036854775808"), (None, vec![]));
+    assert_eq!(
+        read("-240"),
+        (Length::from_twips(240).map(LineSpacing::Exact), vec![])
+    );
+}
+
+#[test]
+fn reads_negative_line_spacing_as_exact_or_at_least() {
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).line
+    };
+    let exact_360 = Length::from_twips(360).map(LineSpacing::Exact);
+    let at_least_360 = Length::from_twips(360).map(LineSpacing::AtLeast);
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="auto"/>"#),
+        exact_360
+    );
+    assert_eq!(read(r#"<w:spacing w:line="-360"/>"#), exact_360);
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="atLeast"/>"#),
+        exact_360
+    );
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="exact"/>"#),
+        at_least_360
+    );
 }
 
 #[test]

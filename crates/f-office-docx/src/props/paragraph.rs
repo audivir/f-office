@@ -1389,15 +1389,26 @@ impl ParaProps {
         if let Some(auto) = flag("afterAutospacing") {
             self.after_auto = Some(auto);
         }
+        self.read_line_spacing(reader, node);
+    }
+
+    fn read_line_spacing(&mut self, reader: &mut PartReader, node: NodeId) {
         let rule = reader
             .enumeration(node, "lineRule", LINE_RULE)
             .unwrap_or(LineRule::Auto);
         // The value is in twips or a universal measure such as `12.95pt`, which a Strict
         // document has (ECMA-376 Part 1, 17.3.1.33 and 22.9.2.15); for the rule `auto`, its
-        // twips are 240ths of a line.
+        // twips are 240ths of a line. On Word for Windows, a negative `w:line` with `auto` or
+        // `atLeast` reads as exact `|w:line|` twips, and with `exact` reads as at-least
+        // `|w:line|` twips.
         if let Some(line) = reader.line(node, "line") {
+            let abs_twips = || line.checked_neg().and_then(Length::from_twips);
             self.line = match rule {
-                LineRule::Exact => Length::from_twips(line.abs()).map(LineSpacing::Exact),
+                LineRule::Exact if line < 0 => abs_twips().map(LineSpacing::AtLeast),
+                LineRule::Exact => Length::from_twips(line).map(LineSpacing::Exact),
+                LineRule::AtLeast | LineRule::Auto if line < 0 => {
+                    abs_twips().map(LineSpacing::Exact)
+                }
                 LineRule::AtLeast => Length::from_twips(line).map(LineSpacing::AtLeast),
                 LineRule::Auto => Some(LineSpacing::Auto(reader.bounded_line_multiple(line))),
             };
