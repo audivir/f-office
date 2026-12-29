@@ -2018,6 +2018,11 @@ impl Layout<'_> {
             lines = break_lines(&pieces, &frame);
         }
         self.note_earlier_tab(&pieces, &frame);
+        if resolved.props.internal.display_equation() {
+            lines
+                .iter_mut()
+                .for_each(super::line::close_open_display_tab);
+        }
         self.reset_line_start_sticky_fallback(&mut lines);
         if self.column.cell.is_none() && self.story.is_none() {
             if resolved.props.flags().continuous_break_end {
@@ -3079,7 +3084,12 @@ impl Layout<'_> {
     }
 
     /// Builds the paragraph's tab stops with the target's default-tab quantization and mode rules.
-    fn paragraph_tabs(&self, props: &ParaProps, indent: Option<Length>, indent_last: bool) -> Tabs {
+    pub(super) fn paragraph_tabs(
+        &self,
+        props: &ParaProps,
+        indent: Option<Length>,
+        indent_last: bool,
+    ) -> Tabs {
         let default_tab = self.settings.default_tab_stop;
         let mut tabs = Tabs::new(props.tab_stops(), default_tab, indent);
         if default_tab.units() > 0

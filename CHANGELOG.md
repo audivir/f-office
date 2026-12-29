@@ -23,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **References to the letters of an equation**: a `REF` field with `\* CHARFORMAT` to a fraction, a root or another structure shows its letters without its signs, and its paragraph takes the justification of a display equation, wherever the field stands, as in Word.
+- **Tabs beside the letters of an equation**: in a paragraph that such a reference makes a display, a tab goes to the next stop from its place on the justified line, and not past the line's end, and the last tab takes no room before another than a left stop; where a tab moves the text past the line's end, the text gives up that room, first in its spaces, as in Word.
 - **Space before display equations**: on `word-win`, a display equation stands lower by the space before that its paragraph adds, and the text after it stays, as in Word for Windows. At the top of a page it stands on its line.
 - **Display equations after a page break**: a display equation that starts a page after a page break keeps the part of its space before that is larger than the space after of the paragraph before the break, as in Word, which leaves out that of text.
 - **Double and heavy lines on `word-mac`**: double, thick, dotted, and dashed underlines and double strikethrough take their own forms, as on `word-win`, instead of a single line.

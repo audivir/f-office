@@ -8771,3 +8771,93 @@ fn compressed_mark_sides_follow_glyph_east_asian_language() {
         )
     );
 }
+
+#[test]
+fn tab_after_a_reference_that_makes_a_display_goes_to_a_stop_of_the_justified_line() {
+    let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    // the places of a reference to `letters` and of `text` after a tab.
+    let places = |letters: &str, text: &str| {
+        let field = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+        let xs = glyph_xs(&format!(
+            concat!(
+                "<w:p>{}<w:r><w:instrText> REF a \\* CHARFORMAT </w:instrText></w:r>{}",
+                "<w:r><w:t>{}</w:t></w:r>{}<w:r><w:tab/><w:t>{}</w:t></w:r></w:p>",
+                r#"<w:p><m:oMath {}><w:bookmarkStart w:id="1" w:name="a"/><m:rad><m:deg/><m:e>"#,
+                r#"<m:r><m:t>{}</m:t></m:r></m:e></m:rad><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
+            ),
+            field("begin"),
+            field("separate"),
+            letters,
+            field("end"),
+            text,
+            m,
+            letters
+        ));
+        (xs[0], xs[letters.len()])
+    };
+    let stop = Length::from_twips(720).unwrap().units();
+    let margin = Length::from_twips(1440).unwrap().units();
+    let tolerance = Length::UNITS_PER_POINT / 4;
+    // the next stop from the letter lies before the end of a long line.
+    let (letter, after) = places("1", &"E".repeat(20));
+    let past = (after - margin).rem_euclid(stop);
+    assert!(past.min(stop - past) <= tolerance, "{letter} {after}");
+    assert!(after - letter <= stop + tolerance, "{letter} {after}");
+    // the line ends a stop and the letter `E` of 5 pt from its start, before the next stop.
+    let (letter, after) = places("11111", "E");
+    let end = stop + 5 * Length::UNITS_PER_POINT;
+    assert!(
+        (after - letter - end).abs() <= tolerance,
+        "{letter} {after}"
+    );
+}
+
+#[test]
+fn tab_to_a_right_stop_beside_a_reference_takes_room_only_before_another_tab() {
+    let field = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    // a reference to a letter and the content after it, with a right stop at `stop` twips.
+    let body = |after: &str, stop: u32| {
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="{}"/></w:tabs></w:pPr>{}"#,
+                "<w:r><w:instrText> REF a \\* CHARFORMAT </w:instrText></w:r>{}",
+                "<w:r><w:t>1</w:t></w:r>{}<w:r>{}</w:r></w:p>",
+                r#"<w:p><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+                r#"<w:bookmarkStart w:id="1" w:name="a"/><m:rad><m:deg/><m:e><m:r><m:t>1</m:t>"#,
+                r#"</m:r></m:e></m:rad><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
+            ),
+            stop,
+            field("begin"),
+            field("separate"),
+            field("end"),
+            after,
+        )
+    };
+    let places = |after: &str| glyph_xs(&body(after, 4000));
+    let margin = Length::from_twips(1440).unwrap().units();
+    let default_stop = Length::from_twips(720).unwrap().units();
+    let tolerance = Length::UNITS_PER_POINT / 4;
+    let open = places("<w:tab/><w:t>E</w:t>");
+    let none = places("<w:t>E</w:t>");
+    assert_eq!(open[..2], none[..2]);
+    let closed = places("<w:tab/><w:t>E</w:t><w:tab/><w:t>F</w:t>");
+    let stop = Length::from_twips(1440 + 4000).unwrap().units() - 5 * Length::UNITS_PER_POINT;
+    assert!((closed[1] - stop).abs() <= tolerance, "{closed:?}");
+    // past its stop, the tab goes to the next default stop, and the text after it gives up the
+    // room, so that the line ends where it would without the tab.
+    let long = "E and some more words to go on with, for a line that starts left of the stop";
+    let passed = |tab: &str| {
+        let text = format!(r#"{tab}<w:t xml:space="preserve">{long}</w:t>"#);
+        glyph_xs(&body(&text, 200))
+    };
+    let (open, none) = (passed("<w:tab/>"), passed(""));
+    let past = (open[1] - margin).rem_euclid(default_stop);
+    assert!(open[1] > none[1] + tolerance, "{open:?}");
+    assert!(past.min(default_stop - past) <= tolerance, "{open:?}");
+    // the last letter is narrower too, by its share of the room.
+    let last = long.len();
+    assert!(
+        (open[last] - none[last]).abs() <= 3 * tolerance,
+        "{open:?} {none:?}"
+    );
+}

@@ -9,7 +9,7 @@ use f_office_units::scale::LINE;
 use crate::item_sources::{ItemSource, ShownParagraph};
 use crate::lines::{Line, LineEnd, Piece};
 use crate::params;
-use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps};
+use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps, TabKind};
 use crate::styles::CompatFlag;
 use crate::text::{FaceIndex, LineSizing};
 
@@ -1650,6 +1650,78 @@ impl Layout<'_> {
             .then(|| left + self.device.first_line_start(from + line.lead, own) + offset)
     }
 
+    /// The alignment of `line` at `place`, where it moves across its column
+    /// ([`Self::alignment_and_shift`]), and the line with its tabs as they are drawn there
+    /// ([`Self::with_display_tabs`]).
+    fn justified<'l>(
+        &self,
+        line: &'l Line,
+        props: &ParaProps,
+        place: LinePlace,
+    ) -> (Alignment, Shift, Cow<'l, Line>) {
+        let (alignment, shift) = self.alignment_and_shift(line, props, place);
+        let line = self.with_display_tabs(line, props, place.start + shift.offset);
+        (alignment, shift, line)
+    }
+
+    /// `line` of a paragraph with `props` whose text starts `start` from the column's left edge,
+    /// with the tabs of a display as Word draws them. The display's justification counts each tab
+    /// as on a line at the column's edge, but the tab then goes to the next stop from where it
+    /// lies on the justified line, and never past the end of that line.
+    fn with_display_tabs<'l>(
+        &self,
+        line: &'l Line,
+        props: &ParaProps,
+        start: Length,
+    ) -> Cow<'l, Line> {
+        if !props.internal.display_equation()
+            || props.flags().bidi
+            || !line.placed.iter().any(goes_to_stop)
+        {
+            return Cow::Borrowed(line);
+        }
+        let tabs = self.paragraph_tabs(props, None, false);
+        let end = start + line.fit_width();
+        let mut moved = line.clone();
+        let mut by = Length::ZERO;
+        for (index, placed) in moved.placed.iter_mut().enumerate() {
+            let text = placed.x + placed.advance;
+            placed.x += by;
+            if goes_to_stop(placed) {
+                let from = start + placed.x;
+                let stop = tabs.next_stop_from(from, false).0;
+                // the text up to the next tab ends at a right stop and has its middle at a
+                // center stop.
+                let next = line.placed.iter().skip(index + 1).find(|p| goes_to_stop(p));
+                let before = match (stop.kind, next) {
+                    (TabKind::Left, _) => Length::ZERO,
+                    (TabKind::Center, Some(next)) => (next.x - text).div_toward_zero(2),
+                    (_, Some(next)) => next.x - text,
+                    (_, None) => stop.position - from,
+                };
+                // the last tab stays without room where it had none and its next stop lies past
+                // the line's end.
+                let stays = placed.tab != Some(TabKind::Left) && next.is_none();
+                let advance = if stays && stop.position > end {
+                    Length::ZERO
+                } else {
+                    (stop.position.min(end) - before - from).max(Length::ZERO)
+                };
+                by += advance - placed.advance;
+                placed.advance = advance;
+                placed.tab = if stays && advance == Length::ZERO {
+                    None
+                } else {
+                    Some(stop.kind)
+                };
+            }
+        }
+        if by > Length::ZERO {
+            squeeze_after_last_tab(&mut moved, by);
+        }
+        Cow::Owned(moved)
+    }
+
     pub(super) fn line(
         &mut self,
         line: &Line,
@@ -1665,7 +1737,7 @@ impl Layout<'_> {
         let rests = (self.y_rest, self.twips_here());
         let (base, form, unrounded_offset) =
             self.dropped_line_baseline((line, place.index), props, &size, before, rests);
-        let (alignment, shift) = self.alignment_and_shift(line, props, place);
+        let (alignment, shift, ref line) = self.justified(line, props, place);
         let own = place.own_at_indent(alignment.starts_at_indent());
         // The left edge of the column lands on the device grid, and so does the line's start
         // past it, with the halves of `Device::line_start` (`Self::column_dot`); a line at a
@@ -2061,6 +2133,58 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         | Piece::DisplayLine(_)
         | Piece::Bidi(_)
         | Piece::Clear => None,
+    }
+}
+
+/// Whether `placed` is a tab that goes to a stop.
+fn goes_to_stop(placed: &crate::lines::Placed) -> bool {
+    matches!(placed.piece, Piece::Tab(_)) && placed.tab.is_some()
+}
+
+/// Takes `over` from the text after the last tab of a display's `line`, so that the line ends
+/// where its justification put its end: from its spaces up to a quarter of their widths, and the
+/// rest from all its glyphs alike.
+fn squeeze_after_last_tab(line: &mut Line, over: Length) {
+    let is_tab = |placed: &crate::lines::Placed| matches!(placed.piece, Piece::Tab(_));
+    let first = (line.placed.iter().rposition(is_tab)).map_or(0, |last| last + 1);
+    let text = line.placed.get_mut(first..).unwrap_or_default();
+    let is_space = |placed: &crate::lines::Placed| crate::lines::is_space(&placed.piece);
+    let quarter = |placed: &crate::lines::Placed| placed.advance.div_toward_zero(4);
+    let shrink: Length = text.iter().filter(|p| is_space(p)).map(quarter).sum();
+    let from_spaces = shrink.min(over);
+    let rest = over - from_spaces;
+    let count = text.iter().filter(|p| p.advance > Length::ZERO).count();
+    let each = rest.div_toward_zero(i64::try_from(count).unwrap_or(i64::MAX).max(1));
+    let mut by = Length::ZERO;
+    for placed in text {
+        placed.x -= by;
+        let mut less = if placed.advance > Length::ZERO {
+            each
+        } else {
+            Length::ZERO
+        };
+        if is_space(placed) && shrink > Length::ZERO {
+            less += (quarter(placed) * from_spaces.units()).div_round(shrink.units());
+        }
+        less = less.min(placed.advance);
+        placed.advance -= less;
+        by += less;
+    }
+}
+
+/// Takes the room of the last tab of a display's `line` where it goes to another than a left
+/// stop: Word aligns the text before such a stop only once another tab ends that text.
+pub(super) fn close_open_display_tab(line: &mut Line) {
+    let Some(last) = line.placed.iter().rposition(goes_to_stop) else {
+        return;
+    };
+    let mut open = line.placed.iter_mut().skip(last);
+    let Some(tab) = open.next().filter(|tab| tab.tab != Some(TabKind::Left)) else {
+        return;
+    };
+    let room = std::mem::replace(&mut tab.advance, Length::ZERO);
+    for placed in open {
+        placed.x -= room;
     }
 }
 
