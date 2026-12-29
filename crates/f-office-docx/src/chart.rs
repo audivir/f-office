@@ -33,6 +33,7 @@ use crate::reader::PartReader;
 use crate::reader::settings::PlotRules;
 use crate::smartart::Parts;
 use crate::warnings::{ChartReason, DrawingMlFeature, DrawingMlWarning};
+use inversions::Inversions;
 
 /// Multi-level category labels from `<c:multiLvlStrRef>` when a chart has 2 or more levels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,6 +321,9 @@ pub struct Columns {
     /// Optional explicit `<c:ser><c:spPr><a:ln>` outline for each bar/column series, in series
     /// order, drawn under `ChartStyleLook::StyleTwo`.
     pub series_outlines: Vec<Option<ShapeLook>>,
+    /// How each bar series inverts its bars, in series order, on a target that draws the series'
+    /// outlines; empty for a chart whose series invert none.
+    pub(crate) series_inversions: Vec<Option<Inversions>>,
     /// The outer shadows that each series and its points write ([`SeriesShadows`]), in series
     /// order; empty for a chart whose series write none.
     pub series_shadows: Vec<SeriesShadows>,
@@ -390,14 +394,18 @@ impl BlankSpan {
     }
 }
 
-/// Which `<c:valAx>` axes of a scatter or bubble chart write `<c:crossBetween val="between"/>`
-/// (shifting that axis's own crossing along the perpendicular axis by `-0.5` when crossing 0).
+/// How the axes of a scatter or bubble chart cross: which `<c:valAx>` axes write
+/// `<c:crossBetween val="between"/>` (shifting that axis's own crossing along the perpendicular
+/// axis by `-0.5` when crossing 0), and where the y axis crosses the x axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScatterCrossBetween {
     /// X-axis (`axPos="b"`) wrote `crossBetween="between"`, shifting the horizontal axis along Y.
     pub x_between: bool,
     /// Y-axis (`axPos="l"`) wrote `crossBetween="between"`, shifting the vertical axis along X.
     pub y_between: bool,
+    /// Where the y axis crosses the x axis; [`Columns::category_crossing`] is where the x axis
+    /// crosses the y axis.
+    pub y_crossing: CategoryCrossing,
 }
 
 impl Columns {
@@ -479,8 +487,7 @@ impl Columns {
     }
 
     /// The same chart in the display units of its value axes: the values of each series divided
-    /// by the unit of the axis that it stands on (the secondary axis for the line series of a
-    /// combination chart that has one), each axis' set scale divided by its unit, and a crossing
+    /// by the unit of the axis that it stands on ([`Self::on_secondary_axis`]), each axis' set scale divided by its unit, and a crossing
     /// of the category axis at a value divided by the value axis' unit; `None` when a quotient
     /// leaves the range of a [`Decimal`].
     #[must_use]
@@ -491,17 +498,12 @@ impl Columns {
             .as_ref()
             .and_then(|axis| axis.display_units)
             .map(|units| units.unit);
-        let first_secondary = if self.secondary_axis.is_some() {
-            self.group.secondary_start().unwrap_or(self.series.len())
-        } else {
-            self.series.len()
-        };
         let mut chart = self.clone();
         for index in 0..chart.series.len() {
-            let unit = if index < first_secondary {
-                primary
-            } else {
+            let unit = if self.on_secondary_axis(index) {
                 secondary
+            } else {
+                primary
             };
             if let Some(series) = chart.series.get_mut(index) {
                 series.divide_by(unit)?;
@@ -510,6 +512,15 @@ impl Columns {
         }
         chart.divide_axes_by(primary, secondary)?;
         Some(chart)
+    }
+
+    /// Whether the series `index` stands on the chart's secondary value axis.
+    pub(crate) fn on_secondary_axis(&self, index: usize) -> bool {
+        self.secondary_axis.is_some()
+            && self
+                .group
+                .secondary_start()
+                .is_some_and(|start| (index >= start) != self.group.bars_on_secondary())
     }
 
     fn divide_series_extras(&mut self, index: usize, unit: Option<Decimal>) -> Option<()> {
@@ -794,10 +805,12 @@ impl AxisForms {
     }
 }
 
-/// Where the category axis crosses the value axis on a target that draws explicit crossings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where the category axis crosses the value axis on a target that draws explicit crossings, and
+/// where each axis of a scatter or bubble chart crosses the other one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CategoryCrossing {
     /// At zero, clamped to `[low, high]` (`c:crosses val="autoZero"`).
+    #[default]
     AutoZero,
     /// At the value axis' lowest value (`c:crosses val="min"`).
     Min,
@@ -1025,7 +1038,7 @@ pub enum ComboSecond {
         /// Drop lines, when present (`c:dropLines`).
         drop_lines: Option<Box<ShapeLook>>,
         /// Whether the area series precede the column series in the legend (true when `areaChart`
-        /// precedes `barChart` on shared axes or sits on a secondary axis).
+        /// precedes `barChart` on shared axes or the two groups stand on two value axes).
         areas_first_in_legend: bool,
     },
 }
@@ -1187,6 +1200,9 @@ pub enum ChartGroup {
         bar_count: usize,
         /// The paired line or area group (`Columns::series[bar_count..]`).
         second: ComboSecond,
+        /// Whether the columns stand on the secondary right value axis and `second` on the
+        /// primary one, in a chart that has both.
+        bars_on_secondary: bool,
     },
 }
 
@@ -1291,6 +1307,29 @@ impl ChartGroup {
             } => Some(start),
             _ => None,
         }
+    }
+
+    /// Whether the columns of a combination chart stand on its secondary value axis.
+    pub(crate) const fn bars_on_secondary(&self) -> bool {
+        matches!(
+            self,
+            Self::Combo {
+                bars_on_secondary: true,
+                ..
+            }
+        )
+    }
+
+    /// The series of `series`, one entry for each series of the chart, that stand on the
+    /// secondary value axis when `secondary` is set, and on the primary one otherwise.
+    fn axis_series<'a, T>(&self, series: &'a [T], secondary: bool) -> &'a [T] {
+        let start = self.secondary_start().unwrap_or(series.len());
+        let range = if secondary == self.bars_on_secondary() {
+            series.get(..start)
+        } else {
+            series.get(start..)
+        };
+        range.unwrap_or_default()
     }
 
     /// Stacking of the secondary line/area group in a `Combo` or dual `Lines` chart.
@@ -5093,7 +5132,7 @@ impl OwnTitle {
             OwnText::Styled(raw) => resolve_styled_lines(raw, text, text.size(None)),
             OwnText::Placeholder(_) | OwnText::Undrawn => return None,
         };
-        if lines.is_empty() || !lines.iter().any(|line| !line.is_empty()) {
+        if lines.is_empty() {
             return None;
         }
         let bold = places
@@ -5135,7 +5174,7 @@ impl OwnTitle {
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Option<AxisTitle> {
         let title = self.axis_title(&[AxisTitleTurn::Upward], text, warnings)?;
-        if title.text.lines.len() != 1 {
+        if title.text.lines.len() != 1 || title.text.lines.iter().all(String::is_empty) {
             return None;
         }
         Some(AxisTitle {
@@ -5655,6 +5694,8 @@ struct Bars {
     uniform_colors: bool,
     /// The series (`c:ser`), in their order.
     series: Vec<ChartSeries>,
+    /// The identifiers of its axes (`c:axId`).
+    ax_ids: Vec<String>,
     /// What a 3-D bar group (`c:bar3DChart`) adds, `None` for a 2-D bar group.
     solid: Option<columns_3d::Solid>,
 }
@@ -5684,6 +5725,8 @@ struct ChartSeries {
     sppr: Option<NodeId>,
     /// Optional explicit `<c:spPr><a:ln>` outline for bar/column series.
     outline: Option<ShapeLook>,
+    /// How it inverts its bars, for a bar series that does.
+    inversions: Option<Inversions>,
     /// Outer shadow override from `<c:ser><c:spPr><a:effectLst>`.
     shadow: PointEffect<OuterShadow>,
     /// 2-D shape bevel override from `<c:ser><c:spPr><a:sp3d>`.
@@ -5862,8 +5905,13 @@ impl Axis {
             major_unit: self.major_unit,
             minor_unit: self.minor_unit,
             log_base: self.scaling.log_base,
-            reversed: matches!(self.scaling.orientation, Orientation::MaxMin),
+            reversed: self.is_reversed(),
         }
+    }
+
+    /// Whether the values or categories of this axis run in reverse.
+    const fn is_reversed(&self) -> bool {
+        matches!(self.scaling.orientation, Orientation::MaxMin)
     }
 }
 
@@ -5968,6 +6016,18 @@ enum LabelPosition {
     NextTo,
     /// Not shown (`none`).
     None,
+}
+
+impl LabelPosition {
+    /// The side of the plot area that the position names, as the position on an axis that is not
+    /// reversed: the ends of the other axis are exchanged when that is `reversed`.
+    const fn beside(self, reversed: bool) -> Self {
+        match (self, reversed) {
+            (Self::High, true) => Self::Low,
+            (Self::Low, true) => Self::High,
+            (place, _) => place,
+        }
+    }
 }
 
 /// `ST_TickLblPos` (ECMA-376 Part 1, 21.2.3.48).
@@ -6724,6 +6784,7 @@ impl Group {
                 let mut s =
                     ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val");
                 s.point_fills = pie::point_fills_of(reader, ser);
+                s.inversions = Inversions::read(reader, ser);
                 s
             })
             .collect();
@@ -6734,6 +6795,7 @@ impl Group {
             overlap,
             uniform_colors,
             series,
+            ax_ids: axis_ids_of(doc, node),
             solid,
         }))
     }
@@ -7077,6 +7139,7 @@ impl ChartSeries {
             point_fills: Vec::new(),
             sppr,
             outline,
+            inversions: None,
             shadow,
             bevel,
             error_bars: error_bars::ErrorBarsMarkup::read_all(reader, ser),
@@ -7951,7 +8014,7 @@ impl Part {
             rules,
         )
         .map_or((None, ValueCrossing::Start), |(cat, val)| (Some(cat), val));
-        let value_format = value_format(&resolved.group, &value_axis, &resolved.series, rules);
+        let value_format = primary_format(&resolved, &value_axis, secondary_axis.is_some(), rules);
         let group = resolved.group;
         let date_ctx = (
             &group,
@@ -7979,7 +8042,7 @@ impl Part {
             &mut warnings,
         )?;
         let (scale, display_units) = (value_axis.set_scale(), value_axis.display_units);
-        let scatter_cross_between = xy_cross_between(&group, &category_axis, &value_axis);
+        let scatter_cross_between = xy_cross_between(&group, &category_axis, &value_axis, rules);
         let span_blanks = BlankSpan::from_blanks(chart.blanks);
         let lines = drawn_lines(
             doc,
@@ -8113,6 +8176,7 @@ impl Part {
                 area_picture: None,
                 legend_box_look: box_look_when(axis_lines, legend.box_look),
                 series_outlines: resolved.series_outlines,
+                series_inversions: resolved.series_inversions,
                 series_shadows: resolved.series_shadows,
                 series_bevels: resolved.series_bevels,
                 series_auto_fills: resolved.series_auto_fills,
@@ -8140,6 +8204,7 @@ fn xy_cross_between(
     group: &ChartGroup,
     category_axis: &Axis,
     value_axis: &Axis,
+    rules: PlotRules,
 ) -> ScatterCrossBetween {
     if !group.is_xy_values() {
         return ScatterCrossBetween::default();
@@ -8147,6 +8212,7 @@ fn xy_cross_between(
     ScatterCrossBetween {
         x_between: category_axis.cross_between == Some(false),
         y_between: value_axis.cross_between == Some(false),
+        y_crossing: xy_crossing(value_axis.crosses, rules).unwrap_or_default(),
     }
 }
 
@@ -8196,6 +8262,7 @@ struct ResolvedSeries {
     series: Vec<Series>,
     other_labels: bool,
     series_outlines: Vec<Option<ShapeLook>>,
+    series_inversions: Vec<Option<Inversions>>,
     series_shadows: Vec<SeriesShadows>,
     series_bevels: Vec<SeriesBevels>,
     series_auto_fills: Vec<SeriesAutoFills>,
@@ -8289,6 +8356,7 @@ fn resolve_series_table(
         &mut drawn_series,
         (style_row, style_palette, rules),
     );
+    let series_inversions = inversions::of_series(&mut drawn_series, rules);
     let (series_shadows, series_bevels, series_auto_fills) = series_effects_of(&drawn_series);
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
@@ -8349,6 +8417,7 @@ fn resolve_series_table(
         series,
         other_labels,
         series_outlines,
+        series_inversions,
         series_shadows,
         series_bevels,
         series_auto_fills,
@@ -8392,6 +8461,9 @@ impl ResolvedSeries {
                 &mut self.series_auto_fills,
                 &mut self.series_error_bars,
             );
+            for inversions in self.series_inversions.iter_mut().flatten() {
+                inversions.shift(leading);
+            }
             self.shift_category_metadata(leading);
         }
         if leading > 0 || trailing > 0 {
@@ -8849,19 +8921,28 @@ fn set_scatter_x_scale(group: &mut ChartGroup, axis: &Axis) {
 }
 
 /// Resolves `(category_crossing, value_crossing)` for `group` from the written `(category, value)`
-/// axis crossings. Scatter and bubble charts use two numeric value axes and keep only automatic
-/// crossings; 3-D columns keep only the start value crossing and non-`max` category crossings.
+/// axis crossings. Scatter and bubble charts use two numeric value axes, and the crossing of
+/// their y axis is in [`ScatterCrossBetween::y_crossing`]; 3-D columns keep only the start value crossing and non-`max` category crossings.
 fn axis_crossings(
     group: &ChartGroup,
     (category, value): (Crossing, Crossing),
     rules: PlotRules,
 ) -> Option<(CategoryCrossing, ValueCrossing)> {
     if group.is_xy_values() {
-        return matches!((category, value), (Crossing::AutoZero, Crossing::AutoZero))
-            .then_some((CategoryCrossing::AutoZero, ValueCrossing::Start));
+        return xy_crossing(category, rules)
+            .filter(|_| xy_crossing(value, rules).is_some())
+            .map(|x_crossing| (x_crossing, ValueCrossing::Start));
     }
     let allow_extended = !group.is_3d();
     rules.axis_crossings(category, value, allow_extended)
+}
+
+/// Where an axis of a scatter or bubble chart that writes `crossing` crosses the other axis, a
+/// value axis too, or `None` when the target does not draw it.
+fn xy_crossing(crossing: Crossing, rules: PlotRules) -> Option<CategoryCrossing> {
+    rules
+        .axis_crossings(crossing, Crossing::AutoZero, true)
+        .map(|(crossing, _)| crossing)
 }
 
 /// The chart's own title as a drawn case holds it, with its fill warnings added to `warnings`,
@@ -9411,17 +9492,17 @@ fn drawn_combo(
     rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<DrawnGroup, ChartReason> {
+    let on_secondary =
+        |ids: &[String]| secondary_val_id.is_some_and(|own| ids.iter().any(|id| id == own));
     let (bars, second) = match <[Group; 2]>::try_from(groups) {
         Ok([Group::Bars(bars), Group::Lines(lines)] | [Group::Lines(lines), Group::Bars(bars)]) => {
             (bars, ComboSecondInput::Lines(Box::new(lines)))
         }
-        Ok([Group::Bars(bars), Group::Areas(areas)]) => (
-            bars,
-            ComboSecondInput::Areas {
-                areas: Box::new(areas),
-                area_first: false,
-            },
-        ),
+        Ok([Group::Bars(bars), Group::Areas(areas)]) => {
+            let area_first = on_secondary(&bars.ax_ids);
+            let areas = Box::new(areas);
+            (bars, ComboSecondInput::Areas { areas, area_first })
+        }
         Ok([Group::Areas(areas), Group::Bars(bars)]) => (
             bars,
             ComboSecondInput::Areas {
@@ -9479,7 +9560,12 @@ fn drawn_combo(
         rules,
         warnings,
     )?;
-    let group = rules.combo_group((bars.gap, bars.overlap, stacking), bar_count, combo_second)?;
+    let bars_on_secondary = on_secondary(&bars.ax_ids) && !on_secondary(&line_ax_ids);
+    let group = rules.combo_group(
+        (bars.gap, bars.overlap, stacking),
+        (bar_count, bars_on_secondary),
+        combo_second,
+    )?;
     series.extend(trailing_series);
     Ok(DrawnGroup {
         group,
@@ -10006,7 +10092,8 @@ fn drawn_axes(
         | ChartGroup::Lines {
             secondary: Some(_), ..
         } if axes.len() > 2 => {
-            let (cat, val, sec) = combo_secondary_axes(axes, line_ax_ids, cat_ctx)?;
+            let (cat, val, sec) =
+                combo_secondary_axes(axes, (line_ax_ids, group.bars_on_secondary()), cat_ctx)?;
             (cat, val, sec, None)
         }
         ChartGroup::Columns { .. }
@@ -10238,12 +10325,13 @@ fn check_value_scale(axis: &Axis, allow_extended: bool) -> Result<(), ChartReaso
 }
 
 /// Resolves the 4 axes of a combination chart with a secondary right value axis: primary
-/// `(catAx/dateAx b, valAx l)` for the column group, plus secondary `(deleted catAx/dateAx b/t,
-/// valAx r)` referenced by `line_ax_ids`.
+/// `(catAx/dateAx b, valAx l)` and secondary `(deleted catAx/dateAx b/t, valAx r)`. One group
+/// stands on each pair: the second group, whose axes are `line_ax_ids`, on the secondary pair, or
+/// the columns when `bars_on_secondary` is set.
 #[allow(clippy::type_complexity)]
 fn combo_secondary_axes(
     axes: Vec<Axis>,
-    line_ax_ids: &[String],
+    (line_ax_ids, bars_on_secondary): (&[String], bool),
     cat_ctx: (bool, bool, PlotRules),
 ) -> Result<(Axis, Axis, Option<(Axis, Axis)>), ChartReason> {
     let (mut pri_cat, mut pri_val, mut sec_cat, mut sec_val) = (None, None, None, None);
@@ -10273,7 +10361,7 @@ fn combo_secondary_axes(
         .id
         .as_ref()
         .is_some_and(|id| line_ax_ids.iter().any(|ref_id| ref_id == id));
-    if !line_uses_sec || sec_val.minor_gridlines.is_some() {
+    if line_uses_sec == bars_on_secondary || sec_val.minor_gridlines.is_some() {
         return Err(ChartReason::Axes);
     }
     Ok((pri_cat, pri_val, Some((sec_cat, sec_val))))
@@ -10302,10 +10390,8 @@ fn build_secondary_axis(
     if !labels_hidden && sec.labels != LabelPosition::NextTo {
         return Err(ChartReason::AxisNotShown);
     }
-    let bar_count = group.secondary_start().unwrap_or(0);
-    let line_series = series.get(bar_count..).unwrap_or_default();
-    let format =
-        value_format(group, &sec, line_series, rules).ok_or(ChartReason::OtherNumberFormat)?;
+    let format = value_format(group, (&sec, Some(true)), series, rules)
+        .ok_or(ChartReason::OtherNumberFormat)?;
     let scale = sec.set_scale();
     let (sec_line, sec_ticks) = shown_axis_line(sec.deleted, sec.line, sec.tick_marks);
     let line = if axis_lines {
@@ -10414,11 +10500,15 @@ fn category_cross(
 /// stand elsewhere than next to it, besides deleted or `none`-labeled axes under
 /// [`PlotRules::draws_deleted_axis`] and `low` category labels under
 /// [`PlotRules::draws_low_labels`].
-fn resolved_value_labels(value: &Axis, allow_hidden: bool, allow_edges: bool) -> ValueLabels {
+fn resolved_value_labels(
+    value: &Axis,
+    place: LabelPosition,
+    (allow_hidden, allow_edges): (bool, bool),
+) -> ValueLabels {
     if !allow_hidden {
         return ValueLabels::Shown;
     }
-    match (value.deleted, value.labels) {
+    match (value.deleted, place) {
         (true, _) => ValueLabels::Deleted,
         (false, LabelPosition::None) => ValueLabels::Hidden,
         (false, LabelPosition::Low) if allow_edges => ValueLabels::Low,
@@ -10444,19 +10534,24 @@ fn axis_forms(
             | ChartGroup::Combo { .. }
     );
     let allow_edges = is_2d_category && rules.draws_low_labels();
-    let reversed = category.scaling.orientation == Orientation::MaxMin
+    let reversed = category.is_reversed()
         && rules.draws_style_look()
         && !matches!(group, ChartGroup::Scatter { .. } | ChartGroup::Bubble(_))
         && !group.is_3d();
+    // In a flat chart of vertical values with two axes, a reversed axis exchanges the ends that
+    // the other axis' labels name.
+    let upright = allow_edges && secondary.is_none() && !matches!(group, ChartGroup::Bars { .. });
+    let value_place = (value.labels).beside(upright && category.is_reversed());
+    let category_place = (category.labels).beside(upright && value.is_reversed());
     let forms = AxisForms {
-        value_labels: resolved_value_labels(value, allow_hidden, allow_edges),
+        value_labels: resolved_value_labels(value, value_place, (allow_hidden, allow_edges)),
         category_hidden: (category.deleted || category.labels == LabelPosition::None)
             && allow_hidden,
         low_labels: !category.deleted
-            && category.labels == LabelPosition::Low
+            && category_place == LabelPosition::Low
             && (is_2d_category || group.is_3d())
             && rules.draws_low_labels(),
-        high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
+        high_labels: !category.deleted && category_place == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
         category_kind: CategoryKind::Other,
         category_rotation: category.label_turn.rotation,
@@ -10475,6 +10570,7 @@ fn axis_forms(
     let value_shown = forms.value_labels.absent()
         || (!value.deleted
             && (value.labels == LabelPosition::NextTo
+                || matches!(group, ChartGroup::Radar(_))
                 || matches!(forms.value_labels, ValueLabels::Low | ValueLabels::High)));
     meets([(category_shown && value_shown, ChartReason::AxisNotShown)])?;
     Ok(forms)
@@ -10616,13 +10712,38 @@ fn series_name(doc: &Document, ser: NodeId) -> Option<String> {
 fn point_number(value: &str) -> Option<usize> {
     usize::try_from(f_office_drawingml::integer(value)?).ok()
 }
+/// Whether the group of `group` that stands on the secondary value axis when `secondary` is
+/// `Some(true)`, on the primary one when it is `Some(false)`, or any group when it is `None`,
+/// draws shares of 100%.
+fn draws_shares(group: &ChartGroup, secondary: Option<bool>) -> bool {
+    let first = group.stacking().or_else(|| group.line_stacking());
+    let drawn = match secondary {
+        None => [first, group.line_stacking()],
+        Some(own) if own == group.bars_on_secondary() => [first, None],
+        Some(_) => [None, group.secondary_line_stacking()],
+    };
+    drawn.contains(&Some(BarStacking::PercentStacked))
+}
 
-/// The label format of the value labels of a chart whose value axis is `axis` and whose series
-/// are `series` under `rules`: the axis' own, else the first series' cache format (or General
-/// without series), or `None` when the target does not write the format.
+/// The label format of the primary value axis `axis` of the drawn chart `drawn`, which has a
+/// secondary one when `paired` is set ([`value_format`]).
+fn primary_format(
+    drawn: &DrawnGroup,
+    axis: &Axis,
+    paired: bool,
+    rules: PlotRules,
+) -> Option<LabelFormat> {
+    let side = paired.then_some(false);
+    value_format(&drawn.group, (axis, side), &drawn.series, rules)
+}
+
+/// The label format of the value axis `axis` of a chart whose series are `series` under `rules`:
+/// the axis' own, else the cache format of the first series that stands on it (or General
+/// without series), or `None` when the target does not write the format. `secondary` says which
+/// value axis of a chart with two it is, and is `None` in a chart with one.
 fn value_format(
     group: &ChartGroup,
-    axis: &Axis,
+    (axis, secondary): (&Axis, Option<bool>),
     series: &[ChartSeries],
     rules: PlotRules,
 ) -> Option<LabelFormat> {
@@ -10630,12 +10751,11 @@ fn value_format(
     if let Some(own) = &axis.own_format {
         return own.decided(rules, place);
     }
-    let percent_default = matches!(group.line_stacking(), Some(BarStacking::PercentStacked))
-        || matches!(group.stacking(), Some(BarStacking::PercentStacked));
-    let percent_format = percent_default
+    let percent_format = draws_shares(group, secondary)
         .then(|| FormatCode("0%".to_owned()).decided(rules, place))
         .flatten();
-    match series.first().map(ChartSeries::axis_format) {
+    let own_series = secondary.map_or(series, |own| group.axis_series(series, own));
+    match own_series.first().map(ChartSeries::axis_format) {
         None => percent_format.or_else(|| FormatCode::general().decided(rules, place)),
         Some(first) if first.is_general() => percent_format.or_else(|| first.decided(rules, place)),
         Some(first) => first.decided(rules, place),
@@ -11478,6 +11598,7 @@ impl Columns {
             area_picture: None,
             legend_box_look: None,
             series_outlines: Vec::new(),
+            series_inversions: Vec::new(),
             series_shadows: Vec::new(),
             series_bevels: Vec::new(),
             series_auto_fills: Vec::new(),
@@ -11500,6 +11621,7 @@ mod bubble;
 mod columns_3d;
 mod date_axis;
 mod error_bars;
+pub(crate) mod inversions;
 mod label_format;
 mod of_pie;
 pub(crate) mod picture_fill;

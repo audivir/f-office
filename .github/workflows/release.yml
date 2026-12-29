@@ -1,14 +1,42 @@
 name: Release
 
+# The release builds every asset into a draft GitHub Release and publishes nothing until every
+# build and smoke test has passed, so that a failed job can run again on the same version.
+#
+#   1. Create the draft release on the commit to release, the tip of main:
+#        gh release create vX.Y.Z --draft --target <full commit SHA> --title ... --notes-file ...
+#   2. Build and verify the draft (publish defaults to false):
+#        gh workflow run release.yml --ref main -f tag=vX.Y.Z
+#      Every job up to `check-draft` only builds, tests, and uploads to the draft. A failure
+#      there changes nothing that users see: re-run the failed jobs, or move the draft to a
+#      fixed commit with `gh release edit vX.Y.Z --target <SHA>` and run the workflow again.
+#   3. Once `check-draft` succeeds on run <DRAFT_RUN_ID>, publish its verified artifacts without
+#      rebuilding (or run with `-f publish=true` alone for a single end-to-end run):
+#        gh workflow run release.yml --ref main -f tag=vX.Y.Z -f publish=true -f draft_run_id=<DRAFT_RUN_ID>
+#      Publishing runs crates.io -> npm -> R2 desktop downloads -> publishing the draft release
+#      last. Every publishing job is idempotent and skips what an earlier run already published.
+
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to build and attach assets for (e.g. v0.1.0)"
+        description: "Tag of the draft release to build into and publish (e.g. v0.1.0)"
         required: true
         type: string
+      publish:
+        description: "Publish crates.io, npm, R2 downloads, and the GitHub Release after check-draft (false = build and verify draft only)"
+        required: false
+        type: boolean
+        default: false
+      draft_run_id:
+        description: "Optional successful draft run ID of release.yml for the same commit, to publish its verified artifacts without rebuilding"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -18,24 +46,95 @@ env:
 
 jobs:
   validate:
-    name: Validate release tag and metadata
+    name: Find the draft release and check its commit and versions
     runs-on: ubuntu-24.04
+    permissions:
+      # Only a token that can write to the repository sees its draft releases.
+      contents: write
+      actions: read
     outputs:
       tag: ${{ steps.check.outputs.tag }}
       version: ${{ steps.check.outputs.version }}
+      commit: ${{ steps.draft.outputs.commit }}
+      release_id: ${{ steps.draft.outputs.release_id }}
+      artifacts_run_id: ${{ steps.check.outputs.artifacts_run_id }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.event.release.tag_name }}
           fetch-depth: 0
-      - id: check
+          persist-credentials: false
+      - id: draft
+        name: Find the one draft release that carries the tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag || github.event.release.tag_name }}"
-          VERSION="${TAG#v}"
-          if [ "v${VERSION}" != "${TAG}" ]; then
-            echo "Release tag must start with v (got ${TAG})"
+          set -euo pipefail
+          if ! printf '%s' "${TAG}" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "Release tag must look like v1.2.3 (got ${TAG})" >&2
             exit 1
           fi
+          python3 .github/scripts/release_draft.py find --repo "${{ github.repository }}" --tag "${TAG}" >> "${GITHUB_OUTPUT}"
+      - id: check
+        name: Check the draft's commit, tag, versions, and CHANGELOG
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ steps.draft.outputs.commit }}
+          PUBLISH: ${{ inputs.publish }}
+          DRAFT_RUN_ID: ${{ inputs.draft_run_id }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The npm provenance names the commit that the run started from, so the run must start
+          # from the commit that it builds.
+          if [ "${COMMIT}" != "${GITHUB_SHA}" ]; then
+            echo "The draft release targets ${COMMIT}, but this run started from ${GITHUB_SHA}." >&2
+            echo "Run the workflow from a branch whose tip is ${COMMIT}, or move the draft to ${GITHUB_SHA}." >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "${COMMIT}" origin/main || {
+            echo "The draft release targets ${COMMIT}, which is not on origin/main" >&2
+            exit 1
+          }
+          if [ -n "${DRAFT_RUN_ID}" ]; then
+            if [ "${PUBLISH}" != "true" ]; then
+              echo "draft_run_id requires publish=true" >&2
+              exit 1
+            fi
+            if ! printf '%s' "${DRAFT_RUN_ID}" | grep -Eqx '[0-9]+'; then
+              echo "draft_run_id must be a numeric workflow run ID (got ${DRAFT_RUN_ID})" >&2
+              exit 1
+            fi
+            python3 - "${REPO}" "${DRAFT_RUN_ID}" "${COMMIT}" <<'PY'
+          import json, subprocess, sys
+          repo, run_id, expected_commit = sys.argv[1:4]
+          raw = subprocess.check_output(
+              ["gh", "api", "-H", "Accept: application/vnd.github+json", f"repos/{repo}/actions/runs/{run_id}"],
+              text=True,
+          )
+          run = json.loads(raw)
+          if run.get("path") != ".github/workflows/release.yml":
+              sys.exit(f"draft_run_id {run_id} is workflow {run.get('path')!r}, not release.yml")
+          if run.get("status") != "completed" or run.get("conclusion") != "success":
+              sys.exit(f"draft_run_id {run_id} is {run.get('status')}/{run.get('conclusion')}, expected completed/success")
+          if run.get("head_sha") != expected_commit:
+              sys.exit(f"draft_run_id {run_id} built {run.get('head_sha')}, expected {expected_commit}")
+          print(f"Verified draft_run_id {run_id} (success on {expected_commit})")
+          PY
+            ARTIFACTS_RUN_ID="${DRAFT_RUN_ID}"
+          else
+            ARTIFACTS_RUN_ID="${CURRENT_RUN_ID}"
+          fi
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            TAG_COMMIT="$(git rev-parse "${TAG}^{commit}")"
+            if [ "${TAG_COMMIT}" != "${COMMIT}" ]; then
+              echo "The tag ${TAG} points to ${TAG_COMMIT}, but the draft release targets ${COMMIT}" >&2
+              exit 1
+            fi
+          fi
+          VERSION="${TAG#v}"
           CARGO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
           EDITOR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("editor/Cargo.toml","rb"))["package"]["version"])')
           LOCALES_VER=$(node -p 'require("./packages/locales/package.json").version')
@@ -61,73 +160,37 @@ jobs:
           if f"[Unreleased]: https://github.com/f-hq/f-office/compare/v{ver}...HEAD" not in text:
               sys.exit(f"CHANGELOG.md is missing [Unreleased] compare link for v{ver}")
           PY
-          git fetch origin main
-          TAG_COMMIT="$(git rev-parse "${TAG}^{commit}")"
-          git merge-base --is-ancestor "${TAG_COMMIT}" origin/main || {
-            echo "Tagged commit ${TAG_COMMIT} is not on origin/main"
-            exit 1
-          }
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "artifacts_run_id=${ARTIFACTS_RUN_ID}" >> "${GITHUB_OUTPUT}"
 
-  publish-crates:
-    name: Publish crates to crates.io
+  verify-crates:
+    name: Test the workspace and package every crate as cargo publish would
     needs: validate
+    if: ${{ inputs.draft_run_id == '' }}
     runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
       - name: Ensure Rust toolchain from rust-toolchain.toml
         run: rustc --version && cargo --version
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
-      - name: Authenticate with crates.io (OIDC)
-        id: crates-auth
-        uses: rust-lang/crates-io-auth-action@v1
-      - name: Publish workspace crates in topological order
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
-        run: |
-          VERSION="${{ needs.validate.outputs.version }}"
-          LAYERS=(
-            "f-office-effects f-office-hyphenate f-office-jpeg f-office-truetype f-office-units f-office-warnings f-office-xml"
-            "f-office-doc f-office-fonts f-office-opc f-office-schema"
-            "f-office-paint"
-            "f-office-drawingml f-office-emf f-office-pdf f-office-raster f-office-svg f-office-vml"
-            "f-office-docx"
-            "f-office"
-            "f-office-docs"
-            "f-office-cli f-office-docs-collab"
-            "f-office-wasm"
-          )
-          for layer in "${LAYERS[@]}"; do
-            for crate in ${layer}; do
-              if curl -fsSL -A "f-office-release/1.0" "https://crates.io/api/v1/crates/${crate}/${VERSION}" >/dev/null 2>&1; then
-                echo "Skipping ${crate}@${VERSION} (already published)"
-                continue
-              fi
-              cargo publish -p "${crate}"
-            done
-            sleep 25
-          done
+      # Cargo packages the crates in the order of their dependencies, resolves each against the
+      # packages before it, and builds every package, without uploading anything.
+      - name: Package and verify every workspace crate without publishing
+        run: cargo publish --workspace --dry-run
 
-  publish-npm:
-    name: Build and publish @f-office/locales, @f-office/core, @f-office/docs-editor, @f-office/convert, @f-office/docs, and @f-office/docs-react to npm
+  build-npm-packages:
+    name: Build, test, smoke, and pack the @f-office npm packages
     needs: validate
+    if: ${{ inputs.draft_run_id == '' }}
     runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
       - name: Ensure wasm32 target on pinned toolchain
         run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
@@ -145,42 +208,39 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install wasm-bindgen-cli and binaryen
         run: |
+          set -euo pipefail
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar -xz -C "${RUNNER_TEMP}"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz \
+            | tar -xz -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-version_133/bin" >> "${GITHUB_PATH}"
-      - name: Build, verify, and publish @f-office/locales, @f-office/core, @f-office/docs-editor, @f-office/convert, @f-office/docs, and @f-office/docs-react
+      - name: Build, test, and lint every package, then run the Vite consumer smoke test and its size limits
+        run: node packages/scripts/check-packages.mjs
+      - name: Pack each package into the tarball that the publish job uploads
         run: |
+          set -euo pipefail
           VERSION="${{ needs.validate.outputs.version }}"
-          pnpm --dir packages install
-          pnpm --dir packages/locales check
-          npx --yes publint packages/locales
-          node packages/core/scripts/build.mjs
-          node packages/core/scripts/smoke.mjs
-          npx --yes publint packages/core
-          pnpm --dir packages/docs-editor build
-          pnpm --dir packages/docs-editor typecheck
-          pnpm --dir packages/docs-editor test
-          npx --yes publint packages/docs-editor
-          pnpm --dir packages/convert check
-          npx --yes publint packages/convert
-          node packages/docs/scripts/build.mjs
-          node packages/docs/scripts/smoke.mjs
-          npx --yes publint packages/docs
-          pnpm --dir packages/docs-react check
-          npx --yes publint packages/docs-react
-          node packages/scripts/vite-smoke.mjs
+          mkdir -p dist/npm
           for pkg in locales core docs-editor convert docs docs-react; do
             name=$(node -p "require('./packages/${pkg}/package.json').name")
-            if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
-              echo "Skipping ${name}@${VERSION} (already published)"
-            else
-              (cd "packages/${pkg}" && npm publish --provenance --access public)
+            if [ "${name}" != "@f-office/${pkg}" ]; then
+              echo "packages/${pkg} is named ${name}, not @f-office/${pkg}" >&2
+              exit 1
             fi
+            (cd "packages/${pkg}" && pnpm pack --pack-destination "${GITHUB_WORKSPACE}/dist/npm")
+            test -f "dist/npm/f-office-${pkg}-${VERSION}.tgz"
           done
+          ls -l dist/npm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: dist/npm/*.tgz
+          if-no-files-found: error
 
   build-binaries:
     name: Build foffice (${{ matrix.target }})
     needs: validate
+    if: ${{ inputs.draft_run_id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -206,7 +266,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
       - name: Ensure release target on pinned toolchain
         shell: bash
         run: |
@@ -250,7 +310,7 @@ jobs:
         if: matrix.native
         env:
           FOFFICE_RELEASE_BUILD: "1"
-        run: cargo test --release -p f-office-cli --target ${{ matrix.target }} --test updater_integration
+        run: cargo test --release -p f-office-cli --target ${{ matrix.target }} --test integration updater_integration
       - name: Verify packaged archive self-upgrades a previous release over localhost
         if: matrix.native
         shell: bash
@@ -375,6 +435,7 @@ jobs:
   verify-updater-cross-platform:
     name: Verify updater interaction & E2E tests (${{ matrix.os }})
     needs: validate
+    if: ${{ inputs.draft_run_id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -384,18 +445,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
       - name: Install native Linux GPUI build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libfontconfig1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libxcb1-dev \
-            libwayland-dev
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              pkg-config \
+              libfontconfig1-dev \
+              libxkbcommon-dev \
+              libxkbcommon-x11-dev \
+              libxcb1-dev \
+              libwayland-dev; then
+              break
+            fi
+            [ "${attempt}" -lt 3 ] || exit 1
+            sleep $((attempt * 10))
+          done
       - name: Ensure Rust toolchain from rust-toolchain.toml
         run: rustc --version && cargo --version
       - uses: Swatinem/rust-cache@v2
@@ -404,43 +471,67 @@ jobs:
             . -> target
             editor -> target
       - name: Run CLI updater integration tests
-        run: cargo test -p f-office-cli --test updater_integration
+        run: cargo test -p f-office-cli --test integration updater_integration
       - name: Run desktop updater interaction & E2E tests
         run: |
           cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --test desktop_updater_interaction --test desktop_updater_e2e
           cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::updater
           cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::update_controller
 
-  upload-release-assets:
-    name: Upload CLI archives and checksums
+  draft-cli-assets:
+    name: Upload CLI archives and checksums to the draft release
     needs: [validate, verify-updater-cross-platform, build-binaries]
+    if: ${{ inputs.draft_run_id == '' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          pattern: foffice-*
+          path: dist/release-cli
           merge-multiple: true
-      - name: Generate SHA256SUMS.txt and upload to GitHub Release
+      - name: Generate SHA256SUMS.txt and upload everything to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd artifacts
+          set -euo pipefail
+          STATE="$(python3 .github/scripts/release_draft.py state --repo "${{ github.repository }}" --release-id "${{ needs.validate.outputs.release_id }}")"
+          if [ "${STATE}" != "draft" ]; then
+            echo "The release ${{ needs.validate.outputs.tag }} is ${STATE}; assets go only to a draft release" >&2
+            exit 1
+          fi
+          cd dist/release-cli
           LC_ALL=C sha256sum foffice-*.tar.gz foffice-*.zip > SHA256SUMS.txt
-          gh release upload "${{ needs.validate.outputs.tag }}" foffice-*.tar.gz foffice-*.zip SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
-          gh release edit "${{ needs.validate.outputs.tag }}" --latest --repo "${{ github.repository }}"
+          for attempt in 1 2 3; do
+            if gh release upload "${{ needs.validate.outputs.tag }}" foffice-*.tar.gz foffice-*.zip SHA256SUMS.txt --repo "${{ github.repository }}" --clobber; then
+              break
+            fi
+            [ "${attempt}" -lt 3 ] || exit 1
+            sleep $((attempt * 10))
+          done
+      - name: Keep the uploaded CLI assets for the checks of the draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cli
+          path: dist/release-cli/
+          if-no-files-found: error
 
   build-desktop-macos:
     name: Build, sign, and notarize macOS desktop
     needs: validate
+    if: ${{ inputs.draft_run_id == '' }}
     runs-on: macos-15
     environment: release
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
 
       - name: Validate macOS release signing credentials
         env:
@@ -613,6 +704,7 @@ jobs:
   build-desktop-linux:
     name: Build, package, sign, and verify Linux desktop (${{ matrix.arch }})
     needs: validate
+    if: ${{ inputs.draft_run_id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -631,7 +723,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
 
       - name: Validate Linux GPG release signing credentials
         env:
@@ -653,15 +745,20 @@ jobs:
       - name: Install native Linux GPUI build dependencies
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libfontconfig1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libxcb1-dev \
-            libwayland-dev \
-            gnupg
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              pkg-config \
+              libfontconfig1-dev \
+              libxkbcommon-dev \
+              libxkbcommon-x11-dev \
+              libxcb1-dev \
+              libwayland-dev \
+              gnupg; then
+              break
+            fi
+            [ "${attempt}" -lt 3 ] || exit 1
+            sleep $((attempt * 10))
+          done
 
       - name: Ensure Rust toolchain from rust-toolchain.toml
         run: |
@@ -853,9 +950,10 @@ jobs:
             dist/linux/f-office-${{ needs.validate.outputs.version }}-1.${{ matrix.rpm_arch }}.rpm
             dist/linux/F-Office-${{ needs.validate.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
 
-  publish-desktop-release:
-    name: Build merged Linux repos, sign desktop manifest, and publish release assets
+  draft-desktop-assets:
+    name: Build merged Linux repos, sign the desktop manifest, and upload to the draft release
     needs: [validate, verify-updater-cross-platform, build-desktop-macos, build-desktop-linux]
+    if: ${{ inputs.draft_run_id == '' }}
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -864,7 +962,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
 
       - name: Download signed macOS desktop deliverables
         uses: actions/download-artifact@v4
@@ -1086,30 +1184,242 @@ jobs:
           rm -rf "${GPG_HOME}" "${RUNNER_TEMP}/linux-gpg-key.asc" \
             "${RUNNER_TEMP}/update-signing.pem" "${RUNNER_TEMP}/update-signing.pub.hex" "${RUNNER_TEMP}/release-notes.md"
 
-      - name: Upload desktop deliverables, manifest, checksums, and GPG key to GitHub Release
+      - name: Collect the desktop release assets in one folder
+        run: |
+          set -euo pipefail
+          STAGE="dist/desktop/release-files"
+          cp \
+            dist/desktop/SHA256SUMS-desktop.txt \
+            dist/desktop/manifest/releases.json \
+            dist/desktop/manifest/releases.json.sig \
+            dist/desktop/manifest/release-signing.pub \
+            editor/packaging/linux/repo/f-office.gpg.asc \
+            "${STAGE}/"
+          ls -l "${STAGE}"
+
+      - name: Upload desktop deliverables, manifest, checksums, and GPG key to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.validate.outputs.version }}"
           TAG="${{ needs.validate.outputs.tag }}"
-          gh release upload "${TAG}" \
-            "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" \
-            "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" \
-            "dist/desktop/linux/f-office_${VERSION}_amd64.deb" \
-            "dist/desktop/linux/f-office_${VERSION}_arm64.deb" \
-            "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" \
-            "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" \
-            "dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" \
-            "dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz" \
-            "dist/desktop/SHA256SUMS-desktop.txt" \
-            "dist/desktop/manifest/releases.json" \
-            "dist/desktop/manifest/releases.json.sig" \
-            "dist/desktop/manifest/release-signing.pub" \
-            "editor/packaging/linux/repo/f-office.gpg.asc" \
-            --repo "${{ github.repository }}" \
-            --clobber
+          STATE="$(python3 .github/scripts/release_draft.py state --repo "${{ github.repository }}" --release-id "${{ needs.validate.outputs.release_id }}")"
+          if [ "${STATE}" != "draft" ]; then
+            echo "The release ${TAG} is ${STATE}; assets go only to a draft release" >&2
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if gh release upload "${TAG}" dist/desktop/release-files/* --repo "${{ github.repository }}" --clobber; then
+              break
+            fi
+            [ "${attempt}" -lt 3 ] || exit 1
+            sleep $((attempt * 10))
+          done
 
+      - name: Keep the uploaded desktop assets for the checks of the draft and the download sync
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop
+          path: dist/desktop/release-files/
+          if-no-files-found: error
+
+      - name: Keep the merged Linux repositories for the download sync
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-repos
+          path: dist/desktop/linux/repos/
+          if-no-files-found: error
+
+  # Every job above builds, tests, or uploads to the draft release only. The jobs below publish,
+  # and they start only when this check has passed after every job above.
+  check-draft:
+    name: Check that the draft release holds exactly the assets that this run built
+    needs:
+      - validate
+      - verify-crates
+      - build-npm-packages
+      - build-binaries
+      - verify-updater-cross-platform
+      - draft-cli-assets
+      - build-desktop-macos
+      - build-desktop-linux
+      - draft-desktop-assets
+    if: >-
+      always() &&
+      needs.validate.result == 'success' &&
+      (
+        (inputs.draft_run_id == '' &&
+          needs.verify-crates.result == 'success' &&
+          needs.build-npm-packages.result == 'success' &&
+          needs.build-binaries.result == 'success' &&
+          needs.verify-updater-cross-platform.result == 'success' &&
+          needs.draft-cli-assets.result == 'success' &&
+          needs.build-desktop-macos.result == 'success' &&
+          needs.build-desktop-linux.result == 'success' &&
+          needs.draft-desktop-assets.result == 'success') ||
+        (inputs.draft_run_id != '' &&
+          inputs.publish &&
+          needs.verify-crates.result == 'skipped' &&
+          needs.build-npm-packages.result == 'skipped' &&
+          needs.build-binaries.result == 'skipped' &&
+          needs.verify-updater-cross-platform.result == 'skipped' &&
+          needs.draft-cli-assets.result == 'skipped' &&
+          needs.build-desktop-macos.result == 'skipped' &&
+          needs.build-desktop-linux.result == 'skipped' &&
+          needs.draft-desktop-assets.result == 'skipped')
+      )
+    runs-on: ubuntu-24.04
+    permissions:
+      # Only a token that can write to the repository sees its draft releases.
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist/release
+          run-id: ${{ needs.validate.outputs.artifacts_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compare every asset of the draft release with the file that this run built
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .github/scripts/release_draft.py check-assets \
+            --repo "${{ github.repository }}" \
+            --release-id "${{ needs.validate.outputs.release_id }}" \
+            dist/release/release-cli dist/release/release-desktop
+
+  publish-crates:
+    name: Publish crates to crates.io
+    needs: [validate, check-draft]
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+      - name: Ensure Rust toolchain from rust-toolchain.toml
+        run: rustc --version && cargo --version
+      - id: pending
+        name: Find the workspace crates that crates.io does not have at this version yet
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          PENDING=0
+          for crate in $(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"] if p["publish"] is None))'); do
+            if curl -fsSL -A "f-office-release/1.0" "https://crates.io/api/v1/crates/${crate}/${VERSION}" >/dev/null 2>&1; then
+              echo "Skipping ${crate}@${VERSION} (already published)"
+            else
+              PENDING=$((PENDING + 1))
+            fi
+          done
+          echo "count=${PENDING}" >> "${GITHUB_OUTPUT}"
+      - name: Authenticate with crates.io (OIDC)
+        if: steps.pending.outputs.count != '0'
+        id: crates-auth
+        uses: rust-lang/crates-io-auth-action@v1
+      # `verify-crates` built these packages already, so the upload skips the second build.
+      # Cargo publishes them in the order of their dependencies and waits for each one to
+      # reach the index before it publishes the crates that depend on it.
+      - name: Publish the remaining workspace crates in the order of their dependencies
+        if: steps.pending.outputs.count != '0'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          ALL_CRATES=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"] if p["publish"] is None))')
+          for attempt in 1 2 3; do
+            EXCLUDE=""
+            REMAINING=0
+            for crate in ${ALL_CRATES}; do
+              if curl -fsSL -A "f-office-release/1.0" "https://crates.io/api/v1/crates/${crate}/${VERSION}" >/dev/null 2>&1; then
+                EXCLUDE="${EXCLUDE} --exclude ${crate}"
+              else
+                REMAINING=$((REMAINING + 1))
+              fi
+            done
+            if [ "${REMAINING}" -eq 0 ]; then
+              echo "All workspace crates are live on crates.io at ${VERSION}"
+              break
+            fi
+            if cargo publish --workspace --no-verify ${EXCLUDE}; then
+              break
+            fi
+            [ "${attempt}" -lt 3 ] || exit 1
+            sleep $((attempt * 15))
+          done
+
+  publish-npm:
+    name: Publish the packed @f-office packages to npm
+    needs: [validate, check-draft, publish-crates]
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-packages
+          path: dist/npm
+          run-id: ${{ needs.validate.outputs.artifacts_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish each tarball with provenance, after the packages that it depends on
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          for pkg in locales core docs-editor convert docs docs-react; do
+            name="@f-office/${pkg}"
+            for attempt in 1 2 3; do
+              if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
+                echo "Skipping ${name}@${VERSION} (already published)"
+                break
+              fi
+              if npm publish "dist/npm/f-office-${pkg}-${VERSION}.tgz" --provenance --access public; then
+                break
+              fi
+              [ "${attempt}" -lt 3 ] || exit 1
+              sleep $((attempt * 15))
+            done
+          done
+
+  sync-desktop-downloads:
+    name: Sync desktop downloads, updater manifest, and Linux repos to Cloudflare R2
+    needs: [validate, publish-crates, publish-npm]
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-desktop
+          path: dist/release-desktop
+          run-id: ${{ needs.validate.outputs.artifacts_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-repos
+          path: dist/desktop-repos
+          run-id: ${{ needs.validate.outputs.artifacts_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Sync desktop downloads, updater manifest, and Linux repos to Cloudflare R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -1127,30 +1437,32 @@ jobs:
           VERSION="${{ needs.validate.outputs.version }}"
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           BUCKET="s3://${R2_DOWNLOADS_BUCKET}"
+          FILES="dist/release-desktop"
+          REPOS="dist/desktop-repos"
 
           STAGE_VER="dist/r2/v${VERSION}"
           STAGE_LATEST="dist/r2/latest"
           STAGE_REPO="dist/r2/repo"
           mkdir -p "${STAGE_VER}" "${STAGE_LATEST}" "${STAGE_REPO}"
 
-          cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE_VER}/"
-          cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_VER}/"
-          cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE_VER}/"
-          cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE_VER}/"
-          cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_VER}/"
-          cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_VER}/"
-          cp "dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" "${STAGE_VER}/"
-          cp "dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz" "${STAGE_VER}/"
-          cp "dist/desktop/SHA256SUMS-desktop.txt" "${STAGE_VER}/SHA256SUMS.txt"
+          cp "${FILES}/F-Office-${VERSION}-arm64.dmg" "${STAGE_VER}/"
+          cp "${FILES}/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_VER}/"
+          cp "${FILES}/f-office_${VERSION}_amd64.deb" "${STAGE_VER}/"
+          cp "${FILES}/f-office_${VERSION}_arm64.deb" "${STAGE_VER}/"
+          cp "${FILES}/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_VER}/"
+          cp "${FILES}/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_VER}/"
+          cp "${FILES}/F-Office-${VERSION}-linux-x86_64.tar.gz" "${STAGE_VER}/"
+          cp "${FILES}/F-Office-${VERSION}-linux-aarch64.tar.gz" "${STAGE_VER}/"
+          cp "${FILES}/SHA256SUMS-desktop.txt" "${STAGE_VER}/SHA256SUMS.txt"
 
-          cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE_LATEST}/F-Office-arm64.dmg"
-          cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_LATEST}/F-Office-macos-aarch64.tar.gz"
-          cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE_LATEST}/f-office_amd64.deb"
-          cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE_LATEST}/f-office_arm64.deb"
-          cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_LATEST}/f-office_x86_64.rpm"
-          cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_LATEST}/f-office_aarch64.rpm"
-          cp "dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" "${STAGE_LATEST}/F-Office-linux-x86_64.tar.gz"
-          cp "dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz" "${STAGE_LATEST}/F-Office-linux-aarch64.tar.gz"
+          cp "${FILES}/F-Office-${VERSION}-arm64.dmg" "${STAGE_LATEST}/F-Office-arm64.dmg"
+          cp "${FILES}/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_LATEST}/F-Office-macos-aarch64.tar.gz"
+          cp "${FILES}/f-office_${VERSION}_amd64.deb" "${STAGE_LATEST}/f-office_amd64.deb"
+          cp "${FILES}/f-office_${VERSION}_arm64.deb" "${STAGE_LATEST}/f-office_arm64.deb"
+          cp "${FILES}/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_LATEST}/f-office_x86_64.rpm"
+          cp "${FILES}/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_LATEST}/f-office_aarch64.rpm"
+          cp "${FILES}/F-Office-${VERSION}-linux-x86_64.tar.gz" "${STAGE_LATEST}/F-Office-linux-x86_64.tar.gz"
+          cp "${FILES}/F-Office-${VERSION}-linux-aarch64.tar.gz" "${STAGE_LATEST}/F-Office-linux-aarch64.tar.gz"
           (
             cd "${STAGE_LATEST}"
             LC_ALL=C sha256sum \
@@ -1165,39 +1477,77 @@ jobs:
               > SHA256SUMS.txt
           )
 
-          cp "editor/packaging/linux/repo/f-office.gpg.asc" "${STAGE_REPO}/f-office.gpg.asc"
-          cp -r "dist/desktop/linux/repos/apt" "${STAGE_REPO}/apt"
-          cp -r "dist/desktop/linux/repos/rpm" "${STAGE_REPO}/rpm"
+          cp "${FILES}/f-office.gpg.asc" "${STAGE_REPO}/f-office.gpg.asc"
+          cp -r "${REPOS}/apt" "${STAGE_REPO}/apt"
+          cp -r "${REPOS}/rpm" "${STAGE_REPO}/rpm"
+
+          retry() {
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              [ "${attempt}" -lt 3 ] || return 1
+              sleep $((attempt * 10))
+            done
+          }
 
           # Upload versioned deliverables first so updater URLs exist before releases.json updates.
-          aws s3 sync "${STAGE_VER}/" "${BUCKET}/downloads/v${VERSION}/" --endpoint-url "${ENDPOINT}"
-          aws s3 sync "${STAGE_LATEST}/" "${BUCKET}/downloads/latest/" --endpoint-url "${ENDPOINT}"
+          retry aws s3 sync "${STAGE_VER}/" "${BUCKET}/downloads/v${VERSION}/" --endpoint-url "${ENDPOINT}"
+          retry aws s3 sync "${STAGE_LATEST}/" "${BUCKET}/downloads/latest/" --endpoint-url "${ENDPOINT}"
 
           # Publish GPG key and merged amd64/arm64 Linux apt/dnf repositories (packages before metadata).
-          aws s3 cp "${STAGE_REPO}/f-office.gpg.asc" "${BUCKET}/repo/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
-          aws s3 sync "${STAGE_REPO}/apt/pool/" "${BUCKET}/repo/apt/pool/" --endpoint-url "${ENDPOINT}"
-          aws s3 sync "${STAGE_REPO}/apt/dists/" "${BUCKET}/repo/apt/dists/" --endpoint-url "${ENDPOINT}" --delete
-          aws s3 cp "${STAGE_REPO}/apt/f-office.gpg" "${BUCKET}/repo/apt/f-office.gpg" --endpoint-url "${ENDPOINT}"
-          aws s3 cp "${STAGE_REPO}/apt/f-office.gpg.asc" "${BUCKET}/repo/apt/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+          retry aws s3 cp "${STAGE_REPO}/f-office.gpg.asc" "${BUCKET}/repo/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+          retry aws s3 sync "${STAGE_REPO}/apt/pool/" "${BUCKET}/repo/apt/pool/" --endpoint-url "${ENDPOINT}"
+          retry aws s3 sync "${STAGE_REPO}/apt/dists/" "${BUCKET}/repo/apt/dists/" --endpoint-url "${ENDPOINT}" --delete
+          retry aws s3 cp "${STAGE_REPO}/apt/f-office.gpg" "${BUCKET}/repo/apt/f-office.gpg" --endpoint-url "${ENDPOINT}"
+          retry aws s3 cp "${STAGE_REPO}/apt/f-office.gpg.asc" "${BUCKET}/repo/apt/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
           for rpm_arch in x86_64 aarch64; do
-            aws s3 sync "${STAGE_REPO}/rpm/${rpm_arch}/packages/" "${BUCKET}/repo/rpm/${rpm_arch}/packages/" --endpoint-url "${ENDPOINT}"
-            aws s3 sync "${STAGE_REPO}/rpm/${rpm_arch}/repodata/" "${BUCKET}/repo/rpm/${rpm_arch}/repodata/" --endpoint-url "${ENDPOINT}" --delete
-            aws s3 cp "${STAGE_REPO}/rpm/${rpm_arch}/f-office.gpg.asc" "${BUCKET}/repo/rpm/${rpm_arch}/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+            retry aws s3 sync "${STAGE_REPO}/rpm/${rpm_arch}/packages/" "${BUCKET}/repo/rpm/${rpm_arch}/packages/" --endpoint-url "${ENDPOINT}"
+            retry aws s3 sync "${STAGE_REPO}/rpm/${rpm_arch}/repodata/" "${BUCKET}/repo/rpm/${rpm_arch}/repodata/" --endpoint-url "${ENDPOINT}" --delete
+            retry aws s3 cp "${STAGE_REPO}/rpm/${rpm_arch}/f-office.gpg.asc" "${BUCKET}/repo/rpm/${rpm_arch}/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
           done
 
           # Publish Ed25519 public key, detached signature, then manifest last so clients always see consistent state.
-          aws s3 cp dist/desktop/manifest/release-signing.pub "${BUCKET}/downloads/release-signing.pub" --endpoint-url "${ENDPOINT}"
-          aws s3 cp dist/desktop/manifest/releases.json.sig "${BUCKET}/downloads/releases.json.sig" --endpoint-url "${ENDPOINT}"
-          aws s3 cp dist/desktop/manifest/releases.json "${BUCKET}/downloads/releases.json" --endpoint-url "${ENDPOINT}"
+          retry aws s3 cp "${FILES}/release-signing.pub" "${BUCKET}/downloads/release-signing.pub" --endpoint-url "${ENDPOINT}"
+          retry aws s3 cp "${FILES}/releases.json.sig" "${BUCKET}/downloads/releases.json.sig" --endpoint-url "${ENDPOINT}"
+          retry aws s3 cp "${FILES}/releases.json" "${BUCKET}/downloads/releases.json" --endpoint-url "${ENDPOINT}"
 
-      - name: Mark GitHub Release latest once CLI assets are attached
+  publish-release:
+    name: Publish the draft release as the latest release, last of all
+    needs: [validate, publish-crates, publish-npm, sync-desktop-downloads]
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist/release
+          run-id: ${{ needs.validate.outputs.artifacts_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the draft release once more, publish it, and check the published release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_ID: ${{ needs.validate.outputs.release_id }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
           set -euo pipefail
-          TAG="${{ needs.validate.outputs.tag }}"
-          if gh release view "${TAG}" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -qx 'SHA256SUMS.txt'; then
-            gh release edit "${TAG}" --latest --repo "${{ github.repository }}"
+          STATE="$(python3 .github/scripts/release_draft.py state --repo "${REPO}" --release-id "${RELEASE_ID}")"
+          if [ "${STATE}" = "draft" ]; then
+            python3 .github/scripts/release_draft.py check-assets --repo "${REPO}" --release-id "${RELEASE_ID}" \
+              dist/release/release-cli dist/release/release-desktop
+            # Publishing creates the tag on the draft's commit, unless the tag exists already.
+            gh release edit "${TAG}" --draft=false --latest --repo "${REPO}"
           else
-            echo "CLI SHA256SUMS.txt is not attached yet; upload-release-assets will mark ${TAG} latest once CLI archives finish."
+            echo "The release ${TAG} is already published; checking it only."
           fi
+          python3 .github/scripts/release_draft.py verify-published --repo "${REPO}" --release-id "${RELEASE_ID}" \
+            --tag "${TAG}" --commit "${COMMIT}"

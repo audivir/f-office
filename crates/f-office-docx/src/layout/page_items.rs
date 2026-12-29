@@ -9,6 +9,7 @@ use f_office_paint::{GroupPlaces, Item};
 use f_office_units::{Edges, Length};
 
 use super::table::{CellClips, move_items};
+use crate::item_sources::{FigureId, ItemSource, LanguageId, ParagraphPart, RunRange, walked};
 use lines::BorderLines;
 pub(in crate::layout) use lines::LineMark;
 pub(in crate::layout) use places::{BodyPlaces, ItemPlaces};
@@ -20,6 +21,25 @@ mod places;
 /// went aside while it was laid out, as those of a cell of a row that splits do, finds no
 /// entry of its own among the page items that took their place.
 static NEXT_FILLS_KEY: AtomicU64 = AtomicU64::new(0);
+
+/// Items of a page in the order of painting, with their **item sources**: one for each item,
+/// and after the source of a group that is [`ItemSource::Group`], those of the group's items.
+#[derive(Debug, Default)]
+pub(in crate::layout) struct SourcedItems {
+    /// The items.
+    pub(in crate::layout) items: Vec<Item>,
+    /// The item sources of the items.
+    pub(in crate::layout) sources: Vec<ItemSource>,
+}
+
+impl SourcedItems {
+    /// Adds `items` after the others, each of the item source `source`.
+    pub(in crate::layout) fn extend(&mut self, items: Vec<Item>, source: ItemSource) {
+        self.sources
+            .resize(self.sources.len() + items.len(), source);
+        self.items.extend(items);
+    }
+}
 
 /// One place of the page items.
 #[derive(Debug)]
@@ -135,12 +155,18 @@ pub(in crate::layout) struct ParagraphPictureClip {
 /// cut drops the entries, lines and clips that reach past it. The undo list keeps the place of each fill that
 /// went into the fills entry of a merged region, so that a row laid out again takes back the
 /// fills that it gave earlier regions. The part of a cell of a row that splits fills page
-/// items of its own while the page's wait.
+/// items of its own while the page's wait. Each entry has its **item source**, which a cut
+/// takes back with it: a fills entry and a border line are decorations, and every other entry
+/// has the source that the layout set when it came ([`Self::set_source`]).
 #[derive(Debug, Default)]
 pub(in crate::layout) struct PageItems {
     /// The page's own fills, which come before all the entries, the last first.
     page_fills: Vec<Item>,
     entries: Vec<Entry>,
+    /// The item source of each entry.
+    sources: Vec<ItemSource>,
+    /// The item source of the next item that comes.
+    source: ItemSource,
     /// The count of the items that the entries paint.
     count: usize,
     /// The table border lines among the entries ([`BorderLines`]).
@@ -164,6 +190,8 @@ impl PageItems {
         Self {
             page_fills: Vec::new(),
             entries: Vec::new(),
+            sources: Vec::new(),
+            source: ItemSource::Other,
             count: 0,
             lines: BorderLines::new(),
             clips: CellClips::new(),
@@ -268,6 +296,7 @@ impl PageItems {
     /// each fills entry.
     pub(in crate::layout) fn take_items(&mut self) -> Vec<Item> {
         self.count = 0;
+        self.sources.clear();
         let mut items = Vec::with_capacity(self.entries.len());
         for entry in self.entries.drain(..) {
             match entry {
@@ -322,9 +351,16 @@ impl PageItems {
             .flat_map(|(at, entry)| entry.items().iter().map(move |item| (at, item)))
     }
 
-    /// The items of the entries at the places `places`, copied, in the order of painting.
-    pub(in crate::layout) fn cloned(&self, places: Range<usize>) -> Vec<Item> {
-        self.placed(places).map(|(_, item)| item.clone()).collect()
+    /// The items of the entries at the places `places`, copied, in the order of painting, each
+    /// with the item source of its entry.
+    pub(in crate::layout) fn cloned_sourced(&self, places: Range<usize>) -> SourcedItems {
+        let mut out = SourcedItems::default();
+        for (at, item) in self.placed(places) {
+            out.items.push(item.clone());
+            out.sources
+                .push(self.sources.get(at).copied().unwrap_or_default());
+        }
+        out
     }
 
     /// The items of the entries from the place `from` on, to change in place.
@@ -336,10 +372,48 @@ impl PageItems {
         (self.entries.get_mut(from..).into_iter().flatten()).flat_map(Entry::items_mut)
     }
 
-    /// Adds `item` after the others.
+    /// Adds `item` after the others, with the item source that the layout set.
     pub(in crate::layout) fn push(&mut self, item: Item) {
         self.count += painted(&item);
         self.entries.push(Entry::Item(item));
+        self.sources.push(self.source);
+    }
+
+    /// Sets the item source of the items that come next to `source`, and gives the one that it
+    /// replaces.
+    pub(in crate::layout) const fn set_source(&mut self, source: ItemSource) -> ItemSource {
+        std::mem::replace(&mut self.source, source)
+    }
+
+    /// Makes the items that come next show the label of their paragraph alone, when `label`
+    /// holds, and else the characters of the runs `runs` of its text, and both in the language
+    /// `language`, when the item source that the layout set is a paragraph's, and gives the
+    /// source that it replaces.
+    pub(in crate::layout) const fn show_part(
+        &mut self,
+        label: bool,
+        (runs, language): (Option<RunRange>, Option<LanguageId>),
+    ) -> ItemSource {
+        let before = self.source;
+        self.source = if label {
+            before.with_part(ParagraphPart::Label, (None, language))
+        } else {
+            before.with_part(ParagraphPart::Text, (runs, language))
+        };
+        before
+    }
+
+    /// Whether the item source that the layout set is a paragraph's.
+    pub(in crate::layout) const fn shows_paragraph(&self) -> bool {
+        matches!(self.source, ItemSource::Paragraph(_))
+    }
+
+    /// Makes the items that come next show the figure `figure` of their paragraph, when the item
+    /// source that the layout set is a paragraph's, and gives the source that it replaces.
+    pub(in crate::layout) const fn show_figure(&mut self, figure: FigureId) -> ItemSource {
+        let before = self.source;
+        self.source = before.with_figure(figure);
+        before
     }
 
     /// Adds `items` after the others.
@@ -347,6 +421,29 @@ impl PageItems {
         for item in items {
             self.push(item);
         }
+    }
+
+    /// Adds `items` after the others, each with its own item source. An entry has one source,
+    /// so a group whose items have sources of their own takes the source of its items as a
+    /// whole ([`ItemSource::of_group`]).
+    pub(in crate::layout) fn extend_sourced(&mut self, items: SourcedItems) {
+        let outside = self.source;
+        let mut sources = items.sources.as_slice();
+        for item in items.items {
+            let (source, taken) = match (sources.first(), &item) {
+                (Some(ItemSource::Group), Item::Group(group)) => {
+                    let inner = sources.get(1..).unwrap_or_default();
+                    let count = walked(&group.items, inner);
+                    let source = ItemSource::of_group(inner.get(..count).unwrap_or_default());
+                    (source, count + 1)
+                }
+                (source, _) => (source.copied().unwrap_or_default(), 1),
+            };
+            sources = sources.get(taken..).unwrap_or_default();
+            self.source = source;
+            self.push(item);
+        }
+        self.source = outside;
     }
 
     /// Moves all of `items` after the others, and leaves `items` empty.
@@ -363,6 +460,7 @@ impl PageItems {
             .sum();
         self.count -= cut;
         self.entries.truncate(len);
+        self.sources.truncate(len);
         self.clips.cut(len);
         self.undo.retain(|&at| at < len);
         self.column_pictures.retain(|clip| clip.entries.end <= len);
@@ -448,18 +546,27 @@ impl PageItems {
 
     /// Takes the items of the page, each fills entry's fills at its place and the items of
     /// each cell grouped under its clip ([`CellClips::apply`]), with the **item places** of the
-    /// entries' flat items, and starts afresh.
-    pub(in crate::layout) fn take(&mut self) -> (Vec<Item>, ItemPlaces) {
+    /// entries' flat items and the **item sources** of the items that it gives, in the order of
+    /// a walk that goes into each group of a group source, and starts afresh with the item
+    /// source that the layout set.
+    pub(in crate::layout) fn take(&mut self) -> (Vec<Item>, ItemPlaces, Vec<ItemSource>) {
+        let source = self.source;
         let Self {
             page_fills,
             entries,
+            sources,
             mut clips,
             ..
         } = std::mem::take(self);
+        self.source = source;
         let fills = page_fills.len();
+        let mut flat_sources = vec![ItemSource::Decoration; fills];
+        for (entry, source) in entries.iter().zip(&sources) {
+            flat_sources.extend(std::iter::repeat_n(*source, entry.items().len()));
+        }
         let (items, starts) = flattened(page_fills, entries);
-        let (items, places) = clips.apply(items, &starts);
-        (items, places.counted_from(fills))
+        let (items, places, item_sources) = clips.apply(items, &flat_sources, &starts);
+        (items, places.counted_from(fills), item_sources)
     }
 
     /// The items alone, without their clips: the part of a cell of a row that splits shows
@@ -472,7 +579,7 @@ impl PageItems {
     /// behind the text that a shaded paragraph of a table cell anchors, which lie under the
     /// paragraph's fill. No cell clip cuts them.
     pub(in crate::layout) fn open_drawings(&mut self) -> FillsEntry {
-        let entry = self.open_fills();
+        let entry = self.open_entry(ItemSource::Other);
         self.clips.drawing(entry.at..entry.at + 1, false);
         entry
     }
@@ -480,11 +587,17 @@ impl PageItems {
     /// Adds an empty fills entry after the others, for the fills of a table row or of a merged
     /// region.
     pub(in crate::layout) fn open_fills(&mut self) -> FillsEntry {
+        self.open_entry(ItemSource::Decoration)
+    }
+
+    /// Adds an empty fills entry of the item source `source` after the others.
+    fn open_entry(&mut self, source: ItemSource) -> FillsEntry {
         let entry = FillsEntry {
             at: self.entries.len(),
             key: NEXT_FILLS_KEY.fetch_add(1, Ordering::Relaxed),
         };
         self.entries.push(Entry::Fills(entry.key, Vec::new()));
+        self.sources.push(source);
         entry
     }
 
@@ -620,16 +733,20 @@ impl PageItems {
         self.lines.mark(at)
     }
 
-    /// Adds the border line `line` after the others, with its mark `mark`.
+    /// Adds the border line `line` after the others, with its mark `mark`, as a decoration.
     pub(in crate::layout) fn push_line(&mut self, line: Item, mark: LineMark) {
         self.lines.push(self.entries.len(), mark, &line);
+        let before = self.set_source(ItemSource::Decoration);
         self.push(line);
+        self.source = before;
     }
 
-    /// Adds the border lines `lines` after the others, drawn as they are.
+    /// Adds the border lines `lines` after the others, drawn as they are, as decorations.
     pub(in crate::layout) fn extend_lines(&mut self, lines: impl IntoIterator<Item = Item>) {
         let at = self.entries.len();
+        let before = self.set_source(ItemSource::Decoration);
         self.extend(lines);
+        self.source = before;
         self.lines
             .extend(at, self.entries.get(at..).unwrap_or_default());
     }
@@ -694,6 +811,7 @@ mod tests {
     use f_office_units::{Edges, Length};
 
     use super::{LineMark, PageItems};
+    use crate::item_sources::{ItemSource, walked};
 
     fn rect(y: i64) -> Item {
         Item::Rect(Rect {
@@ -715,9 +833,43 @@ mod tests {
         items.put_fills(drawings, vec![rect(1)]);
         items.put_fills(fills, vec![rect(2)]);
         assert_eq!(items.to_vec(), [1, 2, 0].map(rect));
-        let (taken, _) = items.take();
+        let (taken, _, sources) = items.take();
         assert_eq!(taken.first(), Some(&rect(1)));
         assert!(matches!(taken.get(1), Some(Item::Group(_))));
+        // The cell's clip has no area, so its group takes one source.
+        assert_eq!(sources.len(), taken.len());
+        assert_eq!(walked(&taken, &sources), sources.len());
+    }
+
+    #[test]
+    fn gives_each_item_its_source_and_takes_the_sources_back_with_a_cut() {
+        let mut items = PageItems::new();
+        let fills = items.open_fills();
+        let before = items.set_source(ItemSource::Header);
+        items.push(rect(0));
+        let cut = items.len();
+        items.set_source(ItemSource::Footer);
+        items.push(rect(1));
+        items.cut(cut);
+        assert_eq!(items.set_source(before), ItemSource::Footer);
+        items.push_line(rect(2), LineMark::default());
+        items.push(rect(6));
+        items.put_fills(fills, vec![rect(3), rect(4)]);
+        items.put_page_fill(rect(5));
+        let (taken, _, sources) = items.take();
+        assert_eq!(taken, [5, 3, 4, 0, 2, 6].map(rect));
+        let decoration = ItemSource::Decoration;
+        assert_eq!(
+            sources,
+            [
+                decoration,
+                decoration,
+                decoration,
+                ItemSource::Header,
+                decoration,
+                ItemSource::Other
+            ]
+        );
     }
 
     #[test]

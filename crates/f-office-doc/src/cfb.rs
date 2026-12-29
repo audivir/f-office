@@ -174,7 +174,8 @@ impl<'a> CompoundFile<'a> {
 
     fn read_mini_chain(&self, start: u32, size: usize) -> Result<Vec<u8>, Error> {
         let chain = follow_chain(&self.mini_fat, start)?;
-        let mut out = Vec::with_capacity(size);
+        // The chain's mini sectors hold at most the whole mini stream.
+        let mut out = Vec::with_capacity(size.min(self.mini_stream.len()));
         for sector in chain {
             let offset = usize::try_from(sector)
                 .ok()
@@ -354,7 +355,8 @@ fn read_sector_chain(
     if total > MAX_STREAM_BYTES {
         return Err(Error::Corrupt("sector chain exceeds safety limit"));
     }
-    let mut out = Vec::with_capacity(total);
+    // The chain's sectors hold at most the whole file.
+    let mut out = Vec::with_capacity(total.min(raw.len()));
     for sec_id in chain {
         if let Some(limit) = expected_len {
             let remain = limit.saturating_sub(out.len());

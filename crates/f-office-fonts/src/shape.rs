@@ -6,9 +6,15 @@
 use std::fmt;
 
 use harfrust::{Buffer, Direction, Feature, Language, Script, ShapeOptions, ShaperFont, Tag};
+use skrifa::font::Font;
+use skrifa::raw::TableProvider;
+use skrifa::raw::types::Tag as TableTag;
 
 use crate::face::Face;
 use crate::{FontDb, FontId};
+
+/// The tag of the Thai script in a face's layout tables.
+const THAI_TABLE_SCRIPT: TableTag = TableTag::new(b"thai");
 
 /// Declarative descriptor for one shaped writing system.
 struct ScriptSpec {
@@ -322,6 +328,38 @@ impl ShapedScript {
     fn script(self) -> Script {
         self.spec().harfrust
     }
+
+    /// The script for the shaping crate of a text of this script in the face `font`. Thai text
+    /// in a face whose `GSUB` and `GPOS` tables hold no Thai script goes to the shaper as text
+    /// of no script. The shaper then applies the face's own rules of the script that it finds,
+    /// to the text as it stands: it splits no SARA AM that no rule of the face splits, and moves
+    /// no NIKHAHIT before a tone mark. A face with a Thai script gets the shaping of Thai text.
+    fn script_in(self, font: &Font) -> Script {
+        if self == Self::Thai && !has_layout_script(font, THAI_TABLE_SCRIPT) {
+            return Script::COMMON;
+        }
+        self.script()
+    }
+}
+
+/// Whether the `GSUB` or the `GPOS` table of a face holds a script of the tag `tag`.
+fn has_layout_script(font: &Font, tag: TableTag) -> bool {
+    let tables = font.tables();
+    let lists = [
+        tables
+            .gsub()
+            .ok()
+            .and_then(|table| table.script_list().ok()),
+        tables
+            .gpos()
+            .ok()
+            .and_then(|table| table.script_list().ok()),
+    ];
+    lists.iter().flatten().any(|list| {
+        list.script_records()
+            .iter()
+            .any(|record| record.script_tag() == tag)
+    })
 }
 
 /// The direction in which a shaped text reads.
@@ -428,6 +466,7 @@ impl FontDb {
             .face(id)
             .and_then(Face::font)
             .ok_or(ShapeFailure::UnknownFace)?;
+        let script = request.script.script_in(font);
         let font = ShaperFont::new(font);
         let mut buffer = Buffer::new();
         buffer.push_str(request.text);
@@ -435,7 +474,7 @@ impl FontDb {
             ShapeDirection::LeftToRight => Direction::LeftToRight,
             ShapeDirection::RightToLeft => Direction::RightToLeft,
         });
-        buffer.set_script(Some(request.script.script()));
+        buffer.set_script(Some(script));
         buffer.set_language(request.language.and_then(Language::new));
         buffer.set_pre_context(request.context.before);
         buffer.set_post_context(request.context.after);
@@ -470,6 +509,9 @@ impl FontDb {
         Ok(glyphs)
     }
 }
+
+#[cfg(test)]
+mod thai_tests;
 
 #[cfg(test)]
 mod tests {

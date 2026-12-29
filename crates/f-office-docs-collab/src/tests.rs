@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use f_office::transaction::{
     Affinity, Block, Commit, Edit, EditPosition, EditRange, HistoryMode, NewTable, NodeKey,
-    PropertyElement, RunProperty, SourceDocument,
+    PropertyElement, Refusal, RunProperty, SourceDocument,
 };
 use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
@@ -524,4 +524,181 @@ fn an_update_waits_for_the_composition_of_an_input_method() {
     room.sync();
     room.check();
     assert_eq!(texts(room.clients[1].source()), ["zero one two\u{3042}"]);
+}
+
+/// A source host that refuses its next transaction when told to, as an engine does that cannot
+/// lay out a version.
+#[derive(Debug)]
+struct Refusing {
+    source: SourceDocument,
+    refuse: bool,
+}
+
+impl SourceHost for Refusing {
+    type Failure = Refusal;
+
+    fn source(&self) -> &SourceDocument {
+        &self.source
+    }
+
+    fn apply(
+        &mut self,
+        edits: &[Edit],
+        selection: Option<EditRange>,
+        mode: HistoryMode,
+    ) -> Result<Commit, Refusal> {
+        if std::mem::take(&mut self.refuse) {
+            return Err(Refusal::NotEditable);
+        }
+        SourceHost::apply(&mut self.source, edits, selection, mode)
+    }
+
+    fn undo(&mut self) -> Result<Option<Commit>, Refusal> {
+        SourceHost::undo(&mut self.source)
+    }
+
+    fn redo(&mut self) -> Result<Option<Commit>, Refusal> {
+        SourceHost::redo(&mut self.source)
+    }
+
+    fn compose(&mut self, edits: &[Edit]) -> Result<Commit, Refusal> {
+        SourceHost::compose(&mut self.source, edits)
+    }
+
+    fn end_composition(&mut self) -> Result<Option<Commit>, Refusal> {
+        SourceHost::end_composition(&mut self.source)
+    }
+
+    fn set_revision_author(&mut self, author: Option<String>) {
+        SourceHost::set_revision_author(&mut self.source, author);
+    }
+
+    fn set_own_tracking(&mut self, on: bool) {
+        SourceHost::set_own_tracking(&mut self.source, on);
+    }
+}
+
+/// The copy of actor `actor` of the shared document of the snapshot `snapshot`, as [`join`]
+/// makes it, whose source host refuses a transaction when told to.
+fn join_refusing(snapshot: &[u8], actor: u64) -> CollabHost<Refusing> {
+    let mut doc = CollabDoc::load(snapshot).unwrap();
+    doc.set_actor(actor).unwrap();
+    let source = open_source(&doc.base_docx().unwrap()).unwrap();
+    let host = Refusing {
+        source,
+        refuse: false,
+    };
+    let (client, _) = CollabHost::join(host, doc).unwrap();
+    client
+}
+
+/// Types `text` after the `chars` first characters of the first paragraph of `client`.
+fn type_in_refusing(
+    client: &mut CollabHost<Refusing>,
+    chars: usize,
+    text: &str,
+) -> Result<Commit, CollabError> {
+    let paragraph = body_paragraphs(client.source())[0];
+    let range = EditRange::caret(typing(client.source(), paragraph, chars));
+    let edit = Edit::ReplaceText {
+        range,
+        text: text.to_owned(),
+    };
+    SourceHost::apply(client, &[edit], None, HistoryMode::New)
+}
+
+#[test]
+fn an_edit_that_the_source_refuses_changes_nothing_and_the_copy_goes_on() {
+    let docx = document(&["one"], None);
+    let snapshot = CollabDoc::from_docx(&docx)
+        .unwrap()
+        .export_snapshot()
+        .unwrap();
+    let mut copy = join_refusing(&snapshot, 2);
+    copy.host_mut().refuse = true;
+    assert!(type_in_refusing(&mut copy, 3, " a").is_err());
+    assert_eq!(copy.failure(), None);
+    assert_eq!(copy.take_update(), Ok(None));
+    type_in_refusing(&mut copy, 3, " a").unwrap();
+    assert!(copy.take_update().unwrap().is_some());
+}
+
+#[test]
+fn an_update_that_the_source_cannot_take_makes_the_copy_join_again() {
+    let docx = document(&["one"], None);
+    let mut room = Room::new(&docx, &[1]);
+    let snapshot = CollabDoc::from_docx(&docx)
+        .unwrap()
+        .export_snapshot()
+        .unwrap();
+    let mut copy = join_refusing(&snapshot, 2);
+    type_in_refusing(&mut copy, 3, " a").unwrap();
+    assert!(copy.take_update().unwrap().is_some());
+
+    // The shared document takes an update of the other copy, and the source refuses the
+    // transaction that would make it hold it: the source stays behind.
+    type_at(room.client(0), 0, 0, "zero ");
+    let updates = room.take(0);
+    copy.host_mut().refuse = true;
+    let refused = copy.apply_update(&updates[0]).unwrap_err();
+    assert_eq!(copy.failure(), Some(&refused));
+    assert_eq!(texts(copy.source()), ["one a"]);
+
+    // The copy hands nothing over, takes nothing more and names no shared position, so that
+    // it joins the room again.
+    assert_eq!(copy.take_update(), Err(refused.clone()));
+    assert_eq!(copy.apply_update(&updates[0]), Err(refused.clone()));
+    let paragraph = body_paragraphs(copy.source())[0];
+    let at = typing(copy.source(), paragraph, 0);
+    assert_eq!(copy.encode_position(at), Err(refused));
+}
+
+#[test]
+fn an_undo_that_the_source_cannot_follow_makes_the_copy_join_again() {
+    let docx = document(&["one"], None);
+    let snapshot = CollabDoc::from_docx(&docx)
+        .unwrap()
+        .export_snapshot()
+        .unwrap();
+    let mut copy = join_refusing(&snapshot, 1);
+    type_in_refusing(&mut copy, 3, " a").unwrap();
+    assert!(copy.take_update().unwrap().is_some());
+
+    // The undo changes the shared document first, and the source refuses to follow it: the
+    // source keeps the edit that the shared document undid, and the undo reaches no other copy.
+    copy.host_mut().refuse = true;
+    let refused = SourceHost::undo(&mut copy).unwrap_err();
+    assert_eq!(copy.failure(), Some(&refused));
+    assert_eq!(texts(copy.source()), ["one a"]);
+    assert_eq!(copy.take_update(), Err(refused));
+}
+
+#[test]
+fn agent_batch_calls_refuse_once_the_source_no_longer_follows() {
+    let docx = document(&["one"], None);
+    let mut room = Room::new(&docx, &[1]);
+    let snapshot = CollabDoc::from_docx(&docx)
+        .unwrap()
+        .export_snapshot()
+        .unwrap();
+    let mut copy = join_refusing(&snapshot, 2);
+    let version = copy.doc().export_version();
+    let edited = copy.doc().export_docx().unwrap();
+    let (batch, _) = copy.merge_agent_docx(&version, &edited).unwrap();
+    let _ = copy.take_update().unwrap();
+
+    // Diverge the copy so its source stays behind the shared document.
+    type_at(room.client(0), 0, 0, "zero ");
+    let updates = room.take(0);
+    copy.host_mut().refuse = true;
+    let refused = copy.apply_update(&updates[0]).unwrap_err();
+    assert_eq!(copy.failure(), Some(&refused));
+
+    let doc_version_before = copy.doc().export_version();
+    assert_eq!(
+        copy.merge_agent_docx(&version, &edited).unwrap_err(),
+        refused
+    );
+    assert_eq!(copy.undo_agent_batch(&batch.id).unwrap_err(), refused);
+    assert_eq!(copy.doc().export_version(), doc_version_before);
 }

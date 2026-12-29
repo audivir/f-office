@@ -329,7 +329,7 @@ fn a_loopback_sign_in_opens_the_sites_link_to_a_drive_file_and_sign_out_ends_the
     let mut site = Site::start();
     let folder = private_folder("loopback");
     let store = file_store(&folder);
-    let fonts = crate::doc::load_native_system_fonts();
+    let fonts = crate::doc::load_test_fonts();
     cx.update(init_desktop_app);
     let platform = start(
         cx,
@@ -407,7 +407,7 @@ fn the_sites_callback_link_and_pasted_codes_sign_in_and_sign_out_everywhere_ends
     let mut site = Site::start();
     let folder = private_folder("scheme");
     let store = file_store(&folder);
-    let fonts = crate::doc::load_native_system_fonts();
+    let fonts = crate::doc::load_test_fonts();
     cx.update(init_desktop_app);
     let platform = start(
         cx,
@@ -520,7 +520,7 @@ fn drive_windows_save_to_the_site_take_the_web_editors_changes_and_end_with_the_
     let mut site = Site::start();
     let folder = private_folder("drive");
     let store = file_store(&folder);
-    let fonts = crate::doc::load_native_system_fonts();
+    let fonts = crate::doc::load_test_fonts();
     cx.update(init_desktop_app);
     let platform = start(
         cx,

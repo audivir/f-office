@@ -17,6 +17,7 @@ mod incremental;
 mod outline;
 pub mod package_check;
 mod pdf_nav;
+mod pdf_structure;
 mod pictures;
 mod redline;
 mod review;
@@ -64,7 +65,8 @@ pub use f_office_docx::{
     EditableLayoutEngine, EndHyphen, FastPathBailout, HyphenationLanguage, HyphenationLoadError,
     HyphenationPatterns, IncrementalEditUpdate, LineTextEnd, LineTurn, LinkTarget,
     NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason, Region, StoryBookmark,
-    StoryLink, StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster, TextLine, TextStory,
+    StoryLink, StoryNoteReference, StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster,
+    TextLine, TextStory,
 };
 pub use f_office_docx::{
     Alignment, BlockFormat, BlockFormats, BorderLine, BorderSide, BorderStyle, CellFormat,
@@ -175,6 +177,12 @@ pub enum Warning {
     /// A removed or replaced element held the reference of a footnote or an endnote, whose note
     /// stays in its part ([`edit::apply`]).
     NoteKept,
+    /// A page of the tagged PDF whose content carries no marks, because the layout did not say
+    /// what each of its items shows ([`Document::write_pdf`]).
+    UntaggedPage {
+        /// The page's number, counted from 1.
+        page: usize,
+    },
 }
 
 impl Warning {
@@ -189,6 +197,7 @@ impl Warning {
             Self::PictureNotWrittenAgain { .. } => "picture-not-written-again",
             Self::SignatureBroken => "signature-broken",
             Self::NoteKept => "note-kept",
+            Self::UntaggedPage { .. } => "untagged-page",
         }
     }
 }
@@ -208,6 +217,10 @@ impl fmt::Display for Warning {
             ),
             Self::NoteKept => f.write_str(
                 "a removed block held the reference of a footnote or an endnote, and the note stays in its part: remove it by its part and path if it must go",
+            ),
+            Self::UntaggedPage { page } => write!(
+                f,
+                "page {page} of the tagged PDF carries no marks: the layout did not say what each of its items shows"
             ),
         }
     }
@@ -341,6 +354,20 @@ pub struct Document {
     bookmark_pages: std::collections::BTreeMap<String, String>,
     fidelity: FidelityReport,
     fonts: FontDb,
+    /// The item sources of each page of `list`, in the order of a walk through its items that
+    /// goes into each group whose source is [`f_office_docx::ItemSource::Group`], or none where
+    /// the layout gave none, as for the pages of a layout that is still running.
+    item_sources: Vec<Vec<f_office_docx::ItemSource>>,
+    /// The cells of the rows of each table of the body, which the cells of the item sources
+    /// name.
+    table_cells: Vec<f_office_docx::TableCells>,
+    /// The language tags that the item sources and their glyphs name, in the order of their
+    /// identifiers.
+    languages: Vec<String>,
+    /// The figures that the item sources name, in the order of their identifiers.
+    figures: Vec<f_office_docx::Figure>,
+    /// The document language, as a BCP 47 language tag.
+    language: Option<String>,
 }
 
 impl Document {
@@ -587,38 +614,62 @@ impl Document {
         self.text_map.story(story)
     }
 
-    /// Writes the pages as a PDF file, with the fonts subset and embedded, clickable link
-    /// annotations, document outlines (bookmarks), and the warnings of the PDF writer.
+    /// Writes the pages as a tagged PDF file, with the fonts subset and embedded, clickable link
+    /// annotations, document outlines (bookmarks), the language of the document's text and its
+    /// logical structure, and the warnings of the PDF writer.
     ///
     /// Each page becomes one PDF page of the same size, with every glyph at its laid out position
-    /// and with its text, so that a viewer can search and copy it. The same document and fonts
-    /// always give the same bytes.
+    /// and with its text, so that a viewer can search and copy it. The structure names the
+    /// document's headings, paragraphs, lists and tables in reading order, with the rows and
+    /// cells of each table and the link annotations of each hyperlink of the body, and marks
+    /// running headers, footers and decorations as artifacts; it changes nothing that the pages
+    /// show. The same
+    /// document and fonts always give the same bytes.
     ///
     /// # Errors
     ///
     /// Returns an error when the pages cannot be written as PDF.
     pub fn write_pdf(&self) -> Result<Warned<Vec<u8>>, Error> {
-        let navigation = pdf_nav::build(self);
+        let (navigation, links) = pdf_nav::build(self);
+        let structure = pdf_structure::build(self, &links);
         let pdf = f_office_docx::timing::span("pdf", || {
-            f_office_pdf::write_pdf_with_navigation(&self.list, &self.fonts, &navigation)
+            f_office_pdf::write_pdf_with_structure(
+                &self.list,
+                &self.fonts,
+                &navigation,
+                &structure.value,
+            )
         })
         .map_err(Error::Pdf)?;
-        Ok(Warned::new(pdf.value, pdf.warnings.map(Warning::Pdf)))
+        let mut warnings = structure.warnings;
+        warnings.extend(pdf.warnings, Warning::Pdf);
+        Ok(Warned::new(pdf.value, warnings))
     }
 
-    /// Streams the pages directly as a PDF 1.7 document into `writer` without buffering the
-    /// complete PDF bytes in memory, including clickable link annotations and document outlines.
+    /// Streams the pages directly as a tagged PDF 1.7 document into `writer` without buffering
+    /// the complete PDF bytes in memory, including clickable link annotations, document
+    /// outlines, the language of the document's text and its logical structure, as
+    /// [`Document::write_pdf`] writes them.
     ///
     /// # Errors
     ///
     /// Returns an error when the pages cannot be written as PDF or when writing to `writer` fails.
     pub fn write_pdf_to<W: std::io::Write>(&self, writer: &mut W) -> Result<Warned<()>, Error> {
-        let navigation = pdf_nav::build(self);
+        let (navigation, links) = pdf_nav::build(self);
+        let structure = pdf_structure::build(self, &links);
         let pdf = f_office_docx::timing::span("pdf", || {
-            f_office_pdf::write_pdf_with_navigation_to(&self.list, &self.fonts, &navigation, writer)
+            f_office_pdf::write_pdf_with_structure_to(
+                &self.list,
+                &self.fonts,
+                &navigation,
+                &structure.value,
+                writer,
+            )
         })
         .map_err(Error::Pdf)?;
-        Ok(Warned::new((), pdf.warnings.map(Warning::Pdf)))
+        let mut warnings = structure.warnings;
+        warnings.extend(pdf.warnings, Warning::Pdf);
+        Ok(Warned::new((), warnings))
     }
 
     /// Explicitly refreshes cached `=` formulas, `SEQ` counters, and two-pass `TOC`/`TOF` fields
@@ -1344,6 +1395,8 @@ mod tests {
 mod comment_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod pdf_structure_tests;
 #[cfg(test)]
 mod pdf_tests;
 #[cfg(test)]

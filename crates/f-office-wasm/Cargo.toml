@@ -16,22 +16,24 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [features]
-default = ["woff2"]
+default = ["woff2", "collab"]
+# Real-time collaborative editing and CRDT presence (`SharedDocument`, `AgentBatch`).
+collab = ["dep:f-office-docs-collab"]
 # Preview non-Windows targets (`word-mac`, `word-web`); off by default.
 preview-targets = ["f-office/preview-targets"]
 # Pure-Rust WOFF2 decompression in `Renderer::add_font`.
 woff2 = ["f-office-fonts/woff2"]
 
 [dependencies]
-f-office = { version = "0.15.0", path = "../f-office", default-features = false, features = ["json"] }
+f-office = { version = "0.16.0", path = "../f-office", default-features = false, features = ["json"] }
 # The base tools of foffice, without the MCP server and the compiled-in fonts and data: the
 # host gives the files, the fonts and the hyphenation patterns.
-f-office-cli = { version = "0.15.0", path = "../f-office-cli", default-features = false }
-f-office-fonts = { version = "0.15.0", path = "../f-office-fonts" }
-f-office-paint = { version = "0.15.0", path = "../f-office-paint" }
-f-office-raster = { version = "0.15.0", path = "../f-office-raster" }
-f-office-docs = { version = "0.15.0", path = "../f-office-docs", default-features = false }
-f-office-docs-collab = { version = "0.15.0", path = "../f-office-docs-collab" }
+f-office-cli = { version = "0.16.0", path = "../f-office-cli", default-features = false }
+f-office-fonts = { version = "0.16.0", path = "../f-office-fonts" }
+f-office-paint = { version = "0.16.0", path = "../f-office-paint" }
+f-office-raster = { version = "0.16.0", path = "../f-office-raster" }
+f-office-docs = { version = "0.16.0", path = "../f-office-docs", default-features = false }
+f-office-docs-collab = { version = "0.16.0", path = "../f-office-docs-collab", optional = true }
 js-sys = { version = "0.3.107", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

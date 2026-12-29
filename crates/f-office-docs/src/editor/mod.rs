@@ -7,8 +7,10 @@
 //! takes no lock, so that it runs on `wasm32` as it runs natively.
 
 pub mod commands;
+mod document;
 pub mod host;
 mod layout_host;
+mod ranges;
 mod refusal;
 mod selection;
 pub mod session;
@@ -22,8 +24,12 @@ pub use commands::{
     EditorCommand, EditorCommandKind, EditorViewState, ImeComposition, LineSpacingPreset,
     MeasurementUnit, NumberingChoice, PaginationFlag, TableEdit, ThemeMode, UiDialog, ZoomLevel,
 };
+pub use document::{DocumentEditor, SaveError};
+pub use f_office::Underline;
+pub use f_office::transaction::TriState;
 pub use host::{DocHost, HostAction, HostActionKind, HostCapabilities, NullHost, SyncStatus};
 pub use layout_host::LayoutHost;
+pub use ranges::{RangeError, RangeId, RangeSide, UnsupportedRange, Utf16Range};
 pub use refusal::EditRefusal;
 pub use selection::Selection;
 pub use session::{EditorSession, OpenError};

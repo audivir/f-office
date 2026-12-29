@@ -1,13 +1,14 @@
 //! The address of each paragraph of every story that the text map reads: the body, the header
 //! and footer parts that the sections name, the normal footnotes and endnotes, and the text
-//! boxes of their paragraphs at any depth; with the hyperlinks and bookmarks of the paragraphs
-//! that have some.
+//! boxes of their paragraphs at any depth; with the hyperlinks, bookmarks and note references
+//! of the paragraphs that have some.
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use crate::body::{Block, Content, Notes, Paragraph, ParagraphId, Sections};
+use crate::NoteKind;
+use crate::body::{Block, Content, NoteId, Notes, Paragraph, ParagraphId, Sections};
 use crate::floating::Floating;
 use crate::layout::{PartStory, SectionLayout, Stories};
 use crate::table::Table;
@@ -23,16 +24,16 @@ pub(crate) type StoryParagraphs = (
 
 /// The address of each paragraph of the body's `blocks`, of the header and footer parts of
 /// `sections`, of the normal notes of `notes` and `endnotes`, and of the text boxes in them, by
-/// the paragraph's ID, with the hyperlinks and bookmarks of those that have some. A header or
-/// footer part that no section names has none, and neither has a note separator. The text of
-/// a link that a field starts in one paragraph runs on in the next paragraphs of its story to
-/// the field's end.
+/// the paragraph's ID, with the hyperlinks, bookmarks and note references of those that have
+/// some. A header or footer part that no section names has none, and neither has a note
+/// separator. The text of a link that a field starts in one paragraph runs on in the next
+/// paragraphs of its story to the field's end.
 pub(crate) fn story_paragraphs(
     blocks: &[Block],
     sections: &Sections<SectionLayout>,
     (notes, endnotes): (&Notes, &Notes),
 ) -> StoryParagraphs {
-    let mut walk = Walk::default();
+    let mut walk = Walk::referring((notes, endnotes));
     walk.blocks(blocks, None);
     walk.parts(
         &named_parts(sections, |section| &section.headers),
@@ -49,16 +50,18 @@ pub(crate) fn story_paragraphs(
 
 /// The address of each paragraph of the rows `rows` of `table`, the table of the body's top
 /// level whose number among the tables there is `table_number`, also of those in its nested
-/// tables and text boxes, with the hyperlinks and bookmarks of those that have some, as
-/// [`story_paragraphs`] gives them where no hyperlink is open at the table's start; and whether
-/// a hyperlink is open after the last of these rows.
+/// tables and text boxes, with the hyperlinks, bookmarks and references to the normal notes of
+/// `notes` and `endnotes` of those that have some, as [`story_paragraphs`] gives them where no
+/// hyperlink is open at the table's start; and whether a hyperlink is open after the last of
+/// these rows.
 pub(crate) fn table_rows_paragraphs(
     table: &Table,
     table_number: usize,
     rows: Range<usize>,
+    notes: (&Notes, &Notes),
 ) -> (StoryParagraphs, bool) {
     let table_address = Address::within(None, AddressStep::Table(number(table_number)));
-    let mut walk = Walk::default();
+    let mut walk = Walk::referring(notes);
     for row in table.rows.iter().take(rows.start) {
         walk.carry_open_row(row);
     }
@@ -94,11 +97,15 @@ pub(crate) fn body_addresses(
 
 /// The address of each paragraph of `blocks`, blocks of the body's top level after `before`,
 /// the paragraphs and the tables of that level before them, also of those in their tables and
-/// text boxes, with the hyperlinks and bookmarks of those that have some, as
-/// [`story_paragraphs`] gives them where no hyperlink is open at the first block's start; and
-/// whether a hyperlink is open after the last block.
-pub(crate) fn body_paragraphs(blocks: &[Block], before: (usize, usize)) -> (StoryParagraphs, bool) {
-    let mut walk = Walk::default();
+/// text boxes, with the hyperlinks, bookmarks and references to the normal notes of `notes` and
+/// `endnotes` of those that have some, as [`story_paragraphs`] gives them where no hyperlink is
+/// open at the first block's start; and whether a hyperlink is open after the last block.
+pub(crate) fn body_paragraphs(
+    blocks: &[Block],
+    before: (usize, usize),
+    notes: (&Notes, &Notes),
+) -> (StoryParagraphs, bool) {
+    let mut walk = Walk::referring(notes);
     walk.blocks_after(blocks, None, before);
     let open = !walk.open.is_empty();
     ((walk.addresses, walk.marks), open)
@@ -145,13 +152,51 @@ pub(crate) fn named_parts(
     parts
 }
 
+/// The story of each normal note of the footnotes and the endnotes parts, by the note's kind
+/// and ID (**Note stories**): the first step of the addresses of the note's paragraphs, by
+/// which a reference to the note finds them.
+#[derive(Debug, Default)]
+pub(crate) struct NoteStories(HashMap<(NoteKind, NoteId), AddressStep>);
+
+impl NoteStories {
+    /// The stories of the normal notes of `notes` and `endnotes`.
+    fn of((notes, endnotes): (&Notes, &Notes)) -> Self {
+        let footnotes = note_steps(notes, AddressStep::Footnote)
+            .map(|(id, story)| ((NoteKind::Footnote, id), story));
+        let endnotes = note_steps(endnotes, AddressStep::Endnote)
+            .map(|(id, story)| ((NoteKind::Endnote, id), story));
+        Self(footnotes.chain(endnotes).collect())
+    }
+
+    /// The story of the note that `content` refers to; none when it is no reference to a note,
+    /// or when no normal note of its kind has its ID.
+    pub(crate) fn referred(&self, content: &Content) -> Option<AddressStep> {
+        let key = match content {
+            Content::FootnoteReference(id, _) => (NoteKind::Footnote, *id),
+            Content::EndnoteReference(id, _) => (NoteKind::Endnote, *id),
+            _ => return None,
+        };
+        self.0.get(&key).copied()
+    }
+}
+
+/// The normal notes of `notes` that have blocks, each with its ID and the story that `step`
+/// names with the number of the note's place in their order.
+fn note_steps(notes: &Notes, step: StoryStep) -> impl Iterator<Item = (NoteId, AddressStep)> {
+    (notes.order.iter().enumerate())
+        .filter(|(_, id)| notes.by_id.contains_key(id))
+        .map(move |(index, id)| (*id, step(number(index + 1))))
+}
+
 /// The addresses and the marks found so far, with the hyperlinks open at the place of the walk
-/// in its story; a walk for `addresses_only` finds no marks.
+/// in its story, and the stories of the notes that the paragraphs' references find; a walk for
+/// `addresses_only` finds no marks.
 #[derive(Default)]
 struct Walk {
     addresses: HashMap<ParagraphId, Address>,
     marks: HashMap<ParagraphId, RunMarks>,
     open: Vec<OpenLink>,
+    notes: NoteStories,
     addresses_only: bool,
 }
 
@@ -159,6 +204,14 @@ struct Walk {
 type StoryStep = fn(NonZeroUsize) -> AddressStep;
 
 impl Walk {
+    /// A walk whose paragraphs' references find the normal notes of `notes` and `endnotes`.
+    fn referring(notes: (&Notes, &Notes)) -> Self {
+        Self {
+            notes: NoteStories::of(notes),
+            ..Self::default()
+        }
+    }
+
     /// Gives addresses to the paragraphs of `parts`, the part of each index the story that
     /// `step` names with the number after it.
     fn parts(&mut self, parts: &[&PartStory], step: StoryStep) {
@@ -170,9 +223,9 @@ impl Walk {
     /// Gives addresses to the paragraphs of the normal notes of `notes`, the note of each place
     /// in their order the story that `step` names with the number of that place.
     fn notes(&mut self, notes: &Notes, step: StoryStep) {
-        for (index, id) in notes.order.iter().enumerate() {
-            if let Some(blocks) = notes.by_id.get(id) {
-                self.story(blocks, step(number(index + 1)));
+        for (id, story) in note_steps(notes, step) {
+            if let Some(blocks) = notes.by_id.get(&id) {
+                self.story(blocks, story);
             }
         }
     }
@@ -200,7 +253,8 @@ impl Walk {
                     let address =
                         Address::within(within, AddressStep::Paragraph(number(paragraphs)));
                     if !self.addresses_only {
-                        let marks = RunMarks::of(paragraph, &mut self.open);
+                        let mut marks = RunMarks::of(paragraph, &mut self.open);
+                        marks.refer(paragraph, &self.notes);
                         if !marks.is_empty() {
                             self.marks.insert(paragraph.id, marks);
                         }

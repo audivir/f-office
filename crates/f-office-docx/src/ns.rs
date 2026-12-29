@@ -60,6 +60,10 @@ pub const DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram"
 /// Charts (`c:chart`, and the chart parts' `c:chartSpace`).
 pub const C: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
+/// The additions of Office 2010 to charts (`c14`), such as the color of the bars that a series
+/// inverts (`c14:invertSolidFillFmt`), which a chart part writes in an extension (`c:ext`).
+pub const C14: &str = "http://schemas.microsoft.com/office/drawing/2007/8/2/chart";
+
 /// The additions of Office 2013 to charts (`c15`), such as the leader lines of the data labels of
 /// a bar or line chart (`c15:showLeaderLines`), which a chart part writes in an extension
 /// (`c:ext`).

@@ -6,8 +6,8 @@ use f_office_paint::testing::{
 };
 use f_office_paint::{
     self as paint, Clip, DisplayList, Glyph, GlyphRun, GradientItem, GradientStop, Group,
-    GroupClip, ImageFault, ImageFormat, Item, Orientation, Page, Painted, PathCommand, PathItem,
-    Rect, Rgb, TilingItem,
+    GroupClip, ImageFault, ImageFormat, Item, MaskKind, Orientation, Page, Painted, PathCommand,
+    PathItem, Rect, Rgb, SoftMask as Mask, TilingItem,
 };
 use f_office_units::Length;
 use hayro::hayro_interpret::font::GlyphRun as ShownRun;
@@ -16,7 +16,7 @@ use hayro::hayro_interpret::pattern::Pattern;
 use hayro::hayro_interpret::shading::ShadingType;
 use hayro::hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, FillRule, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, Paint, SoftMask, interpret_page,
+    InterpreterCache, InterpreterSettings, MaskType, Paint, SoftMask, interpret_page,
 };
 use hayro::hayro_syntax::object::dict::keys::MEDIA_BOX;
 use hayro::hayro_syntax::object::{Array, ObjectIdentifier};
@@ -311,6 +311,17 @@ struct Reader {
     clips: Vec<Area>,
     /// The opacity of each enclosing transparency group.
     opacities: Vec<f32>,
+    /// The soft mask of each transparency group that has one, in the order of the groups.
+    masks: Vec<Masked>,
+}
+
+/// The soft mask of a transparency group that the PDF paints.
+#[derive(Debug)]
+struct Masked {
+    luminosity: bool,
+    backdrop: [u8; 4],
+    /// The areas that the mask's own group fills.
+    filled: Vec<Filled>,
 }
 
 /// An image that the PDF draws.
@@ -461,8 +472,20 @@ impl<'a> Device<'a> for Reader {
         self.clips.pop();
     }
 
-    fn push_transparency_group(&mut self, opacity: f32, _: Option<SoftMask<'a>>, _: BlendMode) {
+    fn push_transparency_group(&mut self, opacity: f32, mask: Option<SoftMask<'a>>, _: BlendMode) {
         self.opacities.push(opacity);
+        if let Some(mask) = mask {
+            let mut group = Reader {
+                size: self.size,
+                ..Reader::default()
+            };
+            mask.interpret(&mut group);
+            self.masks.push(Masked {
+                luminosity: mask.mask_type() == MaskType::Luminosity,
+                backdrop: mask.background_color().to_rgba().to_rgba8(),
+                filled: group.filled,
+            });
+        }
     }
 }
 
@@ -598,6 +621,49 @@ fn operators(pdf: &[u8], name: &[u8]) -> usize {
         .sum()
 }
 
+/// How many `/ActualText` spans the content streams of a PDF hold.
+fn actual_text_spans(pdf: &[u8]) -> usize {
+    let key = b"/ActualText";
+    Pdf::new(pdf.to_vec())
+        .unwrap()
+        .objects()
+        .into_iter()
+        .filter_map(hayro::hayro_syntax::object::Object::into_stream)
+        .filter_map(|stream| stream.decoded().ok())
+        .map(|content| content.windows(key.len()).filter(|w| w == key).count())
+        .sum()
+}
+
+/// Draws each character `ch` of a glyph run with the glyph `glyph`.
+fn draw_char_with(item: &mut Item, ch: char, glyph: u32) {
+    if let Item::Glyphs(run) = item {
+        for shown in &mut run.glyphs {
+            if run.text[shown.text_start as usize..].starts_with(ch) {
+                shown.id = glyph;
+            }
+        }
+    }
+}
+
+/// The glyph of each code of each `/CIDToGIDMap` stream of a PDF.
+fn glyph_maps(pdf: &[u8]) -> Vec<Vec<u16>> {
+    Pdf::new(pdf.to_vec())
+        .unwrap()
+        .objects()
+        .into_iter()
+        .filter_map(hayro::hayro_syntax::object::Object::into_dict)
+        .filter_map(|dict| dict.get::<hayro::hayro_syntax::object::Stream<'_>>(b"CIDToGIDMap"))
+        .filter_map(|stream| stream.decoded().ok())
+        .map(|map| {
+            map.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_be_bytes(*pair))
+                .collect()
+        })
+        .collect()
+}
+
 /// The glyphs of a run within the reach of one anchor are one text object in which most glyphs
 /// go on in the text position of the glyphs before them, and every glyph comes back at its own
 /// half-EMU, on a baseline at a whole point as well as between points.
@@ -636,9 +702,9 @@ fn writes_a_run_as_one_text_object_with_each_glyph_at_its_own_half_emu() {
     }
 }
 
-/// krilla starts a text position of its own at its pen position for a glyph that needs a text
-/// span of its own, here the space glyph when it shows a no-break space after it showed a space.
-/// Each such glyph still lies at its own half-EMU.
+/// The writer starts a text position of its own for the glyphs of a text span of their own,
+/// here a glyph and the space glyph after it, which shows a no-break space as a part of the
+/// glyph's text. Each such glyph still lies at its own half-EMU.
 #[test]
 fn places_a_glyph_with_a_text_span_of_its_own_at_its_own_half_emu() {
     let (fonts, font) = carlito().unwrap();
@@ -660,10 +726,13 @@ fn places_a_glyph_with_a_text_span_of_its_own_at_its_own_half_emu() {
         };
         let mut item = run(&fonts, font, &text, size, RED, at);
         if let Item::Glyphs(run) = &mut item {
+            let mut before = 0;
             for glyph in &mut run.glyphs {
                 if run.text[glyph.text_start as usize..].starts_with('\u{a0}') {
                     glyph.id = space;
+                    glyph.text_start = before;
                 }
+                before = glyph.text_start;
             }
         }
         item
@@ -1063,6 +1132,62 @@ fn paints_the_items_of_a_layer_in_a_transparency_group_at_its_opacity() {
 }
 
 #[test]
+fn paints_a_layer_through_its_soft_mask_whose_items_fill_only_the_mask() {
+    // A teal square in a layer at 40% that shows through a luminosity mask of a white square
+    // over a gray backdrop, then a teal square that shows through an alpha mask of a black
+    // square: each square fills once, in a transparency group under a soft mask whose own
+    // group fills the mask's square, which is no fill of the page.
+    let fonts = FontDb::new();
+    let gray = Rgb {
+        r: 51,
+        g: 51,
+        b: 51,
+    };
+    let luminosity = Mask::new(
+        MaskKind::Luminosity,
+        gray,
+        vec![rect(2, 2, 3, 3, Rgb::WHITE)],
+    );
+    let alpha = Mask::new(
+        MaskKind::Alpha,
+        Rgb::BLACK,
+        vec![rect(6, 6, 1, 1, Rgb::BLACK)],
+    );
+    let items = vec![
+        Item::Group(
+            Group::at_opacity(
+                vec![rect(1, 1, 4, 4, TEAL)],
+                paint::Opacity::clamped(40_000),
+            )
+            .masked(luminosity),
+        ),
+        Item::Group(Group::new(vec![rect(6, 6, 2, 2, TEAL)]).masked(alpha)),
+    ];
+    let pdf = write_pdf(&DisplayList::new(vec![page(10, 10, items)]), &fonts).unwrap();
+    let read = &read(&pdf)[0];
+    let opacities: Vec<f32> = read.filled.iter().map(|area| area.opacity).collect();
+    assert_eq!(opacities, [0.4, 1.0]);
+    let [luminosity, alpha] = &read.masks[..] else {
+        panic!("{:?}", read.masks);
+    };
+    assert!(luminosity.luminosity && !alpha.luminosity);
+    assert_eq!(luminosity.backdrop, [51, 51, 51, 255]);
+    let mask_fills = [&luminosity.filled[..], &alpha.filled[..]].map(|filled| {
+        filled
+            .iter()
+            .map(|area| (area.bounds, area.color))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        mask_fills,
+        [
+            vec![([2.0, 2.0, 5.0, 5.0], [255; 4])],
+            vec![([6.0, 6.0, 7.0, 7.0], [0, 0, 0, 255])],
+        ]
+    );
+}
+
+#[test]
 fn fills_rectangles_with_negative_sides_from_the_other_edge() {
     let fonts = FontDb::new();
     let page = |item| {
@@ -1447,6 +1572,7 @@ fn gives_the_error_of_a_run_inside_a_clipped_group() {
         clip: Some(GroupClip::rect(pt(1), pt(1), pt(5), pt(5))),
         places: f_office_paint::GroupPlaces::Own,
         opacity: paint::Opacity::FULL,
+        mask: None,
     });
     let list = DisplayList::new(vec![Page::new(
         pt(10),
@@ -1980,6 +2106,7 @@ fn shows_the_items_of_a_group_inside_its_clip_and_ends_the_clip_after_them() {
         clip: Some(clip),
         places: f_office_paint::GroupPlaces::Own,
         opacity: paint::Opacity::FULL,
+        mask: None,
     });
     let after = image_item(&png, (10, 20, 40, 30), None);
     let list = DisplayList::new(vec![image_page(vec![group, after])]);
@@ -2036,12 +2163,14 @@ fn keeps_a_clip_that_cuts_almost_nothing_from_the_clip_around_it() {
             clip: Some(inner_clip),
             places: f_office_paint::GroupPlaces::Own,
             opacity: paint::Opacity::FULL,
+            mask: None,
         });
         let outer = Item::Group(Group {
             items: vec![inner],
             clip: Some(GroupClip::rect(pt(20), pt(25), pt(10), pt(5))),
             places: f_office_paint::GroupPlaces::Own,
             opacity: paint::Opacity::FULL,
+            mask: None,
         });
         let list = DisplayList::new(vec![image_page(vec![outer])]);
         let drawn = &read(&write_pdf(&list, &fonts).unwrap())[0].drawn;
@@ -2746,7 +2875,7 @@ fn filled_and_outlined_run_suppresses_text_on_stroke_pass() {
 }
 
 #[test]
-fn reused_cid_in_multi_glyph_cluster_triggers_actual_text_in_both_orders() {
+fn a_glyph_of_a_multi_glyph_cluster_keeps_its_own_text_in_both_orders() {
     let (fonts, font) = carlito().unwrap();
     let gid_a = fonts.glyph_id(font, 'a').unwrap();
     let gid_b = fonts.glyph_id(font, 'b').unwrap();
@@ -2797,23 +2926,50 @@ fn reused_cid_in_multi_glyph_cluster_triggers_actual_text_in_both_orders() {
             turn: None,
         })
     };
-    let count_actual_text = |items: Vec<Item>| -> usize {
+    let written = |items: Vec<Item>| -> (usize, Vec<String>) {
         let pdf = write_pdf(&DisplayList::new(vec![page(300, 200, items)]), &fonts).unwrap();
-        let key = b"/ActualText";
-        Pdf::new(pdf)
-            .unwrap()
-            .objects()
-            .into_iter()
-            .filter_map(hayro::hayro_syntax::object::Object::into_stream)
-            .filter_map(|stream| stream.decoded().ok())
-            .map(|content| content.windows(key.len()).filter(|w| w == key).count())
-            .sum()
+        let texts = read(&pdf)[0].shown.iter().map(|g| g.text.clone()).collect();
+        (actual_text_spans(&pdf), texts)
     };
-    // Order 1: standalone 'b' first, then multi-glyph cluster [a, b] sharing "ab".
-    assert!(count_actual_text(vec![standalone_b(80), cluster_ab(100)]) >= 1);
-    // Order 2: multi-glyph cluster [a, b] first, then standalone 'b' must ALSO emit /ActualText
-    // because CID(b) was claimed with "" in the cluster.
-    assert!(count_actual_text(vec![cluster_ab(80), standalone_b(100)]) >= 2);
+    // Order 1: standalone 'b' first, then multi-glyph cluster [a, b] sharing "ab": only the
+    // cluster takes a span.
+    let (spans, texts) = written(vec![standalone_b(80), cluster_ab(100)]);
+    assert_eq!(spans, 1);
+    assert_eq!(texts[0], "b");
+    // Order 2: the cluster first, whose 'b' writes no text, then standalone 'b', which takes a
+    // code of its own for its text and needs no span.
+    let (spans, texts) = written(vec![cluster_ab(80), standalone_b(100)]);
+    assert_eq!(spans, 1);
+    assert_eq!(texts[2], "b");
+}
+
+/// Word for Windows gives each pair of a glyph and a text a code of its own: the space glyph
+/// that shows a space and a no-break space writes each through `/ToUnicode` without a text
+/// span, and the `/CIDToGIDMap` draws both codes with the one glyph.
+#[test]
+fn gives_a_glyph_a_code_of_its_own_for_each_text() {
+    let (fonts, font) = carlito().unwrap();
+    let space = fonts.glyph_id(font, ' ').unwrap();
+    let mut item = run(
+        &fonts,
+        font,
+        "a b\u{a0}c d",
+        pt(12),
+        Rgb::BLACK,
+        Placement::at(72 * POINT, 100 * POINT),
+    );
+    draw_char_with(&mut item, '\u{a0}', space);
+    let list = DisplayList::new(vec![page(300, 200, vec![item])]);
+    let pdf = write_pdf(&list, &fonts).unwrap();
+    let texts: Vec<String> = read(&pdf)[0].shown.iter().map(|g| g.text.clone()).collect();
+    assert_eq!(texts, ["a", " ", "b", "\u{a0}", "c", " ", "d"]);
+    assert_eq!(actual_text_spans(&pdf), 0);
+    assert!(largest_position_error(&list, &pdf) < 0.5);
+    let maps = glyph_maps(&pdf);
+    assert_eq!(maps.len(), 1);
+    // Codes 0 to 6: .notdef, a, space, b, the space again for the no-break space, c and d.
+    assert_eq!(maps[0].len(), 7);
+    assert_eq!(maps[0][2], maps[0][4]);
 }
 
 #[cfg(feature = "development")]
@@ -2910,6 +3066,7 @@ fn keeps_in_page_vertices_of_off_page_group_clips_at_their_half_emus() {
         clip: Some(GroupClip::rect(left, top, pt(50_000), pt(30_000))),
         places: f_office_paint::GroupPlaces::Own,
         opacity: paint::Opacity::FULL,
+        mask: None,
     });
     let page = Page::new(pt(300), pt(500), Orientation::Portrait, vec![group]);
     let drawn = &read(&write_pdf(&DisplayList::new(vec![page]), &fonts).unwrap())[0].drawn;

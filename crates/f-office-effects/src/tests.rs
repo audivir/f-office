@@ -37,6 +37,7 @@ fn picture() -> Picture {
             thickness: Share::ratio(24, 100).unwrap(),
             margin: Share::ratio(139, 10_000).unwrap(),
             slices,
+            rim: Share(0),
         }),
     }
 }
@@ -1713,5 +1714,329 @@ fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
         let alpha = |x: usize, y: usize| rgba.pixels[(y * 60 + x) * 4 + 3];
         assert_eq!((alpha(0, 0), alpha(30, 30)), (0, 255));
         assert!(!check_lit || rgba.pixels[(5 * 60 + 30) * 4] > rgba.pixels[(55 * 60 + 30) * 4]);
+    }
+}
+
+#[test]
+fn iso3d_round_trips_and_draws_solid_top_and_walls() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let outline = Outline {
+        segments: vec![
+            Segment::MoveTo(Place {
+                x: px(10),
+                y: px(10),
+            }),
+            Segment::LineTo(Place {
+                x: px(50),
+                y: px(10),
+            }),
+            Segment::LineTo(Place {
+                x: px(50),
+                y: px(30),
+            }),
+            Segment::LineTo(Place {
+                x: px(10),
+                y: px(30),
+            }),
+            Segment::Close,
+        ],
+        rule: FillRule::NonZero,
+        stroke: PixelLength::ZERO,
+    };
+    let pic = Picture {
+        width: 80,
+        height: 60,
+        scene: Scene::Iso3D(Iso3D::new(
+            outline,
+            [68, 114, 196, 255],
+            IsoCamera::TopUp,
+            px(8),
+            Some((px(4), px(4), BevelPreset::Circle)),
+            LightRig::ThreePt,
+            Angle::from_sixty_thousandths(0),
+        )),
+    };
+    let encoded = pic.encode();
+    assert_eq!(
+        Picture::encoded_header(&encoded),
+        Some((80, 60, SceneKind::Iso3D))
+    );
+    assert_eq!(bytes::read(&encoded), Some(pic));
+    let rgba = draw(&encoded, u64::MAX).expect("iso3d should draw");
+    let alpha = |x: usize, y: usize| rgba.pixels[(y * 80 + x) * 4 + 3];
+    assert_eq!((alpha(0, 0), alpha(30, 20)), (0, 255));
+}
+
+#[test]
+fn iso3d_bevel_drops_below_top_plane_above_extrusion_wall() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let make = |bevel| {
+        let pic = Picture {
+            width: 120,
+            height: 120,
+            scene: Scene::Iso3D(Iso3D::new(
+                Outline {
+                    segments: vec![
+                        Segment::MoveTo(Place {
+                            x: px(20),
+                            y: px(35),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(100),
+                            y: px(35),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(100),
+                            y: px(85),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(20),
+                            y: px(85),
+                        }),
+                        Segment::Close,
+                    ],
+                    rule: FillRule::NonZero,
+                    stroke: PixelLength::ZERO,
+                },
+                [68, 114, 196, 255],
+                IsoCamera::TopUp,
+                px(10),
+                bevel,
+                LightRig::ThreePt,
+                Angle::from_sixty_thousandths(0),
+            )),
+        };
+        let encoded = pic.encode();
+        let rgba = draw(&encoded, u64::MAX).expect("iso3d should draw");
+        let ys: Vec<usize> = (0..120)
+            .filter(|&y| (0..120).any(|x| rgba.pixels[(y * 120 + x) * 4 + 3] > 0))
+            .collect();
+        (*ys.first().unwrap(), *ys.last().unwrap())
+    };
+    let (top0, bot0) = make(None);
+    let (top_b, bot_b) = make(Some((px(8), px(12), BevelPreset::Circle)));
+    // With z-displaced bevel, total height grows strictly less than the flat ext+bh bound
+    // (12 * sqrt(2/3) = 9.8 px), and the bottom edge drops strictly lower than the unbeveled box.
+    let h0 = bot0 - top0;
+    let hb = bot_b - top_b;
+    assert!(
+        hb > h0 && hb < h0 + 10,
+        "expected bevel height growth between 1 and 9 px (h0={h0}, hb={hb})"
+    );
+    assert!(
+        bot_b > bot0,
+        "expected beveled bottom edge below unbeveled (bot0={bot0}, bot_b={bot_b})"
+    );
+}
+
+#[test]
+fn iso3d_three_pt_local_lighting_symmetry_and_colors() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let dominant_colors = |fill: [u8; 4], camera: IsoCamera, deg: i64| -> Vec<[u8; 3]> {
+        let pic = Picture {
+            width: 220,
+            height: 180,
+            scene: Scene::Iso3D(Iso3D::new(
+                Outline {
+                    segments: vec![
+                        Segment::MoveTo(Place {
+                            x: px(40),
+                            y: px(40),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(160),
+                            y: px(40),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(160),
+                            y: px(100),
+                        }),
+                        Segment::LineTo(Place {
+                            x: px(40),
+                            y: px(100),
+                        }),
+                        Segment::Close,
+                    ],
+                    rule: FillRule::NonZero,
+                    stroke: PixelLength::ZERO,
+                },
+                fill,
+                camera,
+                px(36),
+                None,
+                LightRig::ThreePt,
+                Angle::from_sixty_thousandths(deg * DEGREE),
+            )),
+        };
+        let encoded = pic.encode();
+        let rgba = draw(&encoded, u64::MAX).expect("iso3d should draw");
+        let mut counts = std::collections::BTreeMap::<[u8; 3], usize>::new();
+        for chunk in rgba.pixels.as_chunks::<4>().0 {
+            if chunk[3] == 255 {
+                *counts.entry([chunk[0], chunk[1], chunk[2]]).or_default() += 1;
+            }
+        }
+        let mut entries: Vec<_> = counts.into_iter().collect();
+        entries.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        entries.into_iter().take(3).map(|(rgb, _)| rgb).collect()
+    };
+    let gray = [128, 128, 128, 255];
+    // TopDown(t, r, b, l) must equal TopUp(r, b, l, t) exactly on every face.
+    for (dn_deg, up_deg) in [(0, -90), (-90, 180), (180, 90), (90, 0)] {
+        let mut dn = dominant_colors(gray, IsoCamera::TopDown, dn_deg);
+        let mut up = dominant_colors(gray, IsoCamera::TopUp, up_deg);
+        dn.sort_unstable();
+        up.sort_unstable();
+        assert_eq!(
+            dn, up,
+            "TopDown({dn_deg}) should match TopUp({up_deg}) face colors"
+        );
+    }
+    let close = |got: [u8; 3], exp: [u8; 3]| {
+        for c in 0..3 {
+            assert!(
+                got[c].abs_diff(exp[c]) <= 2,
+                "got {got:?}, expected {exp:?}"
+            );
+        }
+    };
+    let blue = dominant_colors([68, 114, 196, 255], IsoCamera::TopUp, 0);
+    close(blue[0], [72, 120, 205]);
+    close(blue[1], [66, 113, 193]);
+    close(blue[2], [40, 67, 114]);
+    let red_dn = dominant_colors([192, 0, 0, 255], IsoCamera::TopDown, 0);
+    close(red_dn[0], [252, 53, 53]);
+    close(red_dn[1], [233, 44, 44]);
+    close(red_dn[2], [22, 0, 0]);
+}
+
+#[test]
+fn iso3d_camera_forms_agree_for_both_cameras() {
+    for camera in [IsoCamera::TopUp, IsoCamera::TopDown] {
+        let basis = crate::iso3d::Basis::of(camera);
+        // 1. project_plane matches Basis::of on integer basis vectors.
+        for (ux, uy) in [(1_000_000_i32, 0_i32), (0, 1_000_000), (600_000, -400_000)] {
+            let (ix, iy) = crate::iso3d::project_plane(camera, i128::from(ux), i128::from(uy));
+            let fx = basis.ex[0] * f64::from(ux) + basis.ey[0] * f64::from(uy);
+            let fy = basis.ex[1] * f64::from(ux) + basis.ey[1] * f64::from(uy);
+            let proj_x = f64::from(i32::try_from(ix).unwrap());
+            let proj_y = f64::from(i32::try_from(iy).unwrap());
+            assert!((proj_x - fx).abs() <= 1.0, "camera={camera:?}: x drift");
+            assert!((proj_y - fy).abs() <= 1.0, "camera={camera:?}: y drift");
+        }
+        // 2. top_ray_dir matches Basis::of: shifting (lx, ly) by ray * dz keeps camera (cx, cy)
+        // constant as z changes.
+        let (rx, ry) = crate::iso3d::top_ray_dir(camera);
+        let cx = basis.ex[0] * rx + basis.ey[0] * ry + basis.ez[0];
+        let cy = basis.ex[1] * rx + basis.ey[1] * ry + basis.ez[1];
+        assert!(cx.abs() < 1e-12, "camera={camera:?}: ray cx={cx}");
+        assert!(cy.abs() < 1e-12, "camera={camera:?}: ray cy={cy}");
+    }
+}
+
+#[test]
+fn iso3d_edge_limit_rejects_pathological_vertical_span_and_draws_fine_circle() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    // 1. A 6000-edge polygon whose every edge spans the full vertical height hits the bucket-entry
+    // budget cleanly and returns DrawError::Limit without stalling.
+    let mut segs = Vec::with_capacity(6002);
+    segs.push(Segment::MoveTo(Place {
+        x: px(10),
+        y: px(10),
+    }));
+    for i in 1..6000_i64 {
+        let x = 10 + (i % 80);
+        let y = if i % 2 == 1 { 190 } else { 10 };
+        segs.push(Segment::LineTo(Place { x: px(x), y: px(y) }));
+    }
+    segs.push(Segment::Close);
+    let pic = Picture {
+        width: 200,
+        height: 200,
+        scene: Scene::Iso3D(Iso3D::new(
+            Outline {
+                segments: segs,
+                rule: FillRule::EvenOdd,
+                stroke: PixelLength::ZERO,
+            },
+            [68, 114, 196, 255],
+            IsoCamera::TopUp,
+            px(8),
+            None,
+            LightRig::ThreePt,
+            Angle::from_sixty_thousandths(0),
+        )),
+    };
+    let encoded = pic.encode();
+    assert!(matches!(draw(&encoded, u64::MAX), Err(DrawError::Limit)));
+
+    // 2. A normal 4096-edge polygon draws quickly and produces opaque interior pixels.
+    let n = 4096_u32;
+    let mut circle = Vec::with_capacity(n as usize + 2);
+    for i in 0..n {
+        let theta = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+        #[expect(clippy::cast_possible_truncation, reason = "bounded in 3000..=9000")]
+        let x = ((60.0 + 30.0 * theta.cos()) * 100.0).round() as i64;
+        #[expect(clippy::cast_possible_truncation, reason = "bounded in 4000..=8000")]
+        let y = ((60.0 + 20.0 * theta.sin()) * 100.0).round() as i64;
+        let pt = Place {
+            x: PixelLength::ratio(x, 100).unwrap(),
+            y: PixelLength::ratio(y, 100).unwrap(),
+        };
+        circle.push(if i == 0 {
+            Segment::MoveTo(pt)
+        } else {
+            Segment::LineTo(pt)
+        });
+    }
+    circle.push(Segment::Close);
+    let ok_pic = Picture {
+        width: 120,
+        height: 120,
+        scene: Scene::Iso3D(Iso3D::new(
+            Outline {
+                segments: circle,
+                rule: FillRule::NonZero,
+                stroke: PixelLength::ZERO,
+            },
+            [68, 114, 196, 255],
+            IsoCamera::TopUp,
+            px(8),
+            Some((px(4), px(4), BevelPreset::Circle)),
+            LightRig::ThreePt,
+            Angle::from_sixty_thousandths(0),
+        )),
+    };
+    let ok_bytes = ok_pic.encode();
+    let rgba = draw(&ok_bytes, u64::MAX).expect("4096-edge circle should draw");
+    assert_eq!(rgba.pixels[(60 * 120 + 60) * 4 + 3], 255);
+}
+
+#[test]
+fn fits_a_pie_together_with_the_disc_under_it_as_word_does() {
+    let mut picture = picture();
+    // Word draws the pie of a chart of 432 by 360 pt at a tilt of 30 with 1,109 by 653 pixels
+    // without a shadow, and with 1,064 by 626 with one.
+    picture.height = 940;
+    for (rim, word) in [(0, (1_109, 653)), (6, (1_064, 626))] {
+        if let Scene::Pie(pie) = &mut picture.scene {
+            pie.rim = Share::ratio(rim, 100).unwrap();
+        }
+        let data = picture.encode();
+        assert_eq!(bytes::read(&data).as_ref(), Some(&picture));
+        let drawn = draw(&data, u64::MAX).unwrap();
+        let opaque: Vec<(usize, usize)> = (alphas(&drawn.pixels).iter().enumerate())
+            .filter(|(_, alpha)| **alpha > 128)
+            .map(|(at, _)| (at % 1_140, at / 1_140))
+            .collect();
+        let span = |of: fn(&(usize, usize)) -> usize| {
+            let places = opaque.iter().map(of);
+            places.clone().max().unwrap() + 1 - places.min().unwrap()
+        };
+        let (width, height) = (span(|at| at.0), span(|at| at.1));
+        assert!(
+            width.abs_diff(word.0) <= 1 && height.abs_diff(word.1) <= 1,
+            "{width} {height}"
+        );
     }
 }

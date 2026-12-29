@@ -150,7 +150,9 @@ fn counts_the_bookmark_of_a_paragraph_of_a_page_break_on_the_page_that_it_starts
         let target = on_base_with(|p| p.with_variant(rule));
         let pass = pass_with(body, (NORMAL, None), None, Numbering::default(), target);
         assert_eq!(
-            pass.bookmarks.get("m").map(String::as_str),
+            pass.bookmarks
+                .get(&crate::bookmark::BookmarkKey::new("m"))
+                .map(String::as_str),
             Some("2"),
             "{rule:?}"
         );

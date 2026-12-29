@@ -41,6 +41,19 @@ impl FamilyName {
         self.0.eq_ignore_ascii_case(name)
     }
 
+    /// Whether this is a hidden family: a family of a system's own use that a font list does
+    /// not offer and that never stands in for another, such as the faces whose names start with
+    /// a dot, which macOS keeps for its own interface, and the last-resort face (`LastResort`),
+    /// which draws one box for each character that no other face has.
+    #[must_use]
+    pub fn is_hidden(&self) -> bool {
+        let name = self.0.trim();
+        name.starts_with('.')
+            || LAST_RESORT
+                .iter()
+                .any(|last| name.eq_ignore_ascii_case(last))
+    }
+
     /// How this family sorts against the family that `name` names: by the bytes of the names
     /// with ASCII letters in lower case, so that a list sorted by it can be searched for a name
     /// as written.
@@ -49,6 +62,10 @@ impl FamilyName {
         folded(&self.0).cmp(folded(name))
     }
 }
+
+/// The names of the last-resort face, a hidden family ([`FamilyName::is_hidden`]) whose name
+/// starts with a dot in the newer systems.
+const LAST_RESORT: [&str; 2] = ["LastResort", "Last Resort"];
 
 /// The bytes of a name with ASCII letters in lower case, which `Hash` and
 /// [`FamilyName::cmp_name`] read.
@@ -128,6 +145,28 @@ mod tests {
         assert!(FamilyName::new("Times New Roman").is("times new roman"));
         assert!(!FamilyName::new("Arial").is("Arial Narrow"));
         assert!(!FamilyName::new("Arial").is("Arail"));
+    }
+
+    #[test]
+    fn hides_the_dot_families_and_the_last_resort_face_only() {
+        for hidden in [
+            ".SF NS",
+            " .LastResort",
+            "LastResort",
+            "last resort",
+            ".Aqua Kana",
+        ] {
+            assert!(FamilyName::new(hidden).is_hidden(), "{hidden}");
+        }
+        for shown in [
+            "Times New Roman",
+            "Last Resort Sans",
+            "Resort",
+            "Dot.Font",
+            "",
+        ] {
+            assert!(!FamilyName::new(shown).is_hidden(), "{shown}");
+        }
     }
 
     #[test]

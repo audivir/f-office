@@ -188,10 +188,20 @@ fn common_workflows() -> String {
     )
 }
 
-/// The commands of `root` that its help shows, without the `help` command of clap.
-pub(crate) fn commands(root: &Command) -> impl Iterator<Item = &Command> {
+/// The commands of `root` that its help shows, without the `help` command of clap. A command
+/// that only groups others, such as `foffice macros`, gives way to those.
+pub(crate) fn commands(root: &Command) -> Vec<&Command> {
     root.get_subcommands()
         .filter(|command| !command.is_hide_set() && command.get_name() != "help")
+        .flat_map(|command| {
+            let group = commands(command);
+            if group.is_empty() {
+                vec![command]
+            } else {
+                group
+            }
+        })
+        .collect()
 }
 
 /// The front matter, the title with the version, and the about text of `root`.
@@ -230,9 +240,13 @@ fn section(command: &Command) -> String {
     text
 }
 
-/// The heading of the section of `command`, as the command is typed: `foffice convert`.
+/// The heading of the section of `command` of a command tree that is built, as the command is
+/// typed: `foffice convert`.
 pub(crate) fn heading(command: &Command) -> String {
-    format!("{NAME} {}", command.get_name())
+    let name = command.get_name();
+    command
+        .get_bin_name()
+        .map_or_else(|| format!("{NAME} {name}"), ToOwned::to_owned)
 }
 
 /// Whether the skill lists `arg`: every argument and option that the help shows, but `--help`

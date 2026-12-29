@@ -1,10 +1,12 @@
 //! Sections: page size, margins, headers, footers and page numbers that change within a
 //! body.
 
+use f_office_units::Length;
+
 use crate::body::{Block, LineNumberRestart, ParagraphId, Section, SectionStart};
 
 use super::cursor::SectionEntry;
-use super::{Layout, PageInfo, SectionLayout};
+use super::{BodyTop, Layout, PageInfo, SectionLayout};
 
 /// Outcome of stepping one section through [`Layout::flow_section`].
 pub(super) enum SectionFlow {
@@ -31,6 +33,52 @@ impl SectionIndex {
     /// Reconstructs a section index from a recorded checkpoint index.
     pub(super) const fn from_raw(index: usize) -> Self {
         Self(index)
+    }
+
+    /// Raw section index from 0.
+    pub(super) const fn raw(self) -> usize {
+        self.0
+    }
+}
+
+/// The frame of a continuous section that started on the page being filled, which the pages
+/// after it take: the section, its page settings on the next page, where the body starts and
+/// ends on its pages of each header and footer kind, measured when the section started, and the
+/// number of the next page. The layout reads it for every page after the page being filled,
+/// and the next page takes it over when it adopts the section ([`Layout::adopt_pending`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PendingFrame {
+    index: SectionIndex,
+    /// The section's page settings on the next page, with the side margins of its side.
+    pub(super) section: Section,
+    /// Where the body starts, by the slot of the kind (`[First, Even, Default]`).
+    tops: [BodyTop; 3],
+    /// Where the body ends, by the slot of the kind.
+    bottoms: [Length; 3],
+    /// The number of the page after the page being filled.
+    number: i64,
+}
+
+impl PendingFrame {
+    /// The index of the section among the sections of the flow.
+    pub(super) const fn index(&self) -> usize {
+        self.index.0
+    }
+
+    /// Where the body starts on the section's pages of the kind of `slot`.
+    pub(super) fn top(&self, slot: usize) -> BodyTop {
+        self.tops
+            .get(slot)
+            .copied()
+            .unwrap_or(BodyTop::Margin(self.section.top))
+    }
+
+    /// Where the body ends on the section's pages of the kind of `slot`.
+    pub(super) fn bottom(&self, slot: usize) -> Length {
+        self.bottoms
+            .get(slot)
+            .copied()
+            .unwrap_or(self.section.height - self.section.bottom)
     }
 }
 
@@ -99,7 +147,7 @@ impl Layout<'_> {
         if entry == SectionEntry::New
             && let Some(kind) = self.section_balance_kind(flushes_endnotes, continuous)
         {
-            self.balanced_blocks(body_part, kind);
+            self.balanced_blocks(body_part, blocks.get(end), kind);
             self.finish_section_tail(
                 part,
                 body_part.len(),
@@ -171,7 +219,50 @@ impl Layout<'_> {
     /// current page, or the current page's adopted section.
     pub(super) fn active_section_index(&self) -> SectionIndex {
         self.pending
-            .map_or(self.section_index, SectionIndex::from_raw)
+            .as_ref()
+            .map_or(self.section_index, |pending| pending.index)
+    }
+
+    /// The frame of the continuous section that started on the page being filled, for the page
+    /// of `index` when it comes after that page.
+    pub(super) fn pending_after(&self, index: usize) -> Option<&PendingFrame> {
+        self.pending
+            .as_ref()
+            .filter(|_| index > self.output.pages.len())
+    }
+
+    /// The frame of continuous section `index`, which starts on the page being filled, on the
+    /// pages after it: their page settings with the side margins of the next page's side, as
+    /// [`Self::adopt`] takes them there, and where their body starts and ends, measured as
+    /// [`Self::measure_body`] measures it when that page starts.
+    fn pending_frame(&mut self, index: usize) -> Option<PendingFrame> {
+        let (section, restarts) = self
+            .sections
+            .get(index)
+            .map(|s| (s.section, s.restarts_numbers))?;
+        let number = if restarts {
+            section.first_page_number
+        } else {
+            self.page_number(self.output.pages.len()).saturating_add(1)
+        };
+        let even = matches!(Parity::of(number), Parity::Even);
+        let mut frame = section.body_frame();
+        (frame.left, frame.right) = frame.side_margins(self.settings.side_margins, even);
+        // With the styled text of an earlier pass, the header and footer show the `STYLEREF`
+        // text of the next page.
+        if self.context.earlier.header_styles.0.is_some() {
+            self.story_page = Some(self.first_page + self.output.pages.len() + 1);
+        }
+        let index = SectionIndex(index);
+        let (tops, bottoms) = self.measure_frame(index, &frame);
+        self.story_page = None;
+        Some(PendingFrame {
+            index,
+            section: frame,
+            tops,
+            bottoms,
+            number,
+        })
     }
 
     /// Reconciles active footnotes before starting continuous section `index` on the current page.
@@ -250,7 +341,7 @@ impl Layout<'_> {
                 super::columns::SectionTop::Placed
             };
         }
-        self.pending = Some(index);
+        self.pending = self.pending_frame(index);
         true
     }
 
@@ -351,7 +442,7 @@ impl Layout<'_> {
     fn right_hand_next(&self) -> bool {
         super::decisions::restart_side(
             &self.context.quirks,
-            || self.output.pages.len().is_multiple_of(2),
+            || (self.first_page + self.output.pages.len()).is_multiple_of(2),
             || {
                 self.output
                     .page_infos
@@ -363,12 +454,33 @@ impl Layout<'_> {
 
     /// Makes a section the current one from the page being filled on.
     pub(super) fn adopt(&mut self, index: usize) {
+        if self.take_section(index) {
+            self.measure_body();
+            self.start_wraps();
+        }
+    }
+
+    /// Makes the continuous section of `pending`, which started on the page before, the
+    /// current one from the page being filled on, with the frame that was measured for its
+    /// pages when it started.
+    pub(super) fn adopt_pending(&mut self, pending: &PendingFrame) {
+        if self.take_section(pending.index()) {
+            self.tops = pending.tops;
+            self.bottoms = pending.bottoms;
+            self.start_wraps();
+        }
+    }
+
+    /// Takes the numbers, the page settings, the device, the side margins and the columns of
+    /// section `index` from the page being filled on, as [`Self::adopt`] does before it
+    /// measures the frame; `false` when the flow has no such section.
+    fn take_section(&mut self, index: usize) -> bool {
         let Some((section, restarts)) = self
             .sections
             .get(index)
             .map(|s| (s.section, s.restarts_numbers))
         else {
-            return;
+            return false;
         };
         let next = self.output.page_infos.last().map_or_else(
             || {
@@ -398,14 +510,25 @@ impl Layout<'_> {
         self.section_origin = None;
         self.take_side_margins(&section);
         self.set_columns();
-        self.measure_body();
-        self.start_wraps();
+        true
     }
 
     /// The section and the number of a page, finished or being filled.
     pub(super) fn page_info(&self, index: usize) -> PageInfo {
         if let Some(info) = self.output.page_infos.get(index) {
             return *info;
+        }
+        // The pages after the page on which a continuous section started belong to it and go
+        // on from the number of the next page. Its first page is the page on which it started.
+        if let Some(pending) = self.pending_after(index) {
+            let offset = index.saturating_sub(self.output.pages.len() + 1);
+            return PageInfo {
+                section: pending.index,
+                number: pending
+                    .number
+                    .saturating_add(f_office_units::count_factor(offset)),
+                first: false,
+            };
         }
         let offset = index.saturating_sub(self.section_first_page);
         PageInfo {

@@ -10,8 +10,12 @@
 //! model space with per-vertex Gouraud specular shading using [`FlatLight`] and rasterized with
 //! true camera depth.
 
-use super::light::{FRONT, FlatLight, SIDE, TOP, TOWARD_LIGHT};
+use super::light::{FRONT, FlatLight, SIDE, TOP};
 use super::{Vector, dot, facet_normal, pixels, share_of, unit};
+use crate::params::{
+    BORDER_DEPTH_BIAS, COLUMN_FACE_TOWARD_LIGHT, LINE_DEPTH_BIAS, ORTHO_DEPTH_LEAST,
+    ORTHO_DEPTH_SIDES, WALL_DEPTH_BIAS,
+};
 use crate::samples::{Projected, Triangle, TriangleFill};
 use crate::{
     Angle, ChartFacet, ChartStroke, Column, ColumnChart, ColumnShape, DEGREE, PicturePoint,
@@ -23,17 +27,6 @@ const HALF_TURN: i64 = 180 * DEGREE;
 
 /// A full turn in sixty-thousandths of a degree (360 degrees).
 const FULL_TURN: i64 = 360 * DEGREE;
-
-/// Relative depth offset (share of 3-D box diagonal) pushing wall fills behind coplanar
-/// wall borders, gridlines, and columns.
-const WALL_DEPTH_BIAS: f64 = 2.0e-3;
-
-/// Relative depth offset (share of 3-D box diagonal) pushing coplanar wall borders behind
-/// gridlines and columns.
-const BORDER_DEPTH_BIAS: f64 = 1.2e-3;
-
-/// Relative depth offset (share of 3-D box diagonal) pushing coplanar gridlines behind columns.
-const LINE_DEPTH_BIAS: f64 = 6.0e-4;
 
 /// Camera parameters for a perspective or 3-D orthographic [`ColumnChart`].
 pub(super) struct Camera {
@@ -175,17 +168,17 @@ impl Camera {
     fn light_dir(&self) -> Vector {
         if self.sin_cos_tilt.1.abs() < 1e-6 {
             return unit(inv_rotate(
-                TOWARD_LIGHT,
+                COLUMN_FACE_TOWARD_LIGHT,
                 self.sin_cos_turn,
                 self.sin_cos_tilt,
             ));
         }
         let lx = if self.right_side_wall {
-            -TOWARD_LIGHT[0]
+            -COLUMN_FACE_TOWARD_LIGHT[0]
         } else {
-            TOWARD_LIGHT[0]
+            COLUMN_FACE_TOWARD_LIGHT[0]
         };
-        unit([lx, TOWARD_LIGHT[1], TOWARD_LIGHT[2]])
+        unit([lx, COLUMN_FACE_TOWARD_LIGHT[1], COLUMN_FACE_TOWARD_LIGHT[2]])
     }
 
     /// Characteristic model-space scale used to size tiny coplanar depth biases.
@@ -477,9 +470,9 @@ fn push_box(camera: &Camera, light_dir: Vector, column: &Column, out: &mut Vec<T
             continue;
         }
         let mid = [
-            0.25 * (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]),
-            0.25 * (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]),
-            0.25 * (corners[0][2] + corners[1][2] + corners[2][2] + corners[3][2]),
+            (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4.0,
+            (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) / 4.0,
+            (corners[0][2] + corners[1][2] + corners[2][2] + corners[3][2]) / 4.0,
         ];
         if dot(normal, camera.viewer_at(mid)) <= 0.0 {
             continue;
@@ -589,7 +582,7 @@ fn ortho_mode((pw, ph): (f64, f64), corners: &[Vector; 8], m: f64) -> Option<Mod
     // rasterized triangles is linear in z to well below coplanar bias tolerances.
     (scale > 0.0).then_some(Mode::Ortho {
         scale,
-        base_depth: max_z.max(max_x).max(max_y) * 1.0e4 + 10.0,
+        base_depth: max_z.max(max_x).max(max_y) * ORTHO_DEPTH_SIDES + ORTHO_DEPTH_LEAST,
     })
 }
 

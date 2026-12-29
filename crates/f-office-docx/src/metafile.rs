@@ -169,6 +169,17 @@ pub(crate) fn play_wmf(
     f_office_emf::play_wmf_with_span(bytes, frame, span, share)
 }
 
+/// Plays a WMF picture's outer records directly into `frame`, skipping any embedded `WMFC` EMF
+/// stream, with the layout decision layer's resolved `span` and `share`.
+pub(crate) fn play_wmf_outer(
+    bytes: &[u8],
+    frame: Frame,
+    span: FrameSpan,
+    share: WindowShare,
+) -> Option<Warned<Vec<Drawing>>> {
+    f_office_emf::play_wmf_without_embedded(bytes, frame, span, share)
+}
+
 /// Plays an EMF or WMF picture once into a one-inch frame for record-warning and font inspection.
 fn play_one_inch(format: ImageFormat, bytes: &[u8]) -> Option<Warned<Vec<Drawing>>> {
     let inch = Length::from_units(Length::UNITS_PER_INCH);

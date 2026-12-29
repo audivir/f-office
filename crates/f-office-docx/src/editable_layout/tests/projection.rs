@@ -2138,3 +2138,29 @@ fn long_single_paragraph_ripple_defers_past_horizon_and_matches_cold_on_settle_a
     engine.finish_pending_reflow((&fonts, &art));
     check_fresh(&mut engine, (&fonts, &art));
 }
+
+/// A kept heading that its chain moves to the top of a new page keeps no space before there for
+/// the box of a link over it: the space before that each line's text keeps lies inside the
+/// body, below the top margin of one inch, as the page drops the space above the body's top.
+#[test]
+fn keeps_the_space_before_of_a_moved_chain_inside_the_body() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let bytes = docx_of_body(&headings_body(60));
+    let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let fresh = crate::layout_lines(&pkg, (&fonts, &art), &Options::default())
+        .unwrap()
+        .value;
+    let top = f_office_units::Length::from_units(f_office_units::Length::UNITS_PER_INCH);
+    let moved = (fresh.lines.iter())
+        .filter(|line| line.page > 0 && line.index == 0 && line.top == top)
+        .count();
+    assert_ne!(moved, 0, "no paragraph starts at the top of a later page");
+    for line in &fresh.lines {
+        assert!(
+            line.top - line.text.kept_before >= top,
+            "{:?}",
+            (line.page, line.top, line.text.kept_before)
+        );
+    }
+}

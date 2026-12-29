@@ -7,7 +7,7 @@ use f_office_drawingml::shape::ShapeLook;
 use f_office_paint::{Group, GroupClip, Item, PathCommand, Point, Rgb, stroke};
 use f_office_units::{Edges, Length};
 
-use super::labels::ChartText;
+use super::labels::{ChartText, LineDots};
 use super::title::script_run_size_and_lift;
 use super::trendline_math::{Fixed, compute_r_squared, fit_polynomial};
 use super::{Across, BarDirection, Layout, ValueAxis, dash_lengths, path};
@@ -484,11 +484,6 @@ impl Layout<'_> {
             _ => None,
         };
         let mid_cat = chart.category_cross().both_mid();
-        let secondary_start = if chart.secondary_axis.is_some() {
-            chart.group.secondary_start().unwrap_or(chart.series.len())
-        } else {
-            chart.series.len()
-        };
         let mut strokes = Vec::new();
         let mut labels = Vec::new();
         for (idx, (ser, tls)) in chart
@@ -498,7 +493,7 @@ impl Layout<'_> {
             .enumerate()
         {
             let mapping = PlotMapping {
-                axis: if idx >= secondary_start {
+                axis: if chart.on_secondary_axis(idx) {
                     secondary.unwrap_or(axis)
                 } else {
                     axis
@@ -652,6 +647,7 @@ impl Layout<'_> {
     ) -> ShapedTrendlineLine {
         let mut shaped_runs = Vec::new();
         let mut width = Length::ZERO;
+        let mut reached = LineDots::default();
         for run in runs {
             let base = run.size.unwrap_or(lbl.size);
             let (drawn, y_lift) = script_run_size_and_lift(base, run.baseline);
@@ -668,6 +664,7 @@ impl Layout<'_> {
                 .as_ref()
                 .map_or(default_color, |c| self.label_color(Some(c)));
             if let Some(text) = self.chart_text(&props, &run.text) {
+                let text = self.boxed_steps(text, &mut reached);
                 width += text.width();
                 shaped_runs.push(ShapedTrendlineRun {
                     text,

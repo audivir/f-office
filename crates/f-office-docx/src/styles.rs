@@ -10,6 +10,7 @@ use f_office_units::Length;
 use f_office_xml::enumeration::{Values, another, own};
 use f_office_xml::{Document, NodeId};
 
+use crate::document_language::Languages;
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::note_setup::{ByNoteKind, NoteSetup};
 use crate::ns::{A, M, R, W};
@@ -72,6 +73,8 @@ struct Style {
     based_on: Option<String>,
     para: ParaProps,
     run: RunProps,
+    /// The languages of its run properties (`w:rPr/w:lang`), as the part writes them.
+    languages: Languages,
     /// The kind of the style's underline, which tells apart the kinds that the run's underline
     /// flag shares.
     underline_kind: Option<Underline>,
@@ -353,6 +356,9 @@ fn unless_own<T: PartialEq>(template: Option<T>, own: Option<&Option<T>>) -> Opt
 pub struct Styles {
     default_para: ParaProps,
     default_run: RunProps,
+    /// The languages of the run properties of the document defaults (`w:rPrDefault`), as the
+    /// part writes them.
+    default_languages: Languages,
     by_id: HashMap<String, Style>,
     /// The style IDs by lowercase style name.
     names: HashMap<String, String>,
@@ -395,6 +401,7 @@ impl Default for Styles {
         Self {
             default_para: ParaProps::default(),
             default_run: RunProps::default(),
+            default_languages: Languages::default(),
             by_id: HashMap::new(),
             names: HashMap::new(),
             default_paragraph_style: None,
@@ -486,6 +493,7 @@ impl Styles {
         };
         if let Some(rpr) = inner("rPrDefault", "rPr") {
             self.default_run = RunProps::read(reader, rpr);
+            self.default_languages = Languages::of_run_properties(doc, rpr);
         }
         if let Some(ppr) = inner("pPrDefault", "pPr") {
             self.default_para = ParaProps::read(reader, ppr);
@@ -563,6 +571,9 @@ impl Styles {
             run: doc
                 .child(node, W, "rPr")
                 .map_or_default(|r| RunProps::read(reader, r)),
+            languages: doc
+                .child(node, W, "rPr")
+                .map_or_default(|r| Languages::of_run_properties(doc, r)),
             table,
             shading,
             shading_pattern,
@@ -653,6 +664,19 @@ impl Styles {
     #[must_use]
     pub fn default_paragraph_style(&self) -> Option<&str> {
         self.default_paragraph_style.as_deref()
+    }
+
+    /// The document language: the language that the default paragraph style's chain names
+    /// over the document defaults ([`Languages::document_language`]); none when they name no
+    /// well-formed language tag.
+    pub(crate) fn document_language(&self) -> Option<String> {
+        let chain = self.chain(self.default_paragraph_style.as_deref());
+        chain
+            .into_iter()
+            .fold(self.default_languages.clone(), |under, style| {
+                style.languages.clone().over(under)
+            })
+            .document_language()
     }
 
     /// The resolved font size of the default paragraph style (`Normal`), falling back to
@@ -2058,6 +2082,10 @@ pub struct Settings {
     pub(crate) outside_page_border: OutsidePageBorder,
     /// Which separator stands above the footnotes of a page.
     pub footnote_separators: NoteSeparators,
+    /// Whether the settings list the special endnotes, which makes the separators of the
+    /// endnotes part the ones above the endnotes; where they list none, the target decides
+    /// which separator stands there.
+    pub endnote_separators: NoteSeparators,
     /// Special footnote IDs listed under `<w:settings><w:footnotePr><w:footnote w:id="..."/>`.
     pub(crate) listed_footnotes: ListedSpecialNotes,
     /// Special endnote IDs listed under `<w:settings><w:endnotePr><w:endnote w:id="..."/>`.
@@ -2150,6 +2178,10 @@ pub struct Settings {
     /// external leading from line height and line-top pixel heights in compatibility modes
     /// below 15.
     pub(crate) no_leading: CompatFlag,
+    /// Whether `w:compat/w:suppressTopSpacing` is set, which takes away the room that at-least
+    /// and exact line spacing puts above the first line of a page
+    /// ([`crate::params::TOP_SPACING_LINE`]).
+    pub(crate) suppress_top_spacing: CompatFlag,
     /// Whether `w:compat/w:suppressTopSpacingWP` is set (ECMA-376 Part 4, 14.8.3.43,
     /// "Emulate `WordPerfect` 5.x Line Spacing"), which replaces non-East-Asian single-line
     /// height with `em_size` (+ 2 pt when variable-pitch and `w:noLeading` is off) and adds
@@ -2289,24 +2321,26 @@ impl ListedSpecialNotes {
     }
 }
 
-/// Which separator stands above the footnotes of a page.
+/// Which separator stands above the notes of one kind, footnotes or endnotes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NoteSeparators {
-    /// The settings list no special footnotes, so the separator is the application's own
-    /// and not the one that the footnotes part has.
+    /// The settings list no special notes of the kind, so the separator is the application's
+    /// own and not the one that the notes part has.
     #[default]
     Own,
-    /// The settings list special footnotes (`w:footnotePr` with `w:footnote`), which are the
-    /// separators of the footnotes part.
+    /// The settings list special notes of the kind (`w:footnotePr` with `w:footnote`, or
+    /// `w:endnotePr` with `w:endnote`), which are the separators of the notes part.
     Listed,
 }
 
 impl NoteSeparators {
-    /// Reads which separator the settings under `root` ask for.
-    fn read(doc: &Document, root: NodeId) -> Self {
+    /// Reads which separator the settings under `root` ask for, from their note properties
+    /// `properties` (`footnotePr` or `endnotePr`) and the special notes `special` that those
+    /// list (`footnote` or `endnote`).
+    fn read(doc: &Document, root: NodeId, properties: &str, special: &str) -> Self {
         let listed = doc
-            .child(root, W, "footnotePr")
-            .is_some_and(|list| doc.child(list, W, "footnote").is_some());
+            .child(root, W, properties)
+            .is_some_and(|list| doc.child(list, W, special).is_some());
         if listed { Self::Listed } else { Self::Own }
     }
 }
@@ -2586,6 +2620,7 @@ impl Default for Settings {
             side_margins: SideMargins::Section,
             outside_page_border: OutsidePageBorder::default(),
             footnote_separators: NoteSeparators::Own,
+            endnote_separators: NoteSeparators::Own,
             listed_footnotes: ListedSpecialNotes::default(),
             listed_endnotes: ListedSpecialNotes::default(),
             east_asian_script: None,
@@ -2620,6 +2655,7 @@ impl Default for Settings {
             no_tab_hang_ind: CompatFlag::Off,
             allow_space_of_same_style_in_table: CompatFlag::Off,
             no_leading: CompatFlag::Off,
+            suppress_top_spacing: CompatFlag::Off,
             suppress_top_spacing_wp: CompatFlag::Off,
             use_word97_line_break_rules: CompatFlag::Off,
         }
@@ -2758,7 +2794,8 @@ impl Settings {
             gutter_at_top: on_off::child_off_only_for_0_or_false(doc, root, "gutterAtTop"),
             side_margins: SideMargins::read(doc, root),
             outside_page_border: OutsidePageBorder::read(doc, root),
-            footnote_separators: NoteSeparators::read(doc, root),
+            footnote_separators: NoteSeparators::read(doc, root, "footnotePr", "footnote"),
+            endnote_separators: NoteSeparators::read(doc, root, "endnotePr", "endnote"),
             listed_footnotes: ListedSpecialNotes::read(reader, root, "footnotePr", "footnote"),
             listed_endnotes: ListedSpecialNotes::read(reader, root, "endnotePr", "endnote"),
             template_styles: TemplateStyles::read(doc, root),
@@ -2811,6 +2848,7 @@ impl Settings {
                 "allowSpaceOfSameStyleInTable",
             )),
             no_leading: CompatFlag::of(compat_on("noLeading")),
+            suppress_top_spacing: CompatFlag::of(compat_on("suppressTopSpacing")),
             suppress_top_spacing_wp: CompatFlag::of(compat_on("suppressTopSpacingWP")),
             use_word97_line_break_rules: CompatFlag::of(compat_on("useWord97LineBreakRules")),
         }
@@ -4296,9 +4334,137 @@ mod tests {
         let (_, r2) = dd_styles.paragraph(Some("POff"), None);
         let (_, mut r3) = dd_styles.paragraph(None, None);
         dd_styles.apply_character(&mut r3, "COff");
+        let (_, mut r4) = dd_styles.paragraph(Some("POff"), None);
+        dd_styles.apply_character(&mut r4, "COn");
+        let (_, mut r5) = dd_styles.paragraph(Some("POff"), None);
+        dd_styles.apply_character(&mut r5, "COff");
         assert_eq!(
-            (r1.bold, r2.bold, r3.bold),
-            (Some(true), Some(false), Some(false))
+            (r1.bold, r2.bold, r3.bold, r4.bold, r5.bold),
+            (
+                Some(true),
+                Some(false),
+                Some(false),
+                Some(false),
+                Some(true)
+            )
+        );
+    }
+
+    #[test]
+    fn strike_toggles_and_dstrike_overlays_independently_across_layers() {
+        use crate::props::Strike;
+        let doc = parse(&format!(
+            concat!(
+                r#"<w:styles xmlns:w="{W}">"#,
+                r#"<w:style w:type="paragraph" w:styleId="PBase"/>"#,
+                r#"<w:style w:type="paragraph" w:styleId="PStrike"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="paragraph" w:styleId="PDStrike"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CStrikeOn"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CStrikeOff"><w:rPr><w:strike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CDStrikeOn"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CDStrikeOff"><w:rPr><w:dstrike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="table" w:styleId="TStrike"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="table" w:styleId="TDStrike"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"</w:styles>"#,
+            ),
+            W = W,
+        ));
+        let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
+        let ts = styles.table(Some("TStrike"));
+        let td = styles.table(Some("TDStrike"));
+        let resolve = |ps: &str, tbl: Option<&super::TableStyle>, cs: Option<&str>| {
+            let (_, mut run) = styles.paragraph(Some(ps), tbl);
+            if let Some(cs) = cs {
+                styles.apply_character(&mut run, cs);
+            }
+            run.resolved_strike().unwrap_or(Strike::None)
+        };
+        let layer_results = [
+            resolve("PStrike", None, Some("CStrikeOn")),
+            resolve("PStrike", None, Some("CStrikeOff")),
+            resolve("PStrike", Some(&ts), None),
+            resolve("PDStrike", None, Some("CDStrikeOn")),
+            resolve("PDStrike", None, Some("CDStrikeOff")),
+            resolve("PDStrike", Some(&td), None),
+        ];
+        assert_eq!(
+            layer_results,
+            [
+                Strike::None,
+                Strike::Single,
+                Strike::None,
+                Strike::Double,
+                Strike::None,
+                Strike::Double,
+            ]
+        );
+        // Independent channels: turning off dstrike directly exposes inherited single strike.
+        let (_, mut cross) = styles.paragraph(Some("PDStrike"), None);
+        styles.apply_character(&mut cross, "CStrikeOn");
+        let before_clear = cross.resolved_strike();
+        cross.double_strike = Some(false);
+        assert_eq!(
+            (before_clear, cross.resolved_strike()),
+            (Some(Strike::Double), Some(Strike::Single))
+        );
+    }
+
+    #[test]
+    fn strike_and_dstrike_resolve_differently_over_doc_defaults() {
+        use crate::props::Strike;
+        // w:docDefaults with <w:dstrike/> overridden by Normal <w:dstrike w:val="0"/>.
+        let double_default_doc = parse(&format!(
+            concat!(
+                r#"<w:styles xmlns:w="{W}">"#,
+                r#"<w:docDefaults><w:rPrDefault><w:rPr><w:dstrike/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+                r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:dstrike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CDOn"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"</w:styles>"#,
+            ),
+            W = W,
+        ));
+        let double_styles = Styles::read(
+            &mut PartReader::new(&double_default_doc),
+            double_default_doc.root().unwrap(),
+        );
+        let (_, mut normal) = double_styles.paragraph(None, None);
+        let normal_only = normal.resolved_strike();
+        double_styles.apply_character(&mut normal, "CDOn");
+
+        // w:docDefaults with <w:strike/> flips on explicit w:val="0" and keeps on explicit w:val="1".
+        let single_default_doc = parse(&format!(
+            concat!(
+                r#"<w:styles xmlns:w="{W}">"#,
+                r#"<w:docDefaults><w:rPrDefault><w:rPr><w:strike/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+                r#"<w:style w:type="paragraph" w:styleId="POff"><w:rPr><w:strike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="COn"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="COff"><w:rPr><w:strike w:val="0"/></w:rPr></w:style>"#,
+                r#"</w:styles>"#,
+            ),
+            W = W,
+        ));
+        let single_styles = Styles::read(
+            &mut PartReader::new(&single_default_doc),
+            single_default_doc.root().unwrap(),
+        );
+        let (_, mut p_off_c_on) = single_styles.paragraph(Some("POff"), None);
+        single_styles.apply_character(&mut p_off_c_on, "COn");
+        let (_, mut p_off_c_off) = single_styles.paragraph(Some("POff"), None);
+        single_styles.apply_character(&mut p_off_c_off, "COff");
+
+        assert_eq!(
+            [
+                normal_only,
+                normal.resolved_strike(),
+                p_off_c_on.resolved_strike(),
+                p_off_c_off.resolved_strike(),
+            ],
+            [
+                Some(Strike::None),
+                Some(Strike::Double),
+                Some(Strike::None),
+                Some(Strike::Single),
+            ]
         );
     }
 
@@ -4514,6 +4680,26 @@ mod tests {
         assert_eq!(read("<w:noLeading/>"), super::CompatFlag::On);
         assert_eq!(
             read(r#"<w:noLeading w:val="true"/>"#),
+            super::CompatFlag::On
+        );
+    }
+
+    #[test]
+    fn reads_suppress_top_spacing_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).suppress_top_spacing
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacing w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:suppressTopSpacing/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacing w:val="true"/>"#),
             super::CompatFlag::On
         );
     }

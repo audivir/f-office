@@ -255,7 +255,58 @@ fn writes_clock_and_elapsed_time_formats() {
             .is_none()
     );
     assert!(LabelFormat::code("yyyy-mm-dd", dot).is_none());
-    assert!(LabelFormat::code("h:mm AM/PM", dot).is_none());
+    for code in ["AM/PM", "mm", "m:h", "h:mm:mm", "[h]:mm AM/PM", "mm:ss.0"] {
+        assert_eq!(LabelFormat::code(code, dot), None, "{code}");
+    }
+}
+
+#[test]
+fn writes_the_halves_of_the_day() {
+    let dot = NumberSeparators::new('.', ',').unwrap();
+    for (code, raw, expected) in [
+        ("h:mm AM/PM", "0", "12:00 AM"),
+        (r"h:mm:ss\ AM/PM;@", "0.15243055555555556", "3:39:30 AM"),
+        ("hh:mm AM/PM", "0.7503587962962963", "06:00 PM"),
+        ("hh:mm am/pm", "0.5", "12:00 PM"),
+        ("h:mmA/P", "0.9996527777777778", "11:59P"),
+        ("h:mm a/p", "0", "12:00 a"),
+        ("H", "0.75", "18"),
+        ("AM/PM h:mm", "1.125", "AM 3:00"),
+        ("h AM/PM", "0.5", "12 PM"),
+        ("mm:ss;@", "1.125", "00:00"),
+        ("[h]:mm:ss;@", "1.125", "27:00:00"),
+    ] {
+        let format = LabelFormat::code(code, dot).unwrap();
+        let written = format.write(value(raw)).unwrap();
+        assert_eq!(shown(&written), expected, "{code} on {raw}");
+    }
+}
+
+#[test]
+fn writes_the_own_times_of_the_machine() {
+    use crate::configuration::Region::{EnSg, EnUs};
+    let long = Some("6:00:00 PM");
+    let cases = [
+        ("[$-F400]h:mm", long, long),
+        ("[$-f400]0.00", long, long),
+        ("[$-409]h:mm AM/PM", None, None),
+        ("h:mm AM/PM", None, Some("6:00 pm")),
+        (r"H:mm:ss\ am/pm", None, Some("6:00:00 pm")),
+        ("h:mm AM/PM;@", None, None),
+        ("[Red]h:mm AM/PM", None, None),
+        ("hh:mm AM/PM", None, None),
+    ];
+    for (code, states, singapore) in cases {
+        let written = [EnUs, EnSg].map(|region| {
+            let format = LabelFormat::region_time(code, region)?;
+            Some(shown(&format.write(value("0.75"))?))
+        });
+        assert_eq!(
+            written.each_ref().map(Option::as_deref),
+            [states, singapore],
+            "{code}"
+        );
+    }
 }
 
 #[test]

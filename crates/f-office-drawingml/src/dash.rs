@@ -45,6 +45,23 @@ impl PresetDash {
         })
     }
 
+    /// Parses a VML `v:stroke/@dashstyle` preset name (case-insensitive, other than `solid`).
+    fn parse_vml(value: &str) -> Option<Self> {
+        Some(match value {
+            "shortdash" => Self::SystemDash,
+            "shortdot" => Self::SystemDot,
+            "shortdashdot" => Self::SystemDashDot,
+            "shortdashdotdot" => Self::SystemDashDotDot,
+            "dot" => Self::Dot,
+            "dash" => Self::Dash,
+            "longdash" => Self::LongDash,
+            "dashdot" => Self::DashDot,
+            "longdashdot" => Self::LongDashDot,
+            "longdashdotdot" => Self::LongDashDotDot,
+            _ => return None,
+        })
+    }
+
     /// Alternating dash and gap lengths in multiples of the line's width.
     const fn widths(self) -> &'static [i64] {
         match self {
@@ -170,5 +187,108 @@ pub(crate) fn read_cap(doc: &Document, ln: NodeId) -> Option<StrokeCap> {
         "rnd" => Some(StrokeCap::Round),
         "sq" => Some(StrokeCap::Square),
         _ => None,
+    }
+}
+
+/// Parses a VML `v:stroke/@dashstyle` attribute (ECMA-376 Part 4, 14.1.2.21): a named preset
+/// (case-insensitive) or a space-separated list of non-negative integer multiples of the line
+/// width. Returns `None` for `"solid"` or unrecognized values.
+pub(crate) fn parse_vml_dash(text: &str) -> Option<LineDash> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("solid") {
+        return None;
+    }
+    if let Some(preset) = PresetDash::parse_vml(&trimmed.to_ascii_lowercase()) {
+        return Some(LineDash::Preset(preset));
+    }
+    let mut nums: Vec<i64> = trimmed
+        .split_whitespace()
+        .map(|tok| tok.parse::<i64>().ok().filter(|&n| n >= 0))
+        .collect::<Option<Vec<_>>>()
+        .filter(|v| !v.is_empty())?;
+    if nums.len() % 2 == 1 {
+        let extra = nums.clone();
+        nums.extend(extra);
+    }
+    let stops: Vec<[i64; 2]> = nums
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[dash, space]| {
+            let d = dash.checked_mul(DRAWING_WHOLE)?;
+            let sp = space.checked_mul(DRAWING_WHOLE)?;
+            Some([d, sp])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    stops
+        .iter()
+        .any(|&[d, sp]| d + sp > 0)
+        .then_some(LineDash::Custom(stops))
+}
+
+/// Parses a VML `v:stroke/@endcap` attribute (`flat`, `square`, `round`, case-insensitive).
+pub(crate) fn parse_vml_cap(text: &str) -> Option<StrokeCap> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "flat" => Some(StrokeCap::Flat),
+        "square" => Some(StrokeCap::Square),
+        "round" => Some(StrokeCap::Round),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LineDash, PresetDash, parse_vml_cap, parse_vml_dash};
+    use f_office_paint::stroke::StrokeCap;
+    use f_office_units::Length;
+
+    #[test]
+    fn parses_vml_named_dashstyles_and_endcaps() {
+        for solid_or_invalid in ["solid", "SOLID", "", "bogus", "0 0", "-1 2"] {
+            assert_eq!(parse_vml_dash(solid_or_invalid), None);
+        }
+        let presets = [
+            ("shortDash", PresetDash::SystemDash),
+            ("ShortDot", PresetDash::SystemDot),
+            ("shortDashDot", PresetDash::SystemDashDot),
+            ("shortDashDotDot", PresetDash::SystemDashDotDot),
+            ("dot", PresetDash::Dot),
+            ("dash", PresetDash::Dash),
+            ("LongDash", PresetDash::LongDash),
+            ("dashDot", PresetDash::DashDot),
+            ("longDashDot", PresetDash::LongDashDot),
+            ("longDashDotDot", PresetDash::LongDashDotDot),
+        ];
+        for (name, preset) in presets {
+            assert_eq!(parse_vml_dash(name), Some(LineDash::Preset(preset)));
+        }
+        let caps = [
+            ("flat", Some(StrokeCap::Flat)),
+            ("Square", Some(StrokeCap::Square)),
+            ("ROUND", Some(StrokeCap::Round)),
+            ("other", None),
+        ];
+        for (name, cap) in caps {
+            assert_eq!(parse_vml_cap(name), cap);
+        }
+    }
+
+    #[test]
+    fn resolves_vml_numeric_dashstyles_with_caps() {
+        let w = Length::from_points(2).unwrap();
+        let dot_1_1 = parse_vml_dash("1 1").unwrap();
+        assert_eq!(
+            dot_1_1.resolve(w, StrokeCap::Flat).unwrap().pattern,
+            vec![w, w]
+        );
+        assert_eq!(
+            dot_1_1.resolve(w, StrokeCap::Round).unwrap().pattern,
+            vec![Length::ZERO, w * 2]
+        );
+        let odd = parse_vml_dash("2").unwrap();
+        assert_eq!(
+            odd.resolve(w, StrokeCap::Flat).unwrap().pattern,
+            vec![w * 2, w * 2]
+        );
     }
 }

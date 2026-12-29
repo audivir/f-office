@@ -90,9 +90,11 @@ pub(super) struct TableGrid<'t> {
     /// table lines are centered on their grid lines, rounded to the device, centers them that
     /// much further right (`TableLines::RoundsCenters`).
     pub(super) twip_rest: Length,
-    /// For a centered table that takes a rounding from the column edge, that edge's dot: a
-    /// line whose center lies left of it on exactly half a dot takes the dot below. A center
-    /// on exactly half a dot takes the dot above in every other case.
+    /// For a centered table that takes a rounding from the column edge, and for a left-aligned
+    /// table whose cells run from left to right on a target that rounds its lines' halves away
+    /// from the edge ([`crate::grid::Device::left_table_halves_edge`]), that edge's dot: a line
+    /// whose center lies left of it on exactly half a dot takes the dot below. A center on
+    /// exactly half a dot takes the dot above in every other case.
     pub(super) halves_away_from: Option<Length>,
     /// The side on which a vertical line an odd number of dots wide takes its extra dot: the
     /// right for a right-to-left table in the text at its leading edge on a target that lays
@@ -237,6 +239,8 @@ pub(super) struct CellMeasureStyle {
     pub(super) style: TableStyle,
     pub(super) margin_left: Length,
     pub(super) margin_right: Length,
+    /// The width of the cell's grid columns between its margins.
+    pub(super) grid_width: Length,
 }
 
 /// Computes the resolved [`CellMeasureStyle`] for every cell of `table` before column widths are
@@ -259,11 +263,18 @@ pub(super) fn cell_styles_and_margins(
                         style: grid.region_style(row, *span),
                         margin_left: margins.left,
                         margin_right: margins.right,
+                        grid_width: grid_width(table, *span) - margins.left - margins.right,
                     }
                 })
                 .collect()
         })
         .collect()
+}
+
+/// The width that the grid of `table` gives the columns of `span`.
+fn grid_width(table: &Table, span: Span) -> Length {
+    let columns = table.grid.get(span.first..span.end.min(table.grid.len()));
+    columns.unwrap_or_default().iter().copied().sum()
 }
 
 /// Computes the resolved [`CellMeasureStyle`] for a single cell `(row, cell)` of `table` before
@@ -282,6 +293,7 @@ pub(super) fn cell_style_and_margins(
         style: grid.region_style(row, span),
         margin_left: margins.left,
         margin_right: margins.right,
+        grid_width: grid_width(table, span) - margins.left - margins.right,
     })
 }
 
@@ -624,10 +636,14 @@ impl<'t> TableGrid<'t> {
         match self.props.alignment {
             Some(TableAlignment::Start) | None => {
                 let left = column.left;
-                self.rounding = Some(left - self.line_edge(&device, column));
+                let edge = self.line_edge(&device, column);
+                self.rounding = Some(left - edge);
                 if !self.right_to_left() {
                     let shift = self.edge_shift(rules);
                     self.twip_rest = shift.up_to_whole(Length::UNITS_PER_TWIP) - shift;
+                    // A line's center on exactly half a dot left of the edge's dot takes the
+                    // dot below where the target rounds it away from that dot.
+                    self.halves_away_from = device.left_table_halves_edge(edge);
                 }
                 self.text_start.rest = self.whole_twip_border_text(&device, rules);
             }

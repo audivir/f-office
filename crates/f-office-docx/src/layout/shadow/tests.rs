@@ -133,6 +133,7 @@ fn casts_the_shadow_of_a_translucent_paint_s_items_as_of_opaque_ones() {
         clip: None,
         places: GroupPlaces::Page,
         opacity: f_office_paint::Opacity::clamped(50_000),
+        mask: None,
     })];
     let opaque = items(Length::ZERO, offset(), black(100_000), &shape());
     assert!(opaque.is_some());
@@ -680,6 +681,7 @@ fn does_not_double_trim_chart_shadow_inside_own_group_but_marks_office_art_seen(
         items: vec![chart_pic],
         places: GroupPlaces::Own,
         opacity: Opacity::FULL,
+        mask: None,
     });
     let later = sample_shadow_item();
     let later_orig = image_size(&later);
@@ -722,4 +724,179 @@ fn trimmable_effect_header_matches_encoded_scene_tags() {
     }
     .encode();
     assert_eq!(trimmable_effect_pixels(&pixels_bytes), None);
+}
+
+fn sample_iso_projection() -> (
+    super::IsoProjection,
+    f_office_units::Edges<f_office_units::Length>,
+) {
+    use f_office_drawingml::effect::ShapeThreeD;
+    use f_office_units::{Edges, Length};
+    use f_office_warnings::Warnings;
+    use f_office_xml::{Document, Limits};
+
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{}"><a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d extrusionH="127000"/></a:spPr>"#,
+        crate::ns::A
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let three_d = ShapeThreeD::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    let frame = Edges {
+        left: Length::from_points(0).unwrap(),
+        top: Length::from_points(0).unwrap(),
+        right: Length::from_points(100).unwrap(),
+        bottom: Length::from_points(50).unwrap(),
+    };
+    (super::IsoProjection::of(&three_d, frame), frame)
+}
+
+#[test]
+fn iso_projection_maps_rects_and_groups_preserving_clip_and_opacity() {
+    use f_office_paint::{Group, GroupClip, Rect};
+    use f_office_units::Length;
+
+    let (proj, _) = sample_iso_projection();
+    let fonts = crate::layout::testing::Fake;
+    let yellow = Rgb {
+        r: 255,
+        g: 255,
+        b: 0,
+    };
+    let rect = Item::Rect(Rect {
+        x: Length::from_points(10).unwrap(),
+        y: Length::from_points(20).unwrap(),
+        width: Length::from_points(30).unwrap(),
+        height: Length::from_points(4).unwrap(),
+        color: yellow,
+    });
+    let clip = GroupClip::rect(
+        Length::ZERO,
+        Length::ZERO,
+        Length::from_points(100).unwrap(),
+        Length::from_points(50).unwrap(),
+    );
+    let out = proj
+        .project_items(&fonts, &[Item::Group(Group::of_page(vec![rect], clip))])
+        .unwrap();
+    let [Item::Group(projected)] = out.as_slice() else {
+        panic!("expected projected group");
+    };
+    assert!(projected.clip.is_some());
+    assert_eq!(projected.opacity, Opacity::FULL);
+    let [Item::Path(path)] = projected.items.as_slice() else {
+        panic!("expected rect projected as path");
+    };
+    assert_eq!(path.commands.len(), 5);
+    assert_eq!(path.color, yellow);
+}
+
+#[test]
+fn iso_projection_rejects_unprojectable_items() {
+    use f_office_paint::{
+        GradientItem, GradientStop, Group, GroupClip, Image, ImageColor, ImageFormat, ImageItem,
+        InkConversion,
+    };
+    use f_office_units::Length;
+
+    let (proj, frame) = sample_iso_projection();
+    let fonts = crate::layout::testing::Fake;
+    let img = Item::Image(ImageItem {
+        x: frame.left,
+        y: frame.top,
+        width: frame.width(),
+        height: frame.height(),
+        clip: None,
+        turn: None,
+        image: Image {
+            format: ImageFormat::Png,
+            data: Vec::<u8>::new().into(),
+            opacity: Opacity::FULL,
+            color: ImageColor::Original,
+            inks: InkConversion::EmbeddedProfile,
+        },
+    });
+    let nested = Item::Group(Group::of_page(
+        vec![img],
+        GroupClip::rect(
+            Length::ZERO,
+            Length::ZERO,
+            Length::from_points(10).unwrap(),
+            Length::from_points(10).unwrap(),
+        ),
+    ));
+    assert!(proj.project_items(&fonts, &[nested]).is_none());
+
+    let grad = Item::Gradient(GradientItem::new(
+        Vec::new(),
+        FillRule::NonZero,
+        (
+            Point {
+                x: Length::ZERO,
+                y: Length::ZERO,
+            },
+            Point {
+                x: Length::from_points(10).unwrap(),
+                y: Length::ZERO,
+            },
+        ),
+        vec![
+            GradientStop::new(0, Rgb::BLACK),
+            GradientStop::new(GradientStop::END, Rgb::WHITE),
+        ],
+    ));
+    assert!(proj.project_items(&fonts, &[grad]).is_none());
+}
+
+#[test]
+fn soft_masked_group_is_refused_by_iso_projection_and_bevel() {
+    use f_office_paint::{Group, MaskKind, SoftMask};
+    use f_office_warnings::Warnings;
+    use f_office_xml::{Document, Limits};
+
+    let (proj, frame) = sample_iso_projection();
+    let fonts = crate::layout::testing::Fake;
+    let rect = Item::Rect(Rect {
+        x: frame.left,
+        y: frame.top,
+        width: frame.width(),
+        height: frame.height(),
+        color: Rgb::BLACK,
+    });
+    let unmasked = Item::Group(Group {
+        clip: None,
+        items: vec![rect.clone()],
+        places: GroupPlaces::Own,
+        opacity: Opacity::FULL,
+        mask: None,
+    });
+    let masked = Item::Group(Group {
+        clip: None,
+        items: vec![rect.clone()],
+        places: GroupPlaces::Own,
+        opacity: Opacity::FULL,
+        mask: Some(Box::new(SoftMask::new(
+            MaskKind::Alpha,
+            Rgb::BLACK,
+            vec![rect],
+        ))),
+    });
+    assert!(
+        proj.project_items(&fonts, std::slice::from_ref(&unmasked))
+            .is_some()
+    );
+    assert!(
+        proj.project_items(&fonts, std::slice::from_ref(&masked))
+            .is_none()
+    );
+
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{}"><a:sp3d><a:bevelT w="76200" h="76200" prst="circle"/></a:sp3d></a:spPr>"#,
+        crate::ns::A
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let bevel = ShapeBevel::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    assert!(bevel_item_for(&unmasked, bevel).is_some());
+    assert!(bevel_item_for(&masked, bevel).is_none());
 }

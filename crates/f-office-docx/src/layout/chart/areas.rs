@@ -139,7 +139,7 @@ fn paint_area_fill(
             }
         }
         BarPaint::Pattern(pattern) => {
-            items.extend(pattern_item(commands.to_vec(), pattern, theme));
+            items.extend(pattern_item(commands.to_vec(), &pattern, theme));
         }
     }
 }
@@ -250,6 +250,7 @@ impl Layout<'_> {
             clip: Some(clip),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })])
     }
 

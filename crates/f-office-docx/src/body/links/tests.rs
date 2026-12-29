@@ -39,6 +39,12 @@ fn goes_to_the_bookmark_of_a_location_alone_and_of_a_linking_reference() {
         text.target(),
         Some(LinkTarget::Bookmark("Figure1".to_owned()))
     );
+    let note = Hyperlink::of_code(r"NOTEREF _Ref7 \h").unwrap();
+    assert_eq!(
+        note.target(),
+        Some(LinkTarget::Bookmark("_Ref7".to_owned()))
+    );
+    assert_eq!(Hyperlink::of_code(r"NOTEREF _Ref7 \f"), None);
 }
 
 #[test]

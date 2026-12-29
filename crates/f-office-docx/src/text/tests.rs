@@ -4,8 +4,8 @@ use f_office_fonts::FamilyName;
 use f_office_paint::{Join, Outline, Rgb};
 
 use super::{
-    Edges, MathRoom, ScriptMove, ScriptScale, SpaceKind, SymbolFont, background, outline,
-    size_and_rise, symbol_stand_in,
+    BalancedAs, Edges, MathRoom, ScriptMove, ScriptScale, SpaceKind, SymbolFont, background,
+    outline, size_and_rise, symbol_stand_in,
 };
 use crate::body::RowSpacing;
 use crate::character_class::CharacterClass;
@@ -59,6 +59,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         math: crate::text::MathFace::default(),
         outline: None,
         outline_path_fill: None,
+        bold_drawing: crate::text::BoldDrawing::Line,
         text_fill: super::DrawnTextFill::Solid,
         effect: false,
         shadow_room: super::ShadowRoom::default(),
@@ -74,7 +75,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         border_room: Length::ZERO,
         border_spec: None,
         balance_width: crate::text::BalanceWidth::AverageWidth,
-        proportional_kana: false,
+        corner_bracket: None,
         balance_bold_upm: None,
         math_symbol: None,
         color_emoji: super::ColorEmojiMode::Color,
@@ -98,6 +99,7 @@ impl crate::Fonts for Joining {
                 hhea_ascender: 800,
                 hhea_descender: -200,
                 hhea_line_gap: 0,
+                typo_line_gap: 0,
                 descent: 200,
                 underline_position: -100,
                 underline_thickness: 50,
@@ -112,6 +114,7 @@ impl crate::Fonts for Joining {
                 east_asian: false,
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: bold,
             synthetic_italic: false,
@@ -3555,6 +3558,11 @@ fn gives_full_width_characters_the_spacing_twice_when_byte_widths_balance() {
     );
 }
 
+/// A space of its face's balance width, which a justified line neither stretches nor shrinks.
+const OF_FACE: BalancedAs = BalancedAs::OfFace {
+    mark_unwidened: true,
+};
+
 #[test]
 fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
     struct FullEmEa;
@@ -3651,7 +3659,7 @@ fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
     // Balanced spaces under FullWidthSpacing::Twice keep 2 * w:spacing and clear glyph.spacing.
     let mut sp_glyphs = Vec::new();
     shaper.measure(&base_props, " ", &mut sp_glyphs);
-    shaper.balance_space_width(&mut sp_glyphs[0], true, true);
+    shaper.balance_space_width(&mut sp_glyphs[0], OF_FACE);
     assert_eq!(sp_glyphs[0].advance, Length::from_points(8).unwrap());
     assert_eq!(sp_glyphs[0].spacing, Length::ZERO);
 
@@ -3661,7 +3669,7 @@ fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
     };
     let mut neg_sp = Vec::new();
     shaper.measure(&neg_props, " ", &mut neg_sp);
-    shaper.balance_space_width(&mut neg_sp[0], true, true);
+    shaper.balance_space_width(&mut neg_sp[0], OF_FACE);
     assert_eq!(neg_sp[0].advance, Length::from_points(4).unwrap());
     assert_eq!(neg_sp[0].spacing, Length::ZERO);
 }
@@ -3724,7 +3732,7 @@ fn balanced_space_records_widening_extra_for_own_device_step() {
         let mut glyphs = Vec::new();
         shaper.measure(&run(font, spacing, scale), " ", &mut glyphs);
         for _ in 0..times {
-            shaper.balance_space_width(&mut glyphs[0], true, true);
+            shaper.balance_space_width(&mut glyphs[0], OF_FACE);
         }
         (glyphs[0].advance, glyphs[0].auto_space, glyphs[0].spacing)
     };
@@ -4235,25 +4243,211 @@ fn draws_the_operators_and_joins_the_selectors_where_the_target_does() {
     assert_eq!(selectors, [true, false, false]);
 }
 
+/// The glyphs of `text` in a run of a face that has every character, on a target that draws
+/// the invisible operators and joins the variation selectors.
+fn measured_with_selectors_joined(text: &str) -> Vec<super::Glyph> {
+    measured_with_selectors_joined_in(&Joining, text)
+}
+
+/// The glyphs of [`measured_with_selectors_joined`] in the face of `fonts`.
+fn measured_with_selectors_joined_in(fonts: &dyn crate::Fonts, text: &str) -> Vec<super::Glyph> {
+    use crate::quirks::InvisibleCharacters;
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(InvisibleCharacters::OperatorsDrawnSelectorsJoined)
+    });
+    let mut shaper = super::Shaper::new(fonts, &theme, &table, &settings);
+    let props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Any".into())),
+        ..RunProps::default()
+    };
+    let mut glyphs = Vec::new();
+    shaper.measure(&props, text, &mut glyphs);
+    glyphs
+}
+
+#[test]
+fn joins_the_other_selectors_and_draws_the_blank_characters_where_the_target_does() {
+    let measured = measured_with_selectors_joined;
+    let shown = |glyphs: &[super::Glyph]| glyphs.iter().map(|g| g.ch).collect::<String>();
+    // A supplementary variation selector and a free variation selector inside their run join
+    // the character before them as the selectors of U+FE00..=U+FE0F do.
+    assert_eq!(shown(&measured("a\u{E0100}b\u{180C}c")), "abc");
+    // A free variation selector that opens its run is the face's blank space glyph, without
+    // an advance, for the layout to join or keep.
+    let free = measured("\u{180B}d");
+    assert_eq!(shown(&free), "\u{180B}d");
+    let selectors: Vec<bool> = free.iter().map(super::is_selector).collect();
+    assert_eq!(selectors, [true, false]);
+    let space = u32::from(' ');
+    assert_eq!(
+        free.first().map(|g| (g.id, g.advance)),
+        Some((space, Length::ZERO))
+    );
+    // The combining grapheme joiner and the Arabic letter mark stay in the text as the
+    // face's blank space glyph without an advance.
+    let blank = measured("a\u{034F}b\u{061C}c");
+    assert_eq!(shown(&blank), "a\u{034F}b\u{061C}c");
+    let blanks: Vec<_> = blank
+        .iter()
+        .filter(|g| matches!(g.ch, '\u{034F}' | '\u{061C}'))
+        .map(|g| (g.id, g.advance))
+        .collect();
+    assert_eq!(blanks, [(space, Length::ZERO), (space, Length::ZERO)]);
+}
+
+/// The fonts of [`Joining`] with one variation sequence, "a" and U+E0100, whose glyph 500 is wider
+/// than the glyph of "a".
+struct Variation;
+
+impl crate::Fonts for Variation {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Joining.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Joining.glyph(font, ch)
+    }
+
+    fn variation_glyph(
+        &self,
+        _font: f_office_fonts::FontId,
+        ch: char,
+        selector: char,
+    ) -> Option<u32> {
+        ((ch, selector) == ('a', '\u{E0100}')).then_some(500)
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Joining.advance(font, glyph)
+    }
+}
+
+#[test]
+fn a_selector_chooses_the_glyph_of_the_character_before_it() {
+    let glyphs = measured_with_selectors_joined_in(&Variation, "a\u{E0100}b\u{E0100}a\u{E0101}");
+    let ids: Vec<_> = glyphs.iter().map(|glyph| (glyph.ch, glyph.id)).collect();
+    let own = |ch: char| (ch, u32::from(ch));
+    assert_eq!(ids, [('a', 500), own('b'), own('a')]);
+    // The chosen glyph is 150 units wide, and the character's own 100.
+    assert_eq!(glyphs[0].advance * 2, glyphs[2].advance * 3);
+}
+
+/// The fonts of [`Shaping`] without a glyph of the Arabic letter mark, whose shaper gives the
+/// missing glyph for it, as a face that lacks the character does.
+struct LacksLetterMark;
+
+impl crate::Fonts for LacksLetterMark {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Shaping.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        (ch != '\u{061C}')
+            .then(|| Shaping.glyph(font, ch))
+            .flatten()
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Shaping.advance(font, glyph)
+    }
+
+    fn shape(
+        &self,
+        font: f_office_fonts::FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, f_office_fonts::ShapeFailure> {
+        let letter_mark = u32::from('\u{061C}');
+        let mut glyphs = Shaping.shape(font, request)?;
+        for glyph in &mut glyphs {
+            if glyph.glyph == letter_mark {
+                glyph.glyph = 0;
+            }
+        }
+        Ok(glyphs)
+    }
+}
+
+/// Numbers that a browser formats for Arabic locales carry the Arabic letter mark, after a
+/// percent sign (`ar-SA`) and before a minus sign (`ar-EG`). In a face without the mark, the
+/// target that draws the mark as a blank glyph gives no missing glyph for it, in a stretch of
+/// Arabic-Indic digits and in one of European digits alike.
+#[test]
+fn draws_no_missing_glyph_for_the_arabic_letter_mark_of_a_number() {
+    use crate::quirks::InvisibleCharacters;
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(InvisibleCharacters::OperatorsDrawnSelectorsJoined)
+    });
+    let mut shaper = super::Shaper::new(&LacksLetterMark, &theme, &table, &settings);
+    let props = RunProps {
+        size: Some(20),
+        size_cs: Some(20),
+        ..RunProps::default()
+    };
+    let numbers = [
+        "\u{0661}\u{0668}\u{066A}\u{061C}",
+        "\u{061C}-\u{0661}\u{0668}",
+        "18%\u{061C}",
+        "\u{061C}-18",
+    ];
+    for number in numbers {
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, number, &mut glyphs);
+        assert!(glyphs.iter().all(|g| g.id != 0), "{number:?}");
+        let marks: Vec<_> = glyphs
+            .iter()
+            .filter(|g| g.ch == '\u{061C}')
+            .map(|g| (g.id, g.advance))
+            .collect();
+        assert_eq!(marks, [(u32::from(' '), Length::ZERO)], "{number:?}");
+    }
+}
+
 #[test]
 fn decides_what_each_kind_of_invisible_character_does() {
     use super::decisions::Invisible;
     use crate::quirks::InvisibleCharacters;
     let chars = [
-        'x', '\u{200C}', '\u{202E}', '\u{FEFF}', '\u{2060}', '\u{2064}', '\u{FE0F}',
+        'x',
+        '\u{200C}',
+        '\u{202E}',
+        '\u{FEFF}',
+        '\u{2060}',
+        '\u{2064}',
+        '\u{FE0F}',
+        '\u{034F}',
+        '\u{061C}',
+        '\u{E0100}',
+        '\u{180B}',
     ];
     let decided = |variant, math| {
         let settings = super::ShaperSettings::base_with(|p| p.with_variant(variant));
         chars.map(|ch| settings.invisible(ch, math))
     };
-    let (drawn, left, joined) = (Invisible::Drawn, Invisible::Left, Invisible::Joined);
-    let none_drawn = [drawn, left, left, left, left, left, left];
+    let (drawn, left, joined, blank) = (
+        Invisible::Drawn,
+        Invisible::Left,
+        Invisible::Joined,
+        Invisible::Blank,
+    );
+    let none_drawn = [
+        drawn, left, left, left, left, left, left, left, left, left, left,
+    ];
     for math in [false, true] {
         assert_eq!(decided(InvisibleCharacters::TakeNoRoom, math), none_drawn);
     }
     assert_eq!(
         decided(InvisibleCharacters::OperatorsDrawnSelectorsJoined, false),
-        [drawn, left, left, left, drawn, drawn, joined]
+        [
+            drawn, left, left, left, drawn, drawn, joined, blank, blank, joined, joined
+        ]
     );
     // Text of an equation leaves every invisible character out.
     assert_eq!(
@@ -5618,6 +5812,7 @@ fn starts_a_piece_at_each_256th_character_of_a_run_or_of_a_page() {
             in_paragraph,
             starts_buffer: false,
             run: None,
+            language: None,
         };
         assert_eq!(
             place.starts_piece(from, length),
@@ -5625,6 +5820,50 @@ fn starts_a_piece_at_each_256th_character_of_a_run_or_of_a_page() {
             "{place:?} {from:?} {length}"
         );
     }
+}
+
+#[test]
+fn sizes_a_line_on_the_layout_device_where_the_shaper_says_so() {
+    // Segoe UI at 9 pt (75 ppem at 600 dpi): round(2210 * 75 / 2048) + round(514 * 75 / 2048)
+    // = 81 + 19 = 100 dots (12.00 pt), while Tahoma at 10 pt (83 ppem) gives 83 + 17 = 100 dots.
+    let dot = Length::from_units(Length::UNITS_PER_INCH / 600);
+    let segoe = crate::FaceMetrics {
+        units_per_em: 2_048,
+        hhea_ascender: 2_210,
+        hhea_descender: -514,
+        line_top: 2_210,
+        script_top: 2_210,
+        descent: 514,
+        ..crate::FaceMetrics::default()
+    };
+    let mut face = plain_face(
+        segoe,
+        Length::from_units(9 * Length::UNITS_PER_POINT),
+        LineHeight::TakesTallerLine,
+    );
+    assert!(face.line_height() < dot * 100);
+    assert!(face.whole_line().is_some());
+    face.single_line = face.single_line.in_dots(dot);
+    assert_eq!(face.line_height(), dot * 100);
+    assert_eq!(face.whole_line(), None);
+
+    let tahoma = crate::FaceMetrics {
+        units_per_em: 2_048,
+        hhea_ascender: 2_049,
+        hhea_descender: -423,
+        line_top: 2_049,
+        script_top: 2_049,
+        descent: 423,
+        ..crate::FaceMetrics::default()
+    };
+    let mut tahoma_face = plain_face(
+        tahoma,
+        Length::from_units(10 * Length::UNITS_PER_POINT),
+        LineHeight::TakesTallerLine,
+    );
+    assert!(tahoma_face.line_height() > dot * 100);
+    tahoma_face.single_line = tahoma_face.single_line.in_dots(dot);
+    assert_eq!(tahoma_face.line_height(), dot * 100);
 }
 
 #[test]
@@ -5636,6 +5875,7 @@ fn takes_the_hhea_line_or_the_taller_line_as_the_profile_says() {
         hhea_ascender: 1523,
         hhea_descender: -525,
         hhea_line_gap: 425,
+        typo_line_gap: 425,
         descent: 550,
         line_top: 1950,
         script_top: 1950,
@@ -5664,6 +5904,7 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
         hhea_ascender: 1825,
         hhea_descender: -443,
         hhea_line_gap: 87,
+        typo_line_gap: 87,
         descent: 443,
         line_top: 1912,
         script_top: 1825,
@@ -5675,6 +5916,7 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
         hhea_ascender: 1929,
         hhea_descender: -475,
         hhea_line_gap: 0,
+        typo_line_gap: 0,
         descent: 473,
         line_top: 1931,
         script_top: 1831,
@@ -5686,6 +5928,7 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
         hhea_ascender: 1946,
         hhea_descender: -455,
         hhea_line_gap: 0,
+        typo_line_gap: 0,
         descent: 455,
         line_top: 1946,
         script_top: 1946,
@@ -5820,6 +6063,7 @@ fn leaves_out_the_line_gap_of_a_font_made_for_east_asian_text() {
         hhea_ascender: 220,
         hhea_descender: -36,
         hhea_line_gap: 36,
+        typo_line_gap: 36,
         descent: 36,
         line_top: 256,
         script_top: 220,
@@ -5877,6 +6121,7 @@ fn gives_a_font_made_for_east_asian_text_its_room_below_a_line_of_whole_pixels()
         hhea_ascender: 220,
         hhea_descender: -36,
         hhea_line_gap: 36,
+        typo_line_gap: 36,
         descent: 36,
         line_top: 256,
         script_top: 220,
@@ -5894,6 +6139,45 @@ fn gives_a_font_made_for_east_asian_text_its_room_below_a_line_of_whole_pixels()
     };
     let latin = plain_face(latin, size, LineHeight::TakesHheaLine);
     assert_eq!(latin.east_asian_pixel_room(97), 0);
+}
+
+#[test]
+fn external_leading_pixels_matches_non_ea_and_omits_ea_and_no_leading() {
+    // Latin metrics with hhea external leading (Times New Roman: em=2048, win=1825+443, gap=87).
+    let tnr = crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1825,
+        hhea_descender: -443,
+        hhea_line_gap: 87,
+        descent: 443,
+        line_top: 1912,
+        script_top: 1825,
+        east_asian: false,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_points(14).unwrap();
+    let mut face = plain_face(tnr, size, LineHeight::TakesTallerLineEastAsianWin);
+    assert_eq!(face.external_leading_pixels(117), 5);
+    let mut shaper = super::ShaperSettings::base();
+    shaper.quirks.line_height = LineHeight::TakesTallerLineEastAsianWin;
+    shaper.no_leading = crate::styles::CompatFlag::On;
+    face.single_line = shaper.single_line();
+    assert_eq!(face.external_leading_pixels(117), 0);
+
+    // East Asian metrics whose hhea line with gap exceeds win (SimSun: em=256, win=220+36, gap=36).
+    let simsun = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        hhea_line_gap: 36,
+        descent: 36,
+        line_top: 256,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let ea_face = plain_face(simsun, size, LineHeight::TakesTallerLineEastAsianWin);
+    assert_eq!(ea_face.external_leading_pixels(117), 0);
 }
 
 #[test]
@@ -5941,6 +6225,7 @@ fn takes_the_win_line_of_an_east_asian_font_whose_hhea_line_is_taller_where_the_
         hhea_ascender: 986,
         hhea_descender: -315,
         hhea_line_gap: 0,
+        typo_line_gap: 0,
         descent: 260,
         line_top: 1041,
         script_top: 860,
@@ -5976,6 +6261,7 @@ fn cuts_pieces_of_256_characters_from_mode_15_and_of_512_before() {
         in_paragraph: in_run,
         starts_buffer: false,
         run: None,
+        language: None,
     };
     assert!(!at(256).starts_piece((0, 0), 512));
     assert!(at(1024).starts_piece((0, 0), 512));
@@ -6069,6 +6355,8 @@ fn kerns_dashes_and_no_break_spaces_by_open_type_regime() {
         crate::styles::FontTable::default(),
     );
     let props = RunProps {
+        // A font that is installed: a face that stands in for a missing one kerns otherwise.
+        font_ascii: Some(crate::props::FontRef::Name("Named".into())),
         size: Some(20),
         kern: Some(2),
         ..RunProps::default()
@@ -6334,6 +6622,29 @@ fn takes_the_device_width_of_the_targets_own_face_from_its_instructions() {
     // advance rounded.
     assert_eq!(width(false, RightEdgeSteps), None);
     assert_eq!(width(true, RoundToPdfSteps), None);
+}
+
+#[test]
+fn drops_the_device_width_only_for_normal_text_inside_an_equation() {
+    use crate::quirks::GridAdvances::RightEdgeSteps;
+    let theme = crate::styles::Theme::default();
+    let table = crate::styles::FontTable::default();
+    let size = 11 * f_office_units::Length::UNITS_PER_POINT;
+    let fonts = Instructed::legacy(true);
+    let settings = on_steps(|p| p.with_variant(RightEdgeSteps));
+    let mut shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
+    let mut width = |math| {
+        let props = RunProps {
+            math,
+            ..RunProps::default()
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.device_width(face, 'I', u32::from('I'), (size, 44))
+    };
+    assert_eq!(width(None), Some((17, size / 10)));
+    assert_eq!(width(Some(false)), None);
+    // Equation math faces retain device width so base-height `m:d` delimiters keep theirs.
+    assert_eq!(width(Some(true)), Some((17, size / 10)));
 }
 
 #[test]
@@ -6920,12 +7231,10 @@ fn gives_a_script_of_an_inline_equation_the_room_of_its_lines_and_its_ink_on_a_t
             MathRoom::Lines
         );
     }
-    // A script whose font and the equation's math font both lack a `MATH` table, the base of a
-    // script and a script inside a fraction, which takes the room of a fraction's part, keep
-    // their rooms.
+    // A script whose font and the equation's math font both lack a `MATH` table keeps
+    // `MathRoom::Lines`. A script inside a fraction takes the room of a fraction's part.
     let ink = ScriptRoom::Ink;
     assert_eq!(room(&Joining, superscript, ink), MathRoom::Lines);
-    assert_eq!(room(&Operators, inline, ink), MathRoom::Lines);
     let in_fraction = inline
         .inside(MathStep::Numerator, None)
         .inside(MathStep::Superscript, None);
@@ -6944,6 +7253,37 @@ fn gives_a_script_of_an_inline_equation_the_room_of_its_lines_and_its_ink_on_a_t
             leading: hundredths(100)
         }
     );
+}
+
+#[test]
+fn gives_a_math_base_run_lines_and_ink_room_under_script_room_ink() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let room = |fonts: &dyn crate::Fonts, math: Option<bool>, variant: ScriptRoom| {
+        let settings = super::ShaperSettings::base_with(|p| p.with_variant(variant));
+        let mut shaper = super::Shaper::new(fonts, &theme, &table, &settings);
+        let props = RunProps {
+            math,
+            ..math_run(MathScript::default())
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.faces[face.0].math.room
+    };
+    let both = MathRoom::LinesAndInk {
+        leading: hundredths(150),
+    };
+    assert_eq!(room(&Operators, Some(true), ScriptRoom::Ink), both);
+    assert_eq!(room(&Joining, Some(true), ScriptRoom::Ink), MathRoom::Lines);
+    assert_eq!(
+        room(&Operators, Some(true), ScriptRoom::FontLines),
+        MathRoom::Lines
+    );
+    // Non-equation runs falling back to a MATH-table font keep font-line room, while m:nor runs
+    // inside equations enter LinesAndInk alongside plain math runs.
+    assert_eq!(room(&Operators, None, ScriptRoom::Ink), MathRoom::Lines);
+    assert_eq!(room(&Operators, Some(false), ScriptRoom::Ink), both);
 }
 
 /// Fonts with the family `Text`, without a `MATH` table, and the math font `Cambria Math`, whose
@@ -7056,12 +7396,18 @@ fn gives_a_part_and_a_limit_of_normal_text_the_leading_of_the_math_font_under_it
             ink
         );
     }
-    let superscript = MathScript::default().inside(MathStep::Superscript, None);
+    let both = MathRoom::LinesAndInk {
+        leading: hundredths(150),
+    };
+    let inline = MathScript::default();
+    assert_eq!(
+        room_of_normal_text_under(LeadingFont::EquationMathFont, inline),
+        both
+    );
+    let superscript = inline.inside(MathStep::Superscript, None);
     assert_eq!(
         room_of_normal_text_under(LeadingFont::EquationMathFont, superscript),
-        MathRoom::LinesAndInk {
-            leading: hundredths(150),
-        }
+        both
     );
 }
 
@@ -7305,7 +7651,7 @@ fn grows_a_delimiter_into_the_first_variant_that_reaches_a_share_of_its_need_or_
     let mut grow = |need: Length| {
         let mut glyph = shaper.glyph(face, '(').unwrap();
         let sub_formula = shaper
-            .grow(&mut glyph, (need, Length::ZERO), leading)
+            .grow(&mut glyph, (need, Length::ZERO), None, leading)
             .sub_formula;
         let grown = shaper.faces[glyph.face.0];
         (
@@ -7356,7 +7702,7 @@ fn grows_a_delimiter_into_the_first_variant_that_reaches_a_share_of_its_need_or_
     // A glyph without vertical variants stays as it is.
     let mut x = shaper.glyph(face, 'x').unwrap();
     let before = x;
-    shaper.grow(&mut x, (hundredths(2400), Length::ZERO), leading);
+    shaper.grow(&mut x, (hundredths(2400), Length::ZERO), None, leading);
     assert_eq!(x, before);
 }
 
@@ -7370,7 +7716,7 @@ fn grows_a_delimiter_beyond_its_tallest_variant_into_the_parts_of_its_assembly()
     let face = shaper.face(&math_run(MathScript::display()), true).unwrap();
     let leading = hundredths(150);
     let mut glyph = shaper.glyph(face, '(').unwrap();
-    let grown = shaper.grow(&mut glyph, (hundredths(6000), Length::ZERO), leading);
+    let grown = shaper.grow(&mut glyph, (hundredths(6000), Length::ZERO), None, leading);
     // A need of 5 em asks for 5000 less 417 units, 4583, beyond the tallest variant's 2400.
     // Three extenders are the fewest whose longest length, 5400 less four joins of 100,
     // reaches it. The joins overlap by 817 units in all: the two beside the bottom and the top
@@ -8082,6 +8428,15 @@ fn east_asian_full_width_and_side_boundary_kerning_rules() {
     for (read, mode, lig, left, right, expected) in cases {
         assert_eq!(units(read, mode, true, lig, left, right), expected);
     }
+    // The boundary stops kerning in the legacy regime too, and not under `FaceSource`.
+    for (read, left, right, expected) in [
+        (KernTableBeforeMode, lat, quote_ea, 0),
+        (KernTableBeforeMode, quote_ea, lat, 0),
+        (KernTableBeforeMode, lat, quote_lat, -100),
+        (FaceSource, lat, quote_ea, -100),
+    ] {
+        assert_eq!(units(read, Some(12), false, false, left, right), expected);
+    }
 }
 
 /// A 1000-upem font where every pair kerns by `-100` in both `kern` and `GPOS`.
@@ -8684,6 +9039,7 @@ fn no_leading_omits_external_leading_from_pixel_heights_and_superscripts() {
                     hhea_ascender: 1825,
                     hhea_descender: -443,
                     hhea_line_gap: 87,
+                    typo_line_gap: 87,
                     descent: 443,
                     line_top: 1912,
                     script_top: 1825,
@@ -10058,6 +10414,150 @@ fn groups_emoji_sequences_and_keeps_plain_bmp_symbols_unshaped() {
     }
 }
 
+/// Minimal `Fonts` stub for testing stand-in `emoji_advance` overrides and `own_device_width`.
+struct EmojiStandIn {
+    emoji_advance: Option<u16>,
+    multi_glyph: bool,
+}
+
+impl crate::Fonts for EmojiStandIn {
+    fn face(
+        &self,
+        _family: &f_office_fonts::FamilyName,
+        _bold: bool,
+        _italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        Some(crate::ChosenFace {
+            font: f_office_fonts::FontId::from_index(0),
+            metrics: crate::FaceMetrics {
+                units_per_em: 2048,
+                hhea_ascender: 1491,
+                hhea_descender: -431,
+                hhea_line_gap: 269,
+                descent: 514,
+                line_top: 2210,
+                script_top: 2210,
+                average_width: 2786,
+                emoji_advance: self.emoji_advance,
+                ..crate::FaceMetrics::default()
+            },
+            synthetic_bold: false,
+            synthetic_italic: false,
+            stands_in: self.emoji_advance.is_some(),
+        })
+    }
+
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph == 0xFE0F { 0 } else { 2048 })
+    }
+
+    fn has_color_glyphs(&self, _font: f_office_fonts::FontId) -> bool {
+        true
+    }
+
+    fn target_face(&self, _font: f_office_fonts::FontId) -> Option<(String, String)> {
+        Some(("SegoeUISymbol".to_owned(), "Version 6.24".to_owned()))
+    }
+
+    fn device_width(&self, _font: f_office_fonts::FontId, _glyph: u32, _ppem: u16) -> Option<i32> {
+        Some(100)
+    }
+
+    fn shape(
+        &self,
+        _font: f_office_fonts::FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, crate::ShapeFailure> {
+        let _ = request;
+        if self.multi_glyph {
+            return Ok(vec![
+                f_office_fonts::ShapedGlyph {
+                    glyph: 0x2764,
+                    cluster: 0,
+                    advance: 1716,
+                    offset: (0, 0),
+                },
+                f_office_fonts::ShapedGlyph {
+                    glyph: 0xFE0F,
+                    cluster: 0,
+                    advance: 0,
+                    offset: (0, 0),
+                },
+            ]);
+        }
+        Ok(vec![f_office_fonts::ShapedGlyph {
+            glyph: 0x1F680,
+            cluster: 0,
+            advance: 2048,
+            offset: (0, 0),
+        }])
+    }
+}
+
+/// Measures `text` with `fonts` at 12 pt under `GridAdvances::RightEdgeSteps`, returning each
+/// glyph's advance, the face's scale for `2812` and `2048`, and whether `device_width` returns
+/// `Some` for the first glyph.
+fn measure_emoji_stand_in(fonts: &EmojiStandIn, text: &str) -> (Vec<Length>, Length, Length, bool) {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = on_steps(|p| p.with_variant(crate::quirks::GridAdvances::RightEdgeSteps));
+    let props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Calibri".into())),
+        size: Some(24), // 12 pt
+        ..RunProps::default()
+    };
+    let device_size = (Length::from_points(12).unwrap().units(), 100);
+    let mut shaper = super::Shaper::new(fonts, &theme, &table, &settings);
+    let mut glyphs = Vec::new();
+    shaper.measure(&props, text, &mut glyphs);
+    let face = shaper.faces().get(glyphs[0].face).unwrap();
+    let has_device = shaper
+        .device_width(glyphs[0].face, glyphs[0].ch, glyphs[0].id, device_size)
+        .is_some();
+    let advances = glyphs.iter().map(|g| g.advance).collect();
+    (advances, face.scale(2812), face.scale(2048), has_device)
+}
+
+#[test]
+fn emoji_stand_in_takes_targets_emoji_advance_and_preserves_zero_advance_marks() {
+    // Stand-in with emoji_advance = 2812 replaces the stand-in's 2048 advance and skips its
+    // own device width (even when the stand-in is a target-owned font like Segoe UI Symbol).
+    let (adv, target_adv, _, has_device) = measure_emoji_stand_in(
+        &EmojiStandIn {
+            emoji_advance: Some(2812),
+            multi_glyph: false,
+        },
+        "\u{1F680}",
+    );
+    assert_eq!((adv, has_device), (vec![target_adv], false));
+
+    // Zero-advance marks inside an unligated emoji cluster keep zero advance.
+    let (multi_adv, target_adv, _, _) = measure_emoji_stand_in(
+        &EmojiStandIn {
+            emoji_advance: Some(2812),
+            multi_glyph: true,
+        },
+        "\u{2764}\u{FE0F}",
+    );
+    assert_eq!(multi_adv, vec![target_adv, Length::ZERO]);
+
+    // Without emoji_advance, the emoji keeps its own shaped advance and device width.
+    let (native_adv, _, own_adv, has_device) = measure_emoji_stand_in(
+        &EmojiStandIn {
+            emoji_advance: None,
+            multi_glyph: false,
+        },
+        "\u{1F680}",
+    );
+    assert_eq!((native_adv, has_device), (vec![own_adv], true));
+}
+
 #[test]
 fn pre_mode15_space_shrink_scales_quarter_face_size_floor_by_w_scale() {
     let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
@@ -10098,7 +10598,7 @@ fn horizontal_scale_scales_balanced_space_and_punctuation_kerning() {
     // Balanced space scales half-em target (6 pt * 80% = 4.8 pt) while keeping w:spacing unscaled.
     let mut sp = Vec::new();
     shaper.measure(&props, " ", &mut sp);
-    shaper.balance_space_width(&mut sp[0], true, true);
+    shaper.balance_space_width(&mut sp[0], OF_FACE);
     let pt4_8 = (Length::from_points(6).unwrap() * 80).div_toward_zero(100);
     assert_eq!(sp[0].advance, pt4_8);
     assert_eq!(
@@ -10116,7 +10616,7 @@ fn horizontal_scale_scales_balanced_space_and_punctuation_kerning() {
     };
     let mut sp_spaced = Vec::new();
     shaper.measure(&spaced_props, " ", &mut sp_spaced);
-    shaper.balance_space_width(&mut sp_spaced[0], true, true);
+    shaper.balance_space_width(&mut sp_spaced[0], OF_FACE);
     assert_eq!(
         sp_spaced[0].advance,
         pt4_8 + Length::from_points(2).unwrap()
@@ -10194,7 +10694,7 @@ fn assert_kern_boundary_cases(
 #[test]
 fn open_type_cross_run_kerning_boundaries() {
     use crate::mode::{CompatibilityMode, ModeRules};
-    use crate::props::{Strike, Underline};
+    use crate::props::Underline;
     use f_office_fonts::{NumberForm, NumberSpacing};
 
     let base = kern_boundary_base();
@@ -10258,7 +10758,7 @@ fn open_type_cross_run_kerning_boundaries() {
             (
                 "strike holds",
                 base.clone(),
-                with(|p| p.strike = Some(Strike::Single)),
+                with(|p| p.strike = Some(true)),
                 true,
             ),
             (
@@ -10274,7 +10774,7 @@ fn open_type_cross_run_kerning_boundaries() {
 #[test]
 fn legacy_cross_run_kerning_boundaries() {
     use crate::mode::{CompatibilityMode, ModeRules};
-    use crate::props::{Strike, Underline};
+    use crate::props::Underline;
     use f_office_fonts::NumberForm;
 
     let base = kern_boundary_base();
@@ -10338,7 +10838,7 @@ fn legacy_cross_run_kerning_boundaries() {
                 "strike breaks",
                 base.clone(),
                 RunProps {
-                    strike: Some(Strike::Single),
+                    strike: Some(true),
                     ..base.clone()
                 },
                 false,
@@ -10554,6 +11054,87 @@ fn decomposed_arabic_cluster_marks_extra_glyphs_and_preserves_trailing_character
     );
 }
 
+/// Mock font whose Thai shaper draws a SARA AM (U+0E33) as a NIKHAHIT (U+0E4D) and a SARA AA
+/// (U+0E32), with a tone mark between them, in one cluster with the consonant before it.
+struct DecomposedThai;
+
+impl crate::Fonts for DecomposedThai {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Joining.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Joining.glyph(font, ch)
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if matches!(glyph, 0x0E48 | 0x0E4D) {
+            0
+        } else {
+            100
+        })
+    }
+
+    fn shape(
+        &self,
+        _font: f_office_fonts::FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, f_office_fonts::ShapeFailure> {
+        let g = |glyph, advance| f_office_fonts::ShapedGlyph {
+            glyph,
+            advance,
+            offset: (0, 0),
+            cluster: 0,
+        };
+        Ok(match request.text {
+            "\u{0E01}\u{0E33}" => vec![g(0x0E01, 100), g(0x0E4D, 0), g(0x0E32, 100)],
+            "\u{0E01}\u{0E48}\u{0E33}" => {
+                vec![g(0x0E01, 100), g(0x0E4D, 0), g(0x0E48, 0), g(0x0E32, 100)]
+            }
+            _ => Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn decomposed_thai_sara_am_writes_its_nikhahit_as_an_extra_glyph() {
+    let settings = super::ShaperSettings::base();
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let shape = |text: &str| {
+        let mut shaper = super::Shaper::new(&DecomposedThai, &theme, &table, &settings);
+        let mut glyphs = Vec::new();
+        shaper.measure(&RunProps::default(), text, &mut glyphs);
+        glyphs
+            .into_iter()
+            .map(|g| (g.ch, g.id, g.source))
+            .collect::<Vec<_>>()
+    };
+
+    // KO KAI and SARA AM: the NIKHAHIT is `Decomposed`, the SARA AA carries the SARA AM.
+    assert_eq!(
+        shape("\u{0E01}\u{0E33}"),
+        [
+            ('\u{0E01}', 0x0E01, super::GlyphSource::Text),
+            ('\u{0E01}', 0x0E4D, super::GlyphSource::Decomposed),
+            ('\u{0E33}', 0x0E32, super::GlyphSource::Text),
+        ]
+    );
+
+    // With MAI EK between them, the tone mark's glyph carries the tone mark.
+    assert_eq!(
+        shape("\u{0E01}\u{0E48}\u{0E33}"),
+        [
+            ('\u{0E01}', 0x0E01, super::GlyphSource::Text),
+            ('\u{0E01}', 0x0E4D, super::GlyphSource::Decomposed),
+            ('\u{0E48}', 0x0E48, super::GlyphSource::Text),
+            ('\u{0E33}', 0x0E32, super::GlyphSource::Text),
+        ]
+    );
+}
+
 #[test]
 fn proportional_punctuation_font_marks_punctuation_half_absent_and_skips_kerning() {
     struct PropPunctFonts;
@@ -10657,6 +11238,68 @@ fn cross_run_punctuation_kerning_classifies_each_glyph_under_its_own_script() {
 }
 
 #[test]
+fn a_character_as_wide_as_the_corner_bracket_takes_a_whole_cell() {
+    /// Two East Asian faces: "Own" with a corner bracket of half an em, and "Even" with one of an
+    /// em. In both, the letter A of hiragana is 0.9 em wide and the double bracket 0.65 em.
+    struct Brackets;
+    impl crate::Fonts for Brackets {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            chosen.metrics.east_asian = true;
+            chosen.font = f_office_fonts::FontId::from_index(u32::from(family.is("Even")));
+            Some(chosen)
+        }
+
+        fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            let even = font == f_office_fonts::FontId::from_index(1);
+            Some(match char::from_u32(glyph)? {
+                '「' | '（' if even => 1000,
+                '「' | '（' | '！' => 500,
+                'あ' => 900,
+                '『' => 650,
+                _ => 1000,
+            })
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base();
+    settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    let mut shaper = super::Shaper::new(&Brackets, &theme, &table, &settings);
+    let mut added = |family: &str, spacing| {
+        let mut glyphs = Vec::new();
+        let name = || crate::props::FontRef::Name(family.into());
+        let props = RunProps {
+            font_ascii: Some(name()),
+            font_east_asia: Some(Box::new(name())),
+            size: Some(24),
+            spacing: Some(Length::from_points(spacing).unwrap()),
+            ..RunProps::default()
+        };
+        shaper.measure(&props, "「（漢！あ『々〇", &mut glyphs);
+        glyphs.iter().map(|g| g.advance.units()).collect::<Vec<_>>()
+    };
+    let mut times = |family: &str| {
+        let (plain, spaced) = (added(family, 0), added(family, 1));
+        let gained = plain.iter().zip(&spaced).map(|(a, b)| b - a);
+        gained
+            .map(|units| units / Length::UNITS_PER_POINT)
+            .collect::<Vec<_>>()
+    };
+    // Twice for the brackets of the corner bracket's width, the ideograph and the full-width
+    // form; once for the kana, the double bracket, and the marks of one em in the first face.
+    assert_eq!(times("Own"), [2, 2, 2, 2, 1, 1, 1, 1]);
+    assert_eq!(times("Even"), [2, 2, 2, 2, 1, 1, 2, 2]);
+}
+
+#[test]
 fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
     struct IdeoSpaceFonts;
 
@@ -10754,6 +11397,77 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
 }
 
 #[test]
+fn unhinted_full_em_symbols_in_east_asian_face_take_full_cell() {
+    struct CellFonts;
+    impl crate::Fonts for CellFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            let (id, east_asian) = match family.as_str() {
+                "EvenEA" => (1, true),
+                "PropEA" => (2, true),
+                "Latin" => (3, false),
+                _ => return None,
+            };
+            chosen.font = f_office_fonts::FontId::from_index(id);
+            chosen.metrics.east_asian = east_asian;
+            Some(chosen)
+        }
+
+        fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            let prop_ea = font == f_office_fonts::FontId::from_index(2);
+            Some(match char::from_u32(glyph)? {
+                '「' if prop_ea => 500,
+                '‘' => 500,
+                _ => 1000,
+            })
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base();
+    settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    let mut shaper = super::Shaper::new(&CellFonts, &theme, &table, &settings);
+
+    let mut measure_multipliers = |family: &str| {
+        let name = || crate::props::FontRef::Name(family.into());
+        let props = |spacing: Option<i64>| RunProps {
+            font_ascii: Some(name()),
+            font_hansi: Some(name()),
+            font_east_asia: Some(Box::new(name())),
+            size: Some(20),
+            spacing: spacing.map(|pt| Length::from_points(pt).unwrap()),
+            ..RunProps::default()
+        };
+        let (mut plain, mut spaced) = (Vec::new(), Vec::new());
+        // Latin-1 EA-ambiguous, narrow non-Latin-1, full-em symbols/Greek, full-em em-dash, kanji.
+        let sample = "×‘※○α—漢";
+        shaper.measure(&props(None), sample, &mut plain);
+        shaper.measure(&props(Some(1)), sample, &mut spaced);
+        assert_eq!(spaced[2].side, super::FontSide::Other);
+        plain
+            .iter()
+            .zip(&spaced)
+            .map(|(a, b)| (b.advance - a.advance).units() / Length::UNITS_PER_POINT)
+            .collect::<Vec<_>>()
+    };
+
+    // Full-em non-Latin-1 glyphs in EvenEA double spacing even on the High ANSI slot;
+    // Latin-1 `×` and narrow `‘` stay single-spaced.
+    assert_eq!(measure_multipliers("EvenEA"), [1, 1, 2, 2, 2, 2, 2]);
+    // Proportional EA face (corner bracket != em) keeps symbols single-spaced, kanji doubled.
+    assert_eq!(measure_multipliers("PropEA"), [1, 1, 1, 1, 1, 1, 2]);
+    // Non-EA face keeps full-em `—` and symbols single-spaced; only kanji doubles.
+    assert_eq!(measure_multipliers("Latin"), [1, 1, 1, 1, 1, 1, 2]);
+}
+
+#[test]
 fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
     use crate::KerningTable;
     use crate::mode::{CompatibilityMode, ModeRules};
@@ -10769,7 +11483,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (false, false),
+            (false, false, false),
         ),
         Some(KerningTable::FaceSource)
     );
@@ -10779,7 +11493,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
         Some(KerningTable::KernFeature)
     );
@@ -10789,7 +11503,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
         Some(KerningTable::KernFeature)
     );
@@ -10799,7 +11513,7 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
         Some(KerningTable::KernTable)
     );
@@ -10809,8 +11523,49 @@ fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
             ('A', 'V'),
             (true, true),
             (true, true),
-            (true, false),
+            (true, false, false),
         ),
+        Some(KerningTable::FaceSource)
+    );
+}
+
+#[test]
+fn a_stand_in_face_reads_its_kern_table_alone_unless_open_type_features_are_active() {
+    use crate::KerningTable;
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::quirks::KerningTableRead::{FaceSource, KernTableBeforeMode};
+
+    let m15 = ModeRules::of(CompatibilityMode::Mode15);
+    let m14 = ModeRules::of(CompatibilityMode::Mode14).with_open_type_features(true);
+    let read = |quirk: crate::quirks::KerningTableRead, rules, pair, sizes, ligatures| {
+        quirk.for_pair(rules, pair, sizes, (false, true), (ligatures, false, true))
+    };
+    for rules in [m15, m14] {
+        // The pairs of the legacy regime: beside a no-break space, of two drawn sizes and across
+        // a language boundary.
+        for pair in [('T', 'o'), ('A', '\u{A0}')] {
+            assert_eq!(
+                read(KernTableBeforeMode, rules, pair, (false, true), false),
+                Some(KerningTable::KernTable)
+            );
+        }
+        assert_eq!(
+            read(KernTableBeforeMode, rules, ('T', 'o'), (true, true), true),
+            None
+        );
+        assert_eq!(
+            KernTableBeforeMode.for_pair(
+                rules,
+                ('T', 'o'),
+                (true, true),
+                (true, true),
+                (true, false, true)
+            ),
+            Some(KerningTable::KernFeature)
+        );
+    }
+    assert_eq!(
+        read(FaceSource, m15, ('T', 'o'), (true, true), false),
         Some(KerningTable::FaceSource)
     );
 }
@@ -11018,6 +11773,33 @@ fn typed_math_spaces_keep_run_size_when_off_equation_size() {
 }
 
 #[test]
+fn scripts_off_the_equation_size_take_the_room_of_their_raised_ink_alone() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| p.with_variant(ScriptRoom::Ink));
+    let mut shaper = super::Shaper::new(&Operators, &theme, &table, &settings);
+    let script = MathScript::default().inside(MathStep::Superscript, None);
+    let mut face = |equation: i32| {
+        let props = RunProps {
+            math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(equation).boxed()),
+            math: Some(true),
+            ..math_run(script)
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.faces[face.0]
+    };
+    let size = i32::try_from(math_run(script).drawn_half_points()).unwrap();
+    let (own, off) = (face(size), face(size - 4));
+    assert!(matches!(own.math.room, MathRoom::LinesAndInk { .. }));
+    assert_eq!(own.raised, Length::ZERO);
+    assert!(matches!(off.math.room, MathRoom::Ink { .. }));
+    assert!(off.rise > Length::ZERO);
+    assert_eq!(off.raised, off.rise);
+}
+
+#[test]
 fn off_equation_size_math_runs_take_ink_room() {
     let (theme, table) = (
         crate::styles::Theme::default(),
@@ -11039,12 +11821,12 @@ fn off_equation_size_math_runs_take_ink_room() {
     let matched_face = shaper.face(&matched_props, true).unwrap();
     let off_room = shaper.faces[off_face.0].math.room;
     let matched_room = shaper.faces[matched_face.0].math.room;
-    // Operators has MathLeading = 125 / 1000; without math_script, math_leading uses full_size
-    // (22 pt = 44 half-points -> 2.75 pt).
+    // Operators has MathLeading = 125 / 1000, which counts at the size of the equation
+    // (11 pt = 22 half-points -> 1.375 pt), not at the size of the run.
     assert_eq!(
         off_room,
         MathRoom::Ink {
-            leading: hundredths(275)
+            leading: Length::from_units(11 * Length::UNITS_PER_POINT / 8)
         }
     );
     assert_eq!(matched_room, MathRoom::Lines);

@@ -17,7 +17,7 @@ use f_office_editor::contract::{
     MeasurementUnit, NodeKey, NullHost, Selection, SourceDocument, StoryOffset, TextPlace,
     TextRange, ThemeMode, TriState, ZoomLevel,
 };
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
@@ -64,7 +64,7 @@ pub fn open<'a>(
     cx: &'a mut TestAppContext,
     docx: &[u8],
 ) -> (Entity<EditorView>, &'a mut VisualTestContext) {
-    crate::window::open(cx, docx, load_native_system_fonts())
+    crate::window::open(cx, docx, load_test_fonts())
 }
 
 /// A real full-stack editor (`EditorShell` -> `HostedView<NullHost>` -> `EditorView`) mounted in a
@@ -89,7 +89,7 @@ pub fn open_shell<'a>(
     docx: &[u8],
 ) -> (ShellRig, &'a mut VisualTestContext) {
     cx.update(gpui_component::init);
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     assert!(face_count > 0, "the tests need fonts");
     let families = font_families(&fonts);
     let (doc, viewport) = open_document(docx, fonts, face_count).expect("the document opens");

@@ -11,7 +11,9 @@ mod bevel;
 mod bytes;
 mod columns;
 mod gradient;
+mod iso3d;
 mod math;
+mod params;
 mod pie;
 mod reflection;
 mod samples;
@@ -123,6 +125,8 @@ pub enum SceneKind {
     Pixels,
     /// A 2-D beveled shape ([`Scene::Bevel`]).
     Bevel,
+    /// An orthographic isometric 3-D shape ([`Scene::Iso3D`]).
+    Iso3D,
 }
 
 /// What an effect picture shows.
@@ -153,6 +157,82 @@ pub enum Scene {
     Pixels(Pixels),
     /// A 2-D shape with a top bevel (`a:sp3d/a:bevelT`) and directional lighting (`a:scene3d`).
     Bevel(Bevel),
+    /// An orthographic isometric 3-D extruded shape with optional top bevel.
+    Iso3D(Iso3D),
+}
+
+/// Isometric orthographic camera preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IsoCamera {
+    /// Isometric top-up view (`isometricTopUp`).
+    TopUp,
+    /// Isometric top-down view (`isometricTopDown`).
+    TopDown,
+}
+
+impl IsoCamera {
+    /// Projects a shape-local centered y-up vector `(ux, uy)` (in arbitrary integer units) onto
+    /// the camera plane `(cam_x, cam_y_up)` using fixed-point orthonormal isometric math.
+    #[must_use]
+    pub fn project_plane(self, ux: i128, uy: i128) -> (i128, i128) {
+        iso3d::project_plane(self, ux, uy)
+    }
+
+    /// Vertical screen drop (`dz * sqrt(2/3)`) produced by a local `-Z` offset `dz`.
+    #[must_use]
+    pub fn vertical_drop(dz: i128) -> i128 {
+        iso3d::vertical_drop(dz)
+    }
+
+    /// Projected width and height of an axis-aligned `(fw, fh)` box with total extrusion `ext`.
+    #[must_use]
+    pub fn projected_size(fw: i128, fh: i128, ext: i128) -> (i128, i128) {
+        iso3d::projected_size(fw, fh, ext)
+    }
+}
+
+/// An orthographic isometric 3-D extruded shape with optional top bevel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Iso3D {
+    /// The closed outline of the shape in picture pixel coordinates.
+    pub outline: Outline,
+    /// Uniform straight RGBA fill color.
+    pub fill: [u8; 4],
+    /// Isometric camera preset.
+    pub camera: IsoCamera,
+    /// Extrusion depth along local `-Z` in picture pixels.
+    pub extrusion_height: PixelLength,
+    /// Optional top bevel `(width, height, preset)` in picture pixels.
+    pub bevel: Option<(PixelLength, PixelLength, BevelPreset)>,
+    /// Directional lighting rig.
+    pub light_rig: LightRig,
+    /// Rotation angle of the light rig around the viewer axis.
+    pub light_angle: Angle,
+}
+
+impl Iso3D {
+    /// Constructs an [`Iso3D`] scene.
+    #[must_use]
+    pub const fn new(
+        outline: Outline,
+        fill: [u8; 4],
+        camera: IsoCamera,
+        extrusion_height: PixelLength,
+        bevel: Option<(PixelLength, PixelLength, BevelPreset)>,
+        light_rig: LightRig,
+        light_angle: Angle,
+    ) -> Self {
+        Self {
+            outline,
+            fill,
+            camera,
+            extrusion_height,
+            bevel,
+            light_rig,
+            light_angle,
+        }
+    }
 }
 
 /// Bevel height profile (`ST_BevelPresetType`, ECMA-376 Part 1, 20.1.10.9).
@@ -497,6 +577,10 @@ pub struct Pie {
     pub margin: Share,
     /// The slices.
     pub slices: Vec<Slice>,
+    /// How far a disc on the plane of the pie's bottom face reaches beyond the pie, as a share of
+    /// the slices' radius. The view fits the pie together with the disc, which is not drawn; none
+    /// for the pie alone. The view without perspective leaves the disc out.
+    pub rim: Share,
 }
 
 /// The columns of a 3-D column chart whose axes stand at right angles, seen in an oblique
@@ -1250,6 +1334,7 @@ where
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
         Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,
+        Scene::Iso3D(iso) => iso3d::draw((width, height), iso)?,
     };
     Ok(Rgba {
         width,
@@ -1303,6 +1388,7 @@ where
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
         Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,
+        Scene::Iso3D(iso) => iso3d::draw((width, height), iso)?,
     };
     Ok(Rgba {
         width,

@@ -19,7 +19,8 @@ pub(crate) enum PassDecision {
 /// Convergence state across the layout passes of one document.
 ///
 /// Pass 1 counts pages and collects page-anchored drawing wraps, bookmarks, `STYLEREF` header
-/// text, footnote places, and deferred anchors. Subsequent passes refine until convergence (up to
+/// text, footnote places, deferred anchors, and the page moves of centered and bottom-aligned
+/// pages, which the next pass lays out at their moved tops. Subsequent passes refine until convergence (up to
 /// `params::FURTHER_PASSES`), followed by an optional final pass to resolve `REF` fields when a
 /// document mixes page and paragraph-number references.
 pub(crate) struct PassLoop {
@@ -71,6 +72,7 @@ impl PassLoop {
                 && pass.note_places.is_empty()
                 && pass.later_anchors.is_empty()
                 && !pass.notes_missed
+                && pass.page_moves.is_empty()
             {
                 return PassDecision::Done;
             }
@@ -92,6 +94,7 @@ impl PassLoop {
                 note_places: std::mem::take(&mut pass.note_places),
                 later_anchors: std::mem::take(&mut pass.later_anchors),
                 note_heights: std::mem::take(&mut pass.note_heights),
+                page_moves: std::mem::take(&mut pass.page_moves),
             }));
         }
 
@@ -106,6 +109,7 @@ impl PassLoop {
                 && earlier.bookmarks.as_ref() == Some(&pass.bookmarks)
                 && pass.bookmark_numbers == earlier.bookmark_numbers
                 && pass.note_places == earlier.note_places
+                && pass.page_moves == earlier.page_moves
                 && !grew
                 && !pass.notes_missed;
             if !converged {
@@ -117,6 +121,7 @@ impl PassLoop {
                 earlier.bookmark_numbers = std::mem::take(&mut pass.bookmark_numbers);
                 earlier.note_places = std::mem::take(&mut pass.note_places);
                 earlier.note_heights = std::mem::take(&mut pass.note_heights);
+                earlier.page_moves = std::mem::take(&mut pass.page_moves);
                 self.font_notes.add(std::mem::take(&mut pass.font_notes));
                 self.pass_number = self.pass_number.saturating_add(1);
                 return PassDecision::Continue(Box::new(earlier));

@@ -11,7 +11,7 @@ mod symbols;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use compatifont::{Description, Group, Item, Level};
@@ -26,22 +26,12 @@ use f_office_units::scale::THOUSANDTHS;
 use crate::character_class::CharacterClass;
 use crate::params::{STRIKEOUT_WITHOUT_OS2, UNDERLINE_WITHOUT_POST};
 use crate::profile::Profile;
-use crate::text::{PanoseClass, StandInLines};
+use crate::text::{BoldFaces, PanoseClass, StandInLines};
 use crate::{ChosenFace, FaceMetrics, Fonts, KerningTable, OutlineCommand, SubstituteLayout};
 use f_office_warnings::Name;
 pub(crate) use file_metrics::TargetFileMetrics;
 use symbols::SymbolDrawing;
 pub(crate) use symbols::SymbolFonts;
-
-/// Whether `family` is a placeholder, last-resort, or dot-prefixed private system face that
-/// must never be chosen as a glyph stand-in (for example `.LastResort`, `LastResort`, `Last
-/// Resort`, or macOS dot-prefixed internal UI/fallback faces).
-fn is_excluded_stand_in_family(family: &str) -> bool {
-    let trimmed = family.trim();
-    trimmed.starts_with('.')
-        || FamilyName::new(trimmed).is("LastResort")
-        || FamilyName::new(trimmed).is("Last Resort")
-}
 
 /// The metrics to lay out with for Word's line `line`, in the drawing font's units, which also
 /// measure its glyph advances. Decorations keep the drawing font's own values. Each part is
@@ -57,6 +47,7 @@ fn apply_line(line: &WordLine, own: FaceMetrics) -> FaceMetrics {
         hhea_ascender: units(line.ascent),
         hhea_descender: -units(line.descent),
         hhea_line_gap: 0,
+        typo_line_gap: 0,
         descent: u16::try_from(units(line.descent)).unwrap_or(0),
         line_top: ascent,
         script_top: ascent,
@@ -99,6 +90,8 @@ pub struct FontChoice<'a> {
     descriptions: Cow<'static, [Description]>,
     /// The target's rule for the line metrics of stand-ins.
     stand_in_lines: StandInLines,
+    /// Which faces the target makes bold itself.
+    bold_faces: BoldFaces,
     /// Word's numbers of the symbol fonts, for their symbol stand-in faces.
     symbols: Arc<SymbolFonts>,
     /// The face of the database that draws the symbol stand-in faces, without which a symbol
@@ -133,6 +126,20 @@ pub struct FontChoice<'a> {
     glyph_stand_ins: RefCell<HashMap<GlyphStandInKey, Option<ChosenFace>>>,
     /// Whether `db` contains any document-embedded faces ([`FaceOrigin::Embedded`]).
     has_embedded: bool,
+    /// Session-scoped in-memory `fontdb` cache extended on demand as SVGs reference new families
+    /// or uncovered characters, sharing loaded font bytes with zero copies.
+    svg_fonts: RefCell<SvgFontsCache>,
+}
+
+/// Incremental session cache for [`f_office_svg::SvgFonts`]. Rebuilds the shared `Arc<Database>`
+/// snapshot only when a new [`FontId`] is demand-loaded from a lazy font store.
+#[derive(Default)]
+struct SvgFontsCache {
+    initialized: bool,
+    added_ids: BTreeSet<FontId>,
+    checked_families: HashSet<FamilyName>,
+    checked_chars: HashSet<char>,
+    snapshot: Option<f_office_svg::SvgFonts>,
 }
 
 /// What a glyph stand-in is chosen by: the character, the PANOSE class of the face that lacks
@@ -172,6 +179,10 @@ struct Request {
 impl Fonts for FontChoice<'_> {
     fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
         self.choose(family, bold, italic, true)
+    }
+
+    fn svg_fonts(&self, needs: &f_office_svg::SvgTextNeeds) -> Option<f_office_svg::SvgFonts> {
+        Some(self.ensure_svg_fonts(needs))
     }
 
     fn substitute(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
@@ -255,6 +266,13 @@ impl Fonts for FontChoice<'_> {
         }
     }
 
+    fn variation_glyph(&self, font: FontId, ch: char, selector: char) -> Option<u32> {
+        self.symbol_face(font)
+            .is_none()
+            .then(|| self.db.variation_glyph(font, ch, selector))
+            .flatten()
+    }
+
     fn advance(&self, font: FontId, glyph: u32) -> Option<u16> {
         match self.symbol_face(font) {
             Some(face) => face.widths.advance(glyph),
@@ -266,6 +284,13 @@ impl Fonts for FontChoice<'_> {
         self.symbol_face(font)
             .is_none()
             .then(|| self.db.vertical_origin_y(font, glyph))
+            .flatten()
+    }
+
+    fn ideograph_frame(&self, font: FontId) -> Option<(i16, i16)> {
+        self.symbol_face(font)
+            .is_none()
+            .then(|| self.db.ideograph_frame(font))
             .flatten()
     }
 
@@ -674,6 +699,7 @@ impl<'a> FontChoice<'a> {
                 .collect(),
             descriptions,
             stand_in_lines: profile.stand_in_lines(),
+            bold_faces: profile.bold_faces(),
             symbols: profile.symbol_fonts(),
             symbol_drawing: SymbolDrawing::of(db),
             file_metrics: profile.file_metrics(),
@@ -685,6 +711,155 @@ impl<'a> FontChoice<'a> {
             has_embedded: db
                 .faces()
                 .any(|(id, _)| db.origin(id) == Some(FaceOrigin::Embedded)),
+            svg_fonts: RefCell::default(),
+        }
+    }
+
+    /// Extends the session's in-memory [`f_office_svg::SvgFonts`] database with any faces needed
+    /// by `needs` (referenced font families and characters not yet covered by added faces),
+    /// rebuilding the `Arc<Database>` snapshot only when a new [`FontId`] is added.
+    fn ensure_svg_fonts(&self, needs: &f_office_svg::SvgTextNeeds) -> f_office_svg::SvgFonts {
+        let mut cache = self.svg_fonts.borrow_mut();
+        let mut changed = !cache.initialized;
+        if !cache.initialized {
+            self.seed_svg_fonts(&mut cache);
+            cache.initialized = true;
+        }
+        changed |= self.load_svg_needed_families(&needs.families, &mut cache);
+        changed |= self.load_svg_needed_chars(&needs.chars, &mut cache);
+        if changed || cache.snapshot.is_none() {
+            cache.snapshot = Some(self.rebuild_svg_fonts(&cache.added_ids));
+        }
+        cache
+            .snapshot
+            .clone()
+            .unwrap_or_else(f_office_svg::SvgFonts::empty)
+    }
+
+    /// Seeds `cache.added_ids` with already-loaded non-hidden, non-symbol faces plus at most one
+    /// fallback face per primary generic CSS chain on lazy font directories.
+    fn seed_svg_fonts(&self, cache: &mut SvgFontsCache) {
+        let mut loaded_families: HashSet<FamilyName> = HashSet::new();
+        for (id, info) in self.db.faces() {
+            if f_office_fonts::SymbolFont::of(&info.family).is_some()
+                || FamilyName::new(info.family.as_str()).is_hidden()
+            {
+                continue;
+            }
+            if self.db.loaded_data(id).is_some() {
+                cache.added_ids.insert(id);
+                loaded_families.insert(FamilyName::new(info.family.as_str()));
+            }
+        }
+        for chain in [SVG_SANS, SVG_SERIF, SVG_MONO] {
+            if chain
+                .iter()
+                .any(|name| loaded_families.contains(&FamilyName::from_static(name)))
+            {
+                continue;
+            }
+            for name in chain {
+                if let Some(chosen) =
+                    self.choose(&FamilyName::from_static(name), false, false, false)
+                {
+                    cache.added_ids.insert(chosen.font);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Demand-loads each newly referenced font family (regular, bold, italic, bold-italic) via
+    /// [`Self::choose`], returning `true` when at least one new [`FontId`] is added.
+    fn load_svg_needed_families(&self, families: &[String], cache: &mut SvgFontsCache) -> bool {
+        let mut changed = false;
+        for name in families {
+            let family = FamilyName::new(name.as_str());
+            if !cache.checked_families.insert(family.clone()) {
+                continue;
+            }
+            for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+                if let Some(id) = self.load_svg_family_face(&family, bold, italic) {
+                    changed |= cache.added_ids.insert(id);
+                }
+            }
+        }
+        changed
+    }
+
+    fn load_svg_family_face(
+        &self,
+        family: &FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<FontId> {
+        if let Some(chosen) = self.choose(family, bold, italic, false) {
+            return Some(chosen.font);
+        }
+        let font = self.db.query_with(family, bold, italic, |_, info| {
+            f_office_fonts::SymbolFont::of(&info.family).is_none()
+                && !FamilyName::new(info.family.as_str()).is_hidden()
+        })?;
+        self.loads(font).then_some(font)
+    }
+
+    /// Demand-loads fallback faces for SVG characters not yet covered by `cache.added_ids`,
+    /// preferring East Asian faces for East Asian characters and falling back across all
+    /// non-hidden, non-symbol faces.
+    fn load_svg_needed_chars(&self, chars: &[char], cache: &mut SvgFontsCache) -> bool {
+        let mut changed = false;
+        for &ch in chars {
+            if !cache.checked_chars.insert(ch) {
+                continue;
+            }
+            if cache
+                .added_ids
+                .iter()
+                .any(|&id| self.db.maps_character(id, ch))
+            {
+                continue;
+            }
+            let east_asian = CharacterClass::EastAsianFont.contains(ch);
+            let found = self
+                .find_glyph_stand_in(ch, (PanoseClass::of(None), east_asian), (false, false))
+                .or_else(|| {
+                    east_asian.then(|| {
+                        self.find_glyph_stand_in(ch, (PanoseClass::of(None), false), (false, false))
+                    })?
+                });
+            if let Some(chosen) = found {
+                changed |= cache.added_ids.insert(chosen.font);
+            }
+        }
+        changed
+    }
+
+    /// Rebuilds the shared [`f_office_svg::SvgFonts`] database from `added_ids` (sorted by
+    /// [`FontId`] for deterministic fallback order), sharing loaded buffers with zero copies.
+    fn rebuild_svg_fonts(&self, added_ids: &BTreeSet<FontId>) -> f_office_svg::SvgFonts {
+        let mut builder = f_office_svg::SvgFontsBuilder::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        for &id in added_ids {
+            add_svg_face_bytes(self.db, id, &mut seen, &mut builder);
+        }
+        self.register_svg_aliases(&mut builder);
+        set_svg_generic_families(&mut builder);
+        builder.finish()
+    }
+
+    /// Registers Compatifont stand-ins first so transitive aliases (e.g.
+    /// `Helvetica -> Arial -> Arimo CF`) resolve cleanly, then `fonts.use`, then `DRAWN_WITH`.
+    fn register_svg_aliases(&self, builder: &mut f_office_svg::SvgFontsBuilder) {
+        for description in self.descriptions.iter() {
+            for entry in &description.compatible_with {
+                builder.add_alias(&entry.family_name, &description.family_name);
+            }
+        }
+        for (alias, target) in &self.uses {
+            builder.add_alias(alias.as_str(), target);
+        }
+        for &(alias, target) in DRAWN_WITH {
+            builder.add_alias(alias, target);
         }
     }
 
@@ -818,7 +993,7 @@ impl<'a> FontChoice<'a> {
             .faces()
             .filter(|(_, info)| {
                 f_office_fonts::SymbolFont::of(&info.family).is_none()
-                    && !is_excluded_stand_in_family(&info.family)
+                    && !FamilyName::new(info.family.as_str()).is_hidden()
                     && (!east_asian || info.classification.east_asian)
             })
             .collect();
@@ -844,7 +1019,7 @@ impl<'a> FontChoice<'a> {
             let chosen = ChosenFace {
                 font,
                 metrics,
-                synthetic_bold: bold && info.light(),
+                synthetic_bold: bold && self.bold_faces.makes_bold(info),
                 synthetic_italic: italic && !info.italic,
                 stands_in: true,
             };
@@ -951,12 +1126,12 @@ impl<'a> FontChoice<'a> {
         let info = self.db.info(font)?;
         if self.db.origin(font) != Some(FaceOrigin::Embedded)
             && self.environment.lacks(&info.family)
-            && !self.added(&info.family)
+            && !self.added(info)
             && !self.reference_stand_in(info)
         {
             return None;
         }
-        let synthetic_bold = bold && info.light();
+        let synthetic_bold = bold && self.bold_faces.makes_bold(info);
         let synthetic_italic = italic && !info.italic;
         let own = self.metrics(font)?;
         // Word's line for the family holds over its own file only where the document names the
@@ -1162,13 +1337,17 @@ impl<'a> FontChoice<'a> {
         info.postscript_name
             .as_deref()
             .is_none_or(|name| self.environment.permits(name))
-            || self.added(&info.family)
+            || self.added(info)
             || self.reference_stand_in(info)
     }
 
-    /// Whether the configuration adds the family `family` to the fonts of Word's machine.
-    fn added(&self, family: &str) -> bool {
-        self.added_families.iter().any(|added| added.is(family))
+    /// Whether the configuration adds the family of `info` to the fonts of Word's machine, by any
+    /// of its names: a document can name `HG教科書体` where the font's English name is
+    /// `HGKyokashotai`.
+    fn added(&self, info: &FaceInfo) -> bool {
+        self.added_families.iter().any(|added| {
+            added.is(&info.family) || info.family_names.iter().any(|name| added.is(name))
+        })
     }
 
     /// Whether `info` is an exact target file listed by the target's font environment.
@@ -1242,7 +1421,7 @@ impl<'a> FontChoice<'a> {
         Some(ChosenFace {
             font,
             metrics,
-            synthetic_bold: bold && info.light(),
+            synthetic_bold: bold && self.bold_faces.makes_bold(info),
             synthetic_italic: italic && !info.italic,
             stands_in: true,
         })
@@ -1270,7 +1449,7 @@ impl<'a> FontChoice<'a> {
         let chosen = self.draw_stand_in(face.family, &drawn_with, style, not_loaded)?;
         let info = self.db.info(chosen.font)?;
         Some(ChosenFace {
-            synthetic_bold: bold && info.light(),
+            synthetic_bold: bold && self.bold_faces.makes_bold(info),
             synthetic_italic: italic && !info.italic,
             ..chosen
         })
@@ -1367,6 +1546,10 @@ fn metrics_of(m: &f_office_fonts::FontMetrics) -> FaceMetrics {
         hhea_ascender: m.hhea.ascender,
         hhea_descender: m.hhea.descender,
         hhea_line_gap: m.hhea.line_gap,
+        typo_line_gap: m
+            .os2
+            .as_ref()
+            .map_or(m.hhea.line_gap, |os2| os2.typo.line_gap),
         descent: line_os2.map_or(hhea_descent, line_descent),
         underline_position: m
             .underline
@@ -1393,6 +1576,7 @@ fn metrics_of(m: &f_office_fonts::FontMetrics) -> FaceMetrics {
         east_asian: m.os2.as_ref().is_some_and(|os2| os2.east_asian),
         average_width: m.os2.as_ref().map_or(0, |os2| os2.average_width),
         target_units_per_em: None,
+        emoji_advance: None,
     }
 }
 
@@ -1482,6 +1666,82 @@ pub fn compatifont_word_families() -> Vec<String> {
     seen.into_iter()
         .map(|name| name.as_str().to_owned())
         .collect()
+}
+
+/// Adds the bytes of `id` to `builder` once (deduplicated by slice pointer and length), sharing
+/// the underlying buffer with zero copies.
+fn add_svg_face_bytes(
+    db: &FontDb,
+    id: FontId,
+    seen: &mut HashSet<(usize, usize)>,
+    builder: &mut f_office_svg::SvgFontsBuilder,
+) {
+    if let Some((bytes, _)) = db.loaded_data(id)
+        && seen.insert((bytes.as_ptr() as usize, bytes.len()))
+    {
+        builder.add_font_data(Arc::new(bytes.clone()));
+    }
+}
+
+const SVG_SANS: &[&str] = &[
+    "Arial",
+    "Liberation Sans",
+    "Arimo CF",
+    "Helvetica",
+    "DejaVu Sans",
+    "Segoe UI",
+    "Calibri",
+    "Carlito",
+];
+const SVG_SERIF: &[&str] = &[
+    "Times New Roman",
+    "Liberation Serif",
+    "Tinos CF",
+    "DejaVu Serif",
+    "Georgia",
+    "Cambria",
+    "Caladea",
+];
+const SVG_MONO: &[&str] = &[
+    "Courier New",
+    "Consolas",
+    "Liberation Mono",
+    "Cousine CF",
+    "DejaVu Sans Mono",
+];
+const SVG_CURSIVE: &[&str] = &["Comic Sans MS", "Segoe Print", "Segoe Script"];
+const SVG_FANTASY: &[&str] = &["Impact", "Arial Black"];
+
+/// Sets the five CSS generic fallback families from the first loaded face in each chain.
+fn set_svg_generic_families(builder: &mut f_office_svg::SvgFontsBuilder) {
+    let sans = first_svg_family(builder, SVG_SANS);
+    let serif = first_svg_family(builder, SVG_SERIF).or(sans);
+    let mono = first_svg_family(builder, SVG_MONO).or(sans);
+    let cursive = first_svg_family(builder, SVG_CURSIVE).or(sans);
+    let fantasy = first_svg_family(builder, SVG_FANTASY).or(sans);
+    if let Some(family) = sans {
+        builder.set_sans_serif_family(family);
+    }
+    if let Some(family) = serif {
+        builder.set_serif_family(family);
+    }
+    if let Some(family) = mono {
+        builder.set_monospace_family(family);
+    }
+    if let Some(family) = cursive {
+        builder.set_cursive_family(family);
+    }
+    if let Some(family) = fantasy {
+        builder.set_fantasy_family(family);
+    }
+}
+
+/// Returns the first family name from `chain` present in `builder`.
+fn first_svg_family<'a>(
+    builder: &f_office_svg::SvgFontsBuilder,
+    chain: &[&'a str],
+) -> Option<&'a str> {
+    chain.iter().copied().find(|name| builder.has_family(name))
 }
 
 #[cfg(test)]

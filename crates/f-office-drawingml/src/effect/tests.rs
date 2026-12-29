@@ -489,3 +489,119 @@ fn reads_theme_fill_gradient_shadow_and_bevel() {
         )
     );
 }
+
+#[test]
+fn reads_isometric_three_d_camera_extrusion_and_bevel() {
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="isometricTopUp"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d extrusionH="127000"><a:bevelT w="101600" h="101600" prst="circle"/></a:sp3d></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let td = super::ShapeThreeD::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    assert_eq!(td.camera, super::CameraPreset::IsometricTopUp);
+    assert_eq!(td.extrusion_height, Length::from_emus(127_000).unwrap());
+    let bevel = td.bevel.unwrap();
+    assert_eq!(bevel.width, Length::from_emus(101_600).unwrap());
+    assert_eq!(bevel.preset, super::BevelPreset::Circle);
+
+    let persp = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="perspectiveFront"/></a:scene3d></a:spPr>"#
+    );
+    let pdoc = Document::parse(persp.as_bytes(), &Limits::default()).unwrap();
+    assert!(super::ShapeThreeD::read(&pdoc, pdoc.root().unwrap(), &mut warnings).is_none());
+}
+
+#[test]
+fn defers_three_d_warning_only_for_drawable_isometric_shapes() {
+    let warnings_for = |props: &str, as_picture: bool| -> Vec<Feature> {
+        let xml = format!(r#"<a:spPr xmlns:a="{A}">{props}</a:spPr>"#);
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let mut warnings = Warnings::new();
+        if as_picture {
+            super::picture_effects_of(&doc, doc.root().unwrap(), &mut warnings);
+        } else {
+            super::shape_effects_of(&doc, doc.root().unwrap(), &mut warnings);
+        }
+        warnings
+            .iter()
+            .filter_map(|(w, _)| match w {
+                Warning::FeatureNotSupported { feature } => Some(*feature),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let iso = r#"<a:scene3d><a:camera prst="isometricTopUp"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d extrusionH="127000"><a:bevelT w="101600" h="101600" prst="circle"/></a:sp3d>"#;
+    let iso_dn = r#"<a:scene3d><a:camera prst="isometricTopDown"/></a:scene3d>"#;
+    assert_eq!(warnings_for(iso, false), Vec::<Feature>::new());
+    assert_eq!(warnings_for(iso_dn, false), Vec::<Feature>::new());
+    // Pictures never project in 3-D, so they still warn at parse time.
+    assert_eq!(warnings_for(iso, true), vec![Feature::ThreeD]);
+    // Unsupported 3-D camera / bottom bevel / contour / camera rotation still warn at parse time.
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="isometricTopUp"><a:rot lat="600000"/></a:camera></a:scene3d>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d><a:bevelB/></a:sp3d>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d contourW="12700"/>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+    assert_eq!(
+        warnings_for(
+            r#"<a:scene3d><a:camera prst="perspectiveFront"/></a:scene3d>"#,
+            false
+        ),
+        vec![Feature::ThreeD]
+    );
+}
+
+#[test]
+fn reads_flat_bevel_and_defers_warning_to_layout() {
+    use crate::effect::{BevelPreset, ShapeBevel};
+
+    let parse = |inner: &str| {
+        let xml = format!(r#"<a:spPr xmlns:a="{A}">{inner}</a:spPr>"#);
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let mut warnings = Warnings::new();
+        let bevel = ShapeBevel::read_flat(&doc, doc.root().unwrap(), &mut warnings);
+        (bevel, warnings)
+    };
+    let (bevel, warnings) = parse(
+        r#"<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="165100" prst="circle"/></a:sp3d>"#,
+    );
+    let bevel = bevel.expect("flat circle bevel");
+    assert_eq!(bevel.preset, BevelPreset::Circle);
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    // Any extrusion, contour, bottom bevel, or non-front camera disqualifies read_flat.
+    for extra in [
+        r#"<a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d extrusionH="63500"><a:bevelT w="165100"/></a:sp3d>"#,
+        r#"<a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d contourW="6350"><a:bevelT w="165100"/></a:sp3d>"#,
+        r#"<a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d><a:bevelT w="165100"/><a:bevelB w="12700"/></a:sp3d>"#,
+        r#"<a:scene3d><a:camera prst="isometricTopUp"/></a:scene3d><a:sp3d><a:bevelT w="165100"/></a:sp3d>"#,
+    ] {
+        assert!(parse(extra).0.is_none(), "{extra}");
+    }
+
+    // shape_effects_of defers Feature::ThreeD for a supported flat orthographicFront bevel.
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="165100" prst="circle"/></a:sp3d></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let _ = super::shape_effects_of(&doc, doc.root().unwrap(), &mut warnings);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

@@ -10,7 +10,8 @@ use f_office_paint::testing::{carlito, encoded, page, pt};
 use f_office_paint::{
     Clip, ColorEffect, FillRule, Glyph, GlyphRun, GradientItem, GradientStop, Group, GroupClip,
     GroupPlaces, Image, ImageColor, ImageFault, ImageFormat, ImageItem, InkConversion, Item, Join,
-    Opacity, Orientation, Outline, Page, PathCommand, PathItem, Point, Rect, Rgb, TilingItem, Turn,
+    MaskKind, Opacity, Orientation, Outline, Page, PathCommand, PathItem, Point, Rect, Rgb,
+    SoftMask, TilingItem, Turn,
 };
 
 use crate::{
@@ -172,7 +173,8 @@ fn paints(image: &Image) -> Vec<Item> {
     ]
 }
 
-/// Groups of each kind of places, one inside another, with clips and an opacity.
+/// Groups of each kind of places, one inside another, with clips, an opacity and a soft mask
+/// that holds a group.
 fn groups() -> Item {
     let rect = || {
         Item::Rect(Rect {
@@ -192,6 +194,11 @@ fn groups() -> Item {
         }),
         places: GroupPlaces::Stroked { width: pt(1) },
         opacity: Opacity::clamped(30_000),
+        mask: Some(Box::new(SoftMask::new(
+            MaskKind::Luminosity,
+            INK,
+            vec![rect(), Item::Group(Group::new(vec![rect()]))],
+        ))),
     };
     let middle_lines = Group {
         places: GroupPlaces::MiddleLines { width: pt(1) },

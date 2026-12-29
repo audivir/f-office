@@ -65,7 +65,7 @@ fn reads_run_properties() {
         (props.underline, props.caps),
         (Some(super::Underline::Single), Some(true))
     );
-    assert_eq!(props.strike, Some(super::Strike::Single));
+    assert_eq!(props.resolved_strike(), Some(super::Strike::Single));
 }
 
 /// A theme's colors whose dark 2 is `44546A` and whose accent 1 is `4472C4`, and no others.
@@ -1246,15 +1246,18 @@ fn warns_of_an_underline_or_a_double_strike_only_where_the_target_draws_another_
     use crate::quirks::UnderlineForms::{AllSingle, ByKind};
     let double = r#"<w:u w:val="double"/>"#;
     let cases = [
-        // A target that draws each kind in its own form draws a double underline and a double
-        // strike as they are, and a wave as a single underline.
+        // A target that draws each kind in its own form draws a double underline, dashed kinds,
+        // waves and a double strike as they are.
         (double, ByKind, (0, 0)),
         (r#"<w:u w:val="dotDash"/>"#, ByKind, (0, 0)),
-        (r#"<w:u w:val="wave"/>"#, ByKind, (1, 0)),
+        (r#"<w:u w:val="wave"/>"#, ByKind, (0, 0)),
+        (r#"<w:u w:val="wavyHeavy"/>"#, ByKind, (0, 0)),
+        (r#"<w:u w:val="wavyDouble"/>"#, ByKind, (0, 0)),
         ("<w:dstrike/>", ByKind, (0, 0)),
         // A target that draws every line as a single one warns of each other kind and of the
         // double strike, and of neither a single underline nor none.
         (double, AllSingle, (1, 0)),
+        (r#"<w:u w:val="wave"/>"#, AllSingle, (1, 0)),
         (r#"<w:u w:val="single"/>"#, AllSingle, (0, 0)),
         (r#"<w:u w:val="none"/>"#, AllSingle, (0, 0)),
         ("<w:dstrike/>", AllSingle, (0, 1)),
@@ -1361,24 +1364,38 @@ fn cascades_underline_color_independently_of_kind() {
 }
 
 #[test]
-fn reads_a_double_strike_as_two_lines_and_the_later_strike_property_wins() {
+fn reads_single_and_double_strike_independently_with_double_taking_precedence() {
     use super::Strike;
     let strike = |xml: &str| {
         let doc = parse(xml);
-        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).strike
+        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).resolved_strike()
     };
-    assert_eq!(strike("<w:dstrike/>"), Some(Strike::Double));
-    assert_eq!(strike("<w:strike/>"), Some(Strike::Single));
-    // A double strike that is off takes back a double strike, and leaves a single one.
+    let got = [
+        "<w:dstrike/>",
+        "<w:strike/>",
+        "<w:strike/><w:dstrike/>",
+        "<w:dstrike/><w:strike/>",
+        r#"<w:dstrike/><w:dstrike w:val="0"/>"#,
+        r#"<w:strike/><w:dstrike w:val="0"/>"#,
+        r#"<w:dstrike/><w:strike w:val="0"/>"#,
+        r#"<w:dstrike w:val="0"/>"#,
+        r#"<w:strike w:val="0"/>"#,
+    ]
+    .map(strike);
     assert_eq!(
-        strike(r#"<w:dstrike/><w:dstrike w:val="0"/>"#),
-        Some(Strike::None)
+        got,
+        [
+            Some(Strike::Double),
+            Some(Strike::Single),
+            Some(Strike::Double),
+            Some(Strike::Double),
+            Some(Strike::None),
+            Some(Strike::Single),
+            Some(Strike::Double),
+            Some(Strike::None),
+            Some(Strike::None),
+        ]
     );
-    assert_eq!(
-        strike(r#"<w:strike/><w:dstrike w:val="0"/>"#),
-        Some(Strike::Single)
-    );
-    assert_eq!(strike(r#"<w:dstrike w:val="0"/>"#), None);
 }
 
 #[test]
@@ -1683,6 +1700,33 @@ fn reads_a_list_level_as_written_or_by_its_octet() {
     for (value, read) in octets {
         assert_eq!(level(value, ListLevelReading::ByOctet), read, "{value}");
     }
+}
+
+#[test]
+fn gives_a_paragraph_that_names_a_list_and_no_level_the_first_level_of_the_list() {
+    let place = |xml: &str| {
+        let doc = parse(xml);
+        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).list_place()
+    };
+    let list = |id| std::num::NonZeroU32::new(id);
+    assert_eq!(
+        place(r#"<w:numPr><w:numId w:val="3"/></w:numPr>"#),
+        list(3).zip(Some(0))
+    );
+    assert_eq!(
+        place(r#"<w:numPr><w:ilvl w:val="2"/><w:numId w:val="3"/></w:numPr>"#),
+        list(3).zip(Some(2))
+    );
+    // The list 0 removes the list, a level alone names none, and a level that reads as none
+    // gives no number.
+    assert_eq!(place(r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#), None);
+    assert_eq!(place(r#"<w:numPr><w:ilvl w:val="1"/></w:numPr>"#), None);
+    let unnumbered = ParaProps {
+        numbering: Some(ListRef::of(3)),
+        numbering_level: Some(ListLevel::Unnumbered),
+        ..ParaProps::default()
+    };
+    assert_eq!(unnumbered.list_place(), None);
 }
 
 #[test]
@@ -2141,14 +2185,41 @@ fn reads_a_multiple_of_automatic_spacing_beyond_the_limit_as_the_limit() {
     };
     let limit = |n| (Some(LineSpacing::Auto(n)), vec![(Limit::LineMultiple, 1)]);
     assert_eq!(read("9223372036854775807"), limit(MAX_LINE_MULTIPLE));
-    assert_eq!(read("-9223372036854775808"), limit(-MAX_LINE_MULTIPLE));
-    // The limit itself, and a negative multiple within it, read as they are.
+    // The limit itself reads as it is; negative `w:line` reads as exact `|w:line|` twips,
+    // dropping values whose negation overflows `Length`.
     let within = |n| (Some(LineSpacing::Auto(n)), vec![]);
     assert_eq!(
         read(&MAX_LINE_MULTIPLE.to_string()),
         within(MAX_LINE_MULTIPLE)
     );
-    assert_eq!(read("-240"), within(-240));
+    assert_eq!(read("-9223372036854775808"), (None, vec![]));
+    assert_eq!(
+        read("-240"),
+        (Length::from_twips(240).map(LineSpacing::Exact), vec![])
+    );
+}
+
+#[test]
+fn reads_negative_line_spacing_as_exact_or_at_least() {
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).line
+    };
+    let exact_360 = Length::from_twips(360).map(LineSpacing::Exact);
+    let at_least_360 = Length::from_twips(360).map(LineSpacing::AtLeast);
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="auto"/>"#),
+        exact_360
+    );
+    assert_eq!(read(r#"<w:spacing w:line="-360"/>"#), exact_360);
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="atLeast"/>"#),
+        exact_360
+    );
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="exact"/>"#),
+        at_least_360
+    );
 }
 
 #[test]

@@ -196,17 +196,11 @@ impl Layout<'_> {
             let ser_ok = Clusters::of(chart, (shape.gap, PERCENT), width)
                 .and_then(|c| {
                     let (_, row_depth, _) = shape_depths(chart, shape, (c.thickness, width))?;
-                    let depths = super::surface_3d::series_label_depths(
-                        chart.bar_series().len(),
-                        row_depth.checked_mul(i64::try_from(chart.bar_series().len()).ok()?)?,
-                        Some(row_depth),
-                    )?;
-                    self.paint_series_axis_labels(
-                        chart,
-                        (width, &depths),
-                        (picture, resolved.legend_twin.right),
-                        items,
-                    )
+                    let rows = chart.bar_series().len();
+                    let floor = row_depth.checked_mul(i64::try_from(rows).ok()?)?;
+                    let depths =
+                        super::surface_3d::series_label_depths(rows, floor, Some(row_depth))?;
+                    self.paint_series_axis_labels(chart, (width, floor, &depths), picture, items)
                 })
                 .is_some();
             all &= ser_ok;
@@ -462,7 +456,8 @@ impl Layout<'_> {
         let (run_units, rise_units, lowest) = perspective_bottom_slope(picture, width)?;
         let span = Length::from_units(run_units);
         let color = self.label_color(chart.category_label_fill.as_ref());
-        let (layout, lines) = self.drawn_form(chart, names, (span, frame, lowest), lines)?;
+        let (layout, lines) =
+            self.drawn_form(chart, names, ((frame.top, span), frame, lowest), lines)?;
         let props = super::category_props(chart, chart.label_size);
         let mut items = Vec::new();
         for (idx, name) in layout.shown(names) {

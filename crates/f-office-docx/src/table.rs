@@ -409,7 +409,7 @@ pub(crate) fn style_regions(
     cell_index: usize,
     (_first, end): (usize, usize),
 ) -> Vec<Region> {
-    let look = props.look.unwrap_or(Look::DEFAULT_OMITTED);
+    let look = props.shown_look();
     let first_row_on = look.has(Look::FIRST_ROW)
         && (defined.has(Region::FirstRow)
             || (look.has(Look::FIRST_COLUMN) && defined.has(Region::NwCell))
@@ -665,6 +665,11 @@ impl PreferredWidth {
 }
 
 impl TableProps {
+    /// The look that the table shows: its own, else the look of a table without one.
+    pub(crate) fn shown_look(&self) -> Look {
+        self.look.unwrap_or(Look::DEFAULT_OMITTED)
+    }
+
     /// Overlays `other` on `self`: every property set in `other` wins. It names each field of
     /// `other`, so that a new field does not compile until it is overlaid here.
     pub fn apply(&mut self, other: &Self) {

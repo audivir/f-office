@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use f_office_paint::{
-    self as paint, GlyphRun, GradientItem, GradientStop, GroupClip, ImageItem, Page, Painted,
+    self as paint, GlyphRun, GradientItem, GradientStop, GroupClip, ImageItem, Item, Page, Painted,
     PathItem, Rect as PaintRect, Rgb, TilingItem,
 };
 use f_office_units::Length;
 use pdf_writer::types::{
-    ColorSpaceOperand, FunctionShadingType, LineJoinStyle, PaintType, TabOrder, TextRenderingMode,
-    TilingType,
+    ColorSpaceOperand, FunctionShadingType, LineJoinStyle, MaskType, PaintType, TabOrder,
+    TextRenderingMode, TilingType,
 };
 use pdf_writer::{Chunk, Content, Filter, Finish, Name, Rect, Ref, Str};
 
@@ -18,10 +18,11 @@ use crate::fonts::UsedFonts;
 use crate::images::EmittedImages;
 use crate::navigation::{PdfLink, emit_page_links};
 use crate::stream::{StreamPdf, deflate};
-use crate::structure::ItemMark;
+use crate::structure::{ItemMark, opened_group};
 use crate::{
-    Anchor, Error, FillAnchor, SideStart, Warning, Warnings, clip_commands, decimal, points,
-    printed, side_scale, stop_offset, text, to_f32, turn_entries, upright_run, upright_start,
+    Anchor, Error, FillAnchor, PdfStructureFault, SideStart, Warning, Warnings, clip_commands,
+    decimal, points, printed, side_scale, stop_offset, text, to_f32, turn_entries, upright_run,
+    upright_start,
 };
 
 /// Shared cross-page registries for streaming a PDF document.
@@ -134,10 +135,12 @@ pub(crate) struct PagePlace<'a> {
     pub(crate) page_heights: &'a [Length],
 }
 
-/// The marked content of a page: the mark of each of its items, or nothing for a page without
-/// marks, and its key in the parent tree when it has marked content of the structure.
+/// The marked content of a page: its place, counted from 0, the mark of each of its items in
+/// the order of its tags, or nothing for a page without marks, and its key in the parent tree
+/// when it has marked content of the structure.
 pub(crate) struct PageMarks<'a> {
-    pub(crate) marks: &'a [ItemMark],
+    pub(crate) page: usize,
+    pub(crate) marks: &'a [ItemMark<'a>],
     pub(crate) struct_parents: Option<i32>,
 }
 
@@ -150,15 +153,17 @@ enum PageDrawing {
     Direct,
 }
 
-/// Streams one [`Page`] straight to `state.pdf` using its pre-allocated object, emitting any
-/// link annotations targeting the page.
+/// Streams one [`Page`] straight to `state.pdf` using its pre-allocated object, with the link
+/// annotations of the links `page_links` on the page, each with its place among the links of
+/// the navigation and its key in the parent tree when the structure names it, and returns the
+/// place and the object of each annotation that it wrote.
 pub(crate) fn write_page<W: Write>(
     page: &Page,
     place: &PagePlace<'_>,
-    page_links: &[&PdfLink],
+    page_links: &[(usize, &PdfLink, Option<i32>)],
     marks: &PageMarks<'_>,
     state: &mut DocState<'_, '_, W>,
-) -> Result<(), Error> {
+) -> Result<Vec<(usize, Ref)>, Error> {
     let width = points(page.width());
     let height = points(page.height());
     if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
@@ -171,16 +176,16 @@ pub(crate) fn write_page<W: Write>(
         resources: PageResources::default(),
         bounds: PageBounds::new(width, height),
     };
-    let (content_ref, drawing) = emit_drawing(&mut ctx, page, marks.marks, state)?;
+    let (content_ref, drawing) = emit_drawing(&mut ctx, page, marks, state)?;
 
     // Emit clickable link annotations for this page (if any).
-    let annot_refs = emit_page_links(
+    let annotations = emit_page_links(
         page_links,
-        page.height(),
         place.page_refs,
         place.page_heights,
         &mut state.pdf,
     )?;
+    let annot_refs: Vec<Ref> = annotations.iter().map(|&(_, annot)| annot).collect();
 
     // Emit the Page dictionary immediately.
     let mut dict_chunk = Chunk::new();
@@ -205,7 +210,7 @@ pub(crate) fn write_page<W: Write>(
     }
     entry.finish();
     state.pdf.emit(place.leaf, &dict_chunk)?;
-    Ok(())
+    Ok(annotations)
 }
 
 /// Writes the drawing of a page and its content stream, and returns the content stream and
@@ -214,10 +219,10 @@ pub(crate) fn write_page<W: Write>(
 fn emit_drawing<W: Write>(
     ctx: &mut PageCtx,
     page: &Page,
-    marks: &[ItemMark],
+    marks: &PageMarks<'_>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(Ref, PageDrawing), Error> {
-    if marks.is_empty() {
+    if marks.marks.is_empty() {
         let mut painted = page.painted().into_iter();
         write_items(ctx, &mut painted, state)?;
         return emit_form_drawing(ctx, state);
@@ -261,23 +266,73 @@ fn emit_form_drawing<W: Write>(
     Ok((content_ref, PageDrawing::Form(form_ref)))
 }
 
-/// Writes each item of a tagged page inside the marked-content sequence of its mark. Items of
-/// one mark that follow one another share one sequence, and each sequence holds whole items, so
+/// Writes each item of a tagged page inside the marked-content sequence of its mark, and the
+/// items of a group whose mark is [`ItemMark::Group`] inside the group's clip, each inside the
+/// sequence of its own mark, which follows the group's in `marks`. Items of one mark that
+/// follow one another in one group share one sequence, and each sequence holds whole items, so
 /// that it nests with the saved states, clips and groups of its items.
 fn write_marked_items<W: Write>(
     ctx: &mut PageCtx,
     page: &Page,
-    marks: &[ItemMark],
+    marks: &PageMarks<'_>,
+    state: &mut DocState<'_, '_, W>,
+) -> Result<(), Error> {
+    let mut walk = MarkWalk {
+        marks: marks.marks.iter(),
+        page: marks.page,
+    };
+    write_marked_group(ctx, page.items(), &mut walk, state)
+}
+
+/// The marks of a tagged page not met yet, in the order of its tags, which the check of the
+/// structure made as long as the walk of the page's items, and the page's place.
+struct MarkWalk<'m> {
+    marks: std::slice::Iter<'m, ItemMark<'m>>,
+    page: usize,
+}
+
+impl<'m> MarkWalk<'m> {
+    /// The mark of the next item of the walk.
+    fn next(&mut self) -> Result<ItemMark<'m>, Error> {
+        let page = self.page;
+        self.marks
+            .next()
+            .copied()
+            .ok_or(Error::Structure(PdfStructureFault::TagCount { page }))
+    }
+}
+
+/// Writes `items`, the items of a tagged page or of a group of it whose items have marks of
+/// their own, each inside the marked-content sequence of its mark in `walk`.
+fn write_marked_group<W: Write>(
+    ctx: &mut PageCtx,
+    items: &[Item],
+    walk: &mut MarkWalk<'_>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(), Error> {
     let mut current = ItemMark::Unmarked;
-    for (item, &mark) in page.items().iter().zip(marks) {
+    for item in items {
+        let mark = walk.next()?;
         if mark != current {
             if current != ItemMark::Unmarked {
                 ctx.content.end_marked_content();
             }
             mark.open(&mut ctx.content);
             current = mark;
+        }
+        if mark == ItemMark::Group {
+            let page = walk.page;
+            let group = opened_group(item)
+                .ok_or(Error::Structure(PdfStructureFault::NotAGroup { page }))?;
+            if let Some(clip) = &group.clip {
+                begin_clip(ctx, clip)?;
+            }
+            write_marked_group(ctx, &group.items, walk, state)?;
+            if group.clip.is_some() {
+                ctx.content.restore_state();
+            }
+            current = ItemMark::Unmarked;
+            continue;
         }
         let mut painted = item.painted().into_iter();
         write_items(ctx, &mut painted, state)?;
@@ -328,7 +383,7 @@ fn write_items<W: Write>(
             Painted::Tiling(tiling) => fill_tiling(ctx, tiling, state)?,
             Painted::Image(image) => draw_image(ctx, image, state)?,
             Painted::ClipStart(clip) => draw_clipped(ctx, clip, painted, state)?,
-            Painted::LayerStart(opacity) => draw_layer(ctx, opacity, painted, state)?,
+            Painted::LayerStart(layer) => draw_layer(ctx, layer, painted, state)?,
             Painted::ClipEnd | Painted::LayerEnd => return Ok(()),
         }
     }
@@ -336,35 +391,30 @@ fn write_items<W: Write>(
 }
 
 /// Writes the items of a layer, up to its end, into a form of their own that is a transparency
-/// group, and paints that form at the layer's opacity, which an `ExtGState` gives: the items
-/// paint one over another inside the group, and the group then lies over what is under it at
-/// the opacity (ISO 32000-1, 11.6.6). The form has the page's coordinates.
+/// group, and paints that form at the layer's opacity and through its soft mask, which an
+/// `ExtGState` gives: the items paint one over another inside the group, and the group then
+/// lies over what is under it at the opacity, at each point at the share that the mask gives
+/// there (ISO 32000-1, 11.6.5 and 11.6.6). The form has the page's coordinates.
 fn draw_layer<W: Write>(
     ctx: &mut PageCtx,
-    opacity: paint::Opacity,
+    layer: paint::Layer<'_>,
     painted: &mut std::vec::IntoIter<Painted<'_>>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(), Error> {
-    let mut layer = PageCtx {
+    let mut group = PageCtx {
         width: ctx.width,
         height: ctx.height,
         content: Content::new(),
         resources: PageResources::default(),
         bounds: ctx.bounds,
     };
-    write_items(&mut layer, painted, state)?;
-    let form_bytes = deflate(&layer.content.finish())?;
-    let form_ref = state.pdf.alloc();
-    let mut form_chunk = Chunk::new();
-    let mut form = form_chunk.form_xobject(form_ref, &form_bytes);
-    form.filter(Filter::FlateDecode);
-    form.bbox(layer.bounds.to_rect());
-    form.group().transparency();
-    write_resources(form.resources(), &layer.resources);
-    form.finish();
-    state.pdf.emit(form_ref, &form_chunk)?;
-    ctx.bounds = layer.bounds;
-    let gs_ref = state.opacity_gstate(opacity.share())?;
+    write_items(&mut group, painted, state)?;
+    let form_ref = group_form(group.content, &group.resources, group.bounds, false, state)?;
+    ctx.bounds = group.bounds;
+    let gs_ref = match layer.mask {
+        None => state.opacity_gstate(layer.opacity.share())?,
+        Some(mask) => masked_gstate(ctx, layer.opacity, mask, state)?,
+    };
     let gs_name = ctx.resources.gstates.intern("Gs", gs_ref);
     let form_name = ctx.resources.xobjects.intern("Fm", form_ref);
     ctx.content.save_state();
@@ -374,12 +424,95 @@ fn draw_layer<W: Write>(
     Ok(())
 }
 
+/// Streams `content` with its resources as a form that is a transparency group, with `bounds`
+/// as its box, and returns the form's reference. The group of a soft mask, `in_rgb`, names
+/// `DeviceRGB` as its color space, in which a luminosity mask's backdrop and gray are given.
+fn group_form<W: Write>(
+    content: Content,
+    resources: &PageResources,
+    bounds: PageBounds,
+    in_rgb: bool,
+    state: &mut DocState<'_, '_, W>,
+) -> Result<Ref, Error> {
+    let form_bytes = deflate(&content.finish())?;
+    let form_ref = state.pdf.alloc();
+    let mut form_chunk = Chunk::new();
+    let mut form = form_chunk.form_xobject(form_ref, &form_bytes);
+    form.filter(Filter::FlateDecode);
+    form.bbox(bounds.to_rect());
+    let mut group = form.group();
+    group.transparency();
+    if in_rgb {
+        group.color_space().device_rgb();
+    }
+    group.finish();
+    write_resources(form.resources(), resources);
+    form.finish();
+    state.pdf.emit(form_ref, &form_chunk)?;
+    Ok(form_ref)
+}
+
+/// Streams the `ExtGState` of a layer at `opacity` with the soft mask `mask`, whose items go
+/// into a form of their own with the page's coordinates, and returns its reference. Each
+/// masked layer has its own.
+fn masked_gstate<W: Write>(
+    ctx: &PageCtx,
+    opacity: paint::Opacity,
+    mask: &paint::SoftMask,
+    state: &mut DocState<'_, '_, W>,
+) -> Result<Ref, Error> {
+    let mut items = PageCtx {
+        width: ctx.width,
+        height: ctx.height,
+        content: Content::new(),
+        resources: PageResources::default(),
+        bounds: PageBounds::new(points(ctx.width), points(ctx.height)),
+    };
+    write_items(&mut items, &mut mask.painted().into_iter(), state)?;
+    let form_ref = group_form(items.content, &items.resources, items.bounds, true, state)?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "opacity share is at most 100,000"
+    )]
+    let alpha = opacity.share() as f32 / f_office_units::scale::DRAWING_WHOLE as f32;
+    let id = state.pdf.alloc();
+    let mut chunk = Chunk::new();
+    let mut gstate = chunk.ext_graphics(id);
+    gstate
+        .non_stroking_alpha(alpha)
+        .stroking_alpha(alpha)
+        .alpha_source(false);
+    let mut soft_mask = gstate.soft_mask();
+    soft_mask.group(form_ref);
+    if mask.kind == paint::MaskKind::Alpha {
+        soft_mask.subtype(MaskType::Alpha);
+    } else {
+        // A luminosity mask.
+        let Rgb { r, g, b } = mask.backdrop;
+        let backdrop = [r, g, b].map(|channel| f32::from(channel) / 255.0);
+        soft_mask.subtype(MaskType::Luminosity).backdrop(backdrop);
+    }
+    soft_mask.finish();
+    gstate.finish();
+    state.pdf.emit(id, &chunk)?;
+    Ok(id)
+}
+
 fn draw_clipped<W: Write>(
     ctx: &mut PageCtx,
     clip: &GroupClip,
     painted: &mut std::vec::IntoIter<Painted<'_>>,
     state: &mut DocState<'_, '_, W>,
 ) -> Result<(), Error> {
+    begin_clip(ctx, clip)?;
+    let res = write_items(ctx, painted, state);
+    ctx.content.restore_state();
+    res
+}
+
+/// Saves the graphics state and sets `clip`, inside which the items of a group paint until the
+/// state is restored.
+fn begin_clip(ctx: &mut PageCtx, clip: &GroupClip) -> Result<(), Error> {
     let anchor = crate::clip_anchor(ctx.width, ctx.height, &clip.commands);
     let cleaned = paint::fill_commands(&clip.commands);
     let filled = clip_commands(&cleaned);
@@ -394,9 +527,7 @@ fn draw_clipped<W: Write>(
         paint::FillRule::EvenOdd => ctx.content.clip_even_odd().end_path(),
     };
     ctx.content.transform(anchor.undone_matrix());
-    let res = write_items(ctx, painted, state);
-    ctx.content.restore_state();
-    res
+    Ok(())
 }
 
 fn fill_rect(ctx: &mut PageCtx, rect: &PaintRect) {
@@ -1095,7 +1226,8 @@ fn prepare_groups<'a, W: Write>(
         }
         // Multi-glyph clusters and empty-text groups (such as stacked COLR v0 color emoji layers
         // after layer 0) wrap in `/ActualText` so PDF text extraction yields the exact cluster
-        // string (or `""`) rather than U+FFFD or a reused CID's `/ToUnicode` text.
+        // string (or `""`) rather than U+FFFD, and so does a glyph whose code writes another
+        // text in `/ToUnicode` (a second text of a CFF font's glyph).
         let use_actual_text = any_actual || multi || group_text.is_empty();
         out.push(PreparedGroup {
             glyphs,

@@ -301,6 +301,16 @@ impl DriveBinding {
         }
         self.unanswered.push(save);
     }
+
+    /// Ends the wait of a close or a quit for the window's edits to reach Drive, after the saves
+    /// or the room stopped before they got there, and says what follows: the window stays open,
+    /// and a quit stops, so that the next request to close or quit asks the person.
+    fn end_wait(&mut self) -> SaveEnd {
+        match std::mem::take(&mut self.after_save) {
+            AfterSave::Quit(_) => SaveEnd::StopQuit,
+            AfterSave::Stay | AfterSave::Close => SaveEnd::Nothing,
+        }
+    }
 }
 
 /// What a check found on the site.
@@ -419,7 +429,8 @@ impl DesktopHost {
         self.autosave_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AUTOSAVE_DEBOUNCE).await;
             let _ = this.update(cx, |hosted, cx| {
-                hosted.host_mut().save_to_drive(&view, cx);
+                // No close or quit waits for this save.
+                let _ = hosted.host_mut().save_to_drive(&view, cx);
             });
         }));
     }
@@ -445,7 +456,8 @@ impl DesktopHost {
         binding.state = SaveState::Going;
         binding.reason = None;
         self.cancel_autosave_timer();
-        self.save_to_drive(view, cx);
+        // No close or quit waits for this save.
+        let _ = self.save_to_drive(view, cx);
         cx.notify();
     }
 
@@ -456,6 +468,7 @@ impl DesktopHost {
     /// is there or the document cannot be written. A window that follows the room's shared
     /// document sends its edits to the room now instead, and its save runs while the room has
     /// not stored them on a connection that it greeted.
+    #[must_use]
     fn save_to_drive(
         &mut self,
         view: &Entity<EditorView>,
@@ -599,16 +612,19 @@ impl DesktopHost {
             }
         };
         if !stored {
-            return match std::mem::take(&mut binding.after_save) {
-                AfterSave::Quit(_) => SaveEnd::StopQuit,
-                AfterSave::Stay | AfterSave::Close => SaveEnd::Nothing,
-            };
+            return binding.end_wait();
         }
         if dirty {
             // An edit came during the save: its own timer saves it, unless it asked already, or
-            // the window waits to close.
-            if binding.follow_up || !matches!(binding.after_save, AfterSave::Stay) {
-                self.save_to_drive(view, cx);
+            // the window waits to close. A wait whose next save cannot start ends, as when the
+            // person's role allows no edits any more.
+            if (binding.follow_up || !matches!(binding.after_save, AfterSave::Stay))
+                && !self.save_to_drive(view, cx)
+            {
+                return self
+                    .drive
+                    .as_mut()
+                    .map_or(SaveEnd::Nothing, DriveBinding::end_wait);
             }
             return SaveEnd::Nothing;
         }
@@ -672,16 +688,28 @@ impl DesktopHost {
     /// checks stop, and the window keeps its document, with its unsaved edits, as a new document
     /// of this computer.
     fn lose_drive_access(&mut self, cx: &mut Context<HostedView<Self>>) {
-        let Some(binding) = self.drive.take() else {
+        let Some(mut binding) = self.drive.take() else {
             return;
         };
         self.cancel_autosave_timer();
-        if matches!(binding.after_save, AfterSave::Quit(_)) {
+        if matches!(binding.end_wait(), SaveEnd::StopQuit) {
             cx.defer(|cx| finish_quit_sequence(cx, false));
         }
         account::show_notice(AccountNotice::AccessEnded, cx);
         crate::chrome::schedule_refresh_native_menus(cx);
         cx.notify();
+    }
+
+    /// Ends the wait of a close or a quit for the window's edits to reach Drive
+    /// ([`DriveBinding::end_wait`]), after the room stopped before it stored them: the window
+    /// stays open, and a quit stops after the effects of the moment.
+    fn end_drive_wait(&mut self, cx: &mut Context<HostedView<Self>>) {
+        let Some(binding) = self.drive.as_mut() else {
+            return;
+        };
+        if matches!(binding.end_wait(), SaveEnd::StopQuit) {
+            cx.defer(|cx| finish_quit_sequence(cx, false));
+        }
     }
 
     /// Takes the name that the site keeps of the window's Drive file as its title.
@@ -1093,7 +1121,8 @@ fn take_unanswered_save(
         binding.reason = None;
     }
     host.take_drive_name(&file.item.name, window);
-    host.save_to_drive(&view, cx);
+    // No close or quit waits at a check.
+    let _ = host.save_to_drive(&view, cx);
     host.room_moved(&view, cx);
 }
 
@@ -1202,9 +1231,9 @@ pub(super) fn detach_drive_windows(cx: &mut App) {
             hosted.update(cx, |hosted, cx| {
                 let view = hosted.view().clone();
                 let host = hosted.host_mut();
-                if let Some(binding) = host.drive.take() {
+                if let Some(mut binding) = host.drive.take() {
                     host.cancel_autosave_timer();
-                    stop_quit |= matches!(binding.after_save, AfterSave::Quit(_));
+                    stop_quit |= matches!(binding.end_wait(), SaveEnd::StopQuit);
                     // The window leaves its file's live room, and with it the room's people.
                     view.update(cx, |view, cx| {
                         view.set_remote_presences(Vec::new(), true, cx)

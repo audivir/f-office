@@ -274,13 +274,14 @@ impl ParsedDocx {
         let mut reading = self.reading_again(&mut warnings);
         let mut read = ChildBlocks::new(&self.main);
         let mut owners = Vec::new();
+        let window_nodes: Vec<_> = nodes.iter().map(|&(node, _)| node).collect();
         let asked = parts::read_with(&doc, (&self.main, root), &mut reading, |reader, _| {
             reader.open_comment_ranges(open);
             for (node, at) in nodes {
                 read.read_child(reader, node);
                 owners.resize(read.block_count(), at);
             }
-            read.resolve_fields(reader, self.reader)
+            read.resolve_fields(reader, &window_nodes, self.reader)
         });
         let settled = read.settled();
         let Some((mut blocks, ended)) = read.into_ended() else {

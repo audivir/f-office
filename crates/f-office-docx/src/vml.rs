@@ -1131,7 +1131,7 @@ fn image_color(reader: &mut PartReader, data: NodeId) -> ImageColor {
     if unsupported {
         reader.feature_not_supported(Feature::VmlPictureColors);
     }
-    ImageColor::from_effects(effects)
+    ImageColor::from_vml_effects(effects)
 }
 
 /// The CSS properties of one axis of a VML shape's place, with the tables of their keywords.
@@ -1819,7 +1819,11 @@ pub(super) fn look_with_geometry(
     // attributes (ECMA-376 Part 4, 14.1.2.21). A color that does not read counts as missing,
     // with a warning.
     let stroke = doc.child(shape, V, "stroke");
+    let kind_stroke = kind.and_then(|k| doc.child(k, V, "stroke"));
     let stroke_attribute = |name: &str| stroke.and_then(|s| doc.attribute(s, None, name));
+    let inherited_stroke_attribute = |name: &str| {
+        stroke_attribute(name).or_else(|| kind_stroke.and_then(|s| doc.attribute(s, None, name)))
+    };
     let is_stroked = outlined(doc, shape)
         && on_unless_off(path_attribute(doc, nodes, "strokeok"))
         && (attribute("stroked").is_some()
@@ -1836,7 +1840,11 @@ pub(super) fn look_with_geometry(
             .unwrap_or(VML_STROKE_WEIGHT);
         (color, width)
     });
-    let look = ShapeLook::plain(geometry, fill, line).with_fill_opacity(fill_opacity);
+    let dashstyle = inherited_stroke_attribute("dashstyle");
+    let endcap = inherited_stroke_attribute("endcap");
+    let look = ShapeLook::plain(geometry, fill, line)
+        .with_fill_opacity(fill_opacity)
+        .with_vml_dash(dashstyle, endcap);
     match (gradient_kind, fill_child) {
         (Some(radial), Some(fill_node)) => {
             gradient::apply_vml_gradient(reader, shape, fill_node, radial, look)

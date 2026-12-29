@@ -16,7 +16,7 @@ use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::EditorShell;
 use f_office_editor::chrome::browser_keys::{KeyHost, set_test_key_host};
 use f_office_editor::contract::DocHost as _;
-use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::doc::load_test_fonts;
 use f_office_editor::export::DocumentRevision;
 use f_office_editor::host::desktop::config::DesktopConfigStore;
 use f_office_editor::host::desktop::platform::TempDesktopPlatform;
@@ -128,7 +128,7 @@ pub fn open_desktop_rig<'a>(
         );
     });
 
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     assert!(face_count > 0, "desktop tests need system fonts");
     let families = font_families(&fonts);
     let (doc, viewport) =

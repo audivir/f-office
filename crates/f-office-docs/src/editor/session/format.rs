@@ -98,6 +98,27 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
     )
 }
 
+/// The properties that give text the font `family`: its Latin slots, and the East Asian slot too
+/// for an East Asian font.
+pub(in crate::editor) fn font_family(family: &str, is_east_asian: bool) -> Vec<RunProperty> {
+    let mut slots = vec![FontSlot::Ascii, FontSlot::HighAnsi];
+    if is_east_asian {
+        slots.push(FontSlot::EastAsian);
+    }
+    slots
+        .into_iter()
+        .map(|slot| RunProperty::Font(slot, Some(family.to_owned())))
+        .collect()
+}
+
+/// The properties that give text the size `half_points`, also its complex script text.
+pub(in crate::editor) fn font_size(half_points: u32) -> Vec<RunProperty> {
+    vec![
+        RunProperty::Size(Some(half_points)),
+        RunProperty::SizeComplexScript(Some(half_points)),
+    ]
+}
+
 /// Puts the formatting `pending`, which the next typed text takes, on top of `shown`.
 pub(super) fn overlay(shown: &mut SelectionFormat, pending: &[RunProperty]) {
     let state = |on: Option<bool>| {
@@ -114,6 +135,7 @@ pub(super) fn overlay(shown: &mut SelectionFormat, pending: &[RunProperty]) {
             RunProperty::Strike(on) => shown.strike = state(*on),
             RunProperty::Underline(line) => {
                 shown.underline = state(line.map(|line| line != Underline::None));
+                shown.underline_kind = Some(line.unwrap_or_default());
             }
             RunProperty::VerticalAlign(place) => shown.vertical_align = *place,
             RunProperty::Font(FontSlot::Ascii, family) => shown.font_family.clone_from(family),
@@ -373,17 +395,9 @@ impl<H: SourceHost> EditorSession<H> {
     /// Latin slots and, for an East Asian font, the East Asian slot too, as Word gives it; a
     /// font that the host has no face for yet waits for one ([`WaitingFont`]).
     fn set_font_family(&mut self, family: String) -> Result<CommandOutcome, EditRefusal> {
-        let east_asian = self.host.east_asian_family(&family);
-        let mut slots = vec![FontSlot::Ascii, FontSlot::HighAnsi];
-        if east_asian == Some(true) {
-            slots.push(FontSlot::EastAsian);
-        }
+        let east_asian = self.document.host.east_asian_family(&family);
         let target = self.character_target(true);
-        let outcome = self.format_characters(
-            (slots.into_iter())
-                .map(|slot| RunProperty::Font(slot, Some(family.clone())))
-                .collect(),
-        )?;
+        let outcome = self.format_characters(font_family(&family, east_asian == Some(true)))?;
         if east_asian.is_none() {
             // The text that took the font keeps its ends; at a caret, the place takes the text
             // typed there.
@@ -403,7 +417,7 @@ impl<H: SourceHost> EditorSession<H> {
             self.waiting_fonts.push(WaitingFont {
                 family,
                 range,
-                revision: self.revision,
+                revision: self.document.revision,
             });
         }
         Ok(outcome)
@@ -415,7 +429,7 @@ impl<H: SourceHost> EditorSession<H> {
     pub(super) fn give_waiting_east_asian_fonts(&mut self) -> Result<bool, EditRefusal> {
         let mut changed = false;
         for waiting in std::mem::take(&mut self.waiting_fonts) {
-            match self.host.east_asian_family(&waiting.family) {
+            match self.document.host.east_asian_family(&waiting.family) {
                 None => {
                     self.waiting_fonts.push(waiting);
                     continue;
@@ -432,7 +446,7 @@ impl<H: SourceHost> EditorSession<H> {
             if is_empty(waiting.range) || !self.asks_for(waiting.range, &waiting.family) {
                 continue;
             }
-            let mode = if self.revision == waiting.revision {
+            let mode = if self.document.revision == waiting.revision {
                 HistoryMode::Join
             } else {
                 HistoryMode::New
@@ -499,10 +513,7 @@ impl<H: SourceHost> EditorSession<H> {
     }
 
     fn set_font_size(&mut self, size: u32) -> Result<CommandOutcome, EditRefusal> {
-        self.format_characters(vec![
-            RunProperty::Size(Some(size)),
-            RunProperty::SizeComplexScript(Some(size)),
-        ])
+        self.format_characters(font_size(size))
     }
 
     /// Removes the direct formatting of the characters (`Ctrl+Space`), or at a caret the

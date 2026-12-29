@@ -37,10 +37,16 @@ pub(super) struct PassOutput {
     /// its header and footer are stamped: after the drawings behind the text and the page's
     /// own fills, at the places that the groups of its cells leave them.
     pub(super) page_body_places: Vec<super::page_items::BodyPlaces>,
+    /// The item source of each item of each finished page, one for each of its items: of its
+    /// body's items until its header and footer are stamped, and of all its items after.
+    pub(super) page_sources: Vec<Vec<crate::item_sources::ItemSource>>,
     /// The uniform vertical alignment shift applied to each finished page's body items and lines
     /// (`Some(ZERO)` when unshifted, `Some(dy)` for `center`/`bottom`, `None` for non-uniform
     /// `both` justification).
     pub(super) page_vertical_shifts: Vec<Option<Length>>,
+    /// The page move of each finished page, which the next pass lays the page out at
+    /// (**Page moves**).
+    pub(super) page_moves: Vec<Option<super::pages::PageMove>>,
     /// The section and number of each finished page.
     pub(super) page_infos: Vec<PageInfo>,
     /// The formatted page number text of each finished page (respecting section restarts,
@@ -90,8 +96,8 @@ pub(super) struct PassOutput {
     /// The number of the last chapter heading of the body so far, for page numbers that
     /// start with a chapter number.
     pub(super) chapter_number: Option<i64>,
-    /// The body lines counted for line numbers, and the page of the last one.
-    pub(super) line_count: (i64, usize),
+    /// The body lines counted for line numbers, and the page of the last one (if any on this pass).
+    pub(super) line_count: (i64, Option<usize>),
     /// The tables whose rows the layout of this story started so far, nested tables too,
     /// which number the cells of the line records.
     pub(super) tables: usize,
@@ -99,6 +105,12 @@ pub(super) struct PassOutput {
     /// started, by its number of [`Self::tables`], in the order of the starts: a table that a
     /// rewound trial starts again has a later entry of the same number.
     pub(super) table_columns: Vec<super::TableColumns>,
+    /// The cells of the rows of each table whose rows the layout of this story started, as
+    /// [`Self::table_columns`] keeps their widths.
+    pub(super) table_cells: Vec<super::TableCells>,
+    /// The figures that the items of this story's paragraphs showed, which their item sources
+    /// name by their places here. A figure that a rewound trial drew stays, named by no item.
+    pub(super) figures: Vec<crate::item_sources::Figure>,
     /// The footnotes numbered so far.
     pub(super) notes: super::notes::NoteNumbers,
     /// The warnings of this layout and of the stories that it holds.
@@ -115,10 +127,10 @@ pub(super) struct PassOutput {
 /// ([`super::columns::RowMark`]). A bookmark keeps the value of its first record in the
 /// layout that the pass keeps.
 pub(super) struct BookmarkRecord<V> {
-    /// The value of each bookmark, by its name.
-    values: HashMap<String, V>,
-    /// The names, in the order of their first record.
-    names: Vec<String>,
+    /// The value of each bookmark, by its case-folded name.
+    values: HashMap<crate::bookmark::BookmarkKey, V>,
+    /// The keys, in the order of their first record.
+    names: Vec<crate::bookmark::BookmarkKey>,
 }
 
 impl<V> Default for BookmarkRecord<V> {
@@ -134,11 +146,12 @@ impl<V> BookmarkRecord<V> {
     /// Records the value that `value` gives for the bookmark `name`, unless the bookmark has
     /// one.
     pub(super) fn record(&mut self, name: &str, value: impl FnOnce() -> V) {
-        if self.values.contains_key(name) {
+        let key = crate::bookmark::BookmarkKey::new(name);
+        if self.values.contains_key(&key) {
             return;
         }
-        self.values.insert(name.to_owned(), value());
-        self.names.push(name.to_owned());
+        self.values.insert(key.clone(), value());
+        self.names.push(key);
     }
 
     /// The number of the bookmarks recorded, which a mark keeps.
@@ -149,14 +162,14 @@ impl<V> BookmarkRecord<V> {
     /// Takes back the records after the first `count`.
     pub(super) fn take_back(&mut self, count: usize) {
         while self.names.len() > count {
-            if let Some(name) = self.names.pop() {
-                self.values.remove(&name);
+            if let Some(key) = self.names.pop() {
+                self.values.remove(&key);
             }
         }
     }
 
-    /// The value of each bookmark, by its name, for the next pass.
-    pub(super) fn into_values(self) -> HashMap<String, V> {
+    /// The value of each bookmark, by its case-folded name, for the next pass.
+    pub(super) fn into_values(self) -> HashMap<crate::bookmark::BookmarkKey, V> {
         self.values
     }
 }
@@ -261,6 +274,17 @@ impl PassOutput {
     pub(super) fn drawing(&self, index: DrawingIndex) -> Option<&Rc<InlineDrawing>> {
         self.drawings.get(index.get())
     }
+
+    /// Keeps the figure `figure`, and gives the identifier that an item source names it by;
+    /// none when the figures are more than an identifier counts.
+    pub(super) fn add_figure(
+        &mut self,
+        figure: crate::item_sources::Figure,
+    ) -> Option<crate::item_sources::FigureId> {
+        let id = crate::item_sources::FigureId::new(self.figures.len())?;
+        self.figures.push(figure);
+        Some(id)
+    }
 }
 
 #[cfg(test)]
@@ -273,14 +297,18 @@ mod tests {
     fn keeps_the_first_record_of_a_bookmark_and_takes_back_the_later_ones() {
         let mut record = BookmarkRecord::default();
         record.record("a", || 1);
-        record.record("a", || 2);
+        record.record("A", || 2);
         let count = record.count();
         record.record("b", || 3);
         record.record("a", || 4);
         assert_eq!(record.count(), 2);
         record.take_back(count);
         record.record("c", || 5);
-        let mut values: Vec<(String, i32)> = record.into_values().into_iter().collect();
+        let mut values: Vec<(String, i32)> = record
+            .into_values()
+            .into_iter()
+            .map(|(key, value)| (key.into_original(), value))
+            .collect();
         values.sort_unstable();
         assert_eq!(values, [("a".to_owned(), 1), ("c".to_owned(), 5)]);
     }
@@ -298,12 +326,12 @@ mod tests {
     fn a_story_has_its_own_output_and_its_warnings_join_its_holder() {
         let mut body = PassOutput {
             tables: 2,
-            line_count: (3, 1),
+            line_count: (3, Some(1)),
             ..PassOutput::default()
         };
         body.warnings.push(substituted());
         let mut story = PassOutput::for_story();
-        assert_eq!((story.tables, story.line_count), (0, (0, 0)));
+        assert_eq!((story.tables, story.line_count), (0, (0, None)));
         assert!(story.warnings.is_empty());
         story.warnings.push(substituted());
         story.warnings.push(substituted());

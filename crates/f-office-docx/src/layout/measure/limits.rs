@@ -7,7 +7,7 @@
 use f_office_units::Length;
 
 use super::gap_minimums;
-use super::structures::last_italic_correction;
+use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{LimitMark, LimitSide};
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
@@ -35,6 +35,7 @@ pub(in crate::layout) fn mark(
 ) {
     match mark {
         LimitMark::Start(side) => {
+            close_italic_box(shaper, pieces);
             let lengths = shaper.limit_lengths(props, side == LimitSide::Lower);
             let leading = shaper.equation_leading(props).unwrap_or(Length::ZERO);
             let before_base = pieces.len();
@@ -119,11 +120,11 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, limit: 
 }
 
 /// Shifts the limit pieces vertically below or above the base's ink and sets their line room to
-/// their drawn ink plus `MathLeading`. A lower limit's baseline drops `baseline_min` below the
-/// base's baseline, or further so that its ink stands `gap_min` below the base's ink. An upper
-/// limit rises so that the lower of its ink bottom and its own baseline stands `baseline_min`
-/// above the base's ink: a mark whose ink ends above its baseline, such as a dot above, keeps
-/// that room under its ink.
+/// their drawn ink plus `MathLeading`. A lower limit drops below the lower of the base's ink
+/// bottom and its own baseline, by `baseline_min` or further so that its ink stands `gap_min`
+/// below that point. An upper limit rises so that the lower of its ink bottom and its own
+/// baseline stands `baseline_min` above the higher of the base's ink top and its own baseline:
+/// a mark whose ink ends above its baseline, such as a dot above, keeps that room under its ink.
 fn shift_limit(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
@@ -152,15 +153,16 @@ fn shift_limit(
         gap_minimums::exact_ink(shaper, lim_span).unwrap_or((lim_low, lim_high));
     let (drawn_by, exact_by) = match side {
         LimitSide::Lower => (
-            (step(exact_base_low)
+            (step(exact_base_low).min(base_rise)
                 - step(drawn_baseline_min)
                     .max((step(exact_lim_high) - base_rise) + step(drawn_gap_min)))
                 - base_rise,
-            (exact_base_low - baseline_min.max((exact_lim_high - rise) + gap_min)) - rise,
+            (exact_base_low.min(rise) - baseline_min.max((exact_lim_high - rise) + gap_min)) - rise,
         ),
         LimitSide::Upper => (
-            (step(exact_base_high) + step(drawn_baseline_min)) - step(exact_lim_low).min(base_rise),
-            (exact_base_high + baseline_min) - exact_lim_low.min(rise),
+            (step(exact_base_high).max(base_rise) + step(drawn_baseline_min))
+                - step(exact_lim_low).min(base_rise),
+            (exact_base_high.max(rise) + baseline_min) - exact_lim_low.min(rise),
         ),
     };
     if let Some(part) = pieces.get_mut(lim_range) {
@@ -284,5 +286,30 @@ mod tests {
             (win_rise + win_rest - exact_rise).units().abs() < dot,
             "exact position stays within 1 dot of unsnapped baseline"
         );
+    }
+
+    #[test]
+    fn lower_limit_drops_from_baseline_when_base_ink_ends_above_it() {
+        let rise_of = |base: &str| {
+            let xml = format!(
+                r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:limLow><m:e><m:r><m:t>{base}</m:t></m:r></m:e><m:lim><m:r><m:t>i</m:t></m:r></m:lim></m:limLow></m:oMath></w:p></w:hdr>"#
+            );
+            super::super::tests::measured(&xml, &FakeMath, Clone::clone, |layout, pieces| {
+                pieces
+                    .iter()
+                    .filter_map(|piece| match piece {
+                        Piece::Glyph(glyph) => {
+                            let face = layout.shaper.faces().get(glyph.face)?;
+                            Some(face.rise.units())
+                        }
+                        _ => None,
+                    })
+                    .nth(1)
+                    .expect("lower limit glyph")
+            })
+        };
+        // `x` has ink bottom at 0; `\u{2d9}` (dot above) has ink bottom at +500 above baseline.
+        // Both drop the lower limit from the baseline (0), never above it.
+        assert_eq!(rise_of("\u{2d9}"), rise_of("x"));
     }
 }

@@ -2,11 +2,9 @@
 //! ellipse, rectangular Chebyshev distance, or shape-contour ray-to-boundary, masked by the
 //! 8-sample antialiased coverage of the shape's fill outline.
 
+use crate::params::GRADIENT_STOP_END;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels, rasterize_outline};
 use crate::{DrawError, Gradient, GradientKind, GradientStop};
-
-/// The end of the stop-position axis (`1_000_000` millionths).
-const STOP_END: f64 = 1_000_000.0;
 
 /// The RGBA pixels of `gradient` in a picture of `size`.
 pub(crate) fn draw((width, height): (u32, u32), gradient: &Gradient) -> Result<Vec<u8>, DrawError> {
@@ -136,7 +134,7 @@ pub(crate) fn sample_stops(stops: &[GradientStop], t: f64) -> [u8; 4] {
     let (Some(&first), Some(&last)) = (stops.first(), stops.last()) else {
         return [0, 0, 0, 0];
     };
-    let pos = (t * STOP_END).clamp(0.0, STOP_END);
+    let pos = (t * GRADIENT_STOP_END).clamp(0.0, GRADIENT_STOP_END);
     if pos <= f64::from(first.place) {
         return first.rgba;
     }

@@ -584,6 +584,9 @@ pub struct Profile {
     /// The time zone of the machine in minutes east of UTC (`zone_minutes`), or none when no
     /// layer gives one.
     zone_minutes: Option<i32>,
+    /// The decimal mark of the numbers of the machine (`number_separators`), a point when no
+    /// layer gives one.
+    decimal_mark: char,
     /// The screen of the machine (`screen`), when a quirk draws on its pixels.
     screen: Option<crate::configuration::ScreenPixels>,
     /// Configured proofing languages for automatic hyphenation, or none to use the target
@@ -793,6 +796,7 @@ impl Profile {
             symbol_fonts,
             file_metrics,
             zone_minutes,
+            decimal_mark: number_separators.unwrap_or_default().decimal(),
             screen,
             proofing_languages,
             sea_line_break,
@@ -909,6 +913,12 @@ impl Profile {
         crate::text::StandInLines::of(&self.quirks)
     }
 
+    /// Which faces the target makes bold itself, which only the font choice reads.
+    #[must_use]
+    pub(crate) const fn bold_faces(&self) -> crate::text::BoldFaces {
+        crate::text::BoldFaces::of(&self.quirks)
+    }
+
     /// How the target's PDF writer writes the page size. Only the output stage reads it.
     #[must_use]
     pub const fn writer(&self) -> Writer {
@@ -941,6 +951,11 @@ impl Profile {
                 self.zone_minutes.ok_or(Error::Missing("zone_minutes"))
             }
         }
+    }
+
+    /// The decimal mark of the numbers of the machine, in the words of balloons.
+    pub(crate) const fn decimal_mark(&self) -> char {
+        self.decimal_mark
     }
 
     /// The layout device, which only the layout reads. See `src/grid.rs`.

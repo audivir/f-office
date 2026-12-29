@@ -379,7 +379,8 @@ fn classify_warning(
             Some("Original embedded image kept"),
             count,
         ),
-        Warning::SignatureBroken | Warning::NoteKept => {}
+        // These change nothing that the pages show.
+        Warning::SignatureBroken | Warning::NoteKept | Warning::UntaggedPage { .. } => {}
     }
 }
 
@@ -667,6 +668,38 @@ mod tests {
                 count: 2,
             }]
         );
+    }
+
+    /// Numbers that a browser formats for Arabic locales with European digits carry the Arabic
+    /// letter mark after the percent sign (`ar-SA`) and before the minus sign (`ar-EG`). Carlito
+    /// lacks the mark, and no target draws its missing glyph or warns of it.
+    #[test]
+    fn the_arabic_letter_mark_of_a_number_gives_no_missing_glyph() {
+        let body = format!(
+            "<w:p><w:pPr>{CARLITO_RUN}</w:pPr><w:r>{CARLITO_RUN}<w:t>18%\u{061C} \u{061C}-18</w:t></w:r></w:p>"
+        );
+        let bytes = docx_with(&body, false);
+        let fonts = carlito();
+        for target in crate::Target::all() {
+            let mut options = Options {
+                configuration: crate::Configuration::of(target),
+                ..Options::base()
+            };
+            options
+                .configuration
+                .fonts
+                .installed
+                .insert("Carlito".to_owned(), true);
+            let opened = Document::open(&bytes, &fonts, &options).unwrap();
+            let missing = opened.warnings.iter().any(|(warning, _)| {
+                matches!(
+                    warning,
+                    Warning::Docx(f_office_docx::Warning::GlyphMissing { .. })
+                )
+            });
+            assert!(!missing, "{target:?}: {:?}", opened.warnings);
+            assert_eq!(opened.value.fidelity().missing_glyphs, [], "{target:?}");
+        }
     }
 
     #[test]

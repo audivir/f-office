@@ -30,7 +30,7 @@ pub mod roundtrip;
 /// beside the pages of its display list.
 #[must_use]
 pub fn pdf_navigation(document: &Document) -> PdfNavigation {
-    crate::pdf_nav::build(document)
+    crate::pdf_nav::build(document).0
 }
 
 /// The exact place of every line of the body, the headers and the footers of `document`,

@@ -49,24 +49,24 @@
   color-scheme: light dark;
   font-family: var(--font-sans);
   --f-office-radius: 0.75rem;
-  --f-office-background: light-dark(#f7f8fc, #141416);
-  --f-office-foreground: light-dark(#1d1d1f, #ecebe8);
-  --f-office-card: light-dark(#ffffff, #232327);
+  --f-office-background: light-dark(#fafaf9, #0f0e0d);
+  --f-office-foreground: light-dark(#0f0e0d, #fafaf9);
+  --f-office-card: light-dark(#ffffff, #1a1918);
   --f-office-card-foreground: var(--f-office-foreground);
-  --f-office-popover: light-dark(#ffffff, #232327);
+  --f-office-popover: light-dark(#ffffff, #1a1918);
   --f-office-popover-foreground: var(--f-office-foreground);
-  --f-office-primary: light-dark(#4137c8, #d697ff);
-  --f-office-primary-foreground: light-dark(#ffffff, #1f0b3a);
-  --f-office-secondary: light-dark(#eceef5, #2a2a2f);
+  --f-office-primary: light-dark(#0f0e0d, #fafaf9);
+  --f-office-primary-foreground: light-dark(#fafaf9, #0f0e0d);
+  --f-office-secondary: light-dark(#f1f0ef, #242322);
   --f-office-secondary-foreground: var(--f-office-foreground);
-  --f-office-muted: light-dark(#eceef5, #2a2a2f);
-  --f-office-muted-foreground: light-dark(#5a5d68, #b3b2ab);
-  --f-office-accent: light-dark(rgb(29 29 31 / 0.07), rgb(236 235 232 / 0.09));
+  --f-office-muted: light-dark(#f1f0ef, #242322);
+  --f-office-muted-foreground: light-dark(#6a6967, #a3a2a0);
+  --f-office-accent: light-dark(rgb(15 14 13 / 0.07), rgb(250 250 249 / 0.09));
   --f-office-accent-foreground: var(--f-office-foreground);
-  --f-office-border: light-dark(#dcdfe8, #36363c);
-  --f-office-input: light-dark(#dcdfe8, #36363c);
-  --f-office-ring: light-dark(#4137c8, #d697ff);
-  --f-office-drop: light-dark(#f3f1fe, #221c33);
+  --f-office-border: light-dark(#dfdedc, #32312f);
+  --f-office-input: light-dark(#dfdedc, #32312f);
+  --f-office-ring: light-dark(#0f0e0d, #fafaf9);
+  --f-office-drop: light-dark(#f4f3f2, #1f1e1d);
   --f-office-fidelity-exact-bg: light-dark(#ecfdf3, #0f291c);
   --f-office-fidelity-exact-fg: light-dark(#166534, #86efac);
   --f-office-fidelity-exact-border: light-dark(#bbf7d0, #1e4d34);
@@ -86,13 +86,13 @@
     var(--f-office-primary) 32%,
     transparent
   );
-  --f-office-page-line: light-dark(#d9dce5, #3c3c42);
-  --f-office-paper-edit: rgb(65 55 200 / 0.14);
-  --f-office-paper-edit-bar: #4137c8;
-  --f-office-paper-point: rgb(65 55 200 / 0.06);
+  --f-office-page-line: light-dark(#dfdedc, #3c3b39);
+  --f-office-paper-edit: rgb(178 58 34 / 0.14);
+  --f-office-paper-edit-bar: #b23a22;
+  --f-office-paper-point: rgb(178 58 34 / 0.06);
   --f-office-paper-match: rgb(253 226 147 / 0.75);
   --f-office-paper-match-current: rgb(249 171 0 / 0.55);
-  --f-office-paper-split: rgb(29 29 31 / 0.78);
+  --f-office-paper-split: rgb(15 14 13 / 0.78);
 }
 
 :root[data-theme="light"] .f-office-docs-page,
@@ -249,7 +249,7 @@
 
 .f-office-text-line::selection,
 .f-office-text-layer::selection {
-  background: rgb(65 55 200 / 0.24);
+  background: rgb(178 58 34 / 0.24);
   color: transparent;
 }
 
