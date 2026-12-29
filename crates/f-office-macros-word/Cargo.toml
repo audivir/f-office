@@ -13,8 +13,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-f-office-docs = { version = "0.15.0", path = "../f-office-docs", default-features = false }
-f-office-macros = { version = "0.15.0", path = "../f-office-macros" }
+f-office-docs = { version = "0.16.0", path = "../f-office-docs", default-features = false }
+f-office-macros = { version = "0.16.0", path = "../f-office-macros" }
 
 [dev-dependencies]
 serde_json = "1.0.154"

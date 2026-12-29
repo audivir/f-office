@@ -6,30 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-29
+
 ### Added
 
-- **Run a macro (`foffice macros run`)**: `foffice macros run FILE.docm --entry NAME --out OUT.docm` runs one public macro of a Word document in a sandbox without files, network or other programs, and writes the document that it leaves. `--arg` gives it arguments, `--policy safe-read-only` lets it only read, and `--dry-run` writes no file. A macro that fails or reaches a limit gives exit code 18 and no file. It needs the Visual Blood engine file `visualblood.wasm` beside `foffice` or in `--engine`, and it knows a part of Word's objects so far.
-- **Fonts and paragraphs for macros (`f-office-macros-word`)**: a macro can now read and set `Font.Underline`, `Font.Size` and `Font.Name`, use `Paragraphs` of the document or of a range by number, with `Count`, `Last` and `For Each`, and call `InsertParagraphAfter` and `InsertParagraphBefore`. Each does what Word did in recorded runs.
-- **Fonts and paragraphs of a range (`f-office-docs`)**: `range_underline`, `range_font_size`, `range_font`, their setters and `range_paragraphs` of `DocumentEditor`.
-- **Run properties of a paragraph's end (`f-office`)**: `Edit::SetMarkProperties` sets them, and `SelectionFormat::underline_kind` gives the kind of the underline.
-- **More of Word's objects for macros (`f-office-macros-word`)**: a macro can now use `Range.InsertBefore`, `InsertAfter`, `Duplicate`, `Collapse`, `SetRange`, `IsEqual` and `InRange`, assign `Range.Start` and `Range.End`, and read and set `Font.Italic`. `wdToggle` works for bold and italic. Each does what Word did in recorded runs.
-- **Ranges of a document editor (`f-office-docs`)**: `insert_at_range`, `move_range`, `collapse_range`, `duplicate_range`, `range_italic` and `set_range_italic` of `DocumentEditor`.
-- **Word's objects for macros (`f-office-macros-word`)**: `run_macro` runs one macro of a Word document on a `DocumentEditor`, with all of its edits in one undo step. The macro sees `ActiveDocument`, `ThisDocument`, `Application` and `Selection`, and the members `Range`, `Content`, `Text`, `Start`, `End`, `Font.Bold` and `Close`. A macro that uses another member stops there. No `foffice` command runs macros yet.
-- **Handle table (`f-office-macros`)**: `HandleTable` keeps the objects that a host gives to a macro, and refuses the handle of an object that is gone.
-- **Macro inspection (`foffice macros inspect`, `f-office-macros`)**: `foffice macros inspect FILE` prints the modules, macros, event procedures and uses of the computer of a `.docm`, `.dotm`, `.xlsm` or `.xlam` file without running a macro. It needs the Visual Blood engine file `visualblood.wasm` beside `foffice` or in `--engine`.
-- **Soft masks (`f-office-paint`)**: A group can now show through a soft mask (`Group::mask`, `Group::masked`, `SoftMask`, `MaskKind`), as a PDF's soft mask does: the group's items paint one over another as one picture of their own, which shows at each point at the share that the mask gives there, the gray of the mask's own items over its backdrop (`MaskKind::Luminosity`) or how much of the point they cover (`MaskKind::Alpha`). The mask's items draw nothing of the page; `SoftMask::painted` and `SoftMask::replay` give them to an output. The raster draws such a group as a layer with a mask, and the PDF writer as a form that is a transparency group, painted under a graphics state with a `/SMask`. `Painted::LayerStart` and `PageSink::layer_start` now carry the group's `Layer`, its opacity and its soft mask.
+- Inspect VBA macros in `.docm`, `.dotm`, `.xlsm`, and `.xlam` files with `foffice macros inspect` without executing them, and run Word macros in a sandboxed, file- and network-free environment with `foffice macros run` (supporting `--arg`, `--policy safe-read-only`, and `--dry-run`, plus Word `Document`, `Selection`, `Range`, `Paragraphs`, and `Font` bindings).
+- Tag exported PDFs by default with the document's structure tree and language (#10, thanks @RazorII).
+- Add clickable PDF links from footnote and endnote reference marks to their notes, along with internal bookmark destinations (#14, thanks @RazorII).
+- Support soft-masked transparency groups in the rasterizer and PDF writer, isometric 3-D camera extrusion and bevels on DrawingML shapes, and VML stroke dash presets and end caps.
+- Render scatter and bubble charts with non-zero axis crossings, radar value labels, and secondary-axis combination column charts.
 
 ### Changed
 
-- **Macro engine (`f-office-macros`)**: the crate needs a newer Visual Blood engine file and refuses the earlier one. A host can exchange arrays of rows and columns (`HostValue::Array2D`) and error values (`HostValue::Error`) with a macro.
-- **Time limit of macros (`f-office-macros`)**: the macro engine may compute for 30 seconds by default, where it was 5, so that a busy computer does not stop a good macro.
-- **Macro engine (`f-office-macros`)**: the crate needs a newer Visual Blood engine file and refuses the earlier one. A host can exchange a `Single` with a macro (`HostValue::Single`).
-- **Bold on an empty range (`f-office-docs`)**: `set_range_bold` leaves an empty range as it is, as Word does, and `UnsupportedRange::EmptyFormat` is gone.
-- **Optional `collab` feature in `f-office-wasm`**: made `f-office-docs-collab` an optional `collab` Cargo feature (enabled by default) so render-only WebAssembly builds can omit collaborative CRDT support with `--no-default-features --features woff2` or `node packages/core/scripts/build.mjs --no-collab`, and recorded the active Cargo features in `dist/wasm/build.json` (thanks @benben-user).
+- Make collaborative CRDT support an optional `collab` Cargo feature in `f-office-wasm` (enabled by default) so render-only WebAssembly builds can omit it with `--no-default-features --features woff2` or `--no-collab` (#11, thanks @benben-user).
+- Increase the default macro execution time limit from 5 seconds to 30 seconds and allow host macros to exchange `Single`, 2-D arrays, and error values.
+- Treat `set_range_bold` on an empty range as a no-op, matching Word, and remove `UnsupportedRange::EmptyFormat`.
+
+### Fixed
+
+- Split table rows taller than a page cleanly after repeated header rows instead of running off the page (#13, thanks @RazorII).
+- Use the current section's header height when a split table row continues after a continuous section break (#19, thanks @feifei9606).
+- Fix Thai `SARA AM` text extraction so copying text from exported PDFs no longer doubles the vowel (#15, thanks @RazorII).
+- Shape SVG text with shared fonts so characters missing from a font fall back cleanly and nested `<svg>` and `<tspan>` elements stay in place (#17, thanks @Ancienttwo).
+- Hide default-ignorable characters such as `U+061C` (Arabic Letter Mark) instead of drawing missing-glyph boxes (#18, thanks @Abdullah1738).
+- Fix Word-for-Windows layout fidelity across tables, centered mixed-size lines, vertically aligned pages, character borders, wavy underlines, strikethrough toggle cascades, and floating tables (#12, thanks @audivir).
+- Prevent a stack overflow in compatibility mode 14 when a tall inline table row starts beside a header shape with top-and-bottom wrap.
+- Draw OpenType `cmap` format 14 variation-selector glyphs, center upright glyphs on ideograph frames, match localized installed font names, keep comments from altering line breaks or East Asian spacing, and refine Japanese and Chinese line breaking, fitted text, phonetic guides, and grid spacing (thanks @Ryujiyasu).
+- Improve equation spacing and placement for `m:nor` runs, `m:limLow`/`m:limUpp`, `m:func`, `m:nary`, `m:groupChr`, and hidden radical degrees, and preserve unbroken piece state when re-breaking lines around wraps and column changes.
 
 ### Removed
 
-- **Word for Mac and Word for the web targets**: Word for Windows (`word-win`) is now the only target. The preview targets `word-mac` and `word-web` and the Cargo feature `preview-targets` are gone from `f-office`, `f-office-docx`, `f-office-cli` and `f-office-wasm`. The pages of `word-win` do not change.
+- Remove the preview `word-mac` and `word-web` layout targets and the `preview-targets` Cargo feature so Word for Windows (`word-win`) is the sole layout target.
 
 ## [0.15.0] - 2026-12-26
 
@@ -594,7 +601,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/f-hq/f-office/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/f-hq/f-office/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/f-hq/f-office/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/f-hq/f-office/compare/v0.13.1...v0.13.2
