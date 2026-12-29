@@ -1625,11 +1625,17 @@ impl TextObject {
                 .map(|&(place, _)| start + (place - first) * THOUSANDTHS)
                 .collect();
         }
-        // Each step less its glyph's width, in thousandths of a half-EMU.
+        // Each step less its glyph's width, in thousandths of a half-EMU. The writer applies its
+        // page offset to each step as well as to the object's start.
+        let (offset, page_width) = self.start;
+        let step_offset = |step: i64| offset.of_in(step, page_width.units(), THOUSANDTHS);
         let excesses: Vec<i64> = glyphs
             .windows(2)
             .filter_map(|pair| match pair {
-                [(place, width), (next, _)] => Some(THOUSANDTHS * (next - place) - width * size),
+                [(place, width), (next, _)] => {
+                    let step = next - place;
+                    Some(THOUSANDTHS * step + step_offset(step) - width * size)
+                }
                 _ => None,
             })
             .collect();
@@ -1641,6 +1647,7 @@ impl TextObject {
             glyphs,
             (self.size.units(), size, ratio),
             (spacing, written),
+            self.start,
         )
     }
 }
@@ -1744,17 +1751,21 @@ fn two_sum_places(
     glyphs: &[(i64, i64)],
     (raw_size, size, x_scale): (i64, i64, Option<(i64, i64)>),
     (spacing, written): (i64, i64),
+    (offset, page_width): (f_office_paint::Offset, Length),
 ) -> Vec<i64> {
     let mut drawn = vec![start];
     let mut at = start;
     let mut count = TwoSums::default();
+    let page_units = page_width.units();
     for pair in glyphs.windows(2) {
         let [(place, width), (next, _)] = pair else {
             continue;
         };
-        let adjustment = count.step_scaled(
+        let step = next - place;
+        let step_offset = offset.of_in(step, page_units, THOUSANDTHS);
+        let adjustment = count.step_scaled_offset(
             width * size + spacing,
-            next - place,
+            (step, step_offset),
             (raw_size, size, x_scale),
         );
         at += (width - adjustment) * size + written;
@@ -1789,26 +1800,44 @@ impl TwoSums {
     /// glyphs lie `step` half-EMUs apart on the device, at the drawn size `raw_size` (and scaled
     /// size `size`, under optional horizontal scale ratio `x_scale`) in half-EMUs, and gives the
     /// adjustment that the writer writes after it in thousandths of the em, 0 when it carries.
-    fn step_scaled(
+    #[cfg(test)]
+    fn step_scaled(&mut self, drawn: i64, step: i64, scale: (i64, i64, Option<(i64, i64)>)) -> i64 {
+        self.step_scaled_offset(drawn, (step, 0), scale)
+    }
+
+    /// Adds a step whose width and spacing draw `drawn` thousandths of a half-EMU and whose
+    /// glyphs lie `step` half-EMUs apart on the device, with `step_offset` (in thousandths of a
+    /// half-EMU) from the writer's page offset added to `step` before converting to points in
+    /// binary32, at the drawn size `raw_size` (and scaled size `size`, under optional horizontal
+    /// scale ratio `x_scale`) in half-EMUs, and gives the adjustment that the writer writes after
+    /// it in thousandths of the em, 0 when it carries.
+    fn step_scaled_offset(
         &mut self,
         drawn: i64,
-        step: i64,
+        (step, step_offset): (i64, i64),
         (raw_size, size, x_scale): (i64, i64, Option<(i64, i64)>),
     ) -> i64 {
         let em = i128::from(THOUSANDTHS) * i128::from(size);
         self.widths = self.widths.plus(Binary32::nearest(drawn.into(), em));
         let inch = Length::UNITS_PER_INCH;
         let in_points =
-            |length: i64| Binary32::nearest(length.into(), inch.into()).times(POINTS_PER_INCH);
+            |length: i128, denom: i128| Binary32::nearest(length, denom).times(POINTS_PER_INCH);
         // The drawn size is a device length too, its whole dots taken through inches and
-        // points as a step is, not the size in points. When a horizontal scale `N / A` is
-        // active, divide the step by the unscaled em and then by `N / A` in binary32 so that
-        // intermediate rounding to half-EMUs does not shift borderline adjustments.
+        // points as a step is, not the size in points. The step carries the writer's page offset
+        // in thousandths of a half-EMU (exact 1/3000 in steps) before converting to points. When
+        // a horizontal scale `N / A` is active, divide the step by the unscaled em and then by
+        // `N / A` in binary32 so that intermediate rounding to half-EMUs does not shift
+        // borderline adjustments.
+        let step_in_points = in_points(
+            i128::from(step) * i128::from(THOUSANDTHS) + i128::from(step_offset),
+            i128::from(inch) * i128::from(THOUSANDTHS),
+        );
+        let size_in_points = in_points(raw_size.into(), inch.into());
         let step_ems = match x_scale {
-            Some((n, a)) => in_points(step)
-                .over(in_points(raw_size))
+            Some((n, a)) => step_in_points
+                .over(size_in_points)
                 .over(Binary32::nearest(n.into(), a.into())),
-            None => in_points(step).over(in_points(raw_size)),
+            None => step_in_points.over(size_in_points),
         };
         self.places = self.places.plus(step_ems);
         let count = self.widths.minus(self.places);
@@ -4366,5 +4395,64 @@ mod tests {
         let excess = i64::try_from(excess).unwrap();
         let (_, written) = super::written_spacing(&[excess; 15], Some((34, 33)));
         assert!((written - excess).abs() <= 1);
+    }
+
+    #[test]
+    fn writer_applies_page_offset_to_each_step() {
+        let dot = 3_048_i64;
+        let a4_width = Length::from_units(4_961 * dot);
+        let letter_width = Length::from_units(5_100 * dot);
+        let offset = f_office_paint::Offset::Page {
+            steps: (472_645, 100_000),
+            parts: 16,
+            per_inch: 3_000,
+            product: f_office_paint::OffsetProduct::Binary32 { dots_per_inch: 600 },
+        };
+        let draw_step = |page_width: Length, size_dots: i64, step_dots: i64| {
+            let size = Length::from_units(size_dots * dot);
+            let mut object = super::TextObject::starting(offset, page_width);
+            push_units(
+                &mut object,
+                0,
+                size.units(),
+                (size.units(), size.units()),
+                Some(1_000),
+            );
+            push_units(
+                &mut object,
+                step_dots * dot,
+                size.units(),
+                (size.units(), size.units()),
+                Some(1_000),
+            );
+            let drawn = drawn_units(&mut object);
+            drawn[1] - drawn[0]
+        };
+        // On A4, a 60 pt (500-dot) step gains +1 step of 1/3,000 in (0.024 pt = 610 half-EMUs);
+        // on Letter, the same 500-dot step gains 0.
+        assert_eq!(draw_step(a4_width, 500, 500) - 500 * dot, 610);
+        assert_eq!(draw_step(letter_width, 500, 500) - 500 * dot, 0);
+        // On A4, a 492-dot step at 48 pt (400 dots) carries n=1 (+1/3,000 in) into TwoSums,
+        // yielding TJ -230 (59.04 pt) instead of TJ -229 (58.992 pt); 491 dots stays at n=0.
+        let mut count = super::TwoSums::default();
+        let a4_492_off = offset.of_in(492 * dot, a4_width.units(), super::THOUSANDTHS);
+        assert_eq!(
+            count.step_scaled_offset(
+                1_000 * 400 * dot,
+                (492 * dot, a4_492_off),
+                (400 * dot, 400 * dot, None),
+            ),
+            -230
+        );
+        let a4_491_off = offset.of_in(491 * dot, a4_width.units(), super::THOUSANDTHS);
+        assert_eq!(a4_491_off, 0);
+        assert_eq!(
+            count.step_scaled_offset(
+                1_000 * 400 * dot,
+                (491 * dot, a4_491_off),
+                (400 * dot, 400 * dot, None),
+            ),
+            -226
+        );
     }
 }
