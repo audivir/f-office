@@ -6017,6 +6017,45 @@ fn gives_a_font_made_for_east_asian_text_its_room_below_a_line_of_whole_pixels()
 }
 
 #[test]
+fn external_leading_pixels_matches_non_ea_and_omits_ea_and_no_leading() {
+    // Latin metrics with hhea external leading (Times New Roman: em=2048, win=1825+443, gap=87).
+    let tnr = crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1825,
+        hhea_descender: -443,
+        hhea_line_gap: 87,
+        descent: 443,
+        line_top: 1912,
+        script_top: 1825,
+        east_asian: false,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_points(14).unwrap();
+    let mut face = plain_face(tnr, size, LineHeight::TakesTallerLineEastAsianWin);
+    assert_eq!(face.external_leading_pixels(117), 5);
+    let mut shaper = super::ShaperSettings::base();
+    shaper.quirks.line_height = LineHeight::TakesTallerLineEastAsianWin;
+    shaper.no_leading = crate::styles::CompatFlag::On;
+    face.single_line = shaper.single_line();
+    assert_eq!(face.external_leading_pixels(117), 0);
+
+    // East Asian metrics whose hhea line with gap exceeds win (SimSun: em=256, win=220+36, gap=36).
+    let simsun = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        hhea_line_gap: 36,
+        descent: 36,
+        line_top: 256,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let ea_face = plain_face(simsun, size, LineHeight::TakesTallerLineEastAsianWin);
+    assert_eq!(ea_face.external_leading_pixels(117), 0);
+}
+
+#[test]
 fn takes_the_east_asian_room_of_a_turned_line_of_the_face_s_own_line_grown_by_the_share() {
     // MS Mincho's metrics: a line of 256 units, whose room is 38 units (38.4). A turned line
     // grows it by a 32nd of the em to 264 units, whose room is 40 units (39.6), so the turned

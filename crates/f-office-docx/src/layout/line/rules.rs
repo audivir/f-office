@@ -438,6 +438,10 @@ pub(super) struct RunBorderSeg {
     pub(super) id: crate::text::RunBorderIndex,
     pub(super) border: crate::props::Border,
     pub(super) span: (Length, Length),
+    /// Whether this segment (or the merged box containing it) holds at least one non-trailing
+    /// glyph; trailing-spaces-only segments under `w:ulTrailSpace` extend an adjacent visible
+    /// border box but do not draw a box on a spaces-only line.
+    pub(super) has_visible: bool,
     pub(super) top: Length,
     pub(super) bottom: Length,
     pub(super) horiz_pad: Length,
@@ -521,6 +525,10 @@ impl LineMarks {
         if seg.span.1 > seg.span.0 {
             self.underlines.push(UnderlineItem::Seg(seg));
         }
+    }
+
+    pub(super) fn break_background(&mut self) {
+        self.backgrounds.push(BackgroundItem::Break);
     }
 
     pub(super) fn break_underline(&mut self) {
@@ -607,6 +615,7 @@ impl LineMarks {
                     Some(cur) if cur.id == next.id => {
                         cur.span.0 = cur.span.0.min(next.span.0);
                         cur.span.1 = cur.span.1.max(next.span.1);
+                        cur.has_visible |= next.has_visible;
                         cur.top = cur.top.min(next.top);
                         cur.bottom = cur.bottom.max(next.bottom);
                     }
@@ -631,6 +640,9 @@ fn push_run_border_box(
     let Some(seg) = pending else {
         return;
     };
+    if !seg.has_visible {
+        return;
+    }
     let left = device.snap(seg.span.0) - seg.horiz_pad;
     let right = device.snap(seg.span.1) + seg.horiz_pad;
     let mut top = device.snap(seg.top) - seg.vert_pad;

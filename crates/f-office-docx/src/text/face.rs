@@ -803,6 +803,23 @@ impl Face {
         )
     }
 
+    /// The external leading of the face's single line in whole pixels at `pels` pixels per em:
+    /// what [`SingleLine::of_metrics`] adds beyond `script_top + descent`, rounded to the nearest
+    /// pixel (0 for East Asian fonts whose single line drops the `hhea` gap, fonts with
+    /// `USE_TYPO_METRICS`, and when `w:compat/w:noLeading` is active).
+    #[must_use]
+    pub(crate) fn external_leading_pixels(&self, pels: u16) -> i64 {
+        let win = i64::from(self.metrics.script_top) + i64::from(self.metrics.descent);
+        let extra = (self.own_line() - win).max(0);
+        if extra == 0 {
+            return 0;
+        }
+        div_round(
+            extra * i64::from(pels),
+            i64::from(self.metrics.units_per_em.max(1)),
+        )
+    }
+
     /// The face's win line at its size: the top of the font without a line gap
     /// ([`FaceMetrics::script_top`](crate::FaceMetrics::script_top)) and its descent, which
     /// is `usWinAscent` plus `usWinDescent` for a font that does not set `USE_TYPO_METRICS`.

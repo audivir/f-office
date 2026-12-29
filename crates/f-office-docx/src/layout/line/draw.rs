@@ -641,8 +641,16 @@ impl Layout<'_> {
                 edge_steps.finish(run.as_mut());
             }
             self.flush_at_text_end(run.take(), origin, (edge_steps, line_marks));
-            if !matches!(placed.piece, Piece::Object { .. }) {
-                line_marks.break_all();
+            match placed.piece {
+                Piece::Object { .. } => {}
+                Piece::BorderPad(_) => {
+                    // Keep the character border open across its closing pad before trailing
+                    // spaces so `w:ulTrailSpace` extends the same box over them; distinct
+                    // borders or unbordered runs still break it.
+                    line_marks.break_background();
+                    line_marks.break_underline();
+                }
+                _ => line_marks.break_all(),
             }
         }
         self.draw_object_and_lines(&placed.piece, x, origin, edge_steps, line_marks);
@@ -2408,6 +2416,7 @@ impl Layout<'_> {
                     id,
                     border,
                     span: (mark.start, mark.end),
+                    has_visible: true,
                     top: band.0,
                     bottom: band.1,
                     horiz_pad,
@@ -3126,6 +3135,56 @@ impl Layout<'_> {
         }
     }
 
+    /// The horizontal span of `run`'s character border together with whether the run carries any
+    /// non-trailing glyph: `run.span()` when trailing-space marking is off, or extended over
+    /// trailing spaces (`run.lined_span()`) up to `origin.room_right - horiz_pad` when
+    /// `w:ulTrailSpace` is active on the target ([`decisions::trailing_space_underline`]).
+    fn run_border_span(
+        &self,
+        run: &RunBuilder,
+        origin: &Origin,
+        horiz_pad: Length,
+    ) -> Option<((Length, Length), bool)> {
+        let visible = run.span();
+        if !decisions::trailing_space_underline(&self.context.quirks, self.settings.ul_trail_space)
+        {
+            return visible.map(|span| (span, true));
+        }
+        let Some((first, last)) = run.lined_span() else {
+            return visible.map(|span| (span, true));
+        };
+        if let Some((start, vis_end)) = visible {
+            // When trailing spaces stay in the same run (e.g. hairline `horiz_pad == 0`),
+            // `last` is unshifted; clamp its outer right edge to `origin.room_right`.
+            let end = last.min(origin.room_right - horiz_pad);
+            Some(((start, vis_end.max(end)), true))
+        } else {
+            // Trailing spaces after the closing `Piece::BorderPad(horiz_pad)` are already
+            // shifted right by `horiz_pad`, so `last` is the box's outer right edge.
+            let start = first - horiz_pad;
+            let end = last.min(origin.room_right) - horiz_pad;
+            (self.device.snap(end) > self.device.snap(start)).then_some(((start, end), false))
+        }
+    }
+
+    /// The unclamped inner `(ascent, descent)` of a non-equation character border in whole device
+    /// dots at `face.line_size`: `whole_pixel_heights` (VDMX when present, else rounded win
+    /// heights) plus `external_leading_pixels` above and `east_asian_pixel_room` on both sides.
+    fn run_border_heights(&self, index: FaceIndex, face: &Face) -> Option<(Length, Length)> {
+        let pels = u16::try_from(
+            self.device
+                .count(face.line_size, crate::grid::Rounding::HalfUp),
+        )
+        .ok()?;
+        let (height, depth) = self.shaper.whole_pixel_heights(index, pels)?;
+        let leading = face.external_leading_pixels(pels);
+        let ea_room = face.east_asian_pixel_room(height + depth);
+        Some((
+            self.device.dots(height + leading + ea_room),
+            self.device.dots(depth + ea_room),
+        ))
+    }
+
     /// Records `run`'s background fill and underline segments over `marked`, the span of its
     /// fills and lines ([`Self::marked_span`]), and its border over its extent into `marks`.
     fn record_run_marks(
@@ -3142,13 +3201,12 @@ impl Layout<'_> {
         };
         let band = self.run_background_band(Some(run), origin, baseline, face);
         marks.push_background(face.background_fill(), marked, band);
-        if let Some(span) = run.span()
-            && face.math.outer != crate::props::EquationOuter::FirstBorder
+        if face.math.outer != crate::props::EquationOuter::FirstBorder
             && let Some(id) = face.border_spec
             && let Some(border) = self.shaper.run_border(id)
         {
-            let seg =
-                if face.math.outer.in_equation() {
+            let seg = if face.math.outer.in_equation() {
+                run.span().map(|span| {
                     let horiz_pad = self.device.snap(
                         crate::layout::paragraph::box_corners::math_run_border_pad(border),
                     );
@@ -3159,41 +3217,56 @@ impl Layout<'_> {
                         id,
                         border,
                         span,
+                        has_visible: true,
                         top,
                         bottom,
                         horiz_pad,
                         vert_pad: Length::ZERO,
                         clamp: None,
                     }
-                } else {
-                    let descent = self.device.ceil(face.descent());
-                    let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
-                    let raised = if face.ruby_guide.is_guide() {
-                        self.device.dots(
-                            self.device
-                                .count(face.raised, crate::grid::Rounding::TowardZero),
-                        )
-                    } else {
-                        self.device.shift_dots(face.raised)
-                    };
-                    let above = (ascent + raised + self.device.snap(face.shadow_room.above))
-                        .max(Length::ZERO);
-                    let below = (descent - raised + self.device.snap(face.shadow_room.below))
-                        .max(Length::ZERO);
-                    let pad =
-                        crate::layout::paragraph::box_corners::run_border_pad(&self.device, border);
-                    rules::RunBorderSeg {
-                        id,
-                        border,
-                        span,
-                        top: baseline - above,
-                        bottom: baseline + below,
-                        horiz_pad: pad,
-                        vert_pad: pad,
-                        clamp: origin.highlight_band,
-                    }
-                };
-            marks.push_run_border(seg);
+                })
+            } else {
+                let pad =
+                    crate::layout::paragraph::box_corners::run_border_pad(&self.device, border);
+                self.run_border_span(run, origin, pad)
+                    .map(|(span, has_visible)| {
+                        let (ascent, descent) =
+                            self.run_border_heights(run.face, face).unwrap_or_else(|| {
+                                let descent = self.device.ceil(face.descent());
+                                let ascent = (self.device.snap(face.line_height()) - descent)
+                                    .max(Length::ZERO);
+                                (ascent, descent)
+                            });
+                        let raised = if face.ruby_guide.is_guide() {
+                            self.device.dots(
+                                self.device
+                                    .count(face.raised, crate::grid::Rounding::TowardZero),
+                            )
+                        } else {
+                            self.device.shift_dots(face.raised)
+                        };
+                        let above = (ascent + raised + self.device.snap(face.shadow_room.above))
+                            .max(Length::ZERO);
+                        let below = (descent - raised + self.device.snap(face.shadow_room.below))
+                            .max(Length::ZERO);
+                        rules::RunBorderSeg {
+                            id,
+                            border,
+                            span,
+                            has_visible,
+                            top: baseline - above,
+                            bottom: baseline + below,
+                            horiz_pad: pad,
+                            vert_pad: pad,
+                            clamp: origin.highlight_band,
+                        }
+                    })
+            };
+            if let Some(seg) = seg {
+                marks.push_run_border(seg);
+            } else {
+                marks.break_run_border();
+            }
         } else {
             marks.break_run_border();
         }
