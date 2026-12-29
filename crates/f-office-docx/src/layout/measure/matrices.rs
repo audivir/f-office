@@ -5,12 +5,12 @@ use std::ops::Range;
 
 use f_office_units::Length;
 
-use super::gap_minimums::{boxed, exact_box, lift_row, move_part_exactly};
+use super::gap_minimums::{exact_box, lift_row, move_part_exactly};
 use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{
     CellJustification, ColumnSpacing, GridKind, MatrixBase, MatrixMark, MatrixSettings,
 };
-use crate::grid::{Device, RowInk};
+use crate::grid::Device;
 use crate::lines::{Piece, advance};
 use crate::params;
 use crate::props::{MathStyle, RunProps};
@@ -202,7 +202,7 @@ fn rows_line(matrix: &OpenMatrix, size: Length, line: Length) -> Length {
 /// after its widest row. A centered matrix in a raised or lowered part, such as a numerator,
 /// stands on the axis above that part's baseline. In a smaller part its rows' line and the gap
 /// that their ink keeps are those of the rows' own size. The ink of a row that sets the rows'
-/// distance and the matrix's place lies where the device takes it ([`Device::matrix_row_ink`]).
+/// distance and the matrix's place lies where the quirk `MatrixRowInk` says.
 /// Each row takes the room of its ink on the line, with the `MathLeading` at the equation's
 /// size above it.
 fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix: &OpenMatrix) {
@@ -233,10 +233,8 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
         .iter()
         .map(|range| {
             let row = pieces.get(range.clone()).unwrap_or(&[]);
-            match device.matrix_row_ink() {
-                RowInk::Drawn => boxed(shaper, &device, row),
-                RowInk::Exact => exact_box(shaper, row),
-            }
+            // quirk: MatrixRowInk::Exact (src/quirks.rs)
+            exact_box(shaper, row)
         })
         .collect();
     let (settings, spacing) = (shaper.settings(), matrix.settings.rows);
@@ -253,10 +251,8 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
             lift_row((shaper, device), row, exact, leading);
             // A row measured at the exact places of its glyphs takes the room of its ink there
             // on the line too: its rest from the nearest dot joins its glyphs' shift rests.
-            if device.matrix_row_ink() == RowInk::Exact {
-                let rest = exact - device.snap(exact);
-                move_part_exactly(shaper, row, (Length::ZERO, rest, Length::ZERO));
-            }
+            let rest = exact - device.snap(exact);
+            move_part_exactly(shaper, row, (Length::ZERO, rest, Length::ZERO));
         }
     }
 }

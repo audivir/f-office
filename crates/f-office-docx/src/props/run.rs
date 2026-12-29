@@ -12,7 +12,7 @@ use super::color::{HIGHLIGHT, Highlight, parse_color, read_text_color, read_unde
 use super::{Color, SetIn, ShadingPattern, overlay, read_own_shading_full};
 use crate::ns::{W, W14};
 use crate::on_off::{self, off_also_for_none};
-use crate::reader::{PartReader, attribute};
+use crate::reader::PartReader;
 use crate::warnings::Feature;
 
 /// A font named directly or through the theme.
@@ -2245,7 +2245,6 @@ impl RunProps {
 
     fn read_underline(&mut self, reader: &mut PartReader, child: NodeId) {
         if let Some(under) = reader.enumeration(child, "val", UNDERLINE) {
-            warn_of_underline_form(reader, child, under);
             self.underline = Some(under);
         }
         if let Some(color) = read_underline_color(reader, child) {
@@ -2415,24 +2414,7 @@ fn font_ref(reader: &mut PartReader, node: NodeId, slot: &str) -> Option<FontRef
         })
 }
 
-/// Warns that the underline `kind` of the `w:u` element `node` is drawn as another value where
-/// the part's target draws it in another form, such as a single underline.
-fn warn_of_underline_form(reader: &mut PartReader, node: NodeId, kind: Underline) {
-    if reader.line_kinds().drawn_underline(kind) == kind {
-        return;
-    }
-    if let Some((_, spelling, _)) = reader
-        .doc
-        .attribute(node, Some(W), "val")
-        .and_then(|name| UNDERLINE.find(name))
-    {
-        reader.not_supported(node, attribute("val"), spelling);
-    }
-}
-
-/// A kind of underline (`ST_Underline`, ECMA-376 Part 1, 17.18.99). A target whose quirk
-/// `UnderlineForms` is `ByKind` draws each kind in its own form; the others draw every kind
-/// but `None` as a single underline.
+/// A kind of underline (`ST_Underline`, ECMA-376 Part 1, 17.18.99), each drawn in its own form.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Underline {
@@ -2566,8 +2548,7 @@ pub(super) const RUN_V_ALIGN: &Values<VerticalAlign> = &Values::new(&[
 
 /// The unsupported property of the run property `node`, a WordprocessingML element of the name
 /// `local`, if it is one, and whether it shows its feature: an outline, a shadow, an emboss or
-/// an imprint that is on (ECMA-376 Part 1, 17.3.2.23, 17.3.2.31, 17.3.2.13, 17.3.2.18), a
-/// double strike that is on where the part's target draws it as a single strike (17.3.2.9), and
+/// an imprint that is on (ECMA-376 Part 1, 17.3.2.23, 17.3.2.31, 17.3.2.13, 17.3.2.18), and
 /// two lines in one (17.3.2.10).
 fn unsupported_property(
     reader: &mut PartReader,
@@ -2581,10 +2562,6 @@ fn unsupported_property(
         "shadow" => (UnsupportedProperty::Shadow, on()),
         "emboss" => (UnsupportedProperty::Emboss, on()),
         "imprint" => (UnsupportedProperty::Imprint, on()),
-        "dstrike" => (
-            UnsupportedProperty::DoubleStrike,
-            on() && reader.line_kinds().drawn_strike(Strike::Double) != Strike::Double,
-        ),
         "eastAsianLayout" => (
             UnsupportedProperty::EastAsianLayout,
             doc.attribute(node, Some(W), "combine")
@@ -2782,9 +2759,6 @@ pub enum UnsupportedProperty {
     Emboss,
     /// An imprint (`w:imprint`).
     Imprint,
-    /// A double strike (`w:dstrike`), which F-Office draws as a single strike on a target
-    /// whose quirk `UnderlineForms` is `AllSingle`.
-    DoubleStrike,
     /// Two lines in one (`w:eastAsianLayout` with `w:combine` on).
     EastAsianLayout,
     /// A horizontal run (`w:eastAsianLayout` with `w:vert` on), which F-Office draws only in a
@@ -2801,12 +2775,11 @@ pub enum UnsupportedProperty {
 impl UnsupportedProperty {
     /// Every unsupported property, which the tests read each of.
     #[cfg(test)]
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::Outline,
         Self::Shadow,
         Self::Emboss,
         Self::Imprint,
-        Self::DoubleStrike,
         Self::EastAsianLayout,
         Self::HorizontalRun,
         Self::Effect(TextEffect::Glow),
@@ -2825,7 +2798,6 @@ impl UnsupportedProperty {
             Self::Outline | Self::Shadow | Self::Emboss | Self::Imprint | Self::Effect(_) => {
                 Feature::TextEffect
             }
-            Self::DoubleStrike => Feature::DoubleStrike,
             Self::EastAsianLayout | Self::HorizontalRun => Feature::EastAsianLayout,
             Self::TextFill => Feature::TextFill,
             Self::TextOutlineFill => Feature::TextOutlineFill,

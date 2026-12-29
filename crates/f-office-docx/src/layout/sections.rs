@@ -440,16 +440,11 @@ impl Layout<'_> {
     /// numbers: by its place in the document, the odd places, or by the number of the page
     /// before it, after which it takes the other side; the first page is a right-hand page.
     fn right_hand_next(&self) -> bool {
-        super::decisions::restart_side(
-            &self.context.quirks,
-            || (self.first_page + self.output.pages.len()).is_multiple_of(2),
-            || {
-                self.output
-                    .page_infos
-                    .last()
-                    .is_none_or(|before| Parity::of(before.number) == Parity::Even)
-            },
-        )
+        // quirk: RestartSide::PreviousNumber (src/quirks.rs)
+        self.output
+            .page_infos
+            .last()
+            .is_none_or(|before| Parity::of(before.number) == Parity::Even)
     }
 
     /// Makes a section the current one from the page being filled on.
@@ -677,19 +672,15 @@ mod tests {
     }
 
     #[test]
-    fn a_restarted_section_takes_its_side_from_the_number_of_the_page_before_where_the_target_does()
-    {
+    fn a_restarted_section_takes_its_side_from_the_number_of_the_page_before() {
         // The first number, the pages and the restart of each case. After a first page
-        // numbered 1, both variants make the second page a left-hand page: a restart at 1 leaves
-        // a blank page, one at 2 none. After a first page numbered 2, the second page is a
-        // left-hand page by its place and a right-hand page by the number before it. After
-        // pages 42 and 43, the third page is a right-hand page by its place and a left-hand page
-        // by the number before it.
+        // numbered 1, the second page is a left-hand page: a restart at 1 leaves a blank page, one
+        // at 2 none. After a first page numbered 2, the second page is a right-hand page by the
+        // number before it. After pages 42 and 43, the third page is a left-hand page.
         let cases = [(1, 1, 1), (1, 1, 2), (2, 1, 1), (2, 1, 2), (42, 2, 1)];
         let pages = |side| {
             cases.map(|(first, count, restart)| second_section_page(side, first, count, restart))
         };
-        assert_eq!(pages(RestartSide::Place), [2, 1, 2, 1, 2]);
         assert_eq!(pages(RestartSide::PreviousNumber), [2, 1, 1, 2, 3]);
     }
 
@@ -1000,9 +991,5 @@ mod tests {
         assert_eq!(mirrored["RTL_C2"].0, pt(72));
         assert_eq!(mirrored["LTR_C1"].0, pt(72));
         assert_eq!(mirrored["LTR_C2"].0, pt(324));
-
-        let (_, unmirrored) = run(crate::quirks::RightToLeftSectionColumns::FromLeft);
-        assert_eq!(unmirrored["RTL_C1"].0, pt(72));
-        assert_eq!(unmirrored["RTL_C2"].0, pt(324));
     }
 }

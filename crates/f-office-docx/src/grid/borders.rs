@@ -8,9 +8,8 @@ use f_office_units::{Edges, Length};
 use super::{Device, LineRounding, Rounding, fixed_points};
 use crate::props::{Border, LineSpacing, ParaProps};
 use crate::quirks::{
-    BorderSpace, BorderTextEdge, BorderWidthUnit, BottomBorderParts, FillAtLines, InlineRoom,
-    NoneBorders, PageBorderEdges, PageBorderLines, SectionEndBorders, ThreeDBorders,
-    TopBorderPlace,
+    BorderSpace, BorderWidthUnit, BottomBorderParts, FillAtLines, NoneBorders, PageBorderLines,
+    SectionEndBorders, ThreeDBorders, TopBorderPlace,
 };
 
 impl Device {
@@ -38,10 +37,9 @@ impl Device {
     /// line lies from the rounded text edge: under `BorderTextEdge::Rounded`, on a paragraph of
     /// the line spacing `line` that is single or at least. `None` otherwise.
     #[must_use]
-    pub fn text_edge_line<T>(self, line: LineSpacing, size: Option<T>) -> Option<T> {
+    pub fn text_edge_line<T>(line: LineSpacing, size: Option<T>) -> Option<T> {
         // quirk: BorderTextEdge::Rounded (src/quirks.rs)
-        let rounded = self.quirks.border_text_edge == BorderTextEdge::Rounded
-            && matches!(line, LineSpacing::Auto(LINE) | LineSpacing::AtLeast(_));
+        let rounded = matches!(line, LineSpacing::Auto(LINE) | LineSpacing::AtLeast(_));
         size.filter(|_| rounded)
     }
 
@@ -118,8 +116,7 @@ impl Device {
     /// The outer edges of a page border's sides on the device, each side `width` wide in whole
     /// dots and `space` from `from`: the page's edges when `from_page`, else the margins, each
     /// edge of `from` given as its distance from the page's left or top edge. Under
-    /// `PageBorderEdges::Nearest` each outer edge goes to its nearest dot, a half up. Under
-    /// `FloorAndFixedPoint`, a space from the page goes to whole dots rounded down, and the right
+    /// `PageBorderEdges::FloorAndFixedPoint`, a space from the page goes to whole dots rounded down, and the right
     /// and the bottom side lie on the nearest dot of the page's edge less those dots; measured
     /// from the text, the margin's distance and the space each go to the fixed-point points of
     /// a line's start, their difference at the top and the left and their sum at the right and
@@ -130,41 +127,24 @@ impl Device {
         (from, from_page): (Edges<Length>, bool),
         (space, width): (Edges<Length>, Edges<Length>),
     ) -> Edges<Length> {
-        match self.quirks.page_border_edges {
-            PageBorderEdges::Nearest if from_page => Edges {
-                left: self.snap(from.left + space.left),
-                top: self.snap(from.top + space.top),
-                right: self.snap(from.right - space.right),
-                bottom: self.snap(from.bottom - space.bottom),
-            },
-            PageBorderEdges::Nearest => Edges {
-                left: self.snap(from.left - space.left - width.left),
-                top: self.snap(from.top - space.top - width.top),
-                right: self.snap(from.right + space.right + width.right),
-                bottom: self.snap(from.bottom + space.bottom + width.bottom),
-            },
-            // quirk: PageBorderEdges::FloorAndFixedPoint (src/quirks.rs)
-            PageBorderEdges::FloorAndFixedPoint if from_page => {
-                let down = space.map(|space| self.dots(self.count(space, Rounding::Down)));
-                Edges {
-                    left: self.snap(from.left + down.left),
-                    top: self.snap(from.top + down.top),
-                    right: self.snap(from.right - down.right),
-                    bottom: self.snap(from.bottom - down.bottom),
-                }
+        // quirk: PageBorderEdges::FloorAndFixedPoint (src/quirks.rs)
+        if from_page {
+            let down = space.map(|space| self.dots(self.count(space, Rounding::Down)));
+            Edges {
+                left: self.snap(from.left + down.left),
+                top: self.snap(from.top + down.top),
+                right: self.snap(from.right - down.right),
+                bottom: self.snap(from.bottom - down.bottom),
             }
-            PageBorderEdges::FloorAndFixedPoint => {
-                let dot = |edge: Length, space: Length, outward: i64| {
-                    self.dots(
-                        self.fixed_point_dot(fixed_points(edge) + outward * fixed_points(space)),
-                    )
-                };
-                Edges {
-                    left: dot(from.left, space.left, -1) - width.left,
-                    top: dot(from.top, space.top, -1) - width.top,
-                    right: dot(from.right, space.right, 1) + width.right,
-                    bottom: dot(from.bottom, space.bottom, 1) + width.bottom,
-                }
+        } else {
+            let dot = |edge: Length, space: Length, outward: i64| {
+                self.dots(self.fixed_point_dot(fixed_points(edge) + outward * fixed_points(space)))
+            };
+            Edges {
+                left: dot(from.left, space.left, -1) - width.left,
+                top: dot(from.top, space.top, -1) - width.top,
+                right: dot(from.right, space.right, 1) + width.right,
+                bottom: dot(from.bottom, space.bottom, 1) + width.bottom,
             }
         }
     }
@@ -272,14 +252,11 @@ impl Device {
     /// the extent in whole twips, cut toward zero, and the rest of its height, the effect
     /// extent above and below it, as it is; else the height as it is.
     #[must_use]
-    pub fn inline_room_height(self, height: Length, extent: Option<Length>) -> Length {
-        match (self.quirks.inline_room, extent) {
-            // quirk: InlineRoom::WholeTwips (src/quirks.rs)
-            (InlineRoom::WholeTwips, Some(extent)) => {
-                let whole = extent.toward_zero_whole(Length::UNITS_PER_TWIP);
-                (height - (extent - whole)).max(Length::ZERO)
-            }
-            (InlineRoom::Exact | InlineRoom::WholeTwips, _) => height,
-        }
+    pub fn inline_room_height(height: Length, extent: Option<Length>) -> Length {
+        // quirk: InlineRoom::WholeTwips (src/quirks.rs)
+        extent.map_or(height, |extent| {
+            let whole = extent.toward_zero_whole(Length::UNITS_PER_TWIP);
+            (height - (extent - whole)).max(Length::ZERO)
+        })
     }
 }

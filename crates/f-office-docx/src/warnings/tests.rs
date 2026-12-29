@@ -786,10 +786,7 @@ fn warns_once_of_each_family_whose_text_no_face_draws_with_the_families_tried() 
                 "Times New Roman",
             ],
         ),
-        not_drawn(
-            "Lost Naskh",
-            &["Lost Naskh", "Arial", "Cambria", "Times New Roman"],
-        ),
+        not_drawn("Lost Naskh", &["Lost Naskh", "Times New Roman", "Cambria"]),
     ];
     let warnings: Vec<_> = laid_out.warnings.into_iter().collect();
     assert_warnings_hold_no_text(&warnings, &want);
@@ -1415,14 +1412,10 @@ fn warns_of_each_whole_drawing_that_it_does_not_draw_with_its_part_and_holds_no_
 fn warns_of_each_feature_that_it_does_not_draw_with_its_part_and_holds_no_text_of_the_document() {
     use f_office_drawingml::Feature;
     const RECT: &str = r#"<a:prstGeom prst="rect"/>"#;
-    let pattern =
-        r#"<a:pattFill prst="pct5"><a:fgClr><a:srgbClr val="000000"/></a:fgClr></a:pattFill>"#;
     let gradient = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="00FF00"/></a:gs></a:gsLst></a:gradFill>"#;
     let body = [
-        shape_with(&format!("{RECT}{pattern}")),
         shape_with(&format!("{RECT}<a:grpFill/>")),
         shape_with(&format!("{RECT}{gradient}")),
-        shape_with(&format!("{RECT}<a:ln>{pattern}</a:ln>")),
         drawing(
             r#"<pic:pic><pic:blipFill><a:blip r:embed="lost"/></pic:blipFill><pic:spPr><a:xfrm rot="1800000"/></pic:spPr></pic:pic>"#,
         ),
@@ -1439,15 +1432,17 @@ fn warns_of_each_feature_that_it_does_not_draw_with_its_part_and_holds_no_text_o
         part: Name::new(part),
         warning: DrawingMlWarning::FeatureNotSupported { feature },
     };
+    let unlinked = |part: &str| Warning::DrawingSkipped {
+        drawing: Drawing::Picture,
+        part: Name::new(part),
+        reason: Reason::Unlinked,
+    };
     let want = vec![
-        (feature(DOCUMENT, Feature::PatternFill), 1),
-        (feature(DOCUMENT, Feature::GroupFill), 1),
+        // The two pictures of one part are one warning that came twice.
+        (unlinked(DOCUMENT), 2),
+        (unlinked("word/h1.xml"), 1),
         (feature(DOCUMENT, Feature::GradientFill), 1),
-        (feature(DOCUMENT, Feature::LineFill), 1),
-        // The turned shape and the turned picture of one part are one warning that came
-        // twice.
-        (feature(DOCUMENT, Feature::Turn), 2),
-        (feature("word/h1.xml", Feature::Turn), 1),
+        (feature(DOCUMENT, Feature::GroupFill), 1),
     ];
     assert_warnings_hold_no_text(&warnings, &want);
     assert_eq!(
@@ -2035,7 +2030,6 @@ fn warns_of_the_run_and_cell_properties_that_it_does_not_draw_with_their_part_an
         |props: &str| format!("<w:p><w:r><w:rPr>{props}</w:rPr><w:t>{TEXT}</w:t></w:r></w:p>");
     let body = [
         run("<w:shadow/>"),
-        run("<w:dstrike/>"),
         run(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#),
         // Strike, emphasis marks, inline character borders, and fitText (supported) give no warning.
         run(r#"<w:em w:val="dot"/>"#),
@@ -2054,7 +2048,6 @@ fn warns_of_the_run_and_cell_properties_that_it_does_not_draw_with_their_part_an
     };
     let want = vec![
         (feature(DOCUMENT, Feature::TextEffect), 1),
-        (feature(DOCUMENT, Feature::DoubleStrike), 1),
         (feature(DOCUMENT, Feature::EastAsianLayout), 1),
     ];
     assert_warnings_hold_no_text(&warnings, &want);
@@ -2208,8 +2201,12 @@ fn warns_of_the_run_features_of_a_list_label_as_of_a_run_of_its_paragraph() {
     );
     // The paragraph mark's properties, which the label takes, with the main document.
     assert_eq!(
-        run_feature_warnings(&listed("<w:dstrike/>"), "", &list_with("", "%1.")),
-        vec![warned_once(DOCUMENT, Feature::DoubleStrike)]
+        run_feature_warnings(
+            &listed(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#),
+            "",
+            &list_with("", "%1.")
+        ),
+        vec![warned_once(DOCUMENT, Feature::EastAsianLayout)]
     );
 }
 
@@ -2225,7 +2222,6 @@ fn warns_of_each_unsupported_run_property_with_its_feature() {
         UnsupportedProperty::Shadow => "<w:shadow/>".to_owned(),
         UnsupportedProperty::Emboss => "<w:emboss/>".to_owned(),
         UnsupportedProperty::Imprint => "<w:imprint/>".to_owned(),
-        UnsupportedProperty::DoubleStrike => "<w:dstrike/>".to_owned(),
         UnsupportedProperty::EastAsianLayout => {
             r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#.to_owned()
         }
@@ -3051,37 +3047,6 @@ fn warns_once_for_each_paragraph_with_mirrored_indents_that_differ() {
 }
 
 #[test]
-fn warns_once_for_each_paragraph_on_a_grid_of_characters_whose_right_indent_moves_to_it() {
-    use crate::warnings::Feature;
-    let section = |grid: &str| format!("<w:sectPr>{grid}</w:sectPr>");
-    let chars = r#"<w:docGrid w:type="linesAndChars" w:linePitch="360" w:charSpace="0"/>"#;
-    let warnings = |body: &str| feature_and_value_warnings(body, "");
-    let two = [paragraph_with(""), paragraph_with("<w:adjustRightInd/>")].concat();
-    assert_eq!(
-        warnings(&format!("{two}{}", section(chars))),
-        vec![(warned_once(DOCUMENT, Feature::GridRightIndent).0, 2)]
-    );
-    // None where the right indent stays, off the grid, on a grid of lines, or without a grid.
-    let lines = r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#;
-    for body in [
-        format!(
-            "{}{}",
-            paragraph_with(r#"<w:adjustRightInd w:val="0"/>"#),
-            section(chars)
-        ),
-        format!(
-            "{}{}",
-            paragraph_with(r#"<w:snapToGrid w:val="0"/>"#),
-            section(chars)
-        ),
-        format!("{two}{}", section(lines)),
-        format!("{two}{}", section("")),
-    ] {
-        assert_eq!(warnings(&body), vec![], "{body}");
-    }
-}
-
-#[test]
 fn warns_once_for_each_frame_that_overlaps_an_earlier_one_where_one_must_not() {
     use crate::warnings::Feature;
     let frame = |x: u32, more: &str| {
@@ -3281,39 +3246,37 @@ const fn feature_place_in_all(feature: crate::warnings::Feature) -> usize {
         Feature::TextEffect => 5,
         Feature::TextOutlineFill => 6,
         Feature::MathStructure => 7,
-        Feature::DoubleStrike => 8,
-        Feature::EastAsianLayout => 9,
-        Feature::AutoHyphenation => 10,
-        Feature::SectionTextDirection => 11,
-        Feature::FootnotePosition => 12,
-        Feature::EndnotePosition => 13,
-        Feature::TextAlignment => 14,
-        Feature::ParagraphTextDirection => 15,
-        Feature::TurnedTextBox => 16,
-        Feature::MirrorIndents => 17,
-        Feature::GridRightIndent => 18,
-        Feature::FrameOverlap => 19,
-        Feature::TextBoxTightWrap => 20,
-        Feature::RowAlignment => 21,
-        Feature::RowCellSpacing => 22,
-        Feature::HtmlDiv => 23,
-        Feature::GroupTransform(_) => 24,
-        Feature::SymbolExtension => 25,
-        Feature::AlternateChoice => 26,
-        Feature::BidirectionalEmbedding => 27,
-        Feature::PageNumberElement => 28,
-        Feature::DateBlock => 29,
-        Feature::BetweenBorder => 30,
-        Feature::BarBorder => 31,
-        Feature::MathElement => 32,
-        Feature::ChartLabels => 33,
-        Feature::PictureBullet => 34,
-        Feature::NoteMarkInBox => 35,
-        Feature::DataLabels => 36,
-        Feature::SliceOutline => 37,
-        Feature::DisplayUnits => 38,
-        Feature::DisplayUnitLabel => 39,
-        Feature::ContinuationNotice => 40,
+        Feature::EastAsianLayout => 8,
+        Feature::AutoHyphenation => 9,
+        Feature::SectionTextDirection => 10,
+        Feature::FootnotePosition => 11,
+        Feature::EndnotePosition => 12,
+        Feature::TextAlignment => 13,
+        Feature::ParagraphTextDirection => 14,
+        Feature::TurnedTextBox => 15,
+        Feature::MirrorIndents => 16,
+        Feature::FrameOverlap => 17,
+        Feature::TextBoxTightWrap => 18,
+        Feature::RowAlignment => 19,
+        Feature::RowCellSpacing => 20,
+        Feature::HtmlDiv => 21,
+        Feature::GroupTransform(_) => 22,
+        Feature::SymbolExtension => 23,
+        Feature::AlternateChoice => 24,
+        Feature::BidirectionalEmbedding => 25,
+        Feature::PageNumberElement => 26,
+        Feature::DateBlock => 27,
+        Feature::BetweenBorder => 28,
+        Feature::BarBorder => 29,
+        Feature::MathElement => 30,
+        Feature::ChartLabels => 31,
+        Feature::PictureBullet => 32,
+        Feature::NoteMarkInBox => 33,
+        Feature::DataLabels => 34,
+        Feature::SliceOutline => 35,
+        Feature::DisplayUnits => 36,
+        Feature::DisplayUnitLabel => 37,
+        Feature::ContinuationNotice => 38,
     }
 }
 

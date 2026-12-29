@@ -915,28 +915,26 @@ impl Layout<'_> {
             plot.right -= ser_room;
         }
         let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
-        let context = self.context;
-        let (axis, twin) =
-            decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
-                let line = self.chart_line(chart, chart.value_label_size)?;
-                let moved = moved(self.counted_3d_plot(chart, (&axis, plot), frame)?);
-                let front_h = front_height(chart, view, moved, shape.depth_series)?;
-                let front = self
-                    .column_picture(chart, shape, (&axis, moved))?
-                    .0
-                    .front(moved, front_h, view)?;
-                let most = spare_room_units(front.bottom - front.top, line);
-                if axis.steps <= most {
-                    return Some((axis, plot));
-                }
-                let axis = ValueAxis::flush_for_chart(chart, most)?;
-                let mut plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
-                if chart.plot_place == PlotPlace::Automatic {
-                    plot.right -= ser_room;
-                }
-                let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
-                Some((axis, plot))
-            })?;
+        let (axis, twin) = decisions::chart_axis_room((axis, plot), |(axis, plot)| {
+            let line = self.chart_line(chart, chart.value_label_size)?;
+            let moved = moved(self.counted_3d_plot(chart, (&axis, plot), frame)?);
+            let front_h = front_height(chart, view, moved, shape.depth_series)?;
+            let front = self
+                .column_picture(chart, shape, (&axis, moved))?
+                .0
+                .front(moved, front_h, view)?;
+            let most = spare_room_units(front.bottom - front.top, line);
+            if axis.steps <= most {
+                return Some((axis, plot));
+            }
+            let axis = ValueAxis::flush_for_chart(chart, most)?;
+            let mut plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
+            if chart.plot_place == PlotPlace::Automatic {
+                plot.right -= ser_room;
+            }
+            let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
+            Some((axis, plot))
+        })?;
         let legend_twin = self.legend_twin_3d(chart, twin, ser_room, frame)?;
         Some(Twin3d {
             axis,

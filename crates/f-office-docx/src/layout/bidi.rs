@@ -580,9 +580,9 @@ pub(super) struct Visual<'a> {
 /// right-to-left characters stays as it is. The spaces at the end of the line stay at its
 /// visual end, so that they take no room, and count as left to right, but for those that
 /// count as the line's written text ([`Line::written_end_spaces`]), which take part in the
-/// order as the line's other pieces do. With `units`, the runs without `w:rtl` side by side
+/// order as the line's other pieces do. The runs without `w:rtl` side by side
 /// that hold a right-to-left letter are left-to-right units ([`left_units`]).
-pub(super) fn visual(line: &Line, rtl: bool, units: bool) -> Visual<'_> {
+pub(super) fn visual(line: &Line, rtl: bool) -> Visual<'_> {
     let orig_len = line.placed.len();
     let orig_written = line.written();
     let end_spaces = if rtl { trailing_spaces(line) } else { 0 };
@@ -592,7 +592,7 @@ pub(super) fn visual(line: &Line, rtl: bool, units: bool) -> Visual<'_> {
             .iter()
             .any(|p| matches!(p.piece, Piece::Bidi(_)))
         && explicit_spans(&line.placed, false).unclosed_rtl;
-    let (line, right_to_left, levels, order) = reorder(line, rtl, units);
+    let (line, right_to_left, levels, order) = reorder(line, rtl);
     let stripped = orig_len.saturating_sub(line.placed.len());
     let written = if unclosed_rtl {
         line.placed.len()
@@ -703,17 +703,13 @@ pub(in crate::layout) fn starts_with_rtl_en(line: &Line) -> bool {
 /// resolve to an odd (right-to-left) level and land strictly inside the line (after at least
 /// one level-0 piece) when UAX #9 resolves the line's tail as followed by a right-to-left
 /// letter on the next line.
-pub(in crate::layout) fn wrapped_rtl_letter_end_spaces(line: &Line, units: bool) -> usize {
+pub(in crate::layout) fn wrapped_rtl_letter_end_spaces(line: &Line) -> usize {
     let spaces = end_spaces(line);
     let content_end = line.placed.len().saturating_sub(spaces);
     if spaces == 0 || content_end == 0 || !holds_right_to_left_letter(&line.placed) {
         return 0;
     }
-    let units = if units {
-        left_units(&line.placed)
-    } else {
-        vec![false; line.placed.len()]
-    };
+    let units = left_units(&line.placed);
     let explicit = explicit_spans(&line.placed, false);
     let (text, stood) = ordering(&line.placed, false, &units, &explicit, LineTail::RtlLetter);
     let info = BidiInfo::new(&text, Some(Level::ltr()));
@@ -949,7 +945,7 @@ fn reorder_unit_punct_spaces(
 }
 
 /// The pieces of [`visual`] and their directions.
-fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Vec<u8>, Vec<usize>) {
+fn reorder(line: &Line, rtl: bool) -> (Cow<'_, Line>, Vec<bool>, Vec<u8>, Vec<usize>) {
     let has_bidi = line
         .placed
         .iter()
@@ -975,11 +971,8 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
     } else {
         ExplicitSpans::empty(pieces.len())
     };
-    let units = if units {
-        left_units(pieces)
-    } else {
-        vec![false; pieces.len()]
-    };
+    // quirk: MixedRunNumbers::UnitOrder (src/quirks.rs)
+    let units = left_units(pieces);
     // A character without a direction of its own takes one from its run, in a paragraph of
     // either direction.
     let tail_kind = if line.wraps_into_rtl_en {
@@ -1087,7 +1080,7 @@ mod tests {
     #[test]
     fn leaves_left_to_right_lines_alone() {
         let plain = line("abc def");
-        let shown = visual(&plain, false, false);
+        let shown = visual(&plain, false);
         assert!(matches!(shown.line, std::borrow::Cow::Borrowed(_)));
         assert_eq!(shown.right_to_left, [] as [bool; 0]);
     }
@@ -1095,7 +1088,7 @@ mod tests {
     #[test]
     fn turns_hebrew_around_inside_left_to_right_text() {
         let mixed = line("ab \u{5d0}\u{5d1}\u{5d2} cd");
-        let reordered = visual(&mixed, false, false);
+        let reordered = visual(&mixed, false);
         assert_eq!(shown(&reordered.line), "ab \u{5d2}\u{5d1}\u{5d0} cd");
         let directions: String = reordered
             .right_to_left
@@ -1109,8 +1102,8 @@ mod tests {
     fn orders_the_runs_of_a_right_to_left_paragraph_from_the_right() {
         // In a right-to-left paragraph, the Latin word stays readable and comes after the
         // Hebrew one, on its left, and the space at the end stays at the visual end.
-        let mixed = line("\u{5d0}\u{5d1} copy ");
-        let reordered = visual(&mixed, true, false);
+        let mixed = runs(&[("\u{5d0}\u{5d1} ", true), ("copy ", false)]);
+        let reordered = visual(&mixed, true);
         assert_eq!(shown(&reordered.line), "copy \u{5d1}\u{5d0} ");
         // The Latin word is left to right; the space between it and the Hebrew word takes the
         // paragraph's direction.
@@ -1123,8 +1116,8 @@ mod tests {
     #[test]
     fn keeps_non_rtl_numbers_and_punctuation_together_after_arabic() {
         for token in ["(83.6%)", "[%83.6]", "[83/6%]", "(83-6%)"] {
-            let mixed = line(&format!("\u{062A}\u{062A} {token}"));
-            let reordered = visual(&mixed, true, false);
+            let mixed = runs(&[("\u{062A}\u{062A} ", true), (token, false)]);
+            let reordered = visual(&mixed, true);
             assert_eq!(shown(&reordered.line), format!("{token} \u{062A}\u{062A}"));
             assert!(
                 reordered.right_to_left[..token.chars().count()]
@@ -1142,15 +1135,11 @@ mod tests {
         // changes nothing.
         let mixed = line("\u{062A}\u{062A} \u{062B}\u{062B} (2010).,");
         let unit = ")2010( \u{062B}\u{062B} \u{062A}\u{062A}.,";
-        assert_eq!(shown(&visual(&mixed, false, true).line), unit);
-        assert_eq!(shown(&visual(&mixed, true, true).line), unit);
-        assert_eq!(
-            shown(&visual(&mixed, false, false).line),
-            "\u{062B}\u{062B} \u{062A}\u{062A} (2010).,"
-        );
+        assert_eq!(shown(&visual(&mixed, false).line), unit);
+        assert_eq!(shown(&visual(&mixed, true).line), unit);
         let token = line("\u{062A}\u{062A} (83.6%)");
         assert_eq!(
-            shown(&visual(&token, true, true).line),
+            shown(&visual(&token, true).line),
             ")%83.6( \u{062A}\u{062A}"
         );
     }
@@ -1159,7 +1148,7 @@ mod tests {
     fn mirrors_the_brackets_of_a_unit_that_resolve_right_to_left_where_their_run_gives_a_glyph() {
         // The shaper gives each bracket of the run the mirrored glyph 7, written as the bracket
         // of the file. Inside the unit after the Arabic letters the brackets resolve right to
-        // left and take it, in a paragraph of either direction; without units they stay.
+        // left and take it, in a paragraph of either direction.
         let marked = |text: &str| {
             let mut mixed = line(text);
             for placed in &mut mixed.placed {
@@ -1187,23 +1176,16 @@ mod tests {
         };
         let mixed = marked("\u{062A}\u{062A} (2010)");
         for rtl in [false, true] {
-            let unit = visual(&mixed, rtl, true);
+            let unit = visual(&mixed, rtl);
             assert_eq!(shown(&unit.line), ")2010( \u{062A}\u{062A}");
             assert_eq!(ids(&unit.line), [(')', 7), ('(', 7)]);
         }
-        assert_eq!(
-            ids(&visual(&mixed, false, false).line),
-            [('(', 1), (')', 1)]
-        );
         // A bracket that resolves left to right, before the Arabic letters, keeps its glyph.
         let before = marked("(2010) \u{062A}\u{062A}");
-        assert_eq!(
-            ids(&visual(&before, false, true).line),
-            [('(', 1), (')', 1)]
-        );
+        assert_eq!(ids(&visual(&before, false).line), [('(', 1), (')', 1)]);
         // A bracket without a mirrored glyph from its run keeps its own.
         let plain = line("\u{062A}\u{062A} (2010)");
-        assert_eq!(ids(&visual(&plain, false, true).line), [(')', 1), ('(', 1)]);
+        assert_eq!(ids(&visual(&plain, false).line), [(')', 1), ('(', 1)]);
     }
 
     #[test]
@@ -1213,14 +1195,11 @@ mod tests {
         for rtl in [false, true] {
             let bracketed = line("\u{05D0}\u{05D1} (2010)");
             assert_eq!(
-                shown(&visual(&bracketed, rtl, true).line),
+                shown(&visual(&bracketed, rtl).line),
                 "\u{05D1}\u{05D0} (2010)"
             );
             let bare = line("\u{05D0}\u{05D1} 12/5");
-            assert_eq!(
-                shown(&visual(&bare, rtl, true).line),
-                "12/5 \u{05D1}\u{05D0}"
-            );
+            assert_eq!(shown(&visual(&bare, rtl).line), "12/5 \u{05D1}\u{05D0}");
         }
     }
 
@@ -1233,23 +1212,8 @@ mod tests {
             glyph.starts_run = true;
         }
         assert_eq!(
-            shown(&visual(&mixed, false, true).line),
+            shown(&visual(&mixed, false).line),
             ")2010( \u{062A}\u{062A}"
-        );
-        assert_eq!(
-            shown(&visual(&mixed, false, false).line),
-            "\u{062A}\u{062A} (2010)"
-        );
-    }
-
-    #[test]
-    fn ends_the_rtl_sequence_at_a_number_of_a_left_to_right_paragraph() {
-        // In a left-to-right paragraph, a number of a run without `w:rtl` between two
-        // right-to-left words ends their sequence: the first word stays at the left.
-        let mixed = line("\u{05D0}\u{05D1} 2 \u{05D2}\u{05D3} 3");
-        assert_eq!(
-            shown(&visual(&mixed, false, false).line),
-            "\u{05D1}\u{05D0} 2 \u{05D3}\u{05D2} 3"
         );
     }
 
@@ -1262,7 +1226,7 @@ mod tests {
             }
         }
         assert_eq!(
-            shown(&visual(&mixed, false, false).line),
+            shown(&visual(&mixed, false).line),
             "3 \u{05D3}\u{05D2} 2 \u{05D1}\u{05D0}"
         );
     }
@@ -1287,12 +1251,12 @@ mod tests {
             super::end_space_runs(&mixed, true).collect::<Vec<_>>(),
             [true]
         );
-        let plain = visual(&mixed, false, false);
+        let plain = visual(&mixed, false);
         assert_eq!(shown(&plain.line), "ab \u{5d1}\u{5d0} ");
         assert_eq!(plain.written, 5);
         mixed.written_end_spaces = 1;
         assert_eq!(mixed.written(), 6);
-        let kept = visual(&mixed, false, false);
+        let kept = visual(&mixed, false);
         assert_eq!(shown(&kept.line), "ab  \u{5d1}\u{5d0}");
         assert_eq!(kept.written, 6);
     }
@@ -1310,22 +1274,19 @@ mod tests {
 
     #[test]
     fn leaves_a_list_label_to_its_own_classes() {
-        let mut mixed = line("1- \u{062A}\u{062A}");
-        for placed in mixed.placed.iter_mut().take(2) {
+        let mut mixed = marked_from("1- \u{062A}\u{062A}", 3);
+        for placed in mixed.placed.iter_mut().take(3) {
             if let Piece::Glyph(glyph) = &mut placed.piece {
                 glyph.label = true;
             }
         }
         assert_eq!(ordering_text(&mixed.placed), "1- \u{062A}\u{062A}");
-        assert_eq!(
-            shown(&visual(&mixed, true, false).line),
-            "\u{062A}\u{062A} -1"
-        );
+        assert_eq!(shown(&visual(&mixed, true).line), "\u{062A}\u{062A} -1");
     }
 
     #[test]
     fn keeps_a_numeric_token_across_run_boundaries() {
-        let mut mixed = line("\u{062A}\u{062A} (83.6%)");
+        let mut mixed = runs(&[("\u{062A}\u{062A} ", true), ("(83.6%)", false)]);
         // Each character of the token is a run of its own.
         for placed in mixed.placed.iter_mut().skip(3) {
             if let Piece::Glyph(glyph) = &mut placed.piece {
@@ -1333,7 +1294,7 @@ mod tests {
             }
         }
         assert_eq!(
-            shown(&visual(&mixed, true, false).line),
+            shown(&visual(&mixed, true).line),
             "(83.6%) \u{062A}\u{062A}"
         );
     }
@@ -1363,7 +1324,7 @@ mod tests {
     /// The order of a line in a right-to-left paragraph and in a left-to-right one.
     fn both(line: &[(&str, bool)]) -> [String; 2] {
         let line = runs(line);
-        [true, false].map(|rtl| shown(&visual(&line, rtl, false).line))
+        [true, false].map(|rtl| shown(&visual(&line, rtl).line))
     }
 
     #[test]
@@ -1407,7 +1368,7 @@ mod tests {
             [true]
         );
         mixed.written_end_spaces = 1;
-        let kept = visual(&mixed, true, false);
+        let kept = visual(&mixed, true);
         assert_eq!(shown(&kept.line), format!("   ef {D1}"));
         assert_eq!(kept.written, 8);
     }
@@ -1512,7 +1473,7 @@ mod tests {
 
     /// The order of `text` in a run with `w:rtl` of the class `class`, from the left.
     fn order(text: &str, class: BidiLanguageClass) -> String {
-        shown(&visual(&classed(text, class), false, true).line)
+        shown(&visual(&classed(text, class), false).line)
     }
 
     #[test]
@@ -1535,7 +1496,7 @@ mod tests {
         assert_eq!(order("38.5", class), "38.5");
         // A run without a bidi language has this class.
         let plain = classed("38%", BidiLanguageClass::default());
-        assert_eq!(shown(&visual(&plain, true, false).line), "%38");
+        assert_eq!(shown(&visual(&plain, true).line), "%38");
     }
 
     #[test]
@@ -1609,13 +1570,13 @@ mod tests {
         ] {
             let mut l = line(input);
             assert_eq!(
-                super::wrapped_rtl_letter_end_spaces(&l, true),
+                super::wrapped_rtl_letter_end_spaces(&l),
                 expected_kept,
                 "kept count for {input:?}"
             );
             l.written_end_spaces = expected_kept;
             l.wraps_into_rtl_letter = true;
-            let v = visual(&l, false, true);
+            let v = visual(&l, false);
             assert_eq!(shown(&v.line), expected_visual, "visual for {input:?}");
             assert_eq!(v.written, l.placed.len(), "written for {input:?}");
         }
@@ -1629,7 +1590,7 @@ mod tests {
         ] {
             let l = line(input);
             assert_eq!(
-                super::wrapped_rtl_letter_end_spaces(&l, true),
+                super::wrapped_rtl_letter_end_spaces(&l),
                 0,
                 "expected 0 kept spaces for {input:?}"
             );
@@ -1643,13 +1604,13 @@ mod tests {
         // `visual.line.written()` must keep those spaces after reordering.
         let mut page_dash = runs(&[("- 1 -", true), ("  ", false)]);
         page_dash.written_end_spaces = 2;
-        let vis = visual(&page_dash, false, false);
+        let vis = visual(&page_dash, false);
         assert_eq!(shown(&vis.line), "- 1 -  ");
         assert_eq!((vis.written, vis.line.written()), (7, 7));
 
         // Unkept trailing spaces stay excluded when `written_end_spaces == 0`.
         let unkept = runs(&[("- 1 -", true), ("  ", false)]);
-        let vis_unkept = visual(&unkept, false, false);
+        let vis_unkept = visual(&unkept, false);
         assert_eq!((vis_unkept.written, vis_unkept.line.written()), (5, 5));
     }
 
@@ -1658,7 +1619,7 @@ mod tests {
         // Leading space in an RTL run reorders between the RTL word and kept LTR trailing spaces.
         let mut bridged = runs(&[(" \u{05D0}\u{05D1}", true), ("  ", false)]);
         bridged.written_end_spaces = 2;
-        let vis_bridged = visual(&bridged, false, false);
+        let vis_bridged = visual(&bridged, false);
         assert_eq!(shown(&vis_bridged.line), "\u{05D1}\u{05D0}   ");
         assert_eq!((vis_bridged.written, vis_bridged.line.written()), (5, 5));
 
@@ -1670,7 +1631,7 @@ mod tests {
             ("ef", false),
             (" \u{05D4}\u{05E7}", true),
         ]);
-        let vis_inner = visual(&inner_rtl, false, false);
+        let vis_inner = visual(&inner_rtl, false);
         assert_eq!(shown(&vis_inner.line), format!(" {D1}ef{D2} "));
         assert_eq!((vis_inner.written, vis_inner.line.written()), (8, 7));
     }
@@ -1738,7 +1699,7 @@ mod tests {
             Ok(Pdf),
             Err(" end."),
         ]);
-        let vis = visual(&l, false, true);
+        let vis = visual(&l, false);
         assert_eq!(
             shown(&vis.line),
             "Start LTR embedded 123 (test) text and BDO override: 4321 FEDCBA end."
@@ -1756,16 +1717,16 @@ mod tests {
     fn mirrors_brackets_only_in_bdo_not_dir() {
         use crate::body::BidiControl::{Pdf, Rle, Rlo};
         let in_dir = bidi_line(&[Err("A "), Ok(Rle), Err("<d>"), Ok(Pdf), Err(" Z")]);
-        assert_eq!(shown(&visual(&in_dir, false, true).line), "A >d< Z");
+        assert_eq!(shown(&visual(&in_dir, false).line), "A >d< Z");
 
         let in_bdo = bidi_line(&[Err("A "), Ok(Rlo), Err("<d>"), Ok(Pdf), Err(" Z")]);
-        assert_eq!(shown(&visual(&in_bdo, false, true).line), "A <d> Z");
+        assert_eq!(shown(&visual(&in_bdo, false).line), "A <d> Z");
 
         let gt_dir = bidi_line(&[Ok(Rle), Err(">"), Ok(Pdf)]);
-        assert_eq!(shown(&visual(&gt_dir, false, true).line), ">");
+        assert_eq!(shown(&visual(&gt_dir, false).line), ">");
 
         let gt_bdo = bidi_line(&[Ok(Rlo), Err(">"), Ok(Pdf)]);
-        assert_eq!(shown(&visual(&gt_bdo, false, true).line), "<");
+        assert_eq!(shown(&visual(&gt_bdo, false).line), "<");
     }
 
     #[test]
@@ -1773,7 +1734,7 @@ mod tests {
         use crate::body::BidiControl::{Pdf, Rle};
         let words = bidi_line(&[Ok(Rle), Err("\u{4E2D}\u{6587} \u{82F1}\u{6587}"), Ok(Pdf)]);
         assert_eq!(
-            shown(&visual(&words, false, true).line),
+            shown(&visual(&words, false).line),
             "\u{82F1}\u{6587} \u{4E2D}\u{6587}"
         );
 
@@ -1783,7 +1744,7 @@ mod tests {
             Ok(Pdf),
         ]);
         assert_eq!(
-            shown(&visual(&mixed, false, true).line),
+            shown(&visual(&mixed, false).line),
             ")\u{6D4B}\u{8BD5}( 123 \u{4E2D}\u{6587}"
         );
 
@@ -1793,7 +1754,7 @@ mod tests {
             Ok(Pdf),
         ]);
         assert_eq!(
-            shown(&visual(&punc, false, true).line),
+            shown(&visual(&punc, false).line),
             "\u{3002}\u{4E2D}\u{6587}\u{FF0C}\u{6D4B}\u{8BD5}"
         );
     }
@@ -1808,10 +1769,7 @@ mod tests {
             Ok(Pdf),
             Err(" Z"),
         ]);
-        assert_eq!(
-            shown(&visual(&bdo_rtl, true, true).line),
-            "A abc 123 (x) def Z"
-        );
+        assert_eq!(shown(&visual(&bdo_rtl, true).line), "A abc 123 (x) def Z");
 
         let bdo_ltr = bidi_line(&[
             Err("A "),
@@ -1821,7 +1779,7 @@ mod tests {
             Err(" Z"),
         ]);
         assert_eq!(
-            shown(&visual(&bdo_ltr, true, true).line),
+            shown(&visual(&bdo_ltr, true).line),
             "A \u{05E9}\u{05DC}\u{05D5}\u{05DD} 123 Z"
         );
     }
@@ -1831,13 +1789,13 @@ mod tests {
         use crate::body::BidiControl::Rlo;
         // Line 1: span opens after "[W] ", so the break space moves to the visual left of the span.
         let line1 = bidi_line(&[Err("[W] "), Ok(Rlo), Err("AB CD ")]);
-        let vis1 = visual(&line1, false, true);
+        let vis1 = visual(&line1, false);
         assert_eq!(shown(&vis1.line), "[W]  DC BA");
         assert_eq!(vis1.written, vis1.line.placed.len());
 
         // Line 2: carried Rlo starts at index 0, so the trailing space stays unkept at visual end.
         let line2 = bidi_line(&[Ok(Rlo), Err("EF GH ")]);
-        let vis2 = visual(&line2, false, true);
+        let vis2 = visual(&line2, false);
         assert_eq!(shown(&vis2.line), "HG FE ");
         assert_eq!(vis2.written, 5);
     }
@@ -1868,15 +1826,15 @@ mod tests {
         assert!(!super::starts_with_rtl_en(&next_letter));
 
         // Without the following EN, UAX #9 resolves '-' to R (visual "-123").
-        assert_eq!(shown(&visual(&line1, true, true).line), "-123( \u{05D0}");
+        assert_eq!(shown(&visual(&line1, true).line), "-123( \u{05D0}");
         // With wraps_into_rtl_en, UAX #9 W4 turns '-' into EN (visual "123-").
         let wrapped = rtl_direction_line("\u{05D0} (123-", rtl, true);
-        assert_eq!(shown(&visual(&wrapped, true, true).line), "123-( \u{05D0}");
+        assert_eq!(shown(&visual(&wrapped, true).line), "123-( \u{05D0}");
 
         // Without a preceding RTL letter under the Arabic class, 123 is AN, so W4 does not fire.
         let arabic = crate::text::RunDirection::of(true, Some(BidiLanguageClass::Arabic));
         let arabic_no_letter = rtl_direction_line("123-", arabic, true);
-        assert_eq!(shown(&visual(&arabic_no_letter, true, true).line), "-123");
+        assert_eq!(shown(&visual(&arabic_no_letter, true).line), "-123");
     }
 
     #[test]
@@ -1919,7 +1877,7 @@ mod tests {
                     g.unit_east_asia = ea;
                 }
             }
-            assert_eq!(shown(&visual(&l, false, true).line), expected, "{input}");
+            assert_eq!(shown(&visual(&l, false).line), expected, "{input}");
         }
     }
 }

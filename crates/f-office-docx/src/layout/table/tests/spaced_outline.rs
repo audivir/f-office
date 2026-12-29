@@ -9,7 +9,7 @@ use crate::layout::testing::{NORMAL, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
 use crate::quirks::BorderDashes::DashesCellPieces;
 use crate::quirks::SpacedOutlineOrder::RowTopFirst;
-use crate::quirks::SpacedOutlinePieces::{self, CornerSquares, WholeLines};
+use crate::quirks::SpacedOutlinePieces::CornerSquares;
 use crate::quirks::TableLines::RoundsCenters;
 
 /// The color of the table's top line.
@@ -33,10 +33,10 @@ type Colored = ((i64, i64, i64, i64), Rgb);
 
 /// Lays out a table of one row of one cell with a cell spacing of 40 twips and no lines of the
 /// cell's own, whose top and bottom lines are of `across` eighths and whose left and right
-/// lines are of `down` eighths, each of its own color, under `pieces`, and gives the rectangles
+/// lines are of `down` eighths, each of its own color, and gives the rectangles
 /// of those lines in their order of painting. The lines beside the row's top come before the
 /// cell's, as Word for Windows paints them.
-fn outline(across: u32, down: u32, pieces: SpacedOutlinePieces) -> Vec<Colored> {
+fn outline(across: u32, down: u32) -> Vec<Colored> {
     let line = |side: &str, size: u32, color: &str| {
         format!(r#"<w:{side} w:val="single" w:sz="{size}" w:color="{color}"/>"#)
     };
@@ -54,7 +54,7 @@ fn outline(across: u32, down: u32, pieces: SpacedOutlinePieces) -> Vec<Colored> 
         p("a")
     );
     let body = table(&props, &[3000], &[("", &[cell.as_str()])]) + &p("z");
-    let target = on_base_with(|profile| profile.with_variant(RowTopFirst).with_variant(pieces));
+    let target = on_base_with(|profile| profile.with_variant(RowTopFirst));
     let list: DisplayList =
         pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
     let colors = [RED, BLUE, GREEN, PURPLE];
@@ -97,7 +97,7 @@ fn corners(pieces: &[Colored]) -> [Option<Rgb>; 4] {
 #[test]
 fn paints_each_corner_of_a_spaced_table_s_outline_in_the_line_across() {
     for (across, down) in [(4, 4), (12, 4), (4, 12)] {
-        let pieces = outline(across, down, CornerSquares);
+        let pieces = outline(across, down);
         let top_bottom = [Some(RED), Some(RED), Some(GREEN), Some(GREEN)];
         assert_eq!(corners(&pieces), top_bottom, "{across}, {down}");
         for ((x, y, _, _), _) in &pieces {
@@ -113,7 +113,7 @@ fn paints_the_pieces_of_a_spaced_table_s_outline_in_word_s_order() {
     // line's color; then the left line's rest, the bottom line's left corner in the left line's
     // color and in its own, the bottom line, the right line's rest and the right corner in the
     // right line's color and in the bottom line's.
-    let pieces = outline(4, 4, CornerSquares);
+    let pieces = outline(4, 4);
     let colors: Vec<Rgb> = pieces.iter().map(|&(_, color)| color).collect();
     let order = [
         BLUE, RED, RED, PURPLE, RED, BLUE, BLUE, GREEN, GREEN, PURPLE, PURPLE, GREEN,
@@ -124,22 +124,13 @@ fn paints_the_pieces_of_a_spaced_table_s_outline_in_word_s_order() {
     // Lines of two thicknesses: each side line's head starts at the top line's bottom, the
     // bottom line runs from the left line's left edge, and each right corner is one square of
     // the line across.
-    let pieces = outline(12, 4, CornerSquares);
+    let pieces = outline(12, 4);
     let colors: Vec<Rgb> = pieces.iter().map(|&(_, color)| color).collect();
     let order = [BLUE, RED, RED, PURPLE, RED, BLUE, GREEN, PURPLE, GREEN];
     assert_eq!(colors, order);
     let (head, square) = (pieces[0].0, pieces[1].0);
     assert_eq!(head.1, square.1 + square.3);
     assert_eq!(pieces[6].0.0, head.0);
-}
-
-#[test]
-fn paints_a_spaced_table_s_side_lines_over_its_corners_otherwise() {
-    for (across, down) in [(4, 4), (12, 4)] {
-        let pieces = outline(across, down, WholeLines);
-        let sides = [Some(RED), Some(PURPLE), Some(BLUE), Some(PURPLE)];
-        assert_eq!(corners(&pieces), sides, "{across}, {down}");
-    }
 }
 
 #[test]

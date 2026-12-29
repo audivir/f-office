@@ -7,7 +7,7 @@ use std::ops::Range;
 use f_office_units::Length;
 
 use crate::body::GapMinimum;
-use crate::grid::{Device, GapInk};
+use crate::grid::Device;
 use crate::layout::decisions::BarExtent;
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
@@ -83,9 +83,8 @@ pub(in crate::layout) fn keep(
         GapMinimum::Display => params::MATH_FRACTION_DISPLAY_GAP_MIN,
         GapMinimum::Line => params::MATH_FRACTION_GAP_MIN,
     };
-    let (minimum, ink) = device.fraction_gap_minimum(bar.size, (units, em));
+    let minimum = device.fraction_gap_minimum(bar.size, (units, em));
     let rule = GapRule {
-        ink,
         minimum,
         exact_minimum: (bar.size * units).div_round(em),
         lift: bar.math.drawn_lift,
@@ -107,11 +106,11 @@ pub(in crate::layout) fn keep(
         ),
     ] {
         let part = pieces.get(range.clone()).unwrap_or(&[]);
-        let Some(moves) = rule.part_move((shaper, &device), part, side, edges) else {
+        let Some((by, exact)) = rule.part_move((shaper, &device), part, side, edges) else {
             continue;
         };
         if let Some(part) = pieces.get_mut(range) {
-            move_part_exactly(shaper, part, moves);
+            move_part_exactly(shaper, part, (by, exact, Length::ZERO));
         }
     }
 }
@@ -157,11 +156,9 @@ fn keep_apart(
     }
 }
 
-/// The gap rule of the parts of one fraction: the ink from which it measures the gap, the gap
-/// minimum by which the device places the part's glyphs and that by which their exact places
+/// The gap rule of the parts of one fraction: the gap minimum by which the device places the part's glyphs and that by which their exact places
 /// move, and the bar's drawn lift.
 struct GapRule {
-    ink: GapInk,
     minimum: Length,
     exact_minimum: Length,
     lift: Length,
@@ -171,56 +168,41 @@ impl GapRule {
     /// The move of the part `part` on the `side` of the bar whose `edges` on that side are the
     /// drawn edge, from the fraction's whole-dot baseline without the bar's drawn lift, and the
     /// exact edge, each above the line's baseline: the whole dots by which its glyphs move, the
-    /// move of their exact places, and the change of their drawn lifts; none when the part has no
-    /// ink. The whole dots measure the gap from the ink of its glyphs at their whole-dot
-    /// baselines, and the part's drawn lift changes as the target gives a gap rule's move
-    /// ([`GapInk::DrawnBaselines`]), or from the ink at the exact places of its glyphs from the
-    /// part's own drawn row to the bar's drawn edge, and the part's drawn lifts stay
-    /// ([`GapInk::OnDrawnRow`]); each is the shortfall to the nearest dot.
+    /// move of their exact places; none when the part has no ink. The whole dots measure the gap
+    /// from the ink at the exact places of its glyphs from the part's own drawn row to the bar's
+    /// drawn edge, as the shortfall to the nearest dot, and the part's drawn lifts stay.
     fn part_move(
         &self,
         (shaper, device): (&Shaper, &Device),
         part: &[Piece],
         side: Side,
         (edge, exact_edge): (Length, Length),
-    ) -> Option<(Length, Length, Length)> {
+    ) -> Option<(Length, Length)> {
         let exact_extent = extent(shaper, Place::Exact, part, side.clear())?;
         let exact = (self.exact_minimum - side.gap(exact_edge, exact_extent)).max(Length::ZERO);
-        let (gap, reference) = match self.ink {
-            GapInk::DrawnBaselines => {
-                let drawn = extent(shaper, Place::Drawn(device), part, side.clear())?;
-                (side.gap(edge, drawn), Some(self.lift))
-            }
-            GapInk::OnDrawnRow => {
-                let row = row_of(shaper, device, part)?;
-                let settings = shaper.settings();
-                let measured = part
-                    .iter()
-                    .filter_map(|piece| {
-                        let face = shaper.faces().get(face_of(piece)?)?;
-                        if settings.gap_row_role(face.math.place) == GapRowRole::Drawn {
-                            let lift = face.math.drawn_lift;
-                            let (low, high) =
-                                piece_extent(shaper, Place::Drawn(device), piece, side.clear())?;
-                            Some((low + lift, high + lift))
-                        } else {
-                            let (low, high) =
-                                piece_extent(shaper, Place::Exact, piece, side.clear())?;
-                            Some((
-                                row.drawn + (low - row.exact),
-                                row.drawn + (high - row.exact),
-                            ))
-                        }
-                    })
-                    .reduce(widest)?;
-                (side.gap(edge + self.lift, measured), None)
-            }
-        };
+        let row = row_of(shaper, device, part)?;
+        let settings = shaper.settings();
+        let measured = part
+            .iter()
+            .filter_map(|piece| {
+                let face = shaper.faces().get(face_of(piece)?)?;
+                if settings.gap_row_role(face.math.place) == GapRowRole::Drawn {
+                    let lift = face.math.drawn_lift;
+                    let (low, high) =
+                        piece_extent(shaper, Place::Drawn(device), piece, side.clear())?;
+                    Some((low + lift, high + lift))
+                } else {
+                    let (low, high) = piece_extent(shaper, Place::Exact, piece, side.clear())?;
+                    Some((
+                        row.drawn + (low - row.exact),
+                        row.drawn + (high - row.exact),
+                    ))
+                }
+            })
+            .reduce(widest)?;
+        let gap = side.gap(edge + self.lift, measured);
         let by = device.snap(side.away((self.minimum - gap).max(Length::ZERO)));
-        let change = reference.map_or(Length::ZERO, |reference| {
-            lift_change(shaper, part, by, reference)
-        });
-        Some((by, side.away(exact), change))
+        Some((by, side.away(exact)))
     }
 }
 
@@ -599,7 +581,8 @@ pub(super) fn lift_part_with_leading_exact(
     leading: Length,
 ) {
     let by = device.snap(by);
-    let rest = device.ink_room_rest(exact - by);
+    // quirk: InkRoomShift::Exact (src/quirks.rs)
+    let rest = exact - by;
     if by == Length::ZERO && rest == Length::ZERO {
         return;
     }
@@ -708,7 +691,7 @@ pub(super) fn move_script(
                 .faces()
                 .get(*face)
                 .map_or(Length::ZERO, |moved| moved.math.shift_rest);
-            let kept = device.script_move_rest(rest, (by, exact));
+            let kept = crate::grid::Device::script_move_rest(rest, (by, exact));
             shaper.moved_by_gap(*face, (by, kept - rest), change)
         });
     }

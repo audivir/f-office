@@ -577,7 +577,7 @@ pub enum PageSide {
     /// (`BorderStyles::draws_art`).
     Art(ArtSide),
     /// Pieces of a style such as `wave`, on a target that draws them
-    /// (`BorderStyles::draws_pieces`).
+    /// (`PicturePageBorders::Pieces`).
     Pieces(PieceSide),
 }
 
@@ -839,9 +839,8 @@ fn read_page_borders(reader: &mut PartReader, node: NodeId) -> Option<PageBorder
         {
             return Some(PageSide::Art(art));
         }
-        if reader.border_styles().draws_pieces()
-            && let Some(pieces) = read_piece_side(reader, side)
-        {
+        // quirk: PicturePageBorders::Pieces (src/quirks.rs)
+        if let Some(pieces) = read_piece_side(reader, side) {
             return Some(PageSide::Pieces(pieces));
         }
         let style = read_line_style(reader, side, PAGE_BORDER_LINE)?;

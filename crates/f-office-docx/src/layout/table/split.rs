@@ -586,10 +586,8 @@ impl Layout<'_> {
             // The row above's vertical lines run on into the part on this page.
             let part = &shape.grid.table.part;
             let foot = (above, PartEnd::PageFoot);
-            let (head, rest) = OutlinePart::around_cells(&self.context.quirks);
-            if let Some(head) = head {
-                self.part_outline(shape, (index, slots), (top, end), foot, head);
-            }
+            // quirk: SpacedOutlineOrder::RowTopFirst (src/quirks.rs)
+            self.part_outline(shape, (index, slots), (top, end), foot, OutlinePart::Head);
             let foot_slots = shape.foot_part_slots(index, Above::Row, Cow::Borrowed(slots));
             self.part_borders(&foot_slots, ((row_top, end), true), &merges.lines, part);
             // The lines that go on lie on this page until their part is placed.
@@ -599,7 +597,7 @@ impl Layout<'_> {
                 (top, end, false),
                 (mark.lines, stays_here),
             );
-            self.part_outline(shape, (index, slots), (top, end), foot, rest);
+            self.part_outline(shape, (index, slots), (top, end), foot, OutlinePart::Rest);
             end
         };
         let Some(dx) = self.split_part_to_next_column(
@@ -935,10 +933,14 @@ impl Layout<'_> {
         // below meets its vertical lines.
         let span = ((RowTop::without_rest(top), end), last);
         let part = (edges.part_above(step), PartEnd::RowEnd);
-        let (head, rest) = OutlinePart::around_cells(&self.context.quirks);
-        if let Some(head) = head {
-            self.part_outline(shape, (index, &next_slots), (top, end), part, head);
-        }
+        // quirk: SpacedOutlineOrder::RowTopFirst (src/quirks.rs)
+        self.part_outline(
+            shape,
+            (index, &next_slots),
+            (top, end),
+            part,
+            OutlinePart::Head,
+        );
         if let Some(lines) = self.part_borders(&next_slots, span, &[], &shape.grid.table.part) {
             merges.lines = lines;
         }
@@ -948,7 +950,13 @@ impl Layout<'_> {
             (top, end, true),
             (from, |_, _: &PlacedLine| true),
         );
-        let end = self.part_outline(shape, (index, &next_slots), (top, end), part, rest);
+        let end = self.part_outline(
+            shape,
+            (index, &next_slots),
+            (top, end),
+            part,
+            OutlinePart::Rest,
+        );
         self.move_to(end);
         self.carry_row_twips();
     }
@@ -1412,10 +1420,8 @@ impl Layout<'_> {
                 let slots = Self::next_page_slots(shape, index, later_above);
                 let span = ((RowTop::without_rest(top), end), true);
                 let foot = (edges.part_above(part + 1), PartEnd::PageFoot);
-                let (head, rest) = OutlinePart::around_cells(&self.context.quirks);
-                if let Some(head) = head {
-                    self.part_outline(shape, (index, &slots), (top, end), foot, head);
-                }
+                // quirk: SpacedOutlineOrder::RowTopFirst (src/quirks.rs)
+                self.part_outline(shape, (index, &slots), (top, end), foot, OutlinePart::Head);
                 let foot_slots =
                     shape.foot_part_slots(index, later_above.unwrap_or_default(), slots.clone());
                 self.table_twips.row_end = rests;
@@ -1427,7 +1433,7 @@ impl Layout<'_> {
                     })
                 };
                 self.fill_part(&slots, (&fills, &[]), (top, end, true), (from, placed));
-                self.part_outline(shape, (index, &slots), (top, end), foot, rest);
+                self.part_outline(shape, (index, &slots), (top, end), foot, OutlinePart::Rest);
             }
             self.move_to(end);
             self.next_column();

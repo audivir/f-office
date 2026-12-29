@@ -33,7 +33,7 @@ use crate::tabs::Tabs;
 use crate::text::{BalancedAs, FaceIndex, RunTags, SpaceKind};
 use crate::warnings::Feature;
 
-use super::decisions::{self, RevisionReading};
+use super::decisions;
 use super::{Layout, Resolved, Within};
 
 /// What the measuring of a paragraph's runs takes from the paragraph: its direction, for the
@@ -257,8 +257,6 @@ struct Pending {
     field_mark: bool,
     /// The revision IDs of the last run, as the writer reads them.
     revisions: [Option<u32>; 4],
-    /// How the writer reads the revision IDs.
-    reading: RevisionReading,
     /// The run record of the last run.
     record: RunRecord,
     /// Where a run starts in the text, in bytes, whose bidi language has another class than
@@ -299,11 +297,11 @@ struct TabPrefix {
 
 impl TabPrefix {
     /// Whether text in `run` with resolved `props` continues this tab's text piece at offset 1.
-    fn matches(&self, props: &RunProps, run: &Run, reading: RevisionReading) -> bool {
+    fn matches(&self, props: &RunProps, run: &Run) -> bool {
         !run.starts_buffer
             && !run.starts_object
             && self.props.joins(props)
-            && self.revisions == reading.read(run.revisions)
+            && self.revisions == decisions::read_revisions(run.revisions)
             && self.record == run.record
     }
 
@@ -320,7 +318,7 @@ impl TabPrefix {
             Content::Tab => {
                 *slot = Some(Self {
                     props: props.clone(),
-                    revisions: RevisionReading::of(quirks).read(run.revisions),
+                    revisions: decisions::read_revisions(run.revisions),
                     record: run.record.clone(),
                 });
             }
@@ -397,18 +395,13 @@ impl From<crate::text::FontSide> for SpanSide {
 /// Tracks font-side, complex-script, and non-Latin-1 emoji transitions within a run for mode-15
 /// 256-char sub-piece restarts (`TextPlace::in_side`).
 struct SideSpanState {
-    splits_sides: bool,
     prev_side: SpanSide,
     prev_emoji: bool,
 }
 
 impl SideSpanState {
-    const fn new(device: &crate::grid::Device) -> Self {
+    const fn new() -> Self {
         Self {
-            splits_sides: !matches!(
-                device.writer_side(crate::text::FontSide::Other),
-                crate::text::FontSide::Open
-            ),
             prev_side: SpanSide::Open,
             prev_emoji: false,
         }
@@ -421,9 +414,6 @@ impl SideSpanState {
 
     /// Advances over `glyph` and returns whether `in_side` restarts at `glyph`.
     fn step(&mut self, glyph: &crate::text::Glyph, all_complex: bool) -> bool {
-        if !self.splits_sides {
-            return false;
-        }
         let side = if !all_complex && crate::text::is_complex_script(glyph.ch) {
             SpanSide::Complex
         } else if glyph.ch == ' ' && !all_complex {
@@ -594,7 +584,7 @@ impl Pending {
     /// starts a text buffer or a text object of its own. Text after a field mark starts a text
     /// object, also inside a run; it is still measured with the text before it.
     fn join(&mut self, text: &str, run: &Run, first: bool) {
-        let revisions = self.reading.read(run.revisions);
+        let revisions = decisions::read_revisions(run.revisions);
         let new_run = run.starts_buffer
             || run.starts_object
             || self.revisions != revisions
@@ -645,7 +635,7 @@ impl Pending {
     fn new(props: &RunProps, text: &str, (run, index): (&Run, u32)) -> Self {
         Self {
             runs: vec![(0, index)],
-            revisions: run.revisions,
+            revisions: decisions::read_revisions(run.revisions),
             record: run.record.clone(),
             buffer_starts: if run.starts_buffer {
                 vec![0]
@@ -653,16 +643,6 @@ impl Pending {
                 Vec::new()
             },
             ..Self::alone(props, text.to_owned())
-        }
-    }
-
-    /// The same text, whose revision IDs, its own and those of the runs that join it, the writer
-    /// reads as `reading` says.
-    fn reading(self, reading: RevisionReading) -> Self {
-        Self {
-            revisions: reading.read(self.revisions),
-            reading,
-            ..self
         }
     }
 
@@ -699,7 +679,6 @@ impl Pending {
             buffer_starts: Vec::new(),
             field_mark: false,
             revisions: [None; 4],
-            reading: RevisionReading::AS_WRITTEN,
             record: RunRecord::default(),
             classes: Vec::new(),
             class: props.bidi_class,
@@ -2423,7 +2402,7 @@ impl Layout<'_> {
             offset,
             (&measured.fit_runs, &measured.balanced_spaces),
         );
-        rubies::place_all(pieces, offset, &measured.rubies, &self.context.quirks);
+        rubies::place_all(pieces, offset, &measured.rubies);
         let overstrike_ranges: Vec<(usize, usize)> = measured
             .overstrikes
             .iter()
@@ -2569,7 +2548,7 @@ impl Layout<'_> {
             a.run_spacing
         };
         let space = self.shaper.faces().get(a.face).map_or_default(|f| {
-            let scaled_size = self.shaper.scale_length_for_face(f, f.size);
+            let scaled_size = crate::text::Shaper::scale_length_for_face(f, f.size);
             decisions::east_asian_auto_space(
                 &self.context.quirks,
                 scaled_size,
@@ -2607,11 +2586,7 @@ impl Layout<'_> {
             || self
                 .shaper
                 .names_east_asian_default(self.styles.default_run());
-        let stretch = decisions::no_break_spaces_stretch(
-            &self.context.quirks,
-            self.settings.mode_rules,
-            defaults,
-        );
+        let stretch = decisions::no_break_spaces_stretch(self.settings.mode_rules, defaults);
         if !stretch {
             return;
         }
@@ -2746,13 +2721,7 @@ impl Layout<'_> {
             return Length::ZERO;
         };
         let grid_step = self.styles.default_font_size() + char_pitch;
-        decisions::grid_right_indent(
-            &self.context.quirks,
-            self.settings.mode_rules,
-            self.column.width,
-            grid_step,
-        )
-        .unwrap_or(Length::ZERO)
+        decisions::grid_right_indent(self.settings.mode_rules, self.column.width, grid_step)
     }
 
     /// The indents, tab stops and space shrinking of a paragraph's lines in the column.
@@ -2767,7 +2736,8 @@ impl Layout<'_> {
         let left = props.indent_left.unwrap_or(Length::ZERO);
         let right = props.indent_right.unwrap_or(Length::ZERO);
         if self.column.cell.is_none() && props.flags().bidi && props.internal.display_equation() {
-            decisions::display_equation_side_indents(&self.context.quirks, (left, right))
+            // quirk: DisplayEquationIndents::AsWritten (src/quirks.rs)
+            (right, left)
         } else {
             (left, right)
         }
@@ -2832,7 +2802,7 @@ impl Layout<'_> {
             self.settings.mode_rules,
             decisions::justification(&self.context.quirks, self.settings),
         );
-        if decisions::kashida_joints(&self.context.quirks, self.settings, props.kashidas)
+        if decisions::kashida_joints(self.settings, props.kashidas)
             == Some(decisions::KashidaJoints::SeensThenFinals)
         {
             Shrink {
@@ -2913,7 +2883,6 @@ impl Layout<'_> {
             end_space_fit: decisions::end_space_fit(&self.context.quirks, props.flags().bidi),
             kinsoku,
             joined_spaces: decisions::joined_spaces(
-                &self.context.quirks,
                 self.settings.mode_rules.joins_space_runs() || kinsoku.is_some(),
             ),
             breaking: crate::lines::LineBreaking {
@@ -2930,7 +2899,6 @@ impl Layout<'_> {
                     crate::lines::DashBreak::All
                 },
                 text_main_places: decisions::text_main_places(
-                    &self.context.quirks,
                     self.settings.mode_rules,
                     props.alignment.is_some_and(Alignment::justified),
                 ),
@@ -3555,9 +3523,7 @@ impl Layout<'_> {
         (features, props): (&mut RunFeatures, &mut RunProps),
         (pending, pieces): (&mut Option<Pending>, &mut Vec<Piece>),
     ) -> Option<usize> {
-        if !decisions::stacks_warichu(&self.context.quirks) {
-            return None;
-        }
+        // quirk: CombineLayout::Stacked (src/quirks.rs)
         let combine = props.combine().and_then(crate::props::CombineState::on)?;
         let run = paragraph.runs.get(place)?;
         let first_text = warichu::run_text(run)?;
@@ -3778,12 +3744,7 @@ impl Layout<'_> {
             joined.join(text, run, first);
             return;
         }
-        let reading = RevisionReading::of(&self.context.quirks);
-        let in_run_start = u32::from(
-            tab_prefix
-                .take()
-                .is_some_and(|tab| tab.matches(props, run, reading)),
-        );
+        let in_run_start = u32::from(tab_prefix.take().is_some_and(|tab| tab.matches(props, run)));
         // The letters of a word in two runs that are not one text can still join across the
         // runs' border: each run then shapes its letters with the other's as context.
         let mut flushed = pending.take();
@@ -3799,7 +3760,6 @@ impl Layout<'_> {
             Pending::new(props, text, (run, index))
                 .at_run_head(first)
                 .with_in_run_start(in_run_start)
-                .reading(reading)
                 .after_text(before),
         );
     }
@@ -3891,9 +3851,8 @@ impl Layout<'_> {
         self.measure_pending(pending, &mut out.pieces);
         self.close_math_border(&mut out.pieces);
         let shaper = &self.shaper;
-        decisions::correct_equation_end(&self.context.quirks, || {
-            close_equation_end(shaper, &mut out.pieces);
-        });
+        // quirk: EquationEndItalic (src/quirks.rs)
+        close_equation_end(shaper, &mut out.pieces);
         name_runs(&mut out.pieces, named, index);
         equation_edges.close(out.pieces.len());
         if !out.fit_runs.is_empty() {
@@ -4568,7 +4527,7 @@ impl Layout<'_> {
         // text buffer, and from a preceding `w:tab` (offset 1) when text immediately follows it
         // with matching properties, revision IDs, and run record in the same text buffer. The
         // count goes through a run that continues the text object of the run before it.
-        self.assign_run_places(
+        Self::assign_run_places(
             pieces,
             (start, &firsts),
             in_run_start,
@@ -4610,12 +4569,12 @@ impl Layout<'_> {
     /// upright in a vertical line of the frame, one that stands its East Asian glyphs upright,
     /// on a target whose horizontal runs stand (`HorizontalRuns::Upright`).
     fn stands_horizontal(&self, props: &RunProps) -> bool {
+        // quirk: HorizontalRuns::Upright (src/quirks.rs)
         props.horizontal() == Some(true)
             && matches!(
                 self.column.within,
                 Within::TurnedFrame(_, _, super::TurnedGlyphs::EastAsianUpright(_))
             )
-            && decisions::stands_horizontal_runs(&self.context.quirks)
     }
 
     /// Marks every no-break space (`U+00A0`) in `slice` that does not continue a non-East-Asian
@@ -4660,7 +4619,6 @@ impl Layout<'_> {
     /// `in_side` also resets on font-side changes and non-Latin-1 emoji under
     /// `FontSideChange::StartsObject` (governing mode-15 256-char sub-pieces).
     fn assign_run_places(
-        &self,
         pieces: &mut [Piece],
         (start, firsts): (usize, &[usize]),
         in_run_start: u32,
@@ -4668,7 +4626,7 @@ impl Layout<'_> {
     ) {
         let mut in_run = in_run_start;
         let mut in_side = in_run_start;
-        let mut side_state = SideSpanState::new(&self.device);
+        let mut side_state = SideSpanState::new();
         for (index, piece) in pieces.iter_mut().enumerate().skip(start) {
             if index > start && firsts.contains(&index) {
                 in_run = 0;
@@ -4787,7 +4745,7 @@ impl Layout<'_> {
         let run_face = self.object_run_face(props);
         pieces.push(Piece::Object {
             width,
-            height: self.device.inline_room_height(height, extent),
+            height: crate::grid::Device::inline_room_height(height, extent),
             raised: props.position.unwrap_or(Length::ZERO),
             picture,
             drawing: None,
@@ -4833,7 +4791,7 @@ impl Layout<'_> {
         let run_face = self.object_run_face(props);
         pieces.push(Piece::Object {
             width,
-            height: self.device.inline_room_height(
+            height: crate::grid::Device::inline_room_height(
                 height + growth,
                 drawing.extent.map(|extent| extent + growth),
             ),
@@ -5622,12 +5580,9 @@ mod tests {
         let unset = crate::styles::Settings::default();
         let quirks = |variant| crate::layout::testing::on_base_with(|p| p.with_variant(variant)).1;
         let followed = quirks(FixedAutoSpacing::OptionFollowed);
-        let ignored = quirks(FixedAutoSpacing::Ignored);
         let reading = super::decisions::html_auto_spacing;
         assert_eq!(reading(&set, &followed), HtmlAutoSpacing::Fixed);
-        assert_eq!(reading(&set, &ignored), HtmlAutoSpacing::Html);
         assert_eq!(reading(&unset, &followed), HtmlAutoSpacing::Html);
-        assert_eq!(reading(&unset, &ignored), HtmlAutoSpacing::Html);
     }
 
     #[test]
@@ -5853,10 +5808,6 @@ mod tests {
             at_controls(crate::quirks::ControlObjects::StartsObject),
             objects(6, 2)
         );
-        assert_eq!(
-            at_controls(crate::quirks::ControlObjects::Joins),
-            objects(6, 6)
-        );
         let after_removed = |value| {
             let xml = format!(r#"<w:hdr xmlns:w="{W}">{removed}</w:hdr>"#);
             let mut doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
@@ -5880,10 +5831,6 @@ mod tests {
             after_removed(crate::quirks::RemovedTextObjects::StartsObject),
             objects(4, 2)
         );
-        assert_eq!(
-            after_removed(crate::quirks::RemovedTextObjects::Joins),
-            objects(4, 4)
-        );
     }
 
     #[test]
@@ -5903,24 +5850,13 @@ mod tests {
                 (false, 1)
             ]
         );
-        // On a target that keeps one object, the three runs are one text object.
-        assert_eq!(
-            starts(crate::quirks::HyperlinkObjects::Joins),
-            [0, 1, 2, 3, 4, 5].map(|count| (count == 0, count))
-        );
     }
 
     #[test]
-    fn ends_the_measured_text_at_a_bookmark_start_as_the_quirk_says() {
+    fn joins_the_measured_text_across_a_bookmark_start() {
         let paragraph = r#"<w:p><w:r><w:t>ab</w:t></w:r><w:bookmarkStart w:id="1" w:name="m"/><w:bookmarkEnd w:id="1"/><w:r><w:t>cd</w:t></w:r></w:p>"#;
         let starts = |text| glyph_starts_with(paragraph, |p| p.with_variant(text));
-        // The text after the bookmark's start is measured alone: its first glyph counts as a
-        // run's first glyph, though both runs have the same properties.
-        assert_eq!(
-            starts(crate::quirks::BookmarkText::Splits),
-            [(true, 0), (false, 1), (true, 0), (false, 1)]
-        );
-        // On a target that joins them, the two runs are one measured text.
+        // Two runs of the same properties around a bookmark's start are one measured text.
         assert_eq!(
             starts(crate::quirks::BookmarkText::Joins),
             [0, 1, 2, 3].map(|count| (count == 0, count))
@@ -5959,21 +5895,14 @@ mod tests {
             revisions: [Some(0x00A1_1111), None, Some(0x0040_2F3A), None],
             ..Run::default()
         };
-        // A run whose IDs are zero continues the text of a run without IDs only where zero is no
-        // ID; a nonzero ID (including w:rsidDel) starts a text object either way.
-        let cases: [(crate::quirks::ZeroRevision, &[usize]); 2] = [
-            (crate::quirks::ZeroRevision::AnId, &[2, 4, 6]),
-            (crate::quirks::ZeroRevision::NoId, &[4, 6]),
-        ];
-        for (zero_revision, starts) in cases {
-            let mut pending = Pending::new(&RunProps::default(), "ab", (&without, 0))
-                .reading(super::RevisionReading::with(zero_revision));
-            pending.join("cd", &zero, true);
-            pending.join("ef", &other, true);
-            pending.join("gh", &deleted, true);
-            pending.join("ij", &deleted, true);
-            assert_eq!(pending.starts, starts);
-        }
+        // A run whose IDs are zero continues the text of a run without IDs; a nonzero ID
+        // (including w:rsidDel) starts a text object.
+        let mut pending = Pending::new(&RunProps::default(), "ab", (&without, 0));
+        pending.join("cd", &zero, true);
+        pending.join("ef", &other, true);
+        pending.join("gh", &deleted, true);
+        pending.join("ij", &deleted, true);
+        assert_eq!(pending.starts, [4, 6]);
     }
 
     #[test]
@@ -6006,23 +5935,6 @@ mod tests {
                 (false, 1),
                 (false, 2),
                 (false, 3),
-            ]
-        );
-        assert_eq!(
-            starts(crate::quirks::ZeroRevision::AnId),
-            [
-                (true, 0),
-                (false, 1),
-                (true, 0),
-                (false, 1),
-                (false, 2),
-                (false, 3),
-                (true, 0),
-                (false, 1),
-                (true, 0),
-                (false, 1),
-                (true, 0),
-                (false, 1),
             ]
         );
     }
@@ -6482,17 +6394,8 @@ mod tests {
     fn grid_right_indent_snaps_column_before_mode_15_in_whole_twips() {
         use crate::layout::decisions;
         use crate::mode::{CompatibilityMode, ModeRules};
-        use crate::quirks::CharGridRightIndent;
         use f_office_units::Length;
 
-        let kept = crate::quirks::Quirks {
-            char_grid_right_indent: CharGridRightIndent::Kept,
-            ..crate::grid::base_quirks()
-        };
-        let snap = crate::quirks::Quirks {
-            char_grid_right_indent: CharGridRightIndent::SnapColumn,
-            ..crate::grid::base_quirks()
-        };
         let m14 = ModeRules::of(CompatibilityMode::Mode14);
         let m15 = ModeRules::of(CompatibilityMode::Mode15);
         let below14 = ModeRules::of(CompatibilityMode::Below14);
@@ -6500,31 +6403,24 @@ mod tests {
         let step12 = Length::from_points(12).unwrap();
         let expected38 = Length::from_units(38 * Length::UNITS_PER_TWIP);
 
-        assert_eq!(decisions::grid_right_indent(&kept, m14, col, step12), None);
+        assert_eq!(decisions::grid_right_indent(m14, col, step12), expected38);
         assert_eq!(
-            decisions::grid_right_indent(&snap, m14, col, step12),
-            Some(expected38)
+            decisions::grid_right_indent(below14, col, step12),
+            expected38
         );
-        assert_eq!(
-            decisions::grid_right_indent(&snap, below14, col, step12),
-            Some(expected38)
-        );
-        assert_eq!(
-            decisions::grid_right_indent(&snap, m15, col, step12),
-            Some(Length::ZERO)
-        );
+        assert_eq!(decisions::grid_right_indent(m15, col, step12), Length::ZERO);
         // Fractional charSpace remainder truncates toward zero to whole twips:
         // 8845 twips % (16 pt - 842/4096 pt = 401179 half-EMUs) = 138 half-EMUs (< 1 twip) -> 0.
         let tiny_col = Length::from_units(8_845 * Length::UNITS_PER_TWIP);
         let frac_step = Length::from_units(401_179);
         assert_eq!(
-            decisions::grid_right_indent(&snap, m14, tiny_col, frac_step),
-            Some(Length::ZERO)
+            decisions::grid_right_indent(m14, tiny_col, frac_step),
+            Length::ZERO
         );
         // 13958 twips % 401179 = 74784 half-EMUs = 58.885 twips -> 58 twips.
         assert_eq!(
-            decisions::grid_right_indent(&snap, m14, col, frac_step),
-            Some(Length::from_units(58 * Length::UNITS_PER_TWIP))
+            decisions::grid_right_indent(m14, col, frac_step),
+            Length::from_units(58 * Length::UNITS_PER_TWIP)
         );
     }
 
@@ -6975,17 +6871,10 @@ mod tests {
         assert_eq!(spaced(&guide("標1", "か")), "標");
     }
 
-    fn with_test_layout<R>(
-        block_count: usize,
-        font_side_change: Option<crate::quirks::FontSideChange>,
-        run: impl FnOnce(&mut Layout<'_>) -> R,
-    ) -> R {
+    fn with_test_layout<R>(block_count: usize, run: impl FnOnce(&mut Layout<'_>) -> R) -> R {
         let (styles, settings) = (Styles::default(), Settings::default());
         let (theme, table) = (Theme::default(), FontTable::default());
-        let mut context = base_context(&styles, &settings);
-        if let Some(change) = font_side_change {
-            context.device = crate::grid::Device::per_inch_with(600, |p| p.with_variant(change));
-        }
+        let context = base_context(&styles, &settings);
         let shaper = ShaperSettings::of(&settings, &context.quirks, context.device.dot_size());
         let stories = context.for_stories();
         let sections = Sections::one(SectionLayout::plain(&Section::default(), block_count));
@@ -6997,11 +6886,7 @@ mod tests {
         run(&mut layout)
     }
 
-    fn measure_test_glyphs(
-        runs_xml: &str,
-        starts_buffer: bool,
-        font_side_change: crate::quirks::FontSideChange,
-    ) -> Vec<crate::text::Glyph> {
+    fn measure_test_glyphs(runs_xml: &str, starts_buffer: bool) -> Vec<crate::text::Glyph> {
         let xml = format!(r#"<w:hdr xmlns:w="{W}"><w:p>{runs_xml}</w:p></w:hdr>"#);
         let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
         let mut blocks = read_story(&mut PartReader::new(&doc), doc.root().unwrap());
@@ -7012,7 +6897,7 @@ mod tests {
         if starts_buffer && let Some(run) = paragraph.runs.last_mut() {
             run.starts_buffer = true;
         }
-        with_test_layout(count, Some(font_side_change), |layout| {
+        with_test_layout(count, |layout| {
             layout
                 .measure(
                     paragraph,
@@ -7029,12 +6914,8 @@ mod tests {
         })
     }
 
-    fn measure_run_places(
-        runs_xml: &str,
-        starts_buffer: bool,
-        font_side_change: crate::quirks::FontSideChange,
-    ) -> Vec<(u32, u32)> {
-        measure_test_glyphs(runs_xml, starts_buffer, font_side_change)
+    fn measure_run_places(runs_xml: &str, starts_buffer: bool) -> Vec<(u32, u32)> {
+        measure_test_glyphs(runs_xml, starts_buffer)
             .into_iter()
             .map(|g| (g.place.in_run, g.place.in_side))
             .collect()
@@ -7043,14 +6924,10 @@ mod tests {
     #[test]
     fn tab_starts_text_piece_count_at_one_for_matching_following_text() {
         let in_runs = |runs_xml: &str, starts_buffer: bool| -> Vec<u32> {
-            measure_run_places(
-                runs_xml,
-                starts_buffer,
-                crate::quirks::FontSideChange::Joins,
-            )
-            .into_iter()
-            .map(|(in_run, _)| in_run)
-            .collect()
+            measure_run_places(runs_xml, starts_buffer)
+                .into_iter()
+                .map(|(in_run, _)| in_run)
+                .collect()
         };
         let cases: [(&str, bool, &[u32]); 8] = [
             ("<w:r><w:tab/><w:t>ab</w:t></w:r>", false, &[1, 2]),
@@ -7085,48 +6962,29 @@ mod tests {
 
     #[test]
     fn font_side_and_non_latin1_emoji_reset_in_side_without_resetting_in_run() {
-        use crate::quirks::FontSideChange::{Joins, StartsObject};
-        let places = |xml: &str, mode| measure_run_places(xml, false, mode);
+        let places = |xml: &str| measure_run_places(xml, false);
         // Non-Latin-1 emoji (U+2122 '™') resets in_side at '™' and again at the following space,
         // while leaving in_run untouched (512-char chunk counter).
         assert_eq!(
-            places(
-                r#"<w:r><w:t xml:space="preserve">ab™ cd</w:t></w:r>"#,
-                StartsObject,
-            ),
+            places(r#"<w:r><w:t xml:space="preserve">ab™ cd</w:t></w:r>"#,),
             vec![(0, 0), (1, 1), (2, 0), (3, 0), (4, 1), (5, 2)]
         );
         // Complex-script character ('ا') surrounded by ASCII resets in_side at 'ا' and at ' '.
         assert_eq!(
-            places(
-                r#"<w:r><w:t xml:space="preserve">abا cd</w:t></w:r>"#,
-                StartsObject,
-            ),
+            places(r#"<w:r><w:t xml:space="preserve">abا cd</w:t></w:r>"#,),
             vec![(0, 0), (1, 1), (2, 0), (3, 0), (4, 1), (5, 2)]
         );
         // Latin-1 symbols like '©' with matching ascii/hAnsi do not reset in_side.
         assert_eq!(
-            places(
-                r#"<w:r><w:t xml:space="preserve">ab© cd</w:t></w:r>"#,
-                StartsObject,
-            ),
+            places(r#"<w:r><w:t xml:space="preserve">ab© cd</w:t></w:r>"#,),
             vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]
         );
         // High-ANSI character when w:ascii != w:hAnsi resets in_side at '’' and at ' '.
         assert_eq!(
             places(
                 r#"<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Arial"/></w:rPr><w:t xml:space="preserve">ab’ cd</w:t></w:r>"#,
-                StartsObject,
             ),
             vec![(0, 0), (1, 1), (2, 0), (3, 0), (4, 1), (5, 2)]
-        );
-        // Under FontSideChange::Joins, in_side tracks in_run without resetting.
-        assert_eq!(
-            places(
-                r#"<w:r><w:t xml:space="preserve">ab™ cd</w:t></w:r>"#,
-                Joins,
-            ),
-            vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]
         );
     }
 
@@ -7545,7 +7403,7 @@ mod tests {
     }
 
     fn measure_pending_summary(inner: &str) -> Vec<(char, bool, Option<u32>, u32)> {
-        measure_test_glyphs(inner, false, crate::quirks::FontSideChange::Joins)
+        measure_test_glyphs(inner, false)
             .into_iter()
             .map(|g| (g.ch, g.starts_run, g.place.run, g.place.in_run))
             .collect()
@@ -7633,7 +7491,7 @@ mod tests {
             let Block::Paragraph(paragraph) = &blocks[0] else {
                 panic!("no paragraph");
             };
-            with_test_layout(blocks.len(), None, |layout| {
+            with_test_layout(blocks.len(), |layout| {
                 layout.story = Some(crate::layout::Story {
                     kind: crate::layout::StoryKind::Header {
                         part: std::rc::Rc::from("word/header1.xml"),

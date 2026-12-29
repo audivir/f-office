@@ -98,7 +98,9 @@ fn draws_a_double_border_as_two_lines_with_a_gap_of_the_same_width() {
     let list = lay_out(bordered, NORMAL, None);
     assert_eq!(find(&list, 'a').2, base(1440 + 60));
     let lines: Vec<(i64, i64)> = rects(&list, 0).iter().map(|r| (r.1, r.3)).collect();
-    assert_eq!(lines, [(du(1440), du(20)), (du(1480), du(20))]);
+    // The border's 60 twips are 12.5 dots, 13 rounded, of which its three parts of 4 dots leave one
+    // above the first line.
+    assert_eq!(lines, [(du(1440) + 1, 4), (du(1440) + 9, 4)]);
 }
 
 #[test]
@@ -227,34 +229,27 @@ fn holds_the_room_of_a_border_in_the_box_of_the_line_next_to_it_where_the_target
 }
 
 #[test]
-fn puts_the_top_line_with_its_start_and_room_rounded_apart_where_the_target_does() {
+fn puts_the_top_line_with_its_start_and_room_rounded_apart() {
     use crate::quirks::TopBorderPlace;
-    let lay = |side: &str, rule: TopBorderPlace| {
-        let target = crate::layout::testing::target_at(300, |p| p.with_variant(rule));
+    let lay = |side: &str| {
+        let target = crate::layout::testing::target_at(300, |p| {
+            p.with_variant(TopBorderPlace::RoundedApart)
+        });
         let body = format!(
             r#"<w:p><w:pPr><w:pBdr><w:top {side} w:space="2"/></w:pBdr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#
         );
         let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
         let mut tops: Vec<i64> = rects(&list, 0).iter().map(|r| r.1).collect();
         tops.sort_unstable();
-        (tops, at(&list, 'a'))
+        tops
     };
     // The border starts at the margin, 72 pt or 300 dots of 0.24 pt. A line of 1 pt (4.17
     // dots) and 2 pt of space (8.33 dots) come to 12.5 dots, which round up to 13: less 8 and 4
     // dots, the line's top lies at 301. Two lines of 0.5 pt (2.08 dots) with a gap as wide and
     // the space come to 14.58 dots, 15 rounded: less 8 dots and three parts of 2 dots, the
     // first line lies at 301 and the second 4 dots below it.
-    for (side, nearest, rounded_apart) in [
-        (r#"w:val="single" w:sz="8""#, vec![300], vec![301]),
-        (r#"w:val="double" w:sz="4""#, vec![300, 304], vec![301, 305]),
-    ] {
-        let (tops, text) = lay(side, TopBorderPlace::Nearest);
-        assert_eq!(tops, nearest, "{side}");
-        let (moved, moved_text) = lay(side, TopBorderPlace::RoundedApart);
-        assert_eq!(moved, rounded_apart, "{side}");
-        // The text below the border does not move.
-        assert_eq!(moved_text, text, "{side}");
-    }
+    assert_eq!(lay(r#"w:val="single" w:sz="8""#), [301]);
+    assert_eq!(lay(r#"w:val="double" w:sz="4""#), [301, 305]);
 }
 
 /// 5 pt before and 10 pt after.
@@ -582,7 +577,7 @@ fn text_edge_lines(
 
 #[test]
 fn places_border_lines_from_the_rounded_text_edge_where_the_target_does() {
-    use crate::quirks::BorderTextEdge::{Exact, Rounded};
+    use crate::quirks::BorderTextEdge::Rounded;
     // In dots of 0.24 pt, the border's width and space are 3.125 and 12.5, 15.625 together,
     // 16 rounded. The text of the fake font at 11 pt ascends 36.667 dots and descends 9.167,
     // 37 and 9 rounded, on a line of 45.833: 15.625 + 45.833 rounds to 61, and 61 - 37 - 9 = 15
@@ -592,19 +587,11 @@ fn places_border_lines_from_the_rounded_text_edge_where_the_target_does() {
     // below the text edge, 15 dots above the rounded outer edge 300 + 15.625 + 45.833 +
     // 15.625 = 377.083: at 374, which the nearest dot below the space gives too.
     let single = (22, "");
-    let (rounded, text) = text_edge_lines(Rounded, single, false);
-    assert_eq!(rounded, [300, 374]);
-    let (exact, exact_text) = text_edge_lines(Exact, single, false);
-    assert_eq!(exact, [301, 374]);
-    assert_eq!(text, exact_text);
+    assert_eq!(text_edge_lines(Rounded, single, false).0, [300, 374]);
     // At 10 pt, 33.333 and 8.333 dots, 33 and 8 rounded, on a line of 41.667: 57 - 41 = 16, so
     // both edges lie 16 dots inside the outer edges. The bottom line lies at 373 - 16 + 12 =
     // 369; the nearest dot below the space, 357.292 + 12.5, is 370.
-    let (rounded, text) = text_edge_lines(Rounded, (20, ""), false);
-    assert_eq!(rounded, [301, 369]);
-    let (exact, exact_text) = text_edge_lines(Exact, (20, ""), false);
-    assert_eq!(exact, [301, 370]);
-    assert_eq!(text, exact_text);
+    assert_eq!(text_edge_lines(Rounded, (20, ""), false).0, [301, 369]);
 }
 
 /// The top of the highest border line of a paragraph of one line of the text "h" at 11 pt in
@@ -711,19 +698,14 @@ fn takes_top_border_and_space_before_into_the_bottom_line_text_edge_of_a_single_
 
 #[test]
 fn places_an_at_least_top_line_from_the_rounded_text_edge_in_a_header() {
-    use crate::quirks::BorderTextEdge::{Exact, Rounded};
+    use crate::quirks::BorderTextEdge::Rounded;
     // A minimum of 16.5 pt, 68.75 dots, gives the 10 pt line 27.083 dots of extra room. The
     // border's room with it, 42.708, rounds to 43, and the line's height with the room, 84.375,
     // to 84, less 33 and 8: 43. The header's place before the border is 150, so the text edge
     // lies at 193 and the top line at 193 - 15 = 178. On the text's single line, the baseline
     // 150 + 76.042 rounded less 48.958 rounded puts it at 177.
     let least = (20, r#"<w:spacing w:line="330" w:lineRule="atLeast"/>"#);
-    let (rounded, text) = text_edge_lines(Rounded, least, true);
-    assert_eq!(rounded[0], 178);
-    let (exact, exact_text) = text_edge_lines(Exact, least, true);
-    assert_ne!(exact[0], rounded[0]);
-    // The text's line does not move.
-    assert_eq!(text, exact_text);
+    assert_eq!(text_edge_lines(Rounded, least, true).0[0], 178);
 }
 
 /// The tops of the border lines of the element `element` of `w:pBdr` (`top` or `bottom`),
@@ -838,16 +820,15 @@ fn spaced_single_bottom_line(
 
 #[test]
 fn joins_the_space_after_to_the_room_of_the_bottom_line_of_single_spacing_where_the_target_does() {
-    use crate::quirks::BottomBorderSpaceAfter::{Apart, Joined};
+    use crate::quirks::BottomBorderSpaceAfter::Joined;
     // In dots of 0.24 pt, the bordered line of the fake font at 11 pt below a single line
     // starts at 345.833 and its box ends at 391.667, its ascent 36.667 and descent 9.167
-    // rounding to 37 and 9. Apart, the outer edge 407.292 rounds to 407 and the room is the
+    // rounding to 37 and 9. Without a space after, the outer edge 407.292 rounds to 407 and the room is the
     // smaller of 15.625 rounded, 16, and 61.458 rounded less 37 and 9, 15: the text edge lies at
     // 392 and the line its space's 12 dots below it, at 404. A space after of 12.5 pt, 52.083
     // dots, joined to the border's width and space, 67.708 together: the outer edge 459.375
     // rounds to 459, and the room is 67.708 rounded, 68, and 113.542 rounded less 37 and 9, also
     // 68; the text edge lies at 391 and the line at 403.
-    assert_eq!(spaced_single_bottom_line(Apart, 250), [404]);
     assert_eq!(spaced_single_bottom_line(Joined, 250), [403]);
     assert_eq!(spaced_single_bottom_line(Joined, 0), [404]);
 }
@@ -868,7 +849,7 @@ fn joins_the_space_after_to_the_room_of_the_bottom_line_of_multiple_spacing() {
 
 #[test]
 fn places_the_bottom_line_of_multiple_spacing_from_the_rounded_text_edge_where_the_target_does() {
-    use crate::quirks::MultipleBottomBorder::{FromTextEdge, Nearest};
+    use crate::quirks::MultipleBottomBorder::FromTextEdge;
     // In dots of 0.24 pt, 1.4 lines of the fake font at 11 pt are 64.167 dots, 18.333 more
     // than its ascent of 36.667 and descent of 9.167: the box of the line from the body's top
     // at 300 ends at 364.167. The border's width and space are 3.125 and 12.5, 15.625
@@ -876,24 +857,16 @@ fn places_the_bottom_line_of_multiple_spacing_from_the_rounded_text_edge_where_t
     // the outer edge 379.792 rounds to 380; the room is 33.958 rounded less 18.333 rounded,
     // 34 - 18 = 16, and 79.792 rounded less 37, 9 and 18, also 16; the text edge lies at 364
     // and the line its space's 12 dots below it, at 376.
-    let (nearest, text) = multiple_bottom_line(Nearest, 336);
-    assert_eq!(nearest, [377]);
-    let (rounded, rounded_text) = multiple_bottom_line(FromTextEdge, 336);
-    assert_eq!(rounded, [376]);
-    // The text's line does not move.
-    assert_eq!(text, rounded_text);
-    // Below single spacing the line keeps the nearest dot.
-    assert_eq!(
-        multiple_bottom_line(FromTextEdge, 216).0,
-        multiple_bottom_line(Nearest, 216).0
-    );
+    assert_eq!(multiple_bottom_line(FromTextEdge, 336).0, [376]);
 }
 
 #[test]
-fn places_the_top_line_of_a_header_paragraph_rounded_apart_where_the_target_does() {
+fn places_the_top_line_of_a_header_paragraph_rounded_apart() {
     use crate::quirks::TopBorderPlace;
-    let lay = |rule: TopBorderPlace| {
-        let target = crate::layout::testing::target_at(300, |p| p.with_variant(rule));
+    let tops = {
+        let target = crate::layout::testing::target_at(300, |p| {
+            p.with_variant(TopBorderPlace::RoundedApart)
+        });
         let header = r#"<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="8" w:space="2"/></w:pBdr></w:pPr><w:r><w:t>h</w:t></w:r></w:p>"#;
         let list = pass_with(
             p("a").as_str(),
@@ -907,9 +880,8 @@ fn places_the_top_line_of_a_header_paragraph_rounded_apart_where_the_target_does
     };
     // The header starts 36 pt or 150 dots down the page. A line of 1 pt with 2 pt of space, 12.5
     // dots together, has a room of 4 + 8 dots: 150 plus 12.5 rounded up, less 12, puts it at
-    // dot 151, as in the body, and the nearest dot at 150.
-    assert_eq!(lay(TopBorderPlace::RoundedApart), vec![151]);
-    assert_eq!(lay(TopBorderPlace::Nearest), vec![150]);
+    // dot 151, as in the body.
+    assert_eq!(tops, [151]);
 }
 
 #[test]
@@ -1002,11 +974,11 @@ fn drops_the_border_of_the_empty_paragraph_that_ends_a_section_where_the_target_
 }
 
 #[test]
-fn stacks_the_lines_of_a_compound_bottom_border_in_whole_dots_where_the_target_does() {
+fn stacks_the_lines_of_a_compound_bottom_border_in_whole_dots() {
     // A double bottom border of 0.875 pt: three parts of 3.65 dots each of the test device.
     let body = r#"<w:p><w:pPr><w:pBdr><w:bottom w:val="double" w:sz="7" w:space="1"/></w:pBdr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#;
-    let lay = |rule| {
-        let target = on_base_with(|p| p.with_variant(rule));
+    let (gap, heights) = {
+        let target = on_base_with(|p| p.with_variant(BottomBorderParts::Stacked));
         let dot = target.0.dots(1).units();
         let list = pass_with(body, (NORMAL, None), None, Numbering::default(), target).list;
         let mut lines: Vec<(i64, i64)> = list.pages()[0]
@@ -1018,21 +990,11 @@ fn stacks_the_lines_of_a_compound_bottom_border_in_whole_dots_where_the_target_d
             })
             .collect();
         lines.sort_unstable();
-        (
-            lines[0].0,
-            lines[1].0 - lines[0].0,
-            (lines[0].1, lines[1].1),
-        )
+        (lines[1].0 - lines[0].0, (lines[0].1, lines[1].1))
     };
-    let (first, gap, heights) = lay(BottomBorderParts::Stacked);
     // Stacked, the second line lies the first line and the gap below the first, each rounded
     // down to 3 dots; each line is 3 dots thick.
     assert_eq!((gap, heights), (6, (3, 3)));
-    // At its own offset of 7.29 dots, rounded to the nearest dot, the second line lies 7 or 8
-    // dots below the first, which stays where it was.
-    let (nearest_first, nearest_gap, nearest_heights) = lay(BottomBorderParts::Nearest);
-    assert_eq!((nearest_first, nearest_heights), (first, heights));
-    assert!(nearest_gap == 7 || nearest_gap == 8, "{nearest_gap}");
 }
 
 #[test]

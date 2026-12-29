@@ -146,7 +146,7 @@ impl Layout<'_> {
         let previous = self.previous.take();
         let next_style = self.cell_next_style(slot);
         let after = previous
-            .filter(|p| p.keeps_after_at_cell_end(&self.context.quirks))
+            .filter(super::super::paragraph::Previous::keeps_after_at_cell_end)
             .filter(|p| !p.drops_after_before(next_style))
             .map_or(Length::ZERO, |p| p.after);
         let used = self.y - frame_top + after;

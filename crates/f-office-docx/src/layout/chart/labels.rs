@@ -905,11 +905,8 @@ impl Layout<'_> {
                 written: face.size,
                 per_em,
             };
-            let advance = if decisions::chart_boxes_on_dots(&self.context.quirks) {
-                steps.counted(units, glyph.kerning)
-            } else {
-                steps.advance(units) + glyph.kerning
-            };
+            // quirk: ChartBoxSteps::WholeDots (src/quirks.rs)
+            let advance = steps.counted(units, glyph.kerning);
             if runs
                 .last()
                 .is_none_or(|r| (r.font, r.size) != (face.font, size))

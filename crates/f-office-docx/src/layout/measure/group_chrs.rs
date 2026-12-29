@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn whole_dot_group_chr_keeps_exact_shift_rest_under_ink_room_shift_exact() {
-        use crate::quirks::{BarStructureDots, InkRoomShift, MathShiftSize};
+        use crate::quirks::MathShiftSize;
 
         let xml = format!(
             r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:groupChr><m:groupChrPr><m:chr m:val="&#x23DE;"/><m:pos m:val="top"/><m:vertJc m:val="bot"/><m:ctrlPr><w:rPr><w:sz w:val="20"/></w:rPr></m:ctrlPr></m:groupChrPr><m:e><m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath></w:p></w:hdr>"#
@@ -247,12 +247,8 @@ mod tests {
                 move |p| {
                     if whole {
                         p.with_variant(MathShiftSize::WholeDotsUp)
-                            .with_variant(BarStructureDots::GlyphBoxes)
-                            .with_variant(InkRoomShift::Exact)
                     } else {
                         p.with_variant(MathShiftSize::Exact)
-                            .with_variant(BarStructureDots::Exact)
-                            .with_variant(InkRoomShift::Drawn)
                     }
                 },
                 |layout, pieces| {
@@ -266,9 +262,8 @@ mod tests {
                 },
             )
         };
-        let (exact_rise, exact_rest) = run(false).expect("exact overbrace");
+        let (exact_rise, _) = run(false).expect("exact overbrace");
         let (win_rise, win_rest) = run(true).expect("windows overbrace");
-        assert_eq!(exact_rest, f_office_units::Length::ZERO);
         assert_eq!(win_rise, exact_rise);
         assert_ne!(win_rest, f_office_units::Length::ZERO);
     }

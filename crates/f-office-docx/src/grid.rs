@@ -13,9 +13,7 @@ use std::num::NonZeroU32;
 use f_office_paint::Orientation;
 use f_office_units::binary::Binary32;
 use f_office_units::scale::{PERCENT, POINTS_PER_INCH, TENTHS, THOUSANDTHS};
-use f_office_units::{
-    Edges, Length, count_factor, div_round, div_round_i128, lowest_terms, saturated,
-};
+use f_office_units::{Edges, Length, div_round, div_round_i128, lowest_terms, saturated};
 
 use crate::params;
 use crate::text::FontSide;
@@ -212,29 +210,6 @@ pub enum LineRounding {
     SixtyFourths,
 }
 
-/// Where the rows of a matrix take the ink of their glyphs and bars, which sets the distance
-/// between two rows and the matrix's place on the axis ([`Device::matrix_row_ink`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowInk {
-    /// Each glyph and bar at its drawn baseline, in whole dots of the device.
-    Drawn,
-    /// Each glyph and bar at its exact place: its drawn baseline with its shift rest. The row
-    /// takes the room of its ink on the line there too.
-    Exact,
-}
-
-/// The ink from which a gap rule of a stacked fraction measures the gap of a part from the bar
-/// ([`Device::fraction_gap_minimum`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GapInk {
-    /// The ink of the part's glyphs, each at its whole-dot baseline, from the bar's edge at the
-    /// fraction's own baseline: the part moves by the shortfall to the nearest dot.
-    DrawnBaselines,
-    /// The ink of the part's glyphs at their exact places from the part's own drawn row, from the
-    /// bar's drawn edge: the row goes to the nearest dot that keeps the gap minimum.
-    OnDrawnRow,
-}
-
 /// The width and the height of a page, and the orientation that its section sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PageSize {
@@ -353,30 +328,13 @@ impl Device {
         Self::of(dots, &change(&crate::profile::Profile::base()).quirks()).expect("a device dot")
     }
 
-    /// The part of a run's shift rest (its exact shift less its drawn one) that its line adds to
-    /// its drawn baseline where it takes the room of the run's ink: all of it under
-    /// `InkRoomShift::Exact`, and none under `InkRoomShift::Drawn`.
-    #[must_use]
-    pub const fn ink_room_rest(self, rest: Length) -> Length {
-        match self.quirks.ink_room_shift {
-            // quirk: InkRoomShift::Drawn (src/quirks.rs)
-            crate::quirks::InkRoomShift::Drawn => Length::ZERO,
-            // quirk: InkRoomShift::Exact (src/quirks.rs)
-            crate::quirks::InkRoomShift::Exact => rest,
-        }
-    }
-
     /// The shift rest of a script that a gap rule of scripts moves, from its rest `rest` before
     /// the move, by the device's `ScriptMoveRest`: the rule moves its glyphs by `by`, whole
     /// dots, and its exact place by `exact`.
     #[must_use]
-    pub fn script_move_rest(self, rest: Length, (by, exact): (Length, Length)) -> Length {
-        match self.quirks.script_move_rest {
-            // quirk: ScriptMoveRest::Kept (src/quirks.rs)
-            crate::quirks::ScriptMoveRest::Kept => rest,
-            // quirk: ScriptMoveRest::Exact (src/quirks.rs)
-            crate::quirks::ScriptMoveRest::Exact => rest + exact - by,
-        }
+    pub fn script_move_rest(rest: Length, (by, exact): (Length, Length)) -> Length {
+        // quirk: ScriptMoveRest::Exact (src/quirks.rs)
+        rest + exact - by
     }
 
     /// The shift rest of a limit of a grown n-ary operator that the layout moves to its place
@@ -409,26 +367,17 @@ impl Device {
         (axis, axis_device): ((i64, i64), (i64, &[i64])),
         thickness: (i64, i64),
     ) -> (Length, Length) {
-        match self.quirks.fraction_bar_edges {
-            // quirk: FractionBarEdges::Nearest (src/quirks.rs)
-            crate::quirks::FractionBarEdges::Nearest => {
-                let (top, bottom) = exact_fraction_bar_edges(size, axis, thickness);
-                (self.snap(top), self.snap(bottom))
-            }
-            // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
-            crate::quirks::FractionBarEdges::WholeDotsUp => {
-                let pixels = self.count(size, Rounding::Up);
-                let up = self.dots(pixels);
-                let at = |(units, em): (i64, i64)| (up * units).div_round(em);
-                let axis = self.dot.math_axis_dots(size, (axis, axis_device));
-                let thickness = self.count(
-                    self.line_thickness(at(thickness), LineRounding::SixtyFourths),
-                    Rounding::HalfUp,
-                );
-                let bottom = axis - (thickness + 1).div_euclid(2);
-                (self.dots(bottom + thickness), self.dots(bottom))
-            }
-        }
+        // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
+        let pixels = self.count(size, Rounding::Up);
+        let up = self.dots(pixels);
+        let at = |(units, em): (i64, i64)| (up * units).div_round(em);
+        let axis = self.dot.math_axis_dots(size, (axis, axis_device));
+        let thickness = self.count(
+            self.line_thickness(at(thickness), LineRounding::SixtyFourths),
+            Rounding::HalfUp,
+        );
+        let bottom = axis - (thickness + 1).div_euclid(2);
+        (self.dots(bottom + thickness), self.dots(bottom))
     }
 
     /// The gap minimum that a part of a stacked fraction of the size `size` keeps from the bar,
@@ -437,43 +386,10 @@ impl Device {
     /// whole-dot baselines; or at the size rounded up to whole dots, the size in pixels per em of
     /// the device, on the nearest dot, from the ink on the part's own drawn row.
     #[must_use]
-    pub fn fraction_gap_minimum(self, size: Length, (units, em): (i64, i64)) -> (Length, GapInk) {
-        match self.quirks.fraction_gap_minimum {
-            // quirk: FractionGapMinimum::Exact (src/quirks.rs)
-            crate::quirks::FractionGapMinimum::Exact => {
-                ((size * units).div_round(em), GapInk::DrawnBaselines)
-            }
-            // quirk: FractionGapMinimum::WholeDotsUp (src/quirks.rs)
-            crate::quirks::FractionGapMinimum::WholeDotsUp => {
-                let up = self.dots(self.count(size, Rounding::Up));
-                (self.snap((up * units).div_round(em)), GapInk::OnDrawnRow)
-            }
-        }
-    }
-
-    /// Where the rows of a matrix take the ink of their glyphs and bars, by the device's
-    /// `MatrixRowInk`: at the glyphs' drawn baselines or at their exact places.
-    #[must_use]
-    pub const fn matrix_row_ink(self) -> RowInk {
-        match self.quirks.matrix_row_ink {
-            // quirk: MatrixRowInk::Drawn (src/quirks.rs)
-            crate::quirks::MatrixRowInk::Drawn => RowInk::Drawn,
-            // quirk: MatrixRowInk::Exact (src/quirks.rs)
-            crate::quirks::MatrixRowInk::Exact => RowInk::Exact,
-        }
-    }
-
-    /// The part of `room`, the room that a line of single spacing takes below its text, that
-    /// the box in which its baseline rounds holds in its descent, by the device's
-    /// `SingleBoxRoom`: none, or all of it.
-    #[must_use]
-    pub const fn single_box_room(self, room: Length) -> Length {
-        match self.quirks.single_box_room {
-            // quirk: SingleBoxRoom::Text (src/quirks.rs)
-            crate::quirks::SingleBoxRoom::Text => Length::ZERO,
-            // quirk: SingleBoxRoom::RoomBelow (src/quirks.rs)
-            crate::quirks::SingleBoxRoom::RoomBelow => room,
-        }
+    pub fn fraction_gap_minimum(self, size: Length, (units, em): (i64, i64)) -> Length {
+        // quirk: FractionGapMinimum::WholeDotsUp (src/quirks.rs)
+        let up = self.dots(self.count(size, Rounding::Up));
+        self.snap((up * units).div_round(em))
     }
 
     /// The part of `room`, the room that a line of automatic spacing takes below its text, that
@@ -496,58 +412,34 @@ impl Device {
         self.quirks.glyph_edge_check
     }
 
-    /// The font side of a glyph that the PDF writer counts for its text objects: the glyph's
-    /// own `side` under `FontSideChange::StartsObject`, and [`FontSide::Open`], which starts
-    /// nothing, under `FontSideChange::Joins` ([`TextObjects::starts`]).
-    #[must_use]
-    pub const fn writer_side(self, side: FontSide) -> FontSide {
-        match self.quirks.font_side_change {
-            crate::quirks::FontSideChange::Joins => FontSide::Open,
-            crate::quirks::FontSideChange::StartsObject => side,
-        }
-    }
-
     /// The equation kind of a glyph of `ch` that the PDF writer counts for its text objects,
     /// where `math` says that the glyph is of a math run of an equation: the character's
     /// [`EquationKind::of`] under `EquationObjects::ByKind`, and [`EquationKind::Open`], which
-    /// starts nothing, outside a math run or under `EquationObjects::Joins`
-    /// ([`TextObjects::starts`]).
+    /// starts nothing, outside a math run ([`TextObjects::starts`]).
     #[must_use]
-    pub fn writer_equation_kind(self, ch: char, math: bool) -> EquationKind {
-        match self.quirks.equation_objects {
-            crate::quirks::EquationObjects::ByKind if math => EquationKind::of(ch),
-            crate::quirks::EquationObjects::ByKind | crate::quirks::EquationObjects::Joins => {
-                EquationKind::Open
-            }
+    pub fn writer_equation_kind(ch: char, math: bool) -> EquationKind {
+        // quirk: EquationObjects::ByKind (src/quirks.rs)
+        if math {
+            EquationKind::of(ch)
+        } else {
+            EquationKind::Open
         }
     }
 
     /// Tells `edge` where its next glyph goes when that glyph is the first glyph of an
     /// equation's math text after spaces of the equation: one step after the glyph before, or
     /// where the steps start again ([`EdgeSteps::restart`]).
-    pub(crate) fn after_equation_spaces(self, edge: &mut EdgeSteps) {
+    pub(crate) fn after_equation_spaces(edge: &mut EdgeSteps) {
         // quirk: EquationSpaceStarts (src/quirks.rs)
-        match self.quirks.equation_space_starts {
-            crate::quirks::EquationSpaceStarts::Stepped => {}
-            crate::quirks::EquationSpaceStarts::Restarted => edge.restart(),
-        }
+        edge.restart();
     }
 
     /// Tells `edge` how its next glyph steps when that glyph is a glyph of an equation's math
     /// text after another glyph of the equation's run (`EquationRunStep`): as a glyph of other
     /// text, or by [`EdgeSteps::at_equation_run_step`].
-    pub(crate) fn in_equation_run(self, edge: &mut EdgeSteps, step: EquationRunStep) {
-        self.on_equation_run(|| edge.at_equation_run_step(step));
-    }
-
-    /// Runs `apply` when the target steps inside equation runs (`EquationRunSteps::RunChecked`),
-    /// including stepping stacked script parts (`m:sSubSup`) from their base glyph's cursor.
-    pub(crate) fn on_equation_run(self, apply: impl FnOnce()) {
+    pub(crate) fn in_equation_run(edge: &mut EdgeSteps, step: EquationRunStep) {
         // quirk: EquationRunSteps (src/quirks.rs)
-        match self.quirks.equation_run_steps {
-            crate::quirks::EquationRunSteps::Checked => {}
-            crate::quirks::EquationRunSteps::RunChecked => apply(),
-        }
+        edge.at_equation_run_step(step);
     }
 
     /// Tells `edge` where the first glyph of an equation's math text after a glyph of other text,
@@ -555,19 +447,13 @@ impl Device {
     /// its exact place counted from the glyph that started the steps last, without starting them
     /// again ([`EdgeSteps::at_nearest_exact`]). Returns the steps as they were before that glyph
     /// where they go on across the equation as across one piece of whole dots
-    /// ([`EdgeSteps::over_equation`]), and `None` where the text after the equation steps from
-    /// its last glyph.
+    /// ([`EdgeSteps::over_equation`]).
     #[must_use]
-    pub(crate) fn after_text(self, edge: &mut EdgeSteps) -> Option<EdgeSteps> {
+    pub(crate) fn after_text(edge: &mut EdgeSteps) -> EdgeSteps {
         // quirk: EquationTextStarts (src/quirks.rs)
-        match self.quirks.equation_text_starts {
-            crate::quirks::EquationTextStarts::Stepped => None,
-            crate::quirks::EquationTextStarts::WholeDots => {
-                let before = *edge;
-                edge.at_nearest_exact();
-                Some(before)
-            }
-        }
+        let before = *edge;
+        edge.at_nearest_exact();
+        before
     }
 
     /// How far a glyph lies `right` of its step, and up, where the font's layout tables move it
@@ -578,7 +464,7 @@ impl Device {
     /// and rounded toward zero, less that advance rounded to the nearest dot; the shaper takes a
     /// mark's own advance into its move when it gives the mark no advance in the line. Another
     /// glyph of right-to-left text lies no move here: its span from the right end of its step
-    /// takes the move ([`Self::right_to_left_span_move`]). Otherwise the glyph lies its exact
+    /// takes the move. Otherwise the glyph lies its exact
     /// move. It lies its move up as [`Self::vertical_placement`] says.
     #[must_use]
     pub(crate) fn placement(
@@ -587,34 +473,17 @@ impl Device {
         glyph: PlacedGlyph,
     ) -> (Length, Length) {
         let up = self.vertical_placement(up, glyph.size);
-        // quirk: RightToLeftPlacements (src/quirks.rs)
-        match self.quirks.right_to_left_placements {
-            crate::quirks::RightToLeftPlacements::OwnSpan if glyph.right_to_left => {
-                if glyph.advance != Length::ZERO {
-                    return (Length::ZERO, up);
-                }
-                let at_em = |length: Length| scaled(length, (self.em(glyph.size), glyph.size));
-                let dots = self.count(at_em(right + glyph.own), Rounding::TowardZero)
-                    - self.count(at_em(glyph.own), Rounding::HalfUp);
-                (self.dots(dots), up)
-            }
-            crate::quirks::RightToLeftPlacements::Exact
-            | crate::quirks::RightToLeftPlacements::OwnSpan => (right, up),
+        // quirk: RightToLeftPlacements::OwnSpan (src/quirks.rs)
+        if !glyph.right_to_left {
+            return (right, up);
         }
-    }
-
-    /// The part of the move `right` that the font's layout tables give a glyph of right-to-left
-    /// text with room in its line that its span from the right end of its step takes, so that
-    /// the glyph lies at its advance less that part from there: all of it under
-    /// `RightToLeftPlacements::OwnSpan`, where [`Self::placement`] lies no move of such a
-    /// glyph, and none otherwise.
-    #[must_use]
-    pub(crate) const fn right_to_left_span_move(self, right: Length) -> Length {
-        // quirk: RightToLeftPlacements (src/quirks.rs)
-        match self.quirks.right_to_left_placements {
-            crate::quirks::RightToLeftPlacements::OwnSpan => right,
-            crate::quirks::RightToLeftPlacements::Exact => Length::ZERO,
+        if glyph.advance != Length::ZERO {
+            return (Length::ZERO, up);
         }
+        let at_em = |length: Length| scaled(length, (self.em(glyph.size), glyph.size));
+        let dots = self.count(at_em(right + glyph.own), Rounding::TowardZero)
+            - self.count(at_em(glyph.own), Rounding::HalfUp);
+        (self.dots(dots), up)
     }
 
     /// The device's em at `size`: the size in whole dots, a half up.
@@ -628,12 +497,7 @@ impl Device {
     #[must_use]
     pub(crate) fn vertical_placement(self, up: Length, size: Length) -> Length {
         // quirk: VerticalPlacements (src/quirks.rs)
-        match self.quirks.vertical_placements {
-            crate::quirks::VerticalPlacements::WholeDots => {
-                self.dots(self.count(scaled(up, (self.em(size), size)), Rounding::TowardZero))
-            }
-            crate::quirks::VerticalPlacements::Exact => up,
-        }
+        self.dots(self.count(scaled(up, (self.em(size), size)), Rounding::TowardZero))
     }
 
     /// Whether the PDF writer writes each glyph of a text object as an object of its own:
@@ -652,12 +516,7 @@ impl Device {
             return true;
         }
         // quirk: VerticalPlacements (src/quirks.rs)
-        match self.quirks.vertical_placements {
-            crate::quirks::VerticalPlacements::WholeDots => {
-                right_to_left && self.vertical_placement(up, size) != Length::ZERO
-            }
-            crate::quirks::VerticalPlacements::Exact => false,
-        }
+        right_to_left && self.vertical_placement(up, size) != Length::ZERO
     }
 
     /// Whether the PDF writer starts its count of a run of text at a glyph, as at the start of
@@ -666,13 +525,8 @@ impl Device {
     /// when a format character that the shaper leaves out comes right before it in reading
     /// order (`before`).
     #[must_use]
-    pub const fn writer_run_start(self, starts: bool, before: crate::text::LeftOutBefore) -> bool {
-        match self.quirks.format_character_objects {
-            crate::quirks::FormatCharacterObjects::Joins => starts,
-            crate::quirks::FormatCharacterObjects::StartsObject => {
-                starts || matches!(before, crate::text::LeftOutBefore::FormatCharacter)
-            }
-        }
+    pub const fn writer_run_start(starts: bool, before: crate::text::LeftOutBefore) -> bool {
+        starts || matches!(before, crate::text::LeftOutBefore::FormatCharacter)
     }
 
     /// The text-object starts inside a stretch of right-to-left text counted in reading order,
@@ -680,7 +534,7 @@ impl Device {
     /// left: the character and font side that the writer counts and whether it starts a run,
     /// a text piece, or another face in reading order.
     ///
-    /// Under `RightToLeftObjectCount::ReadingOrder` the writer counts objects in reading order
+    /// The writer counts objects in reading order (`RightToLeftObjectCount::ReadingOrder`)
     /// from the stretch's right end ([`TextObjects`]):
     /// - when an object reaches [`params::TEXT_OBJECT_GLYPHS`], the glyph after it in reading
     ///   order starts the next object on its left, so on the line drawn from the left the glyph
@@ -689,27 +543,14 @@ impl Device {
     ///   space-only object sits right of the non-space on the line, so drawn from the left the
     ///   leftmost space of that space-only object starts an object (`after_spaces`), while
     ///   reading-order trailing spaces stay inside the object of the glyphs before them.
-    ///
-    /// Under `RightToLeftObjectCount::FromTheLeft` none: `reading_order` is `false` and the
-    /// count of the line's glyphs from its left end decides ([`TextObjects::starts`]).
     #[must_use]
     pub fn right_to_left_object_starts(
-        self,
         glyphs: &[(char, FontSide, bool)],
     ) -> RightToLeftObjectStarts {
         let len = glyphs.len();
         let mut full = vec![false; len];
         let mut after_spaces = vec![false; len];
-        // quirk: RightToLeftObjectCount (src/quirks.rs)
-        if self.quirks.right_to_left_object_count
-            == crate::quirks::RightToLeftObjectCount::FromTheLeft
-        {
-            return RightToLeftObjectStarts {
-                reading_order: false,
-                full,
-                after_spaces,
-            };
-        }
+        // quirk: RightToLeftObjectCount::ReadingOrder (src/quirks.rs)
         let mut objects = TextObjects::default();
         objects.restart();
         for (at, &(ch, side, run)) in glyphs.iter().enumerate().rev() {
@@ -728,11 +569,7 @@ impl Device {
                 _ => {}
             }
         }
-        RightToLeftObjectStarts {
-            reading_order: true,
-            full,
-            after_spaces,
-        }
+        RightToLeftObjectStarts { full, after_spaces }
     }
 
     /// The character that the PDF writer counts for its text objects in place of `ch`:
@@ -1021,16 +858,11 @@ impl Device {
         percent: Option<i64>,
     ) -> Option<(i64, i64)> {
         let percent = percent.filter(|p| *p > 0 && *p != PERCENT)?;
-        match self.quirks.scaled_glyphs {
-            crate::quirks::ScaledGlyphs::Upright => None,
-            crate::quirks::ScaledGlyphs::AverageWidthDots => {
-                let dots = self.count(size, Rounding::HalfUp);
-                let em = i64::from(metrics.units_per_em);
-                let average = div_round(i64::from(metrics.average_width) * dots, em);
-                let count = (average * percent).div_euclid(PERCENT);
-                (average > 0 && count > 0 && count != average).then_some((count, average))
-            }
-        }
+        let dots = self.count(size, Rounding::HalfUp);
+        let em = i64::from(metrics.units_per_em);
+        let average = div_round(i64::from(metrics.average_width) * dots, em);
+        let count = (average * percent).div_euclid(PERCENT);
+        (average > 0 && count > 0 && count != average).then_some((count, average))
     }
 
     /// The factor in millionths by which the device narrows or widens each glyph of a run of
@@ -1109,13 +941,11 @@ impl Device {
         (start, width): (Length, Length),
         column: Option<ColumnEdges>,
     ) -> Length {
-        match (self.quirks.aligned_line_edge, column) {
-            // quirk: AlignedLineEdge::FromColumnEdge (src/quirks.rs)
-            (crate::quirks::AlignedLineEdge::FromColumnEdge, Some(column)) => {
-                column.left + self.difference_dot(column.width, column.inset)
-            }
-            _ => self.snap(start + self.line_start(width)),
-        }
+        // quirk: AlignedLineEdge::FromColumnEdge (src/quirks.rs)
+        column.map_or_else(
+            || self.snap(start + self.line_start(width)),
+            |column| column.left + self.difference_dot(column.width, column.inset),
+        )
     }
 
     /// `length` less `less`, taken to a dot. With the quirk `LineStartHalves::FixedPoint` each
@@ -1137,59 +967,18 @@ impl Device {
         matches!(self.quirks.aligned_ends, crate::quirks::AlignedEnds::OnDots)
     }
 
-    /// Whether a centered or a right-aligned line of a paragraph that holds display equations
-    /// alone starts on a dot, by its written end, as a line of text does under
-    /// [`Self::aligns_on_dots`]: not under the quirk `DisplayStarts::Exact`, where it keeps its
-    /// exact place and its first glyph goes to the dot nearest to it.
-    #[must_use]
-    pub const fn aligns_display_on_dots(self) -> bool {
-        // quirk: DisplayStarts (src/quirks.rs)
-        self.aligns_on_dots()
-            && matches!(
-                self.quirks.display_starts,
-                crate::quirks::DisplayStarts::AsText
-            )
-    }
-
     /// How far right of the dot `start` of a centered or right-aligned line the text after a tab
     /// or a list label's gap counts its segment from, when the line's exact start at its indent is
-    /// `exact`: the part of a dot that the start lost under the quirk `AlignedLineSegments`'s
-    /// variant `FromExactStart`, and nothing under `FromStartDot` or for a line whose steps alone
-    /// decide (`steps_alone`), which keeps the dot.
+    /// `exact`: the part of a dot that the start lost (`AlignedLineSegments::FromExactStart`), and
+    /// nothing for a line whose steps alone decide (`steps_alone`), which keeps the dot.
     #[must_use]
-    pub fn aligned_segment_rest(
-        self,
-        (exact, start): (Length, Length),
-        steps_alone: bool,
-    ) -> Length {
-        match self.quirks.aligned_line_segments {
-            crate::quirks::AlignedLineSegments::FromExactStart if !steps_alone => exact - start,
-            crate::quirks::AlignedLineSegments::FromStartDot
-            | crate::quirks::AlignedLineSegments::FromExactStart => Length::ZERO,
+    pub fn aligned_segment_rest((exact, start): (Length, Length), steps_alone: bool) -> Length {
+        // quirk: AlignedLineSegments::FromExactStart (src/quirks.rs)
+        if steps_alone {
+            Length::ZERO
+        } else {
+            exact - start
         }
-    }
-
-    /// Whether a start-aligned line of a right-to-left paragraph that does not end the
-    /// paragraph starts on whole dots by its steps alone (`RightToLeftLineStart::WholeDots`).
-    #[must_use]
-    pub const fn starts_right_to_left_on_dots(self) -> bool {
-        // quirk: RightToLeftLineStart::WholeDots (src/quirks.rs)
-        matches!(
-            self.quirks.right_to_left_line_start,
-            crate::quirks::RightToLeftLineStart::WholeDots
-        )
-    }
-
-    /// Whether the device draws a justified line of a right-to-left paragraph by its steps
-    /// alone, ending at the column's edge, with each stretched space spanning its own advance
-    /// (`RightToLeftJustifiedLine::EndsAtEdge`).
-    #[must_use]
-    pub const fn ends_right_to_left_at_edge(self) -> bool {
-        // quirk: RightToLeftJustifiedLine::EndsAtEdge (src/quirks.rs)
-        matches!(
-            self.quirks.right_to_left_justified_line,
-            crate::quirks::RightToLeftJustifiedLine::EndsAtEdge
-        )
     }
 
     /// Whether the target steps right-to-left glyphs by their nearest-dot advance
@@ -1246,42 +1035,33 @@ impl Device {
     }
 
     /// The exact place from which the steps count the exact places of a stretch of
-    /// right-to-left text in reading order, when the stretch starts its line's steps: the
-    /// stretch's exact left edge `left` (`RightToLeftCount::LeftEdge`), or the dot of that
-    /// edge, so that each glyph's exact distance from the stretch's right end goes to whole
+    /// right-to-left text in reading order, when the stretch starts its line's steps: the dot of
+    /// the stretch's left edge `left`, so that each glyph's exact distance from the stretch's right end goes to whole
     /// dots (`RightEnd`). The stretch's glyphs keep the dots of its ends.
     #[must_use]
     pub fn right_to_left_origin(self, left: Length) -> Length {
         // quirk: RightToLeftCount (src/quirks.rs)
-        match self.quirks.right_to_left_count {
-            crate::quirks::RightToLeftCount::LeftEdge => left,
-            crate::quirks::RightToLeftCount::RightEnd => self.snap(left),
-        }
+        self.snap(left)
     }
 
     /// How far right a centered right-to-left line moves from its start dot when its stepped text
     /// ends at `end` in a space whose right edge lies at `edge`, under
     /// `RightToLeftCenteredLine::OnDots`: its right end moves left by half the free whole dots,
-    /// rounded down (zero when `end >= edge`). `None` under `Exact` or when aligned lines do not
+    /// rounded down (zero when `end >= edge`). `None` when aligned lines do not
     /// start on dots.
     #[must_use]
     pub fn right_to_left_center_shift(self, end: Length, edge: Length) -> Option<Length> {
         // quirk: RightToLeftCenteredLine (src/quirks.rs)
-        match self.quirks.right_to_left_centered_line {
-            crate::quirks::RightToLeftCenteredLine::Exact => None,
-            crate::quirks::RightToLeftCenteredLine::OnDots => {
-                let moved = self.aligned_shift(true, end, edge)?;
-                Some((edge - end).max(Length::ZERO) - moved)
-            }
-        }
+        let moved = self.aligned_shift(true, end, edge)?;
+        Some((edge - end).max(Length::ZERO) - moved)
     }
 
     /// The exact left edge of a centered line that ends its right-to-left paragraph, `written`
     /// wide, whose space's left edge lies on the dot `start` and right edge on the dot `edge`:
     /// where its right end lies on `edge`, moved left by half the free whole dots, rounded
     /// down, between the dot where its text then ends, `written` to the nearest dot left of
-    /// `edge`, and `start` (`RightToLeftCenteredLine::OnDots`). `None` where the line keeps its
-    /// exact place (`Exact`) or the device does not start aligned lines on dots.
+    /// `edge`, and `start` (`RightToLeftCenteredLine::OnDots`). `None` where the device does not
+    /// start aligned lines on dots.
     #[must_use]
     pub fn right_to_left_center(
         self,
@@ -1327,11 +1107,7 @@ impl Device {
     #[must_use]
     pub fn first_line_start(self, start: Length, own: Length) -> Length {
         // quirk: FirstLineIndentHalves::Parts (src/quirks.rs)
-        let parts = matches!(
-            self.quirks.first_line_indent_halves,
-            crate::quirks::FirstLineIndentHalves::Parts
-        );
-        if !parts || own.units() == 0 || start.units() < 0 || !self.starts_in_fixed_point() {
+        if own.units() == 0 || start.units() < 0 || !self.starts_in_fixed_point() {
             return self.line_start(start);
         }
         let left = Length::from_units(start.units() - own.units());
@@ -1367,19 +1143,15 @@ impl Device {
     }
 
     /// The length `rise` of a run's shift, up from the baseline, on its dot where its glyphs are
-    /// drawn: the nearest dot, a half up the page, or with the quirk
-    /// `ShiftDots::HalfAwayFromBaseline`, a half away from the baseline, so that a lowering that
+    /// drawn: the nearest dot, a half away from the baseline, so that a lowering that
     /// lies exactly half a dot past a whole dot goes to the dot below it.
     #[must_use]
     pub fn shift_dots(self, rise: Length) -> Length {
-        let rounding = match self.quirks.shift_dots {
-            // quirk: ShiftDots::HalfAwayFromBaseline (src/quirks.rs)
-            crate::quirks::ShiftDots::HalfAwayFromBaseline if rise < Length::ZERO => {
-                Rounding::HalfDown
-            }
-            crate::quirks::ShiftDots::HalfAwayFromBaseline | crate::quirks::ShiftDots::HalfUp => {
-                Rounding::HalfUp
-            }
+        // quirk: ShiftDots::HalfAwayFromBaseline (src/quirks.rs)
+        let rounding = if rise < Length::ZERO {
+            Rounding::HalfDown
+        } else {
+            Rounding::HalfUp
         };
         self.dots(self.count(rise, rounding))
     }
@@ -1403,11 +1175,8 @@ impl Device {
     /// fixed-point arithmetic of [`Self::top_dot`].
     #[must_use]
     pub fn footer_bottom_dot(self, bottom: Length) -> Length {
-        match self.quirks.footer_halves {
-            // quirk: FooterHalves::FixedPoint (src/quirks.rs)
-            crate::quirks::FooterHalves::FixedPoint => self.fixed_point_or(bottom, Self::snap),
-            crate::quirks::FooterHalves::AwayFromTop => self.snap(bottom),
-        }
+        // quirk: FooterHalves::FixedPoint (src/quirks.rs)
+        self.fixed_point_or(bottom, Self::snap)
     }
 
     /// A rounded place of a header line, `at` from the page's top: the nearest dot, a half
@@ -1415,13 +1184,8 @@ impl Device {
     /// twips, the dot of the fixed-point arithmetic of [`Self::top_dot`], as a body line's top.
     #[must_use]
     pub fn header_dot(self, at: Length) -> Length {
-        match self.quirks.header_halves {
-            // quirk: HeaderHalves::FixedPoint (src/quirks.rs)
-            crate::quirks::HeaderHalves::FixedPoint => {
-                self.fixed_point_or(at, Self::snap_half_down)
-            }
-            crate::quirks::HeaderHalves::TowardTop => self.snap_half_down(at),
-        }
+        // quirk: HeaderHalves::FixedPoint (src/quirks.rs)
+        self.fixed_point_or(at, Self::snap_half_down)
     }
 
     /// The dot of `at` from the page's top under a quirk of a half dot whose variant is
@@ -1608,12 +1372,12 @@ pub(crate) const fn in_fixed_points(length: Length) -> bool {
 /// that from 100 pt it is rounded again to 0.01 pt. From there each glyph steps by its width in
 /// whole thousandths of an em (its advance, rounded), a character spacing that is the same for the
 /// whole object, and an adjustment in whole thousandths toward the next place. The character
-/// spacing is a step less its width that most steps share, so that those steps need no adjustment,
-/// and else 0: the quirk `WriterSpacing` says which ([`character_spacing`]). With `ideal` the
+/// spacing is the first step less its width where the first steps lie near it, so that those steps
+/// need no adjustment, and else 0 ([`first_excess`]). With `ideal` the
 /// adjustment that would reach the next place exactly, a step shorter than the width and the
 /// spacing takes `ideal` rounded, and a longer one takes `ideal + 1`, both rounded to the nearest
 /// whole number. An exact half of a longer step goes to the lower number, and one of a shorter step
-/// to the higher number, the one farther from zero (the variant `WriterAdjustments::ExactIdeal`).
+/// to the higher number, the one farther from zero.
 /// An ideal inside the dead zone is not written and carries to the next step. Right after a written
 /// adjustment, an ideal on the dead zone's edge toward a longer step carries too, and one toward a
 /// shorter step carries when the ideal that the glyph's exact advance gives, in place of its width,
@@ -1637,13 +1401,6 @@ pub struct TextObject {
     /// start (`VerticalPlacements::WholeDots`), keeping its glyphs' places on the device from the
     /// first glyph's written start without re-applying the writer's page offset or adjustments.
     per_glyph: bool,
-    /// Which count the writer rounds to an adjustment, and with `TwoSums` which decides every
-    /// step.
-    adjustments: crate::quirks::WriterAdjustments,
-    /// Which length the writer gives the object as its character spacing.
-    spacing: crate::quirks::WriterSpacing,
-    /// Which character spacing the writer draws the object's glyphs with.
-    written: crate::quirks::WrittenSpacing,
 }
 
 impl TextObject {
@@ -1700,15 +1457,7 @@ impl TextObject {
             }
             None => (f_office_paint::Offset::None, Length::ZERO),
         };
-        Self {
-            // quirk: WriterAdjustments (src/quirks.rs), whose variant the device carries.
-            adjustments: device.quirks.writer_adjustments,
-            // quirk: WriterSpacing (src/quirks.rs), whose variant the device carries.
-            spacing: device.quirks.writer_spacing,
-            // quirk: WrittenSpacing (src/quirks.rs), whose variant the device carries.
-            written: device.quirks.written_spacing,
-            ..Self::starting(start, width).with_device_places(device.device_places())
-        }
+        Self::starting(start, width).with_device_places(device.device_places())
     }
 
     /// Adds the next glyph of the object, whose place is `place`, whose advance is `advance`
@@ -1885,88 +1634,14 @@ impl TextObject {
             })
             .collect();
         // The writer decides with `spacing` and draws with `written`.
-        let (spacing, written) = written_spacing(self.written, self.spacing, &excesses, ratio);
-        // quirk: WriterAdjustments (src/quirks.rs)
-        if self.adjustments == crate::quirks::WriterAdjustments::TwoSums {
-            return two_sum_places(
-                start,
-                glyphs,
-                (self.size.units(), size, ratio),
-                (spacing, written),
-            );
-        }
-        let mut drawn = vec![start];
-        let mut at = start;
-        // What the steps since the last written adjustment left out, in thousandths of an em
-        // times the size.
-        let mut skipped = 0;
-        // The writer's own count since the last written adjustment, which decides a step on
-        // the edge of the dead zone.
-        let mut count = WriterCount::default();
-        for (&(_, width), &excess) in glyphs.iter().zip(&excesses) {
-            // The adjustment that reaches the next place exactly, in thousandths of an em, is
-            // `left / size`, with what the steps before left out.
-            let left = spacing - excess + skipped;
-            // An adjustment of less than the dead zone is not written, and what it would have
-            // moved carries to the next step. One of exactly the dead zone is written or
-            // carried as the writer's own count in single precision falls.
-            let dead = params::WRITER_DEAD_ZONE * size;
-            count.step(width * size + spacing, width * size + excess, size);
-            // quirk: WriterAdjustments (src/quirks.rs)
-            let wrote = left.abs() > dead || left.abs() == dead && count.reaches_dead_zone();
-            if !wrote {
-                skipped = left;
-                at += width * size + written;
-                drawn.push(at);
-                continue;
-            }
-            skipped = 0;
-            // A step longer than its width and spacing takes the ideal plus a thousandth,
-            // rounded to the nearest thousandth, an exact half to the lower one. A shorter
-            // step takes the ideal rounded, and its exact half goes to the higher thousandth.
-            // quirk: WriterAdjustments (src/quirks.rs)
-            let adjustment = if self.adjustments == crate::quirks::WriterAdjustments::SingleCount {
-                count.adjustment(left)
-            } else if left > 0 {
-                div_round(left, size)
-            } else {
-                -div_round(-(left + params::WRITER_LONGER_EXTRA * size), size)
-            };
-            count = WriterCount::default();
-            at += (width - adjustment) * size + written;
-            drawn.push(at);
-        }
-        drawn
-    }
-}
-
-/// The character spacing that the PDF writer gives a text object whose steps exceed their
-/// glyphs' widths by `excesses`, in thousandths of a half-EMU, as the quirk `WriterSpacing`
-/// says: with `SharedStep` the excess that at least 20 of each 23 steps share exactly,
-/// unrounded; with `FirstStep` the first step's excess, rounded to a step of
-/// `params::WRITER_SPACING_STEPS` per point, when each of the first
-/// `params::WRITER_SPACING_LOOKAHEAD` steps lies less than `params::WRITER_SPACING_BAND`
-/// hundredths of a point from it, whatever the size and whatever the later steps. Else 0.
-fn character_spacing(rule: crate::quirks::WriterSpacing, excesses: &[i64]) -> i64 {
-    // quirk: WriterSpacing (src/quirks.rs)
-    match rule {
-        crate::quirks::WriterSpacing::SharedStep => {
-            let steps = count_factor(excesses.len());
-            let (share, of) = params::WRITER_SPACING_SHARE;
-            let mut counts = std::collections::BTreeMap::<i64, usize>::new();
-            for &excess in excesses {
-                *counts.entry(excess).or_default() += 1;
-            }
-            counts
-                .iter()
-                .max_by_key(|&(_, &count)| count)
-                .filter(|&(_, &count)| of * i64::try_from(count).unwrap_or(0) >= share * steps)
-                .map_or(0, |(&excess, _)| excess)
-        }
-        crate::quirks::WriterSpacing::FirstStep => first_excess(excesses).map_or(0, |first| {
-            let unit = Length::UNITS_PER_POINT * THOUSANDTHS / params::WRITER_SPACING_STEPS;
-            div_round(first, unit) * unit
-        }),
+        let (spacing, written) = written_spacing(&excesses, ratio);
+        // quirk: WriterAdjustments::TwoSums (src/quirks.rs)
+        two_sum_places(
+            start,
+            glyphs,
+            (self.size.units(), size, ratio),
+            (spacing, written),
+        )
     }
 }
 
@@ -1988,17 +1663,10 @@ fn first_excess(excesses: &[i64]) -> Option<i64> {
 
 /// The character spacing with which the PDF writer decides adjustments and the spacing with
 /// which it draws a text object whose steps exceed their glyphs' widths by `excesses`, both in
-/// thousandths of a half-EMU, as the quirks `WrittenSpacing` and `WriterSpacing` say: with
-/// `AsCounted` both equal [`character_spacing`]; with `PrintedDigits` and `FirstStep` the writer
+/// thousandths of a half-EMU, as the quirks `WrittenSpacing` and `WriterSpacing` say: the writer
 /// decides with the unrounded first step's excess ([`first_excess`]) and draws with that excess
-/// printed by [`printed_points`]; with `PrintedDigits` and `SharedStep` it decides with the
-/// unrounded shared excess and draws with [`printed_points`].
-fn written_spacing(
-    written: crate::quirks::WrittenSpacing,
-    rule: crate::quirks::WriterSpacing,
-    excesses: &[i64],
-    x_scale: Option<(i64, i64)>,
-) -> (i64, i64) {
+/// printed by [`printed_points`].
+fn written_spacing(excesses: &[i64], x_scale: Option<(i64, i64)>) -> (i64, i64) {
     let print_scaled = |spacing: i64| match x_scale {
         Some((n, a)) if n > 0 && a > 0 => {
             let unscaled = i64::try_from(div_round_i128(
@@ -2015,24 +1683,9 @@ fn written_spacing(
         }
         _ => printed_points(spacing),
     };
-    // quirk: WrittenSpacing (src/quirks.rs)
-    match (written, rule) {
-        (crate::quirks::WrittenSpacing::AsCounted, _) => {
-            let spacing = character_spacing(rule, excesses);
-            (spacing, spacing)
-        }
-        (crate::quirks::WrittenSpacing::PrintedDigits, crate::quirks::WriterSpacing::FirstStep) => {
-            let spacing = first_excess(excesses).unwrap_or(0);
-            (spacing, print_scaled(spacing))
-        }
-        (
-            crate::quirks::WrittenSpacing::PrintedDigits,
-            crate::quirks::WriterSpacing::SharedStep,
-        ) => {
-            let spacing = character_spacing(rule, excesses);
-            (spacing, print_scaled(spacing))
-        }
-    }
+    // quirk: WrittenSpacing::PrintedDigits, WriterSpacing::FirstStep (src/quirks.rs)
+    let spacing = first_excess(excesses).unwrap_or(0);
+    (spacing, print_scaled(spacing))
 }
 
 /// A length `length` in thousandths of a half-EMU as the writer prints it in points: with
@@ -2079,50 +1732,6 @@ fn printed_points(length: i64) -> i64 {
 
 // Word's writer counts in binary single precision, whose mantissa the registry records.
 const _: () = assert!(params::WRITER_COUNT_BITS == Binary32::BITS);
-
-/// The PDF writer's count of what its steps left out since its last written adjustment: the
-/// sum of what the widths and the spacing draw and the sum of the steps to the glyphs' places,
-/// both in the drawn em and in single precision. Each term is rounded to single precision
-/// before it is added. In exact arithmetic the two differ by the adjustment that the writer
-/// carries; the count differs from it by the rounding, which decides a step whose adjustment is
-/// exactly the dead zone.
-#[derive(Clone, Copy, Debug, Default)]
-struct WriterCount {
-    /// The sum of the widths with their spacing, in the em.
-    widths: Binary32,
-    /// The sum of the steps, in the em.
-    places: Binary32,
-}
-
-impl WriterCount {
-    /// Adds a step whose width and spacing draw `drawn` and whose glyphs lie `step` apart, both
-    /// in thousandths of a half-EMU, at the size `size` in half-EMUs.
-    fn step(&mut self, drawn: i64, step: i64, size: i64) {
-        let em = i128::from(THOUSANDTHS) * i128::from(size);
-        self.widths = self.widths.plus(Binary32::nearest(drawn.into(), em));
-        self.places = self.places.plus(Binary32::nearest(step.into(), em));
-    }
-
-    /// The single-precision subtraction followed by the single-precision multiplication,
-    /// rounded by the existing sign branch and half rule. The longer-step extra is an exact
-    /// integer added after those operations, so whole rounding commutes with that extra.
-    fn adjustment(self, ideal: i64) -> i64 {
-        let count = self.widths.minus(self.places).times(THOUSANDTHS);
-        let rounded = count.whole(ideal <= 0);
-        rounded
-            + if ideal <= 0 {
-                params::WRITER_LONGER_EXTRA
-            } else {
-                0
-            }
-    }
-
-    /// Whether the two sums differ by the dead zone or more.
-    fn reaches_dead_zone(self) -> bool {
-        self.widths
-            .differs_by(self.places, params::WRITER_DEAD_ZONE, THOUSANDTHS)
-    }
-}
 
 /// The places, in thousandths of a half-EMU, at which the writer of
 /// `WriterAdjustments::TwoSums` draws the glyphs of one text object that starts at `start`, in
@@ -2219,9 +1828,6 @@ impl TwoSums {
 /// text ([`Device::right_to_left_object_starts`]), in visual left-to-right order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RightToLeftObjectStarts {
-    /// Whether the target counts objects in reading order for this stretch: when true, the
-    /// visual pass suppresses its own `AfterSpaces` split and takes [`Self::after_spaces`].
-    pub reading_order: bool,
     /// Glyphs where a new visual object starts because the reading-order object before it
     /// holds the most glyphs ([`params::TEXT_OBJECT_GLYPHS`]).
     pub full: Vec<bool>,
@@ -2469,7 +2075,7 @@ impl TextObjects {
     }
 
     /// Whether the glyph of `ch` starts a text object, where `side` is the font side that the
-    /// target's writer counts ([`Device::writer_side`]) and `run` says that it starts a run of
+    /// target's writer counts and `run` says that it starts a run of
     /// the document or of the line.
     pub fn starts(&mut self, ch: char, side: FontSide, run: bool) -> bool {
         let cur_alone = AfterAlone::of(ch);
@@ -2764,13 +2370,12 @@ mod tests {
 
     #[test]
     fn draws_upright_without_a_factor_other_than_one_or_zero() {
-        use crate::quirks::ScaledGlyphs::{AverageWidthDots, Upright};
-        // 101% of 33 dots draws 33 of them; no scale, 100%, a target that draws upright, and
-        // 1%, whose factor is 0, draw upright too.
+        use crate::quirks::ScaledGlyphs::AverageWidthDots;
+        // 101% of 33 dots draws 33 of them; no scale, 100%, and 1%, whose factor is 0, draw
+        // upright too.
         for percent in [Some(101), None, Some(100), Some(1)] {
             assert_eq!(scaled_factor(600, AverageWidthDots, 18, 904, percent), None);
         }
-        assert_eq!(scaled_factor(600, Upright, 18, 904, Some(33)), None);
     }
 
     #[test]
@@ -2793,81 +2398,69 @@ mod tests {
 
     #[test]
     fn places_a_fraction_bar_at_whole_dots_of_its_size_rounded_up() {
-        use crate::quirks::FractionBarEdges::{Nearest, WholeDotsUp};
-        let edges = |variant, half_points: i64| {
+        let edges = |half_points: i64| {
             let size = Length::from_half_points(half_points).unwrap();
-            Device::per_inch_with(600, |p| p.with_variant(variant)).fraction_bar_edges(
+            Device::per_inch(600).unwrap().fraction_bar_edges(
                 size,
                 ((585, 2_048), (71, &[1, 0, 0, 0, 0])),
                 (133, 2_048),
             )
         };
         let dots = |count: i64| Device::per_inch(600).unwrap().dots(count);
-        // The form, the size in half-points, and the top and bottom edge in dots.
+        // The size in half-points, and the top and bottom edge in dots.
         let cases = [
             // At 40.5 pt the edges, the axis of 96.41 dots plus or less half the thickness of
             // 21.92, lie at 107.36 and 85.45 dots, on 107 and 85. At 40.56 pt, the size in whole
             // dots, the axis is 96.55 dots, on 97, and the thickness 21.95, on 22: 11 dots on
             // each side.
-            (Nearest, 81, 107, 85),
-            (WholeDotsUp, 81, 108, 86),
+            (81, 108, 86),
             // At 42.5 pt the edges lie at 112.66 and 89.66 dots. At 42.6 pt the thickness is
             // 23.05 dots, on 23: 12 dots below the axis of 101.40 dots, on 101, and 11 above it.
-            (Nearest, 85, 113, 90),
-            (WholeDotsUp, 85, 112, 89),
+            (85, 112, 89),
             // At 12 pt, 100 whole dots, the thickness is 6.494 dots: 416/64 of a dot, which
             // takes 7 dots, 4 below the axis of 28.56 dots, on 29, and 3 above it.
-            (WholeDotsUp, 24, 32, 25),
+            (24, 32, 25),
             // The device table of these edges adds a pixel to the axis at 71 pixels per em and
             // none from 72 to 75. At 8.5 pt, 71 whole dots, the axis of 20.28 dots so lies on
             // 21, with 3 of the 5 dots of the bar below it. At 8 pt, 67 whole dots, outside the
             // table, and at 9 pt, 75 whole dots, the axis lies on its nearest dot.
-            (WholeDotsUp, 17, 23, 18),
-            (Nearest, 17, 23, 18),
-            (WholeDotsUp, 16, 21, 17),
-            (WholeDotsUp, 18, 23, 18),
+            (17, 23, 18),
+            (16, 21, 17),
+            (18, 23, 18),
         ];
-        for (variant, half_points, top, bottom) in cases {
-            let found = edges(variant, half_points);
+        for (half_points, top, bottom) in cases {
             assert_eq!(
-                found,
+                edges(half_points),
                 (dots(top), dots(bottom)),
-                "{variant:?} at {half_points} half-points"
+                "at {half_points} half-points"
             );
         }
     }
 
     #[test]
     fn takes_a_fraction_gap_minimum_in_whole_dots_of_its_size_rounded_up() {
-        use super::GapInk;
-        use crate::quirks::FractionGapMinimum::{Exact, WholeDotsUp};
-        let minimum = |variant, half_points: i64, units: i64| {
+        let minimum = |half_points: i64, units: i64| {
             let size = Length::from_half_points(half_points).unwrap();
-            Device::per_inch_with(600, |p| p.with_variant(variant))
+            Device::per_inch(600)
+                .unwrap()
                 .fraction_gap_minimum(size, (units, 2_048))
         };
-        let exact = |half_points: i64, units: i64| {
-            (Length::from_half_points(half_points).unwrap() * units).div_round(2_048)
-        };
         let dots = |count: i64| Device::per_inch(600).unwrap().dots(count);
-        // The form, the size in half-points, the gap minimum in font units, and the minimum
-        // with the ink that the rule measures.
+        // The size in half-points, the gap minimum in font units, and the minimum.
         let cases = [
             // At 15.5 pt, 129.17 dots, 260/2048 em is 16.40 dots, on 16; at 15.6 pt, the size
             // in whole dots, it is 16.50 dots, on 17.
-            (Exact, 31, 260, (exact(31, 260), GapInk::DrawnBaselines)),
-            (WholeDotsUp, 31, 260, (dots(17), GapInk::OnDrawnRow)),
+            (31, 260, dots(17)),
             // At 40.5 pt, 337.5 dots, 133/2048 em is 21.92 dots; at 40.56 pt it is 21.95, on 22.
-            (Exact, 81, 133, (exact(81, 133), GapInk::DrawnBaselines)),
-            (WholeDotsUp, 81, 133, (dots(22), GapInk::OnDrawnRow)),
+            (81, 133, dots(22)),
             // At 12 pt, 100 whole dots, 133/2048 em is 6.49 dots, on 6.
-            (WholeDotsUp, 24, 133, (dots(6), GapInk::OnDrawnRow)),
+            (24, 133, dots(6)),
         ];
-        for (variant, half_points, units, expected) in cases {
+        for (half_points, units, expected) in cases {
             assert_eq!(
-                minimum(variant, half_points, units),
+                minimum(half_points, units),
                 expected,
-                "{variant:?} at {half_points} half-points"
+                "at {half_points} half-points"
             );
         }
     }
@@ -3073,16 +2666,8 @@ mod tests {
     /// the dot where its text then ends, its width to the nearest dot, and its left edge's dot.
     #[test]
     fn centers_a_right_to_left_line_from_the_dot_of_its_right_edge() {
-        use crate::quirks::{AlignedEnds, RightToLeftCenteredLine};
-        let with = |variant: RightToLeftCenteredLine| {
-            Device::per_inch_with(600, |p| {
-                p.with_variant(AlignedEnds::OnDots).with_variant(variant)
-            })
-        };
-        let (device, exact) = (
-            with(RightToLeftCenteredLine::OnDots),
-            with(RightToLeftCenteredLine::Exact),
-        );
+        use crate::quirks::AlignedEnds;
+        let device = Device::per_inch_with(600, |p| p.with_variant(AlignedEnds::OnDots));
         let dot = device.dots(1);
         let space = (dot * 100, dot * 200);
         // 30.4 dots end the text on the dot 170: 70 free dots, of which the line moves 35.
@@ -3097,9 +2682,8 @@ mod tests {
             device.right_to_left_center(space, wide),
             Some(dot * 166 - wide)
         );
-        assert_eq!(exact.right_to_left_center(space, narrow), None);
         // Stepped centered shift: even free dots (70) -> 35; odd free dots (69) -> 35 (right end
-        // moves 34 left, rounded down); overrun -> None; Exact -> None.
+        // moves 34 left, rounded down); overrun -> zero.
         assert_eq!(
             device.right_to_left_center_shift(dot * 130, dot * 200),
             Some(dot * 35)
@@ -3112,25 +2696,20 @@ mod tests {
             device.right_to_left_center_shift(dot * 201, dot * 200),
             Some(Length::ZERO)
         );
-        assert_eq!(exact.right_to_left_center_shift(dot * 130, dot * 200), None);
     }
 
     #[test]
     fn takes_the_edge_of_an_aligned_line_from_the_column_edge() {
-        use crate::quirks::{AlignedLineEdge, LineStartHalves};
+        use crate::quirks::LineStartHalves;
         let plain = Device::per_inch(600).unwrap();
-        let fixed = Device::per_inch_with(600, |p| p.with_variant(LineStartHalves::FixedPoint));
-        let device = Device::per_inch_with(600, |p| {
-            p.with_variant(LineStartHalves::FixedPoint)
-                .with_variant(AlignedLineEdge::FromColumnEdge)
-        });
+        let device = Device::per_inch_with(600, |p| p.with_variant(LineStartHalves::FixedPoint));
         let twips = |t: i64| Length::from_twips(t).unwrap();
         let dots = |length: Length| length.units() / device.dots(1).units();
         // 8,622 twips are 3,592.5 dots. The column's width and the right indent go to
         // fixed-point points each on its own, which leaves their difference a little below the
         // half or a little above it.
-        assert_eq!(dots(fixed.difference_dot(twips(9_343), twips(721))), 3_592);
-        assert_eq!(dots(fixed.difference_dot(twips(9_351), twips(729))), 3_593);
+        assert_eq!(dots(device.difference_dot(twips(9_343), twips(721))), 3_592);
+        assert_eq!(dots(device.difference_dot(twips(9_351), twips(729))), 3_593);
         assert_eq!(dots(plain.difference_dot(twips(9_343), twips(722))), 3_592);
         // The edge is the column's dot plus that difference, wherever the line starts: a start
         // on dot 900 and a space of 8,000 twips (3,333.33 dots) would give dot 4,233.
@@ -3141,26 +2720,20 @@ mod tests {
         };
         let space = (twips(2_160), twips(8_000));
         assert_eq!(dots(device.aligned_edge(space, Some(column))), 600 + 3_592);
-        assert_eq!(dots(fixed.aligned_edge(space, Some(column))), 900 + 3_333);
         // A table cell's space keeps the edge from its start.
         assert_eq!(dots(device.aligned_edge(space, None)), 900 + 3_333);
     }
 
     #[test]
     fn takes_a_first_line_start_in_two_parts() {
-        use crate::quirks::{FirstLineIndentHalves, LineStartHalves};
-        let summed = Device::per_inch_with(600, |p| p.with_variant(LineStartHalves::FixedPoint));
-        let parts = Device::per_inch_with(600, |p| {
-            p.with_variant(LineStartHalves::FixedPoint)
-                .with_variant(FirstLineIndentHalves::Parts)
-        });
+        use crate::quirks::LineStartHalves;
+        let parts = Device::per_inch_with(600, |p| p.with_variant(LineStartHalves::FixedPoint));
         let twips = |t: i64| Length::from_twips(t).unwrap();
-        let dot = |length: Length| summed.snap(length).units() / summed.dots(1).units();
+        let dot = |length: Length| parts.snap(length).units() / parts.dots(1).units();
         // A left indent of 993 twips less a hanging indent of 567 starts 426 twips past the
         // edge, 177.5 dots. As one length it goes up; in two parts the roundings of the left
         // indent (down by 0.4 of a unit) and of the hanging indent (up by 0.4) leave it below.
         let start = twips(426);
-        assert_eq!(dot(summed.first_line_start(start, twips(-567))), 178);
         assert_eq!(dot(parts.first_line_start(start, twips(-567))), 177);
         // A line without an indent of its own keeps the one length.
         assert_eq!(dot(parts.first_line_start(start, Length::ZERO)), 178);
@@ -3304,29 +2877,23 @@ mod tests {
 
     #[test]
     fn sends_a_lowering_on_half_a_dot_away_from_the_baseline() {
-        use crate::quirks::ShiftDots;
-        let plain = Device::per_inch(600).unwrap();
-        let device =
-            Device::per_inch_with(600, |p| p.with_variant(ShiftDots::HalfAwayFromBaseline));
+        let device = Device::per_inch(600).unwrap();
         let size = device.dots(1).units();
-        let dots = |device: Device, half_points: i64| {
+        let dots = |half_points: i64| {
             let rise = Length::from_half_points(half_points).unwrap();
             device.shift_dots(rise).units() / size
         };
         // Shifts of 9 and 15 half-points lie on half a dot, 37.5 and 62.5 dots; 4 half-points
         // are 16.67 dots.
         let shifts = [9, 15, -9, -15, 4, -4];
-        assert_eq!(shifts.map(|v| dots(device, v)), [38, 63, -38, -63, 17, -17]);
-        assert_eq!(shifts.map(|v| dots(plain, v)), [38, 63, -37, -62, 17, -17]);
+        assert_eq!(shifts.map(dots), [38, 63, -38, -63, 17, -17]);
     }
 
     #[test]
     fn sends_the_half_of_a_footer_bottom_the_way_of_the_fixed_point_step() {
-        use crate::quirks::FooterHalves;
-        let plain = Device::per_inch(600).unwrap();
-        let device = Device::per_inch_with(600, |p| p.with_variant(FooterHalves::FixedPoint));
+        let device = Device::per_inch(600).unwrap();
         let size = device.dots(1).units();
-        let dot = |device: Device, twips: i64| {
+        let dot = |twips: i64| {
             device
                 .footer_bottom_dot(Length::from_twips(twips).unwrap())
                 .units()
@@ -3336,15 +2903,7 @@ mod tests {
         // steps of 5: 755.7, 755.1, 754.5, 753.9 and 753.3 pt. Those at x.7 and x.9 pt go up the
         // page.
         let bottoms = [15_114, 15_102, 15_090, 15_078, 15_066];
-        assert_eq!(
-            bottoms.map(|twips| dot(device, twips)),
-            [6_297, 6_293, 6_288, 6_282, 6_278]
-        );
-        // The device without the quirk takes the dot farther from the page's top of each.
-        assert_eq!(
-            bottoms.map(|twips| dot(plain, twips)),
-            [6_298, 6_293, 6_288, 6_283, 6_278]
-        );
+        assert_eq!(bottoms.map(dot), [6_297, 6_293, 6_288, 6_282, 6_278]);
         // A bottom on half a dot that is no whole number of twips, 6,296.5 dots (15,111.6
         // twips), keeps the dot farther from the page's top.
         let bottom = Length::from_units(size * 6_296 + size / 2);
@@ -3353,11 +2912,9 @@ mod tests {
 
     #[test]
     fn sends_the_half_of_a_header_place_the_way_of_the_fixed_point_step() {
-        use crate::quirks::HeaderHalves;
-        let plain = Device::per_inch(600).unwrap();
-        let device = Device::per_inch_with(600, |p| p.with_variant(HeaderHalves::FixedPoint));
+        let device = Device::per_inch(600).unwrap();
         let size = device.dots(1).units();
-        let dot = |device: Device, twips: i64| {
+        let dot = |twips: i64| {
             device
                 .header_dot(Length::from_twips(twips).unwrap())
                 .units()
@@ -3365,17 +2922,9 @@ mod tests {
         };
         // Places at 426, 510, 1,806 and 2,130 twips (21.3, 25.5, 90.3 and 106.5 pt, at 6 and 30
         // twips in 60) go down the page; those at 498 and 1,134
-        // twips (24.9 and 56.7 pt, 18 and 54 in 60) go up, as the device without the quirk
-        // sends every half.
+        // twips (24.9 and 56.7 pt, 18 and 54 in 60) go up.
         let places = [426, 510, 1_806, 2_130, 498, 1_134];
-        assert_eq!(
-            places.map(|twips| dot(device, twips)),
-            [178, 213, 753, 888, 207, 472]
-        );
-        assert_eq!(
-            places.map(|twips| dot(plain, twips)),
-            [177, 212, 752, 887, 207, 472]
-        );
+        assert_eq!(places.map(dot), [178, 213, 753, 888, 207, 472]);
         // A place on half a dot that is no whole number of twips keeps the dot nearer the page's
         // top.
         let place = Length::from_units(size * 386 + size / 2);
@@ -3621,63 +3170,48 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_first_steps_excess_or_the_shared_one_as_the_quirk_says() {
-        use crate::quirks::WriterSpacing::{FirstStep, SharedStep};
+    fn takes_the_first_steps_excess_as_the_quirk_says() {
         // Excesses in thousandths of a point, of 25,400 thousandths of a half-EMU each.
         let points = |thousandths: i64| thousandths * 25_400;
         // A first step 0.004 pt short of 22 steps that share an excess of 0.5 pt: the first
-        // step's excess, or the excess that the 22 share.
+        // step's excess.
         let mut excesses = vec![points(496)];
         excesses.extend([points(500); 22]);
-        assert_eq!(super::character_spacing(FirstStep, &excesses), points(496));
-        assert_eq!(super::character_spacing(SharedStep, &excesses), points(500));
+        assert_eq!(super::first_excess(&excesses), Some(points(496)));
         // A first step 0.018 pt short of the others lies outside the band.
         excesses[0] = points(482);
-        assert_eq!(super::character_spacing(FirstStep, &excesses), 0);
-        assert_eq!(super::character_spacing(SharedStep, &excesses), points(500));
-        // 20 of 23 steps that share an excess are enough for the shared step, 19 are not.
-        let mut excesses = vec![points(500); 20];
-        excesses.extend([points(510); 3]);
-        assert_eq!(super::character_spacing(SharedStep, &excesses), points(500));
-        excesses[19] = points(510);
-        assert_eq!(super::character_spacing(SharedStep, &excesses), 0);
-        assert_eq!(super::character_spacing(FirstStep, &[]), 0);
+        assert_eq!(super::first_excess(&excesses), None);
+        assert_eq!(super::first_excess(&[]), None);
     }
 
     #[test]
     fn gives_the_first_steps_excess_when_the_first_seven_steps_lie_near_it() {
-        use crate::quirks::WriterSpacing::FirstStep;
         let points = |thousandths: i64| thousandths * 25_400;
         // Steps of 0.5 pt with a step 0.125 pt longer, as after a space that is not a whole
         // number of dots: as the 8th step or later, it leaves the first step's excess, however
         // many such steps follow.
         let mut excesses = vec![points(500); 7];
         excesses.extend([points(625), points(500), points(250), points(625)].repeat(4));
-        assert_eq!(super::character_spacing(FirstStep, &excesses), points(500));
+        assert_eq!(super::first_excess(&excesses), Some(points(500)));
         // As the 7th step, it gives 0, however few such steps follow.
         let mut excesses = vec![points(500); 6];
         excesses.push(points(625));
         excesses.extend([points(500); 30]);
-        assert_eq!(super::character_spacing(FirstStep, &excesses), 0);
+        assert_eq!(super::first_excess(&excesses), None);
         // An object of fewer steps looks at them all.
-        assert_eq!(
-            super::character_spacing(FirstStep, &[points(500); 3]),
-            points(500)
-        );
+        assert_eq!(super::first_excess(&[points(500); 3]), Some(points(500)));
     }
 
     #[test]
     fn counts_a_step_near_the_first_when_it_lies_less_than_a_hundredth_of_a_point_from_it() {
-        use crate::quirks::WriterSpacing::FirstStep;
         let points = |thousandths: i64| thousandths * 25_400;
-        // A first step 0.0094 pt short of the others shares their excess at every size, so the
-        // writer writes it rounded to 0.491 pt.
+        // A first step 0.0094 pt short of the others shares their excess at every size.
         let mut excesses = vec![points(500) - 238_760];
         excesses.extend([points(500); 22]);
-        assert_eq!(super::character_spacing(FirstStep, &excesses), points(491));
+        assert_eq!(super::first_excess(&excesses), Some(points(500) - 238_760));
         // One 0.01 pt short of them does not.
         excesses[0] = points(490);
-        assert_eq!(super::character_spacing(FirstStep, &excesses), 0);
+        assert_eq!(super::first_excess(&excesses), None);
     }
 
     #[test]
@@ -3707,83 +3241,52 @@ mod tests {
 
     #[test]
     fn draws_a_text_object_with_its_printed_spacing_and_decides_with_the_counted_one() {
-        use crate::quirks::{WriterAdjustments, WriterSpacing, WrittenSpacing};
         // Arial's n at 12 pt, 1,139 of 2,048 units, written as 556 thousandths (6.672 pt), with
         // device steps of 43 dots of 600 dpi (5.16 pt): the excess is -1.512 pt, printed as
         // -1.51 pt, so each step draws 5.162 pt and the writer adjusts none.
         let size = 12 * Length::UNITS_PER_POINT;
         let advance = 169_515;
-        let draw = |written| {
-            let mut object = super::TextObject {
-                adjustments: WriterAdjustments::TwoSums,
-                spacing: WriterSpacing::FirstStep,
-                written,
-                ..super::TextObject::default()
-            };
-            for glyph in 0..4 {
-                push_units(
-                    &mut object,
-                    glyph * 43 * 3_048,
-                    advance,
-                    (size, size),
-                    Some(556),
-                );
-            }
-            drawn_units(&mut object)
-        };
-        assert_eq!(
-            draw(WrittenSpacing::AsCounted),
-            [0, 131_064, 262_128, 393_192]
-        );
-        assert_eq!(
-            draw(WrittenSpacing::PrintedDigits),
-            [0, 131_115, 262_230, 393_344]
-        );
+        let mut object = super::TextObject::default();
+        for glyph in 0..4 {
+            push_units(
+                &mut object,
+                glyph * 43 * 3_048,
+                advance,
+                (size, size),
+                Some(556),
+            );
+        }
+        assert_eq!(drawn_units(&mut object), [0, 131_115, 262_230, 393_344]);
     }
 
     #[test]
     fn printed_digits_decides_adjustments_with_unrounded_first_step_excess() {
-        use crate::quirks::{WriterAdjustments, WriterSpacing, WrittenSpacing};
         // 30 identical steps of 34 dots (4.08 pt) followed by 1 step of 33 dots (3.96 pt) at
         // 11.04 pt (92 dots) with written width 371/1000 em (4.09584 pt): first excess is
-        // -0.01584 pt. AsCounted rounds that to -0.016 pt and accumulates -0.0048 pt across 30
-        // steps, tipping the restart adjustment from 11 to 10; PrintedDigits decides with the
-        // unrounded -0.01584 pt (adjustment 11) and draws with -0.0158 pt.
+        // -0.01584 pt. The writer decides with the unrounded -0.01584 pt (adjustment 11; -0.016 pt
+        // would accumulate -0.0048 pt across 30 steps and give 10) and draws with -0.0158 pt.
         let size = 92 * 3_048;
         let advance = 104_034;
-        let draw = |written| {
-            let mut object = super::TextObject {
-                adjustments: WriterAdjustments::TwoSums,
-                spacing: WriterSpacing::FirstStep,
-                written,
-                ..super::TextObject::default()
-            };
-            for i in 0..=30 {
-                push_units(
-                    &mut object,
-                    i * 34 * 3_048,
-                    advance,
-                    (size, size),
-                    Some(371),
-                );
-            }
+        let mut object = super::TextObject::default();
+        for i in 0..=30 {
             push_units(
                 &mut object,
-                (30 * 34 + 33) * 3_048,
+                i * 34 * 3_048,
                 advance,
                 (size, size),
                 Some(371),
             );
-            drawn_units(&mut object)
-        };
-        let as_counted = draw(WrittenSpacing::AsCounted);
-        let printed = draw(WrittenSpacing::PrintedDigits);
-        let step_counted = as_counted[31] - as_counted[30];
-        let step_printed = printed[31] - printed[30];
-        // Adjustment 10 draws (371 - 10) * 11.04 / 1000 - 0.016 = 3.96944 pt (100_824 units);
-        // adjustment 11 draws (371 - 11) * 11.04 / 1000 - 0.0158 = 3.9586 pt (100_549 units).
-        assert_eq!(step_counted, 100_824);
-        assert_eq!(step_printed, 100_549);
+        }
+        push_units(
+            &mut object,
+            (30 * 34 + 33) * 3_048,
+            advance,
+            (size, size),
+            Some(371),
+        );
+        let printed = drawn_units(&mut object);
+        // Adjustment 11 draws (371 - 11) * 11.04 / 1000 - 0.0158 = 3.9586 pt (100_549 units).
+        assert_eq!(printed[31] - printed[30], 100_549);
     }
 
     #[test]
@@ -3833,31 +3336,6 @@ mod tests {
         assert_eq!(draw(&[(667, 67)]), [0, 203_911]);
         assert_eq!(draw(&[(389, 39), (278, 28)]), [0, 118_567, 203_302]);
         assert_eq!(draw(&[(389, 39), (444, 44)]), [0, 118_567, 252_984]);
-    }
-
-    #[test]
-    fn decides_a_dead_zone_tie_by_the_count() {
-        // At 12 pt, a width of 433 that steps 43 dots
-        // makes an ideal of exactly 3 at the object's first step, which the count carries.
-        let draw = |points: i64, glyphs: &[(u16, i64)]| {
-            let size = points * Length::UNITS_PER_POINT;
-            let mut object = super::TextObject::default();
-            let mut place = 0;
-            for &(width, dots) in glyphs {
-                push_units(&mut object, place, 0, (size, size), Some(width));
-                place += dots * 3_048;
-            }
-            for _ in 0..4 {
-                push_units(&mut object, place, 0, (size, size), Some(500));
-                place += points * 50 * 3_048 / 12;
-            }
-            let mut drawn = drawn_units(&mut object);
-            drawn.truncate(glyphs.len() + 1);
-            drawn
-        };
-        assert_eq!(draw(12, &[(433, 43)]), [0, 131_978]);
-        // After a carried step of no adjustment, the count carries the tie too.
-        assert_eq!(draw(12, &[(500, 50), (433, 43)]), [0, 152_400, 284_378]);
     }
 
     #[test]
@@ -3935,48 +3413,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    // The casts deliberately apply IEEE rounding and convert already-rounded small integers.
-    #[allow(clippy::float_arithmetic, clippy::cast_possible_truncation)]
-    fn integer_adjustment_count_agrees_with_native_binary32() {
-        // An independent IEEE binary32 reference, including cancellation and carry sums.
-        for width in (1_i32..1000).step_by(37) {
-            for place in (1_i32..1000).step_by(43) {
-                let mut count = super::WriterCount::default();
-                let (mut widths, mut places) = (0_f32, 0_f32);
-                for carry in [1, 3, 7, 17] {
-                    count.step(i64::from(width * carry), i64::from(place * carry), 1000);
-                    widths += (f64::from(width * carry) / 1_000_000.0) as f32;
-                    places += (f64::from(place * carry) / 1_000_000.0) as f32;
-                    let native = f64::from((widths - places) * 1000.0);
-                    let ideal = i64::from(width - place);
-                    let expected = if ideal <= 0 {
-                        (native - 0.5).ceil() as i64
-                    } else {
-                        (native + 0.5).floor() as i64
-                    } + i64::from(ideal <= 0);
-                    assert_eq!(count.adjustment(ideal), expected);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn writes_a_half_away_from_zero() {
-        // At 11.52 pt a dot of 0.12 pt is 10 5/12 thousandths of the em. A glyph written 600
-        // thousandths wide that steps 54 dots (562.5 thousandths) has an ideal of 37.5, which
-        // the writer writes as 38: a step of 562 thousandths, 164,446 half-EMUs. The next
-        // steps 66 dots (687.5): an ideal of -87.5, with the longer step's thousandth -86.5,
-        // written as -87, 687 thousandths. The third steps 60 dots, with no half. Each place is
-        // the exact sum of the steps, rounded once.
-        let size = 292_608;
-        let mut object = super::TextObject::default();
-        for dots in [0, 54, 120, 180] {
-            push_units(&mut object, dots * 3_048, 175_565, (size, size), Some(600));
-        }
-        assert_eq!(drawn_units(&mut object), [0, 164_446, 365_467, 548_055]);
     }
 
     #[test]
@@ -4205,20 +3641,6 @@ mod tests {
         assert_eq!(step(middle), device.dots(100));
     }
 
-    /// The devices of `RightToLeftPlacements::OwnSpan` and `RightToLeftPlacements::Exact`.
-    fn placement_devices() -> (Device, Device) {
-        use crate::quirks::RightToLeftPlacements;
-        let device = |variant| {
-            crate::profile::Profile::base()
-                .with_variant(variant)
-                .device()
-        };
-        (
-            device(RightToLeftPlacements::OwnSpan),
-            device(RightToLeftPlacements::Exact),
-        )
-    }
-
     /// `hundredths` hundredths of a dot of `device`.
     fn hundredths_of(device: &Device, hundredths: i64) -> Length {
         Length::from_units(device.dots(1).units() * hundredths / 100)
@@ -4226,13 +3648,12 @@ mod tests {
 
     /// Under `RightToLeftPlacements::OwnSpan` a mark of right-to-left text at a size on the
     /// device's grid lies its placement in whole dots off its step, rounded toward zero, and
-    /// another glyph of right-to-left text lies no move, as its span takes the move; its move
-    /// up and every move of a glyph of left-to-right text stay exact. Under
-    /// `RightToLeftPlacements::Exact` every move stays exact and no span takes it.
+    /// another glyph of right-to-left text lies no move, as its span takes the move; a move
+    /// up of whole dots and every move across of a glyph of left-to-right text stay.
     #[test]
     fn places_right_to_left_glyphs_as_the_quirk_says() {
-        let (rounded, exact) = placement_devices();
-        let up = Length::from_units(1_001);
+        let rounded = crate::profile::Profile::base().device();
+        let up = rounded.dots(3);
         let letter = rounded.dots(40);
         let size = rounded.dots(125);
         // Each move in hundredths of a dot, with the dots that it rounds to for a mark.
@@ -4267,32 +3688,15 @@ mod tests {
             );
             assert_eq!(at(&rounded, false, letter), (right, up));
             assert_eq!(at(&rounded, false, Length::ZERO), (right, up));
-            assert_eq!(at(&exact, true, Length::ZERO), (right, up));
         }
-    }
-
-    /// The test device's device with each variant of `VerticalPlacements`: `WholeDots` and
-    /// `Exact`.
-    fn vertical_devices() -> (Device, Device) {
-        use crate::quirks::VerticalPlacements;
-        let device = |variant| {
-            crate::profile::Profile::base()
-                .with_variant(variant)
-                .device()
-        };
-        (
-            device(VerticalPlacements::WholeDots),
-            device(VerticalPlacements::Exact),
-        )
     }
 
     /// Under `VerticalPlacements::WholeDots` a glyph lies its move up or down in whole dots at
     /// the device's em, rounded toward zero: at a size on the grid, the move itself; at a size
-    /// off it, the move scaled to the size in whole dots. Under `VerticalPlacements::Exact` the
-    /// move stays exact.
+    /// off it, the move scaled to the size in whole dots.
     #[test]
     fn draws_a_move_up_or_down_in_whole_dots_toward_zero_as_the_quirk_says() {
-        let (whole, exact) = vertical_devices();
+        let whole = crate::profile::Profile::base().device();
         let on_grid = whole.dots(129);
         for (hundredths, dots) in [
             (94, 0),
@@ -4304,7 +3708,6 @@ mod tests {
         ] {
             let up = hundredths_of(&whole, hundredths);
             assert_eq!(whole.vertical_placement(up, on_grid), whole.dots(dots));
-            assert_eq!(exact.vertical_placement(up, on_grid), up);
         }
         // A size of 120.83 dots draws at an em of 121: a move of 0.9970 dots at that size is
         // 0.9983 dots at the em, and one of 0.9990 dots is 1.0004.
@@ -4317,11 +3720,10 @@ mod tests {
 
     /// Under `VerticalPlacements::WholeDots` the writer writes a text object glyph by glyph
     /// when a glyph of right-to-left text in it lies one dot or more off the baseline, and not
-    /// for a glyph of left-to-right text or one less than a dot off it; under
-    /// `VerticalPlacements::Exact`, never.
+    /// for a glyph of left-to-right text or one less than a dot off it.
     #[test]
     fn writes_an_object_glyph_by_glyph_for_a_right_to_left_glyph_a_dot_off_the_baseline() {
-        let (whole, exact) = vertical_devices();
+        let whole = crate::profile::Profile::base().device();
         let size = whole.dots(129);
         let dot = hundredths_of(&whole, 113);
         let less = hundredths_of(&whole, -94);
@@ -4329,19 +3731,6 @@ mod tests {
         assert!(whole.object_per_glyph(-dot, size, (true, false)));
         assert!(!whole.object_per_glyph(less, size, (true, false)));
         assert!(!whole.object_per_glyph(dot, size, (false, false)));
-        assert!(!exact.object_per_glyph(dot, size, (true, false)));
-    }
-
-    /// Under `RightToLeftPlacements::OwnSpan` the span of a right-to-left glyph from the right end
-    /// of its step takes all of the glyph's move, and under `RightToLeftPlacements::Exact` none.
-    #[test]
-    fn spans_the_move_as_the_quirk_says() {
-        let (own_span, exact) = placement_devices();
-        for hundredths in [-2246, -944, 70, 1290] {
-            let right = hundredths_of(&own_span, hundredths);
-            assert_eq!(own_span.right_to_left_span_move(right), right);
-            assert_eq!(exact.right_to_left_span_move(right), Length::ZERO);
-        }
     }
 
     /// Under `RightToLeftPlacements::OwnSpan` a mark whose font gives it an advance of its own
@@ -4349,8 +3738,8 @@ mod tests {
     /// nearest dot: the shaper's move holds the advance taken away.
     #[test]
     fn takes_a_marks_own_advance_out_in_whole_dots() {
-        let (rounded, _) = placement_devices();
-        let up = Length::from_units(1_001);
+        let rounded = crate::profile::Profile::base().device();
+        let up = rounded.dots(3);
         let size = rounded.dots(125);
         // Each own advance and move to the right in hundredths of a dot, with the dots that the
         // mark lies off its step.
@@ -4378,8 +3767,8 @@ mod tests {
     /// 88/87.5 of itself. A glyph with room in its line lies no move.
     #[test]
     fn counts_a_placement_at_the_devices_em() {
-        let (rounded, _) = placement_devices();
-        let up = Length::from_units(1_001);
+        let rounded = crate::profile::Profile::base().device();
+        let up = rounded.dots(3);
         let size = Length::from_units(266_700);
         let at = |hundredths, (advance, own): (i64, i64)| {
             let glyph = PlacedGlyph {
@@ -4396,51 +3785,36 @@ mod tests {
     }
 
     /// Under `FormatCharacterObjects::StartsObject` the writer counts a glyph after a format
-    /// character as the start of a run of text; under `FormatCharacterObjects::Joins` only a
-    /// run of the document or a text piece starts one.
+    /// character as the start of a run of text.
     #[test]
     fn starts_writer_text_after_a_format_character_as_the_quirk_says() {
-        use crate::quirks::FormatCharacterObjects;
-        let starts = |variant, (run, after_character): (bool, bool)| {
+        let starts = |(run, after_character): (bool, bool)| {
             let before = if after_character {
                 crate::text::LeftOutBefore::FormatCharacter
             } else {
                 crate::text::LeftOutBefore::Nothing
             };
-            crate::profile::Profile::base()
-                .with_variant(variant)
-                .device()
-                .writer_run_start(run, before)
+            Device::writer_run_start(run, before)
         };
-        for variant in [
-            FormatCharacterObjects::Joins,
-            FormatCharacterObjects::StartsObject,
-        ] {
-            assert!(starts(variant, (true, false)));
-            assert!(starts(variant, (true, true)));
-            assert!(!starts(variant, (false, false)));
+        for run in [(true, false), (true, true)] {
+            assert!(starts(run));
         }
-        assert!(starts(FormatCharacterObjects::StartsObject, (false, true)));
-        assert!(!starts(FormatCharacterObjects::Joins, (false, true)));
+        assert!(!starts((false, false)));
+        assert!(starts((false, true)));
     }
 
     /// Under `RightToLeftObjectCount::ReadingOrder` the writer counts the glyphs of
     /// right-to-left text from the stretch's right end and from each run start, so that on the
-    /// line, from the left, the glyph right of the 126th in reading order starts an object;
-    /// under `RightToLeftObjectCount::FromTheLeft` the stretch adds no start.
+    /// line, from the left, the glyph right of the 126th in reading order starts an object.
     #[test]
     fn counts_right_to_left_objects_in_reading_order_as_the_quirk_says() {
-        use crate::quirks::RightToLeftObjectCount;
         let most = crate::params::TEXT_OBJECT_GLYPHS;
-        let full = |variant, starts: &[bool]| {
-            let device = crate::profile::Profile::base()
-                .with_variant(variant)
-                .device();
+        let full = |starts: &[bool]| {
             let glyphs: Vec<_> = starts
                 .iter()
                 .map(|&run| ('\u{0628}', super::FontSide::Open, run))
                 .collect();
-            device.right_to_left_object_starts(&glyphs).full
+            Device::right_to_left_object_starts(&glyphs).full
         };
         let marked = |marks: Vec<bool>| -> Vec<usize> {
             marks
@@ -4450,47 +3824,24 @@ mod tests {
                 .collect()
         };
         let plain = vec![false; most + 5];
-        assert_eq!(
-            marked(full(RightToLeftObjectCount::ReadingOrder, &plain)),
-            [5]
-        );
-        assert_eq!(
-            marked(full(RightToLeftObjectCount::FromTheLeft, &plain)),
-            Vec::<usize>::new()
-        );
+        assert_eq!(marked(full(&plain)), [5]);
         let twice = vec![false; 2 * most + 1];
-        assert_eq!(
-            marked(full(RightToLeftObjectCount::ReadingOrder, &twice)),
-            [1, most + 1]
-        );
+        assert_eq!(marked(full(&twice)), [1, most + 1]);
         // A run that starts at the tenth glyph in reading order counts again from it.
         let mut run = vec![false; most + 20];
         let tenth = run.len() - 10;
         if let Some(start) = run.get_mut(tenth) {
             *start = true;
         }
-        assert_eq!(
-            marked(full(RightToLeftObjectCount::ReadingOrder, &run)),
-            [tenth - most + 1]
-        );
-        assert_eq!(
-            marked(full(RightToLeftObjectCount::ReadingOrder, &[false; 125])),
-            Vec::<usize>::new()
-        );
+        assert_eq!(marked(full(&run)), [tenth - most + 1]);
+        assert_eq!(marked(full(&[false; 125])), Vec::<usize>::new());
     }
 
     /// Under `RightToLeftObjectCount::ReadingOrder`, reading-order trailing spaces (at the
     /// visual left of an RTL run) stay inside their object while reading-order leading spaces
-    /// (at the visual right of a run, line start, or hyphen) form their own space-only object;
-    /// under `FromTheLeft`, `reading_order` is false and visual counting decides.
+    /// (at the visual right of a run, line start, or hyphen) form their own space-only object.
     #[test]
     fn splits_right_to_left_leading_spaces_and_keeps_trailing_spaces_in_reading_order() {
-        use crate::quirks::RightToLeftObjectCount;
-        let device = |variant| {
-            crate::profile::Profile::base()
-                .with_variant(variant)
-                .device()
-        };
         // Visual order for reading-order `"أب - جد"` (one run: `أ` starts the run on the right):
         //   0: د, 1: ج, 2: ' ' (leading after `-`), 3: '-', 4: ' ' (trailing before `-`), 5: ب, 6: أ
         let hyphen_line = [
@@ -4502,17 +3853,11 @@ mod tests {
             ('\u{0628}', super::FontSide::Open, false),
             ('\u{0623}', super::FontSide::Open, true),
         ];
-        let reading =
-            device(RightToLeftObjectCount::ReadingOrder).right_to_left_object_starts(&hyphen_line);
-        assert!(reading.reading_order);
+        let reading = Device::right_to_left_object_starts(&hyphen_line);
         assert_eq!(
             reading.after_spaces,
             [false, false, true, false, false, false, false]
         );
-        let visual =
-            device(RightToLeftObjectCount::FromTheLeft).right_to_left_object_starts(&hyphen_line);
-        assert!(!visual.reading_order);
-        assert_eq!(visual.after_spaces, [false; 7]);
 
         // Visual order for reading-order `"  أب"` (two leading spaces at line start):
         //   0: ب, 1: أ, 2: ' ', 3: ' ' (run start)
@@ -4522,8 +3867,7 @@ mod tests {
             (' ', super::FontSide::Open, false),
             (' ', super::FontSide::Open, true),
         ];
-        let marks =
-            device(RightToLeftObjectCount::ReadingOrder).right_to_left_object_starts(&two_leading);
+        let marks = Device::right_to_left_object_starts(&two_leading);
         assert_eq!(marks.after_spaces, [false, false, true, false]);
 
         // Visual pass with those marks keeps trailing space inside `{4, 5, 6}` and isolates `{2}`.
@@ -4532,9 +3876,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, &(ch, side, _))| {
-                if reading.reading_order {
-                    objects.reading_order_spaces();
-                }
+                objects.reading_order_spaces();
                 if reading.after_spaces[i] {
                     objects.after_spaces();
                 }
@@ -4596,20 +3938,14 @@ mod tests {
     }
 
     /// The glyphs that start a text object among `glyphs`, each a character and whether it lies
-    /// in a math run, on the test device with the variant `variant` of `EquationObjects`.
-    fn equation_starts(
-        variant: crate::quirks::EquationObjects,
-        glyphs: impl IntoIterator<Item = (char, bool)>,
-    ) -> Vec<bool> {
-        let device = crate::profile::Profile::base()
-            .with_variant(variant)
-            .device();
+    /// in a math run.
+    fn equation_starts(glyphs: impl IntoIterator<Item = (char, bool)>) -> Vec<bool> {
         let mut objects = super::TextObjects::default();
         glyphs
             .into_iter()
             .enumerate()
             .map(|(k, (ch, math))| {
-                objects.equation_kind(device.writer_equation_kind(ch, math));
+                objects.equation_kind(Device::writer_equation_kind(ch, math));
                 objects.starts(ch, super::FontSide::Open, k == 0)
             })
             .collect()
@@ -4619,10 +3955,9 @@ mod tests {
     /// equation kind differs from the glyph before, and at a glyph that stands alone and the
     /// glyph after it; the mathematical alphanumeric symbols among themselves, Latin text with
     /// digits and the percent and degree signs, and the glyphs outside math runs keep their
-    /// object. Under `EquationObjects::Joins` only the run starts one.
+    /// object.
     #[test]
     fn starts_text_objects_at_a_change_of_equation_kind_as_the_quirk_says() {
-        use crate::quirks::EquationObjects;
         // The italic a and b, the Planck constant for the italic h, the italic alpha, two
         // digits, a full stop, a digit, a percent sign, an equals sign, the plain letters a and
         // e acute, a Greek beta, a bold digit, a digit and a degree sign, and two letters
@@ -4651,10 +3986,7 @@ mod tests {
             true, false, true, true, true, false, true, true, false, true,
         ];
         by_kind.extend([true, false, true, true, true, false, false, false]);
-        assert_eq!(equation_starts(EquationObjects::ByKind, glyphs), by_kind);
-        let mut joins = vec![true];
-        joins.extend([false; 17]);
-        assert_eq!(equation_starts(EquationObjects::Joins, glyphs), joins);
+        assert_eq!(equation_starts(glyphs), by_kind);
     }
 
     /// Each character of a math run has its equation kind: the mathematical alphanumeric
@@ -4709,11 +4041,7 @@ mod tests {
         ];
         for (text, starts) in cases {
             let glyphs = text.chars().map(|ch| (ch, true));
-            assert_eq!(
-                equation_starts(crate::quirks::EquationObjects::ByKind, glyphs),
-                starts,
-                "{text:?}"
-            );
+            assert_eq!(equation_starts(glyphs), starts, "{text:?}");
         }
     }
 
@@ -4828,26 +4156,6 @@ mod tests {
     }
 
     #[test]
-    fn spaces_the_characters_of_a_text_object_for_its_common_step() {
-        // Calibri's low line at 12 pt, 498 thousandths wide: ten steps of 6 pt and one of
-        // 5.75 pt take a character spacing of 0.024 pt and an adjustment of 21 on the short step.
-        let size = 12 * Length::UNITS_PER_POINT;
-        let advance = 151_790;
-        let quarter = Length::UNITS_PER_POINT / 4;
-        let mut object = super::TextObject::default();
-        let mut place = 72 * Length::UNITS_PER_POINT;
-        for step in [24, 24, 24, 24, 24, 23, 24, 24, 24, 24, 24, 24] {
-            push_units(&mut object, place, advance, (size, size), None);
-            place += step * quarter;
-        }
-        let drawn = drawn_units(&mut object);
-        let steps: Vec<i64> = drawn.windows(2).map(|pair| pair[1] - pair[0]).collect();
-        assert_eq!(steps.first(), Some(&(6 * Length::UNITS_PER_POINT)));
-        // 5.976 + 0.024 - 0.252 = 5.748 pt.
-        assert_eq!(steps.get(5), Some(&145_999));
-    }
-
-    #[test]
     fn starts_a_text_object_at_the_offset_of_its_target() {
         // Word for Windows's offset across a Letter page, steps of 1/3000 inch as if the page
         // were 4.72515 steps wider, rounded in sixteenths of a step first: a place of 455.16 pt
@@ -4912,35 +4220,21 @@ mod tests {
 
     #[test]
     fn whole_twips_cut_the_room_of_an_extent_only() {
-        use crate::quirks::InlineRoom;
-        let room = |rule: InlineRoom, height: Length, extent: Option<Length>| {
-            Device::per_inch_with(600, |p| p.with_variant(rule)).inline_room_height(height, extent)
-        };
+        let room = Device::inline_room_height;
         // A header picture of 597,159 EMU is 940.4079 twips; it takes 940.
         let height = Length::from_emus(597_159).unwrap();
         let whole = Length::from_twips(940).unwrap();
-        assert_eq!(room(InlineRoom::WholeTwips, height, Some(height)), whole);
-        assert_eq!(room(InlineRoom::WholeTwips, height, None), height);
-        assert_eq!(room(InlineRoom::Exact, height, Some(height)), height);
+        assert_eq!(room(height, Some(height)), whole);
+        assert_eq!(room(height, None), height);
         // A room of whole twips stays as it is, and a fraction above a half is cut too.
-        assert_eq!(room(InlineRoom::WholeTwips, whole, Some(whole)), whole);
+        assert_eq!(room(whole, Some(whole)), whole);
         let above_half = Length::from_emus(940 * 635 + 600).unwrap();
-        assert_eq!(
-            room(InlineRoom::WholeTwips, above_half, Some(above_half)),
-            whole
-        );
+        assert_eq!(room(above_half, Some(above_half)), whole);
         // The effect extent above and below the extent counts as it is: an extent of 940 twips
         // and 600 EMU under an effect extent of 318 EMU takes 940 twips and 318 EMU, where a cut
         // of the sum would take 941 twips.
         let effect = Length::from_emus(318).unwrap();
-        assert_eq!(
-            room(
-                InlineRoom::WholeTwips,
-                above_half + effect,
-                Some(above_half)
-            ),
-            whole + effect
-        );
+        assert_eq!(room(above_half + effect, Some(above_half)), whole + effect);
     }
 
     #[test]
@@ -5070,12 +4364,7 @@ mod tests {
             100 * 33,
         );
         let excess = i64::try_from(excess).unwrap();
-        let (_, written) = super::written_spacing(
-            crate::quirks::WrittenSpacing::PrintedDigits,
-            crate::quirks::WriterSpacing::SharedStep,
-            &[excess; 15],
-            Some((34, 33)),
-        );
+        let (_, written) = super::written_spacing(&[excess; 15], Some((34, 33)));
         assert!((written - excess).abs() <= 1);
     }
 }

@@ -10,12 +10,11 @@ use super::face::{
 };
 use super::script::{InvisibleKind, invisible_kind, mirror};
 use super::{
-    AUTOMATIC_HYPHEN, Edges, HintLanguage, HintedLatin, HintedSet, LINE_END_HYPHEN,
-    MISSING_COMPLEX, MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
+    AUTOMATIC_HYPHEN, HintLanguage, HintedLatin, HintedSet, LINE_END_HYPHEN, MISSING_COMPLEX,
+    MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
     MISSING_SYMBOL_ROMAN, MISSING_THAI_OTHER, MISSING_THAI_SERIF, MISSING_UNICODE_SYMBOL,
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
-    RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale, ShadowRoom, SymbolFont, ThemeScript,
-    charset_serif,
+    RunLines, SOFT_HYPHEN, ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
 use crate::FaceMetrics;
 use crate::body::{BaseBox, RowSpacing};
@@ -30,14 +29,13 @@ use crate::props::{
 };
 use crate::quirks::SyntheticBoldFace;
 use crate::quirks::{
-    ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
-    DisplayFractionRoom, EmphasisMarks, ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances,
-    HelveticaLine, HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters,
-    KernedDeviceWidths, LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit,
-    LineHeight, MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
-    MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox, ScriptPlacement,
-    ScriptRoom, ScriptSize, ShapedGlyphText, SubstituteFaces, SuffixedFontNames, SymbolText,
-    SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
+    ArabicStretchNeutrals, CharsetClassFaces, DeviceAdvance, DisplayFractionRoom, EmphasisMarks,
+    ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances, HelveticaLine, HighlightColors,
+    HintedFontSide, HintedSlot, InvisibleCharacters, KernedDeviceWidths, LatinAlternate,
+    LeadingFont, LigatureSteps, LimitFont, LineFitUnit, LineHeight, MirroredBracketText,
+    MissingFontFallback, MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox,
+    ScriptRoom, ShapedGlyphText, SuffixedFontNames, SymbolText, SyntheticBoldWidth,
+    TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
 };
 use crate::styles::{
     EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, ScriptRange, SetSource,
@@ -310,25 +308,16 @@ impl ShaperSettings {
 
     /// The integer average-width scale ratio `(floor(average * percent / 100), average)` for a
     /// character-scaled run (`w:w`) under `ScaledSteps::NominalSum`, or `None` outside scaled
-    /// runs, on targets using `ScaledSteps::DrawnSize`, or when the ratio is degenerate.
+    /// runs or when the ratio is degenerate.
     #[must_use]
-    pub(super) fn average_width_scale(
-        self,
-        percent: Option<i64>,
-        average: i64,
-    ) -> Option<(i64, i64)> {
+    pub(super) fn average_width_scale(percent: Option<i64>, average: i64) -> Option<(i64, i64)> {
         // quirk: ScaledSteps::NominalSum (src/quirks.rs)
-        match self.quirks.scaled_steps {
-            crate::quirks::ScaledSteps::DrawnSize => None,
-            crate::quirks::ScaledSteps::NominalSum => {
-                let percent = percent.filter(|&p| p > 0 && p != f_office_units::scale::PERCENT)?;
-                if average <= 0 {
-                    return None;
-                }
-                let scaled = (average * percent).div_euclid(f_office_units::scale::PERCENT);
-                (scaled > 0).then_some((scaled, average))
-            }
+        let percent = percent.filter(|&p| p > 0 && p != f_office_units::scale::PERCENT)?;
+        if average <= 0 {
+            return None;
         }
+        let scaled = (average * percent).div_euclid(f_office_units::scale::PERCENT);
+        (scaled > 0).then_some((scaled, average))
     }
 
     /// The size at which a part of an equation takes the shift of its step from a base of the
@@ -351,14 +340,9 @@ impl ShaperSettings {
     /// `BarStructureDots::GlyphBoxes` that size rounded up to whole dots of the layout device.
     #[must_use]
     pub(super) fn bar_size(self, size: Length) -> Length {
-        match self.quirks.bar_structure_dots {
-            // quirk: BarStructureDots::Exact (src/quirks.rs)
-            crate::quirks::BarStructureDots::Exact => size,
-            // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
-            crate::quirks::BarStructureDots::GlyphBoxes => self
-                .dot
-                .dots(self.dot.count(size, crate::grid::Rounding::Up)),
-        }
+        // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+        self.dot
+            .dots(self.dot.count(size, crate::grid::Rounding::Up))
     }
 
     /// The lowest and the highest point of a glyph's box above its baseline in whole dots, as
@@ -366,37 +350,25 @@ impl ShaperSettings {
     /// `BarStructureDots::GlyphBoxes`, from the ink's lowest and highest point `ink` in font units
     /// of a font with `em` units per em, at the size `size` rounded to the nearest whole dot: its
     /// top on the nearest dot of the ink's top, and its height, the ink's highest point less its
-    /// lowest, on the nearest dot, so that its bottom lies that height below its top. None under
-    /// `BarStructureDots::Exact`, where the bar takes the glyph's ink at the size itself.
+    /// lowest, on the nearest dot, so that its bottom lies that height below its top.
     #[must_use]
     pub(super) fn bar_glyph_box(
         self,
         size: Length,
         (low, high): (i64, i64),
         em: i64,
-    ) -> Option<(Length, Length)> {
-        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em)?;
-        Some((self.dot.dots(bottom), self.dot.dots(top)))
+    ) -> (Length, Length) {
+        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em);
+        (self.dot.dots(bottom), self.dot.dots(top))
     }
 
     #[must_use]
-    fn bar_glyph_box_dots(
-        self,
-        size: Length,
-        (low, high): (i64, i64),
-        em: i64,
-    ) -> Option<(i64, i64)> {
-        match self.quirks.bar_structure_dots {
-            // quirk: BarStructureDots::Exact (src/quirks.rs)
-            crate::quirks::BarStructureDots::Exact => None,
-            // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
-            crate::quirks::BarStructureDots::GlyphBoxes => {
-                let pixels = self.dot.count(size, crate::grid::Rounding::HalfUp);
-                let top = f_office_units::div_round(high * pixels, em);
-                let height = f_office_units::div_round((high - low) * pixels, em);
-                Some((top - height, top))
-            }
-        }
+    fn bar_glyph_box_dots(self, size: Length, (low, high): (i64, i64), em: i64) -> (i64, i64) {
+        // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+        let pixels = self.dot.count(size, crate::grid::Rounding::HalfUp);
+        let top = f_office_units::div_round(high * pixels, em);
+        let height = f_office_units::div_round((high - low) * pixels, em);
+        (top - height, top)
     }
 
     /// The whole-dot vertical shift (up positive) that centers a glyph with ink `(low, high)` in
@@ -412,11 +384,9 @@ impl ShaperSettings {
         size: Length,
         (low, high): (i64, i64),
         em: i64,
-    ) -> Option<Length> {
-        let crate::quirks::FractionBarEdges::WholeDotsUp = self.quirks.fraction_bar_edges else {
-            return None;
-        };
-        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em)?;
+    ) -> Length {
+        // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
+        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em);
         let axis_dots = self.dot.math_axis_dots(
             size,
             (
@@ -425,17 +395,7 @@ impl ShaperSettings {
             ),
         );
         let height = top - bottom;
-        Some(self.dot.dots(axis_dots - top + height.div_euclid(2)))
-    }
-
-    /// The vertical shift (up positive) that centers a glyph with ink `(low, high)` in font
-    /// units of a font with `em` units per em at `size` on the math axis, falling back to the
-    /// exact shift when [`Self::whole_dot_math_axis_shift`] does not apply.
-    #[cfg(test)]
-    #[must_use]
-    pub(super) fn math_axis_shift(self, size: Length, (low, high): (i64, i64), em: i64) -> Length {
-        self.whole_dot_math_axis_shift(size, (low, high), em)
-            .unwrap_or_else(|| exact_math_axis_shift(size, (low, high), em))
+        self.dot.dots(axis_dots - top + height.div_euclid(2))
     }
 
     /// Where the device places a radical's root sign under `RootSignPlace::WholeDots`, at the
@@ -541,18 +501,12 @@ impl ShaperSettings {
     }
 
     /// The least height that the vertical variant of a growing n-ary operator must reach for an
-    /// element whose need about the math axis is `need`, or none where the variant covers the
-    /// element's ink instead (`NaryGrowth::Cover`).
+    /// element whose need about the math axis is `need`.
     #[must_use]
-    pub(super) fn nary_least_height(self, need: Length) -> Option<Length> {
-        match self.quirks.nary_growth {
-            crate::quirks::NaryGrowth::Cover => None,
-            // quirk: NaryGrowth::AxisShare (src/quirks.rs)
-            crate::quirks::NaryGrowth::AxisShare => {
-                let (share, of) = crate::params::MATH_NARY_GROWTH_SHARE;
-                Some((need * share).div_round(of))
-            }
-        }
+    pub(super) fn nary_least_height(need: Length) -> Length {
+        // quirk: NaryGrowth::AxisShare (src/quirks.rs)
+        let (share, of) = crate::params::MATH_NARY_GROWTH_SHARE;
+        (need * share).div_round(of)
     }
 
     /// The room in its line of the shadow, glow, and reflection of a run's text with line
@@ -904,15 +858,6 @@ impl ShaperSettings {
         )
     }
 
-    /// What a synthetic bold adds to the advance of each of its glyphs of a face of the size
-    /// `size`, but spaces and the later parts of a ligature: a fiftieth of the size under
-    /// `SyntheticBoldWidth::WidensByFiftieth`. `None` under the other variants.
-    pub(crate) fn bold_widening(self, size: Length) -> Option<Length> {
-        // quirk: SyntheticBoldWidth::WidensByFiftieth (src/quirks.rs)
-        (self.quirks.synthetic_bold_width == SyntheticBoldWidth::WidensByFiftieth)
-            .then(|| Length::from_units(size.units() / crate::params::SYNTHETIC_BOLD_PARTS))
-    }
-
     /// What the edge check and the segment rule count beside the advance of a glyph of a
     /// synthetic bold face of the size `size` in half-EMUs and `units_per_em` font units per em,
     /// a numerator over a denominator: one font unit of the face under
@@ -1105,17 +1050,6 @@ impl ShaperSettings {
 }
 
 impl ShaperSettings {
-    /// The upright face that an italic complex script run takes instead of its italic face,
-    /// which `upright` gives, under `ComplexItalicFace::UprightForLanguage`. `None` where the
-    /// run keeps its italic face.
-    pub(crate) fn complex_upright<T>(self, upright: impl FnOnce() -> Option<T>) -> Option<T> {
-        match self.quirks.complex_italic_face {
-            ComplexItalicFace::Italic => None,
-            // quirk: ComplexItalicFace::UprightForLanguage (src/quirks.rs)
-            ComplexItalicFace::UprightForLanguage => upright(),
-        }
-    }
-
     /// The family before the suffix of a suffixed font name `written`, such as Times New Roman
     /// CYR, with the suffix's character set, on a target that draws such a name with that
     /// family (`SuffixedFontNames::DrawBase`). `None` for another name, and on a target where
@@ -1125,18 +1059,6 @@ impl ShaperSettings {
             // quirk: SuffixedFontNames::DrawBase (src/quirks.rs)
             SuffixedFontNames::DrawBase => SuffixCharset::split(written),
             SuffixedFontNames::Missing => None,
-        }
-    }
-
-    /// The face from the table of substitute faces, which `substitute` gives, for a character
-    /// that its face lacks or that the target draws with a substitute by its block
-    /// (`SubstituteFaces::ByBlock`). `None` where the target substitutes by its list of East
-    /// Asian fonts only.
-    pub(crate) fn block_substitute<T>(self, substitute: impl FnOnce() -> Option<T>) -> Option<T> {
-        match self.quirks.substitute_faces {
-            SubstituteFaces::EastAsianList => None,
-            // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-            SubstituteFaces::ByBlock => substitute(),
         }
     }
 
@@ -1256,17 +1178,6 @@ impl ShaperSettings {
         }
     }
 
-    /// The family that a named complex script font that is missing gives way to for complex
-    /// script text: Arial, or under `MissingComplexFont::ByFontTable` the family that its font
-    /// table entry gives, which `by_table` reads.
-    pub(crate) fn missing_complex_font(self, by_table: impl FnOnce() -> FamilyName) -> FamilyName {
-        match self.quirks.missing_complex_font {
-            MissingComplexFont::Arial => MISSING_COMPLEX,
-            // quirk: MissingComplexFont::ByFontTable (src/quirks.rs)
-            MissingComplexFont::ByFontTable => by_table(),
-        }
-    }
-
     /// The font that a missing font whose font table entry names the East Asian set `set` gives
     /// way to: the one font of the set, `set_font`, or under `CharsetClassFaces::RomanSerif` the
     /// set's serif font where the entry's font class, which `entry` reads, is roman and the set
@@ -1329,45 +1240,9 @@ impl ShaperSettings {
                 .unwrap_or(MissingFontSet::LatinFallback),
         }
     }
-
-    /// The face of the other characters of a run's complex script text, those that are not
-    /// letters of a complex script, where its complex script font is missing: the letters' face
-    /// (`None`), or under `MissingComplexOthers::LatinFallback` the face that `latin` gives.
-    pub(crate) fn missing_complex_others<T>(self, latin: impl FnOnce() -> Option<T>) -> Option<T> {
-        match self.quirks.missing_complex_others {
-            MissingComplexOthers::LettersFace => None,
-            // quirk: MissingComplexOthers::LatinFallback (src/quirks.rs)
-            MissingComplexOthers::LatinFallback => latin(),
-        }
-    }
 }
 
 impl ShaperSettings {
-    /// How a superscript or subscript of a face moves: by the size that it loses, no higher
-    /// than the cap that `cap` gives, or under `ScriptPlacement::AlignsLineEdges` to the edges
-    /// of its line, which `edges` gives.
-    pub(super) fn script_move<'e>(
-        self,
-        cap: impl FnOnce() -> Option<Length>,
-        edges: impl FnOnce() -> Edges<'e>,
-    ) -> ScriptMove<'e> {
-        match self.quirks.script_placement {
-            ScriptPlacement::LostSize => ScriptMove::LostSize(cap()),
-            // quirk: ScriptPlacement::AlignsLineEdges (src/quirks.rs)
-            ScriptPlacement::AlignsLineEdges => ScriptMove::LineEdges(edges()),
-        }
-    }
-
-    /// How large a superscript or subscript is: two thirds of its run's size, or under
-    /// `ScriptSize::FaceValues` the share of its font, which `of_face` gives.
-    pub(super) fn script_scale(self, of_face: impl FnOnce() -> ScriptScale) -> ScriptScale {
-        match self.quirks.script_size {
-            ScriptSize::TwoThirds => ScriptScale::TwoThirds,
-            // quirk: ScriptSize::FaceValues (src/quirks.rs)
-            ScriptSize::FaceValues => of_face(),
-        }
-    }
-
     /// How the line gives a run of an equation its room, from where the run lies: a display's
     /// n-ary operator drawn with the larger variant of its glyph or a run in a limit over or
     /// under it (`operator`), a part of a fraction that takes the room of its ink below the
@@ -1626,17 +1501,14 @@ impl ShaperSettings {
     }
 
     /// The lines of a run whose properties give the underline `under` and the line through
-    /// `through`, as the target draws them: every line that is on as a single one, or under
-    /// `UnderlineForms::ByKind` each kind as itself.
+    /// `through`, as the target draws them: each kind as itself (`UnderlineForms::ByKind`).
     pub(crate) fn run_lines(
-        self,
         (under, through): (Option<Underline>, Option<Strike>),
         change_bar: bool,
     ) -> RunLines {
-        // quirk: UnderlineForms (src/quirks.rs)
-        let forms = self.quirks.underline_forms;
-        let under = under.map_or(Underline::None, |kind| forms.under(kind));
-        let through = through.map_or(Strike::None, |kind| forms.through(kind));
+        // quirk: UnderlineForms::ByKind (src/quirks.rs)
+        let under = under.unwrap_or(Underline::None);
+        let through = through.unwrap_or(Strike::None);
         RunLines {
             under,
             under_color: None,

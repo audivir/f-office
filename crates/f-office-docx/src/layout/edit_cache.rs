@@ -2551,12 +2551,9 @@ impl Layout<'_> {
         let provisional_count = f_office_units::count_factor(new_total_pages);
         let stamped = self.stamp_pages_with_chrome(provisional_count);
         let mut pages = stamped.pages;
+        // quirk: ShapeShadows::Picture (src/quirks.rs)
         let seen_office_art_after =
-            if super::decisions::shape_shadow(&self.context.quirks, || ()).is_some() {
-                super::shadow::trim_effect_pictures_from(&mut pages, seen_office_art_before)
-            } else {
-                seen_office_art_before
-            };
+            super::shadow::trim_effect_pictures_from(&mut pages, seen_office_art_before);
         (
             pages,
             stamped.prefixes,

@@ -1341,7 +1341,6 @@ impl Layout<'_> {
             return false;
         }
         match decisions::deleted_table_at_top(&self.context.quirks, self.settings.mode_rules) {
-            DeletedTableAtTop::Table => false,
             DeletedTableAtTop::Absent => true,
             DeletedTableAtTop::TakesSpace => {
                 self.after_break = true;

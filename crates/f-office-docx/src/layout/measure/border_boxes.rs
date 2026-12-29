@@ -128,7 +128,7 @@ fn end((shaper, device): (&Shaper, Device), pieces: &mut Vec<Piece>, box_open: &
         device.snap(low - rise)
     };
     // Keep the exact unsnapped vertical box bounds for line room under `InkRoomShift::Exact`,
-    // matching `bars.rs` while leaving targets with `InkRoomShift::Drawn` unchanged.
+    // matching `bars.rs`.
     let exact_top = if flags.has(BorderBoxFlags::TOP) {
         (exact_high - exact_rise) + top_len.gap + top_len.rule
     } else {
@@ -139,9 +139,8 @@ fn end((shaper, device): (&Shaper, Device), pieces: &mut Vec<Piece>, box_open: &
     } else {
         exact_low - exact_rise
     };
-    let room_top = top + device.ink_room_rest(exact_top - top);
-    let room_bottom = bottom + device.ink_room_rest(exact_bottom - bottom);
-    let room_rule = rule + device.ink_room_rest(top_len.rule - rule);
+    // quirk: InkRoomShift::Exact (src/quirks.rs)
+    let (room_top, room_bottom, room_rule) = (exact_top, exact_bottom, top_len.rule);
     let geom = BoxGeometry {
         face,
         width,
@@ -322,14 +321,14 @@ mod tests {
         use crate::quirks::BarStructureDots;
 
         let device = on_base_with(Clone::clone).0;
-        let measure_box = |ch: char, variant: BarStructureDots| {
+        let measure_box = |ch: char| {
             let xml = format!(
                 r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:borderBox><m:borderBoxPr><m:ctrlPr><w:rPr><w:sz w:val="20"/></w:rPr></m:ctrlPr></m:borderBoxPr><m:e><m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>{ch}</m:t></m:r></m:e></m:borderBox></m:oMath></w:p></w:hdr>"#
             );
             super::super::tests::measured(
                 &xml,
                 &FakeScripts,
-                |p| p.with_variant(variant),
+                |p| p.with_variant(BarStructureDots::GlyphBoxes),
                 |_, pieces| {
                     let top_bar = pieces
                         .iter()
@@ -346,7 +345,7 @@ mod tests {
                     let bot_bar = pieces
                         .iter()
                         .filter_map(|p| match *p {
-                            Piece::Vinculum { top, thickness, .. } => Some(top - thickness),
+                            Piece::Vinculum { drawn, .. } => Some(drawn.0 - drawn.1),
                             _ => None,
                         })
                         .nth(1)
@@ -368,14 +367,11 @@ mod tests {
             )
         };
 
-        let (_, _, tall_bot_box, tall_rule, tall_pad) =
-            measure_box(SHALLOW_TALL, BarStructureDots::GlyphBoxes);
-        let (_, _, short_bot_box, _, _) = measure_box(SHALLOW_SHORT, BarStructureDots::GlyphBoxes);
-        let (_, _, tall_bot_exact, _, _) = measure_box(SHALLOW_TALL, BarStructureDots::Exact);
+        let (_, _, tall_bot_box, tall_rule, tall_pad) = measure_box(SHALLOW_TALL);
+        let (_, _, short_bot_box, _, _) = measure_box(SHALLOW_SHORT);
         // Under GlyphBoxes, SHALLOW_TALL has a 1-dot deeper glyph box than SHALLOW_SHORT,
         // matching bars::tests::draws_a_bar_on_the_dots_from_the_boxes_of_the_glyphs_of_its_base.
         assert_eq!(short_bot_box - tall_bot_box, device.dots(1));
-        assert_eq!(tall_bot_exact - tall_bot_box, device.dots(1));
         // Horizontal padding keeps the exact gap + rule (100 + 50 = 150 units at 10 pt = 6.25 dots),
         // not snap(gap) + snapped rule (4 + 2 = 6 dots).
         let ten_pt = Length::from_points(10).expect("10 pt");

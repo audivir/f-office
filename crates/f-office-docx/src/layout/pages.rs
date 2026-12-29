@@ -611,7 +611,6 @@ impl<'a> Layout<'a> {
                 footers.get(kind).map(|_| section.height - section.footer),
             );
             let (top, bottom) = decisions::page_border_text_edges(
-                quirks,
                 self.settings.outside_page_border,
                 (section.top, section.height - section.bottom),
                 (shown, (body.top, body.end)),
@@ -1276,9 +1275,7 @@ impl<'a> Layout<'a> {
     /// where the target writes those words for the paper.
     fn story_shaper(&self, kind: &StoryKind) -> crate::text::Shaper<'a> {
         let mut shaper = self.shaper.fork();
-        if let StoryKind::BalloonWords { steps } = *kind
-            && decisions::round_balloons(&self.context.quirks).is_some()
-        {
+        if let StoryKind::BalloonWords { steps } = *kind {
             shaper.leave_out_leading();
             shaper.round_lines_to_device(self.device.dots(1));
             if let Some((per_em, parts)) = steps {
@@ -1812,10 +1809,8 @@ impl<'a> Layout<'a> {
         if self.page_align == PageAlign::Both {
             // Before mode 15, `pageBottom` footnotes suppress `both` just like `center`/`bottom`;
             // `beneathText` footnotes act as one extra trailing justification block.
-            let suppressed = !modern_notes
-                && notes > Length::ZERO
-                && !beneath_text
-                && decisions::aligned_room(&self.context.quirks, true, Length::ZERO).is_none();
+            // quirk: AlignmentWithNotes::TopWithNotes (src/quirks.rs)
+            let suppressed = !modern_notes && notes > Length::ZERO && !beneath_text;
             if !suppressed {
                 self.align_page_both(notes, !modern_notes && beneath_text);
             }
@@ -1852,15 +1847,13 @@ impl<'a> Layout<'a> {
             let bottom = self.page_bottom() - notes;
             let room = bottom - content_bottom;
             (
-                decisions::aligned_room(&self.context.quirks, notes > Length::ZERO, room),
+                // quirk: AlignmentWithNotes::TopWithNotes (src/quirks.rs)
+                (notes <= Length::ZERO).then_some(room),
                 self.room_gap((content_bottom, after), bottom),
             )
         };
-        let (applied, page_move) =
-            match decisions::page_laid_out_at_move(&self.context.quirks, room) {
-                Some(room) => self.move_laid_out_page(room, gap),
-                None => (self.apply_uniform_page_shift(room), None),
-            };
+        // quirk: AlignedPageLines::FromAlignedTop (src/quirks.rs)
+        let (applied, page_move) = self.move_laid_out_page(room, gap);
         if !beneath_text {
             self.place_notes();
         }
@@ -1904,24 +1897,6 @@ impl<'a> Layout<'a> {
         let dy = page_move.map_or(Length::ZERO, |moved| moved.at) - at;
         self.shift_whole_page(dy);
         (dy, page_move)
-    }
-
-    /// Shifts the current page down by the uniform vertical alignment distance for `room`,
-    /// returning the shift applied (`Length::ZERO` when none).
-    fn apply_uniform_page_shift(&mut self, room: Option<Length>) -> Length {
-        let Some(room) = room else {
-            return Length::ZERO;
-        };
-        let dy = match self.page_align {
-            PageAlign::Center => room.div_toward_zero(2),
-            PageAlign::Bottom => room,
-            PageAlign::Top | PageAlign::Both => Length::ZERO,
-        };
-        if dy <= Length::ZERO {
-            return Length::ZERO;
-        }
-        self.shift_whole_page(dy);
-        dy
     }
 
     /// Whether nothing has been laid out on the page being filled yet, a floating drawing

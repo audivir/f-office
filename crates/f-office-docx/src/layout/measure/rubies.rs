@@ -5,9 +5,7 @@
 use f_office_units::Length;
 
 use crate::body::{RubyAlign, RubyMark};
-use crate::layout::decisions;
 use crate::lines::{Piece, advance};
-use crate::quirks::Quirks;
 
 /// A phonetic guide whose end is still to come: how its guide text is aligned, the index of
 /// its base text's first piece among a paragraph's pieces, and the index of its guide text's
@@ -83,15 +81,10 @@ pub(in crate::layout) fn meets_edge(rubies: &[Ruby], offset: usize, index: usize
 /// over its base text ([`place`]), the last first, so that the indices of the others hold. A
 /// base text narrower than its guide text spreads as the target's `quirks` say: as the guide's
 /// alignment, or as `distributeSpace` whatever the alignment.
-pub(in crate::layout) fn place_all(
-    pieces: &mut Vec<Piece>,
-    offset: usize,
-    rubies: &[Ruby],
-    quirks: &Quirks,
-) {
+pub(in crate::layout) fn place_all(pieces: &mut Vec<Piece>, offset: usize, rubies: &[Ruby]) {
     for ruby in rubies.iter().rev() {
-        let base_align = decisions::narrow_base_align(quirks, ruby.align);
-        place(pieces, offset, ruby, base_align);
+        // quirk: NarrowBaseText::GuideAlignment (src/quirks.rs)
+        place(pieces, offset, ruby, ruby.align);
     }
 }
 

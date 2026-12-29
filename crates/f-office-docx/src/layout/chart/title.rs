@@ -14,7 +14,7 @@ use crate::chart::{
     AxisTitle, LayoutCorner, LayoutMode, Title, TitleParagraph, TitleRun, TitleText,
 };
 use crate::grid::{Device, Rounding, TextObject};
-use crate::layout::{Layout, decisions};
+use crate::layout::Layout;
 use crate::params::{
     CHART_TEXT_UNIT, CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP, CHART_TITLE_LINE_INSET,
     CHART_TITLE_LINE_SHARE, CHART_TITLE_LINE_TOP, CHART_TITLE_START_ROOM, CHART_TITLE_START_SHARE,
@@ -131,9 +131,6 @@ impl Layout<'_> {
     /// `share` times, [`CHART_TITLE_START_SHARE`] or
     /// [`CHART_LABEL_START_SHARE`](crate::params::CHART_LABEL_START_SHARE).
     pub(super) fn start_move(&self, frame: Edges<Length>, width: Length, share: i64) -> Length {
-        if !decisions::chart_boxes_on_dots(&self.context.quirks) {
-            return Length::ZERO;
-        }
         let half = width.div_toward_zero(2);
         let dots = self.device.dots(self.device.count(half, Rounding::Up));
         rounded_start(&self.device, (frame.right - frame.left, share), width) + dots - half
@@ -143,13 +140,10 @@ impl Layout<'_> {
     /// the target takes: whole dots ([`ChartText::on_dots`]), or its advances.
     /// `line` counts how far the line reaches before the text and after it.
     pub(super) fn boxed_steps(&self, text: ChartText, line: &mut LineDots) -> ChartText {
-        if decisions::chart_boxes_on_dots(&self.context.quirks) {
-            text.on_dots(&self.device, line, |run, glyph, advance| {
-                self.boxed_glyph_dots(run, glyph, advance)
-            })
-        } else {
-            text
-        }
+        // quirk: ChartBoxSteps::WholeDots (src/quirks.rs)
+        text.on_dots(&self.device, line, |run, glyph, advance| {
+            self.boxed_glyph_dots(run, glyph, advance)
+        })
     }
 
     /// The whole dots by which the glyph `glyph` of the run `run` of such a text steps, whose
@@ -173,15 +167,13 @@ impl Layout<'_> {
         mut line: StyledTitleLine,
     ) -> (StyledTitleLine, LineDots) {
         let mut reached = LineDots::default();
-        if decisions::chart_boxes_on_dots(&self.context.quirks) {
-            line.runs = (line.runs.into_iter())
-                .map(|run| ShapedTitleRun {
-                    text: self.boxed_steps(run.text, &mut reached),
-                    ..run
-                })
-                .collect();
-            line.width = line.runs.iter().map(|run| run.text.width()).sum();
-        }
+        line.runs = (line.runs.into_iter())
+            .map(|run| ShapedTitleRun {
+                text: self.boxed_steps(run.text, &mut reached),
+                ..run
+            })
+            .collect();
+        line.width = line.runs.iter().map(|run| run.text.width()).sum();
         (line, reached)
     }
 
@@ -190,21 +182,13 @@ impl Layout<'_> {
     /// width by the advances loses ([`LineDots::half_rest`]), where the line reaches `line`.
     pub(super) fn boxed_half(&self, width: Length, line: &LineDots) -> Length {
         let half = width.div_toward_zero(2);
-        if decisions::chart_boxes_on_dots(&self.context.quirks) {
-            self.device.dots(self.device.count(half, Rounding::Up)) - line.half_rest()
-        } else {
-            half
-        }
+        self.device.dots(self.device.count(half, Rounding::Up)) - line.half_rest()
     }
 
     /// How far the baseline of a line of such a text lies below the line's top, `exact` by its
     /// face: the nearest whole dots on a target that steps it by whole dots.
     pub(super) fn boxed_top(&self, exact: Length) -> Length {
-        if decisions::chart_boxes_on_dots(&self.context.quirks) {
-            self.device.snap(exact)
-        } else {
-            exact
-        }
+        self.device.snap(exact)
     }
 
     /// Appends the items of the text `text` of the chart's title from `start` on `baseline`: on the
@@ -229,9 +213,6 @@ impl Layout<'_> {
     /// text steps by whole dots ([`TextObject::written_reaches`]): the chart's title and the
     /// category names of a non-3-D chart.
     pub(super) fn on_writer_steps(&self, items: &mut [Item]) {
-        if !decisions::chart_boxes_on_dots(&self.context.quirks) {
-            return;
-        }
         let writer = TextObject::of(&self.device);
         for item in items {
             let Item::Glyphs(run) = item else { continue };

@@ -3601,8 +3601,7 @@ impl Layout<'_> {
         fitted: (ValueAxis, Option<ValueAxis>, Edges<Length>),
         frame: Edges<Length>,
     ) -> Option<(ValueAxis, Option<ValueAxis>, Edges<Length>)> {
-        let context = self.context;
-        decisions::chart_axis_room(&context.quirks, fitted, |fitted| {
+        decisions::chart_axis_room(fitted, |fitted| {
             let (mut axis, mut secondary, mut plot) = fitted;
             let height = self.counted_height(chart, (&axis, secondary.as_ref()), frame)?;
             let mut changed = false;
@@ -5935,15 +5934,8 @@ impl Layout<'_> {
     /// a text of Arabic or Hebrew letters in the faces that draw its pieces
     /// ([`Self::chart_text`]).
     fn text_width(&mut self, props: &RunProps, text: &str) -> Length {
-        let counted = decisions::chart_boxes_on_dots(&self.context.quirks);
-        if counted || order::holds_right_to_left(text) {
-            return self
-                .chart_text(props, text)
-                .map_or(Length::ZERO, |shaped| shaped.width());
-        }
-        let mut glyphs = Vec::new();
-        self.shaper.measure(props, text, &mut glyphs);
-        glyphs.iter().map(|g| g.advance).sum()
+        self.chart_text(props, text)
+            .map_or(Length::ZERO, |shaped| shaped.width())
     }
 
     /// The single line height of the chart's font at the size `size`.
@@ -6041,11 +6033,8 @@ impl Layout<'_> {
         let face = self.shaper.face(props, true)?;
         let face = self.shaper.faces().get(face)?;
         let (top, descent) = (face.win_top(), face.win_line() - face.win_top());
-        let (top, descent) = if decisions::chart_boxes_on_dots(&self.context.quirks) {
-            (labels::whole_units(top), labels::whole_units(descent))
-        } else {
-            (top, descent)
-        };
+        // quirk: ChartBoxSteps::WholeDots (src/quirks.rs)
+        let (top, descent) = (labels::whole_units(top), labels::whole_units(descent));
         Some(LabelLines {
             size: face.size,
             line: top + descent,

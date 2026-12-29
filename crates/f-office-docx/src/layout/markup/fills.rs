@@ -11,7 +11,6 @@ use f_office_units::Length;
 
 use super::{CommentMarkup, LineEdges, Transform, fill, rgb};
 use crate::body::{Paragraph, ParagraphId};
-use crate::grid::DOT;
 use crate::layout::Layout;
 use crate::layout::decisions::BracketBar;
 use crate::lines::{Line, Piece, is_trailing_space};
@@ -268,12 +267,11 @@ impl Layout<'_> {
             let color = rgb(colors.line);
             let (is_first, is_last) = index.ends.get(place).copied().unwrap_or((false, false));
             if is_first {
-                let edges = (left, left);
-                items.extend(bracket(record.bracket, (Side::Opening, edges), line, color));
+                items.extend(bracket(record.bracket, (Side::Opening, left), line, color));
             }
             if is_last {
-                let edges = (right, record.range_end);
-                items.extend(bracket(record.bracket, (Side::Closing, edges), line, color));
+                let edge = record.range_end;
+                items.extend(bracket(record.bracket, (Side::Closing, edge), line, color));
             }
         }
         items
@@ -299,93 +297,79 @@ impl Side {
     }
 }
 
-/// The items of a bracket with the bar `bar` on the side `side` of a range whose fill's edge on
-/// that side lies at the first of `edges`, and whose glyphs end there at the second, with the
-/// spaces at the line's end that the fill leaves out, in `color`, on a page where a line of the
-/// paper is `line` wide.
+/// The items of a bracket with the bar `bar` on the side `side` of a range whose glyphs end on
+/// that side at `range_edge`, with the spaces at the line's end that the fill leaves out, in
+/// `color`, on a page where a line of the paper is `line` wide.
 ///
-/// A bar over the line's box is one dot wide inside the fill's edge. A pixel bar lies outside
-/// the range's glyphs, and the bar and its two serifs are straight strokes `line` wide with
-/// square ends, the
-/// bar's from its top to its bottom. The middle of each serif runs `BRACKET_SERIF_RUN` across
+/// The bar lies outside the range's glyphs, and the bar and its two serifs are straight strokes
+/// `line` wide with square ends, the bar's from its top to its bottom. The middle of each serif runs `BRACKET_SERIF_RUN` across
 /// into the range and as far up from the top of the bar's middle or down from its bottom: the
 /// top serif's middle starts `BRACKET_SERIF_START` above the bar's middle, and the bottom
 /// serif's as far below it and toward the range. The three strokes are a group whose points
 /// the PDF writer moves as it moves a filled rectangle's edges, as it moves the fill's.
 fn bracket(
     bar: BracketBar,
-    (side, (fill_edge, range_edge)): (Side, (Length, Length)),
+    (side, range_edge): (Side, Length),
     line: Length,
     color: Rgb,
 ) -> Vec<Item> {
-    match bar {
-        BracketBar::LineBoxDot { top, bottom } => {
-            let dot = Length::from_units(DOT);
-            let left = match side {
-                Side::Opening => fill_edge,
-                Side::Closing => fill_edge - dot,
-            };
-            vec![fill((left, top, dot, bottom - top), color)]
-        }
-        BracketBar::PixelBar { top, bottom } => {
-            let left = match side {
-                Side::Opening => range_edge - OPENING_BRACKET_GAP,
-                Side::Closing => range_edge + CLOSING_BRACKET_GAP,
-            };
-            let half = line.div_round(2);
-            let middle = left + half;
-            // The ends of the bar's middle line, half a line inside its drawn ends.
-            let (middle_top, middle_bottom) = (top + half, bottom - half);
-            let top_start = Point {
-                x: middle,
-                y: middle_top - BRACKET_SERIF_START,
-            };
-            let bottom_start = Point {
-                x: middle + side.toward(BRACKET_SERIF_START),
-                y: middle_bottom + BRACKET_SERIF_START,
-            };
-            let serif = |start: Point, down: Length| {
-                let end = Point {
-                    x: start.x + side.toward(BRACKET_SERIF_RUN),
-                    y: start.y + down,
-                };
-                (start, end)
-            };
-            let bar = (
-                Point {
-                    x: middle,
-                    y: middle_top,
-                },
-                Point {
-                    x: middle,
-                    y: middle_bottom,
-                },
-            );
-            let strokes = [
-                bar,
-                serif(top_start, -BRACKET_SERIF_RUN),
-                serif(bottom_start, BRACKET_SERIF_RUN),
-            ]
-            .into_iter()
-            .filter_map(|(start, end)| {
-                stroke::piece(start, end, half).map(|commands| {
-                    Item::Path(PathItem {
-                        commands: commands.to_vec(),
-                        color,
-                        fill_rule: FillRule::NonZero,
-                    })
-                })
+    let BracketBar { top, bottom } = bar;
+    let left = match side {
+        Side::Opening => range_edge - OPENING_BRACKET_GAP,
+        Side::Closing => range_edge + CLOSING_BRACKET_GAP,
+    };
+    let half = line.div_round(2);
+    let middle = left + half;
+    // The ends of the bar's middle line, half a line inside its drawn ends.
+    let (middle_top, middle_bottom) = (top + half, bottom - half);
+    let top_start = Point {
+        x: middle,
+        y: middle_top - BRACKET_SERIF_START,
+    };
+    let bottom_start = Point {
+        x: middle + side.toward(BRACKET_SERIF_START),
+        y: middle_bottom + BRACKET_SERIF_START,
+    };
+    let serif = |start: Point, down: Length| {
+        let end = Point {
+            x: start.x + side.toward(BRACKET_SERIF_RUN),
+            y: start.y + down,
+        };
+        (start, end)
+    };
+    let bar = (
+        Point {
+            x: middle,
+            y: middle_top,
+        },
+        Point {
+            x: middle,
+            y: middle_bottom,
+        },
+    );
+    let strokes = [
+        bar,
+        serif(top_start, -BRACKET_SERIF_RUN),
+        serif(bottom_start, BRACKET_SERIF_RUN),
+    ]
+    .into_iter()
+    .filter_map(|(start, end)| {
+        stroke::piece(start, end, half).map(|commands| {
+            Item::Path(PathItem {
+                commands: commands.to_vec(),
+                color,
+                fill_rule: FillRule::NonZero,
             })
-            .collect();
-            vec![Item::Group(Group {
-                items: strokes,
-                clip: None,
-                places: GroupPlaces::Points,
-                opacity: f_office_paint::Opacity::FULL,
-                mask: None,
-            })]
-        }
-    }
+        })
+    })
+    .collect();
+    vec![Item::Group(Group {
+        items: strokes,
+        clip: None,
+        places: GroupPlaces::Points,
+        opacity: f_office_paint::Opacity::FULL,
+        mask: None,
+    })]
 }
 
 #[cfg(test)]

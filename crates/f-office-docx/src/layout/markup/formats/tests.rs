@@ -11,30 +11,12 @@ fn changed_run(rpr: &str, author: &str, text: &str) -> String {
 }
 
 /// The number of balloons of changes of formatting on the first page of the document of `body`
-/// on `target` with all markup, as Word's export of a PDF prints it, with the variant `variant`
-/// of `FormatBalloons` or else the target's own: the white boxes, square or round, which no
+/// on `target` with all markup, as Word's export of a PDF prints it: the white boxes, which no
 /// other item of these pages draws.
-fn balloons(body: &str, target: crate::profile::testing::Machine, variant: Option<&str>) -> usize {
-    let overrides = variant.map_or_else(
-        || target.overrides(),
-        |variant| target.overrides().with_quirk("FormatBalloons", variant),
-    );
-    balloons_with(body, target.configuration(), overrides)
-}
-
-/// The number of those balloons with `configuration` and `overrides`.
-fn balloons_with(
-    body: &str,
-    configuration: crate::Configuration,
-    overrides: crate::profile::Overrides,
-) -> usize {
-    first_page(body, configuration, overrides)
+fn balloons(body: &str, target: crate::profile::testing::Machine) -> usize {
+    first_page(body, target.configuration(), target.overrides())
         .iter()
-        .filter(|item| match item {
-            Item::Rect(rect) => rect.color == Rgb::WHITE,
-            Item::Path(path) => path.color == Rgb::WHITE,
-            _ => false,
-        })
+        .filter(|item| matches!(item, Item::Path(path) if path.color == Rgb::WHITE))
         .count()
 }
 
@@ -84,17 +66,7 @@ fn shows_a_balloon_for_each_change_that_changes_what_the_text_shows() {
     ]
     .concat();
     for target in crate::profile::testing::Machine::all() {
-        let shown = target
-            .profile()
-            .unwrap()
-            .variants()
-            .contains(&("FormatBalloons", "Shown"));
-        assert_eq!(
-            balloons(&body, target, None),
-            if shown { 3 } else { 0 },
-            "{target:?}"
-        );
-        assert_eq!(balloons(&body, target, Some("Hidden")), 0, "{target:?}");
+        assert_eq!(balloons(&body, target), 3, "{target:?}");
     }
 }
 
@@ -105,25 +77,20 @@ fn shows_no_balloon_for_the_change_of_removed_text() {
         "<w:r><w:t>kept</w:t></w:r>"
     );
     for target in crate::profile::testing::Machine::all() {
-        assert_eq!(balloons(&body, target, Some("Shown")), 0, "{target:?}");
+        assert_eq!(balloons(&body, target), 0, "{target:?}");
     }
 }
 
-/// The top of the first balloon beside a changed run on a line of the spacing `rule` of 30 pt, in
-/// the variant `fill` of `CommentFill` on `target`.
-fn balloon_top(target: crate::profile::testing::Machine, rule: &str, fill: &str) -> Length {
+/// The top of the first balloon beside a changed run on a line of the spacing `line` and `rule` on
+/// `target`.
+fn balloon_top(target: crate::profile::testing::Machine, (line, rule): (u32, &str)) -> Length {
     let body = format!(
-        r#"<w:p><w:pPr><w:spacing w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
+        r#"<w:p><w:pPr><w:spacing w:line="{line}" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
         changed_run("<w:b/>", "Ann", "bold")
     );
-    let overrides = target
-        .overrides()
-        .with_quirk("FormatBalloons", "Shown")
-        .with_quirk("CommentFill", fill);
-    let tops = first_page(&body, target.configuration(), overrides)
+    let tops = first_page(&body, target.configuration(), target.overrides())
         .into_iter()
         .filter_map(|item| match item {
-            Item::Rect(rect) if rect.color == Rgb::WHITE => Some(rect.y),
             Item::Path(path) if path.color == Rgb::WHITE => path
                 .commands
                 .iter()
@@ -138,39 +105,35 @@ fn balloon_top(target: crate::profile::testing::Machine, rule: &str, fill: &str)
 #[test]
 fn starts_a_balloon_at_the_top_of_the_text_and_not_of_the_room_of_at_least_spacing() {
     for target in crate::profile::testing::Machine::all() {
-        let top = |rule, fill| balloon_top(target, rule, fill);
-        assert!(top("atLeast", "TextBox") > top("atLeast", "LineBox"));
-        assert_eq!(top("exact", "TextBox"), top("exact", "LineBox"));
+        // The room of at-least spacing lies above the text, and a balloon starts below it; an exact
+        // line is filled as a whole, and a balloon starts at its top.
+        let single = balloon_top(target, (240, "auto"));
+        assert!(balloon_top(target, (600, "atLeast")) > single, "{target:?}");
+        assert_eq!(balloon_top(target, (600, "exact")), single, "{target:?}");
     }
 }
 
 #[test]
-fn steps_the_words_of_a_change_by_whole_dots_of_the_paper_as_the_quirk_says() {
+fn steps_the_words_of_a_change_by_whole_dots_of_the_paper() {
     let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
     // Whether each letter of the label starts a whole number of dots after the last one, within
-    // half-EMU rounding, and where the label starts.
-    let label = |shape: &str| {
-        let overrides = crate::profile::Overrides::default()
-            .with_quirk("FormatBalloons", "Shown")
-            .with_quirk("BalloonShape", shape);
-        let items = first_page(
-            &body,
-            crate::Configuration::of(crate::Target::default()),
-            overrides,
-        );
-        let run = items
-            .iter()
-            .find_map(|item| match item {
-                Item::Glyphs(run) if run.text.starts_with("Formatted") => Some(run),
-                _ => None,
-            })
-            .unwrap();
-        let dot = crate::grid::DOT / 2;
-        run.glyphs.windows(2).all(|pair| {
-            let rest = (pair[1].x - pair[0].x).units().rem_euclid(dot);
-            rest.min(dot - rest) <= 2
+    // half-EMU rounding.
+    let items = first_page(
+        &body,
+        crate::Configuration::of(crate::Target::default()),
+        crate::profile::Overrides::default(),
+    );
+    let run = items
+        .iter()
+        .find_map(|item| match item {
+            Item::Glyphs(run) if run.text.starts_with("Formatted") => Some(run),
+            _ => None,
         })
-    };
-    assert!(!label("Square"));
-    assert!(label("Round"));
+        .unwrap();
+    let dot = crate::grid::DOT / 2;
+    let stepped = run.glyphs.windows(2).all(|pair| {
+        let rest = (pair[1].x - pair[0].x).units().rem_euclid(dot);
+        rest.min(dot - rest) <= 2
+    });
+    assert!(stepped);
 }

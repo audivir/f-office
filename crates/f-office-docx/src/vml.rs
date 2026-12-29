@@ -148,7 +148,6 @@ fn read_inline(
         return None;
     }
     let embed = embedded_image(reader, data, VML_IMAGE)?;
-    // quirk: VmlObjectSize::TakesStyleSize (src/quirks.rs)
     let (Some(width), Some(height)) = (size(style, "width"), size(style, "height")) else {
         reader.drawing_skipped(Drawing::Picture, Reason::Unsupported);
         return None;
@@ -299,7 +298,7 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     let InlineVml {
         drawn: (drawn_width, drawn_height),
         room: (width, height),
-    } = reader.vml_sizes().inline((width, height), size_kind);
+    } = VmlSizes::inline((width, height), size_kind);
     let (look, text_path) = inline_drawn(reader, shape, style, rule, (drawn_width, drawn_height));
     let mut floating = Floating {
         width: drawn_width,
@@ -339,7 +338,6 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         floating.vml_shadow = vml_shadow(reader, shape, kind);
     }
     let (width, height, left, top) = inline_rotated_shadow_room(
-        reader.vml_sizes(),
         size_kind,
         (width, height),
         (drawn_width, drawn_height),
@@ -365,7 +363,6 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
 /// swap the placement box axes in `[45°, 135°) ∪ [225°, 315°)` so the shape rotates around the
 /// swapped box center.
 fn inline_rotated_shadow_room(
-    vml_sizes: VmlSizes,
     size_kind: InlineVmlKind,
     (room_w, room_h): (Length, Length),
     (drawn_w, drawn_h): (Length, Length),
@@ -383,7 +380,7 @@ fn inline_rotated_shadow_room(
             Length::from_units(i64::try_from(rw).unwrap_or(room_w.units())),
             Length::from_units(i64::try_from(rh).unwrap_or(room_h.units())),
         );
-        let (width, height) = vml_sizes.inline(rotated, size_kind).room;
+        let (width, height) = VmlSizes::inline(rotated, size_kind).room;
         let swapped = ((rotation + QUARTER_TURN / 2) / QUARTER_TURN) % 2 == 1;
         let (left, top) = if swapped {
             let half = div_round((drawn_h - drawn_w).units(), 2);

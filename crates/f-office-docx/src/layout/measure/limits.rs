@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn whole_dot_limit_rounds_per_term_at_ceil_size_and_keeps_exact_rest() {
-        use crate::quirks::{InkRoomShift, MathShiftSize};
+        use crate::quirks::MathShiftSize;
 
         // At 13 pt (54.17 dots on the 300 dpi base device, 55 dots rounded up):
         // - base '(' top is 750 units (40.63 dots -> 41),
@@ -253,10 +253,8 @@ mod tests {
                 move |p| {
                     if whole {
                         p.with_variant(MathShiftSize::WholeDotsUp)
-                            .with_variant(InkRoomShift::Exact)
                     } else {
                         p.with_variant(MathShiftSize::Exact)
-                            .with_variant(InkRoomShift::Drawn)
                     }
                 },
                 |layout, pieces| {
@@ -273,10 +271,9 @@ mod tests {
                 },
             )
         };
-        let (exact_rise, exact_rest) = run(false).expect("exact limit");
+        let (exact_rise, _) = run(false).expect("exact limit");
         let (win_rise, win_rest) = run(true).expect("windows limit");
         let dot = f_office_units::Length::UNITS_PER_INCH / 300;
-        assert_eq!(exact_rest, f_office_units::Length::ZERO);
         assert_eq!(
             win_rise - exact_rise,
             f_office_units::Length::from_units(dot)

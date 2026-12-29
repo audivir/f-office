@@ -753,9 +753,7 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
     };
     if let Some(picture) = Picture::read(reader, anchor, Edges::sized(raw_width, raw_height)) {
         let rotation = crate::picture::rotation(doc, anchor);
-        let turned = reader
-            .turned_pictures()
-            .turned_box((width, height), rotation);
+        let turned = crate::reader::settings::turned_box((width, height), rotation);
         if turned != (width, height) {
             floating.wrap = floating
                 .wrap
@@ -799,7 +797,7 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
 }
 
 /// The wrap `wrap` of a floating picture of `width` by `height` whose box is its frame with
-/// its width and height swapped about its centre (`TurnedPictures::turned_box`): square
+/// its width and height swapped about its centre (`settings::turned_box`): square
 /// wrapping and top and bottom wrapping keep the text out of that box, half the difference
 /// narrower across and taller down, with the effect extent and the wrap distances around it.
 /// A tight or through wrap keeps its polygon.

@@ -458,7 +458,6 @@ fn docx_feature_label(feature: DocxFeature) -> &'static str {
         DocxFeature::TextEffect => "Text shadow, glow, or outline effect",
         DocxFeature::TextOutlineFill => "Gradient or transparent text outline",
         DocxFeature::MathStructure => "Unsupported equation structure",
-        DocxFeature::DoubleStrike => "Double strikethrough",
         DocxFeature::EastAsianLayout => "East Asian emphasis or combined text",
         DocxFeature::AutoHyphenation => "Automatic hyphenation",
         DocxFeature::SectionTextDirection => "Vertical or rotated section text",
@@ -468,7 +467,6 @@ fn docx_feature_label(feature: DocxFeature) -> &'static str {
         DocxFeature::ParagraphTextDirection => "Rotated paragraph text in frame",
         DocxFeature::TurnedTextBox => "Rotated text box",
         DocxFeature::MirrorIndents => "Mirrored page indents",
-        DocxFeature::GridRightIndent => "Grid-snapped right indent",
         DocxFeature::FrameOverlap => "Non-overlapping frame adjustment",
         DocxFeature::TextBoxTightWrap => "Tight text wrapping around text box",
         DocxFeature::RowAlignment => "Row-specific table alignment",
@@ -819,7 +817,7 @@ mod tests {
         }));
         warnings.push(Warning::Docx(f_office_docx::Warning::FeatureNotSupported {
             part: Name::new("word/document.xml"),
-            feature: f_office_docx::warnings::Feature::DoubleStrike,
+            feature: f_office_docx::warnings::Feature::MirrorIndents,
         }));
 
         let records = vec![FontRecord::new(
@@ -844,7 +842,7 @@ mod tests {
                     count: 2,
                 },
                 super::OmissionDetail {
-                    label: "Double strikethrough",
+                    label: "Mirrored page indents",
                     count: 1,
                 },
             ]

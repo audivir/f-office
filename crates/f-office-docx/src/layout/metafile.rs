@@ -184,13 +184,12 @@ impl Layout<'_> {
         let image = picture.image.as_ref()?;
         let format = mask_format(image.format)?;
         let shown = picture.shown(x, top)?;
-        let border = decisions::picture_line(&self.context.quirks, || {
-            let (rgb, alpha, width) = picture
-                .line
-                .as_ref()?
-                .resolve(&self.shaper.theme().shapes)?;
-            Some((on_white(rgb, alpha), width))
-        });
+        // quirk: PictureLinePlace::Outside (src/quirks.rs)
+        let border = picture
+            .line
+            .as_ref()
+            .and_then(|line| line.resolve(&self.shaper.theme().shapes))
+            .map(|(rgb, alpha, width)| (on_white(rgb, alpha), width));
         let clip = picture_clip_path(&picture.geometry, shown);
         let bytes = image.load_bytes()?;
         super::shadow::soft_edge_picture(super::shadow::SoftEdgePlacement {
@@ -340,13 +339,12 @@ impl Layout<'_> {
             let image = picture.image.as_ref()?;
             let format = mask_format(image.format)?;
             let shown = picture.shown(x, top)?;
-            let border = decisions::picture_line(&self.context.quirks, || {
-                let (rgb, alpha, width) = picture
-                    .line
-                    .as_ref()?
-                    .resolve(&self.shaper.theme().shapes)?;
-                Some((on_white(rgb, alpha), width))
-            });
+            // quirk: PictureLinePlace::Outside (src/quirks.rs)
+            let border = picture
+                .line
+                .as_ref()
+                .and_then(|line| line.resolve(&self.shaper.theme().shapes))
+                .map(|(rgb, alpha, width)| (on_white(rgb, alpha), width));
             let clip = picture_clip_path(&picture.geometry, shown);
             let bytes = image.load_bytes()?;
             super::shadow::picture_reflection_item(super::shadow::PictureReflectionPlacement {
@@ -379,29 +377,28 @@ impl Layout<'_> {
     /// color, and a color with an opacity takes the target's paint of it
     /// ([`decisions::translucent_paint`]).
     fn picture_line(&self, picture: &Picture, x: Length, top: Length) -> Option<Item> {
-        decisions::picture_line(&self.context.quirks, || {
-            let pic_line = picture.line.as_ref()?;
-            let (rgb, alpha, width) = pic_line.resolve(&self.shaper.theme().shapes)?;
-            let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
-            let color = paint.color;
-            if picture.geometry == Geometry::Rect {
-                let frame = picture.covered(x, top)?;
-                let ring = if pic_line.is_centered() {
-                    centered_ring(frame, width, color)
-                } else {
-                    outside_ring(frame, width, color)
-                };
-                return picture
-                    .turned_line(x, top, ring)
-                    .map(|ring| paint.layered_item(ring));
-            }
-            let mut ring =
-                picture_outside_ring(&picture.geometry, picture.shown(x, top)?, width, color)?;
-            if let Item::Path(path) = &mut ring {
-                picture.turn_commands(x, top, &mut path.commands)?;
-            }
-            Some(paint.layered_item(ring))
-        })
+        // quirk: PictureLinePlace::Outside (src/quirks.rs)
+        let pic_line = picture.line.as_ref()?;
+        let (rgb, alpha, width) = pic_line.resolve(&self.shaper.theme().shapes)?;
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        let color = paint.color;
+        if picture.geometry == Geometry::Rect {
+            let frame = picture.covered(x, top)?;
+            let ring = if pic_line.is_centered() {
+                centered_ring(frame, width, color)
+            } else {
+                outside_ring(frame, width, color)
+            };
+            return picture
+                .turned_line(x, top, ring)
+                .map(|ring| paint.layered_item(ring));
+        }
+        let mut ring =
+            picture_outside_ring(&picture.geometry, picture.shown(x, top)?, width, color)?;
+        if let Item::Path(path) = &mut ring {
+            picture.turn_commands(x, top, &mut path.commands)?;
+        }
+        Some(paint.layered_item(ring))
     }
 
     /// The drawing of an EMF or WMF picture, in one group, or the image item of any other
@@ -504,7 +501,6 @@ impl Layout<'_> {
             Vertical::Top => {
                 text.y
                     + decisions::metafile_top_ascent(
-                        &self.context.quirks,
                         || scaled(ascent),
                         || self.logical_pixel_ascent(text, face),
                     )

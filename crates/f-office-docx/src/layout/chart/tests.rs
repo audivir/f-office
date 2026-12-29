@@ -63,6 +63,13 @@ fn columns(gap: i64, overlap: i64) -> Columns {
     )
 }
 
+/// Asserts that `found` lies within one dot of `expected`, the exact place of a text whose start
+/// and top the target puts on whole dots.
+fn assert_within_a_dot(found: Length, expected: Length) {
+    let apart = (found - expected).units().abs();
+    assert!(apart <= crate::grid::DOT, "{found:?} against {expected:?}");
+}
+
 #[test]
 fn places_the_bars_of_a_cluster_or_none_beyond_a_length() {
     // Two series of a hundred parts each and the gap of 150 in each of the two bands.
@@ -1754,15 +1761,15 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
             // The empty line draws nothing and keeps its place.
             assert_eq!(runs.len(), 2);
             let first = frame.top + CHART_TITLE_LINE_TOP + line - descent;
-            assert_eq!(runs[0].glyphs[0].y, first);
-            assert_eq!(runs[1].glyphs[0].y, first + line * 2);
+            assert_within_a_dot(runs[0].glyphs[0].y, first);
+            assert_within_a_dot(runs[1].glyphs[0].y, first + line * 2);
             for (run, shown) in runs.iter().zip(["Ab", "Wide"]) {
                 let width = layout
                     .chart_text(&super::chart_props(&chart, half_points(28)), shown)
                     .unwrap()
                     .width();
                 let middle = (frame.left + frame.right).div_toward_zero(2);
-                assert_eq!(run.glyphs[0].x, middle - width.div_toward_zero(2));
+                assert_within_a_dot(run.glyphs[0].x, middle - width.div_toward_zero(2));
             }
             // A word alone wider than the title's share of the frame draws no title.
             let narrow = Edges {
@@ -2038,13 +2045,13 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
             // At 14 pt the title's face reaches 11.2 pt above the baseline and 2.8 pt below
             // it, and the face of the Arabic letters 14 pt and 4.2 pt: the Arabic title stands
             // 2.8 pt lower, and its line is 4.2 pt taller.
-            assert_eq!(baseline(&arabic) - baseline(&latin), thousandths(2_800));
+            assert_within_a_dot(baseline(&arabic) - baseline(&latin), thousandths(2_800));
             let mut height = |title: &Title| {
                 layout
                     .title_block_height(title, &title.font, frame)
                     .unwrap()
             };
-            assert_eq!(height(&arabic) - height(&latin), thousandths(4_200));
+            assert_within_a_dot(height(&arabic) - height(&latin), thousandths(4_200));
         },
     );
 }
@@ -2172,11 +2179,13 @@ fn puts_a_title_at_the_corner_of_its_manual_layout_centered_on_its_widest_line()
             let first = points(33) + CHART_TITLE_CORNER_TOP + line - descent;
             let left = points(118) + CHART_TITLE_CORNER_LEFT;
             let middle = left + wide.div_toward_zero(2);
-            assert_eq!(runs[0], (middle - short.div_toward_zero(2), first));
-            assert_eq!(runs[1], (left, first + line));
+            assert_within_a_dot(runs[0].0, middle - short.div_toward_zero(2));
+            assert_within_a_dot(runs[0].1, first);
+            assert_within_a_dot(runs[1].0, left);
+            assert_within_a_dot(runs[1].1, first + line);
             // Near the right edge, the box moves left so that the widest line ends inside it.
             let runs = starts(layout, 99);
-            assert_eq!(runs[1].0, frame.right - CHART_TITLE_CORNER_LEFT - wide);
+            assert_within_a_dot(runs[1].0, frame.right - CHART_TITLE_CORNER_LEFT - wide);
         },
     );
 }
@@ -4820,12 +4829,12 @@ fn assert_axis_title_places(fonts: &dyn crate::Fonts) {
         panic!("{items:?}");
     };
     assert_eq!(value.turn, Some(super::categories::UPWARD));
-    assert_eq!(value.glyphs[0].x, CHART_VALUE_TITLE_LEFT + lines.single_top);
+    assert_within_a_dot(value.glyphs[0].x, CHART_VALUE_TITLE_LEFT + lines.single_top);
     assert!(value.glyphs[0].y > (plot.top + plot.bottom).div_toward_zero(2));
     assert_eq!(category.turn, None);
-    assert_eq!(
+    assert_within_a_dot(
         category.glyphs[0].y,
-        axis_title_frame().bottom - CHART_CATEGORY_TITLE_BOTTOM - (lines.line - lines.top)
+        axis_title_frame().bottom - CHART_CATEGORY_TITLE_BOTTOM - (lines.line - lines.top),
     );
     assert!(category.glyphs[0].x > plot.left);
 }
@@ -4867,11 +4876,7 @@ fn ends_the_text_of_a_unit_label_below_the_plot_area_top() {
     assert_eq!(start(&at_top).0, start(&centered).0);
     let length = start(&centered).1 + start(&centered).1 - (plot.top + plot.bottom);
     let end = start(&at_top).1 - length - plot.top;
-    let unit = Length::from_units(1);
-    assert!(
-        end >= CHART_UNIT_LABEL_END - unit && end <= CHART_UNIT_LABEL_END + unit,
-        "{end:?}"
-    );
+    assert_within_a_dot(end, CHART_UNIT_LABEL_END);
 }
 
 #[test]
@@ -4996,10 +5001,10 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
     let (top_x, _) = glyph_xy(&items[0]);
     let (bot_x, _) = glyph_xy(&items[1]);
     let (_, cat_y) = glyph_xy(&items[2]);
-    assert_eq!(bot_x - top_x, lines.single_line * 2);
-    assert_eq!(
+    assert_within_a_dot(bot_x - top_x, lines.single_line * 2);
+    assert_within_a_dot(
         cat_y,
-        frame.bottom - CHART_CATEGORY_TITLE_BOTTOM - (lines.line - lines.top) - lines.single_line
+        frame.bottom - CHART_CATEGORY_TITLE_BOTTOM - (lines.line - lines.top) - lines.single_line,
     );
 }
 
@@ -5381,12 +5386,14 @@ fn holds_automatic_axis_titles_inside_the_frame_beside_a_manual_plot_area() {
         rooms.unwrap()
     };
     // Two plot areas that leave too little room give one place at the frame's edges.
-    let held = (CHART_TITLE_CORNER_TOP, CHART_TITLE_CORNER_TOP);
-    assert_eq!(rooms("0.03", "0.84"), held);
-    assert_eq!(rooms("0.05", "0.85"), held);
+    let held = CHART_TITLE_CORNER_TOP;
+    for (left, bottom) in [rooms("0.03", "0.84"), rooms("0.05", "0.85")] {
+        assert_within_a_dot(left, held);
+        assert_within_a_dot(bottom, held);
+    }
     // One with enough room keeps the titles beside the labels.
     let (left, bottom) = rooms("0.35", "0.50");
-    assert!(left > held.0 && bottom > held.1, "{left:?} {bottom:?}");
+    assert!(left > held * 2 && bottom > held * 2, "{left:?} {bottom:?}");
 }
 
 #[test]
@@ -5462,14 +5469,20 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
             let [Item::Glyphs(v), Item::Glyphs(c)] = &items[..] else {
                 panic!("expected two axis title glyph runs");
             };
-            assert_eq!(
-                (v.glyphs[0].x, c.glyphs[0].x, c.glyphs[0].y),
+            for (found, expected) in [
                 (
+                    v.glyphs[0].x,
                     left_x + CHART_TITLE_CORNER_TOP + lines.single_top,
-                    cat_x + CHART_TITLE_CORNER_LEFT,
+                ),
+                (c.glyphs[0].x, cat_x + CHART_TITLE_CORNER_LEFT),
+                (
+                    c.glyphs[0].y,
                     cat_y + CHART_TITLE_CORNER_TOP + lines.single_top,
-                )
-            );
+                ),
+            ] {
+                // The corner and the start of the text each round to a dot.
+                assert!((found - expected).units().abs() <= crate::grid::DOT * 3 / 2);
+            }
             let sc_axis = ValueAxis::of(&sc).unwrap();
             let sc_plot = layout.font_line_plot(&sc, &sc_axis, frame).unwrap();
             let (_, _, right) = layout
@@ -7940,18 +7953,17 @@ fn draws_the_legend_key_of_a_data_label_left_of_its_text_and_centers_the_line() 
     let gap = half + crate::params::CHART_LABEL_KEY_GAP;
     let lead = half + crate::params::CHART_LABEL_KEY_LEAD;
     let (start, baseline) = keyed[0];
-    assert_eq!(start - (key.x + side), gap);
+    assert_within_a_dot(start - (key.x + side), gap);
     assert_eq!(keyed[1], plain[1]);
     // The line from the lead to the text's end stands where the text alone stood: it grows
     // by half the key's room at each side, on the same baseline.
     let half_room = (lead + side + gap).div_toward_zero(2);
-    let moved = (start - plain[0].0 - half_room).units();
-    assert!(moved.abs() <= 1, "{moved}");
+    assert_within_a_dot(start - plain[0].0, half_room);
     assert_eq!(baseline, plain[0].1);
     // The key's middle lies half the win line below the top of the label's line.
     let key_middle = key.y + side.div_toward_zero(2);
     let line_middle = baseline - lines.single_top + lines.line.div_toward_zero(2);
-    assert!((key_middle - line_middle).units().abs() <= 1);
+    assert_within_a_dot(key_middle, line_middle);
 }
 
 /// Builds a plain pie `DataLabelText` showing values at `position`.

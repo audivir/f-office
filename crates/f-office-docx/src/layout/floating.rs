@@ -635,8 +635,8 @@ impl Layout<'_> {
         );
         // In compatibility modes below 15, a drawing aligned across and placed down by an offset
         // lies the top of its effect extent below the offset's place.
+        // quirk: AlignedEffectTop::AllDrawings (src/quirks.rs)
         let y = if !self.uses_modern_floating_layout()
-            && decisions::aligned_effect_top(quirks, drawing.vml_shadow.is_some())
             && drawing.h.align.is_some()
             && place_down.align.is_none()
         {
@@ -799,7 +799,7 @@ impl Layout<'_> {
         anchor_order: Option<usize>,
     ) -> Option<(Length, super::UpwardShape)> {
         let (x, y, size, height) = self.turned_frame(drawing, frame);
-        let band_height = decisions::band_height(&self.context.quirks, height);
+        let band_height = decisions::band_height(height);
         match drawing.wrap {
             Some(Wrap::TopAndBottom { above, below, .. }) => {
                 let band = self.top_and_bottom_band(
@@ -1741,9 +1741,7 @@ impl Layout<'_> {
     }
 
     /// The items of the chart `chart` of `drawing` with its box of `size` at `x` and `y`: its
-    /// area, then the chart in it. Where the target paints the area's line after the rest of
-    /// the chart ([`decisions::chart_area_line_last`]), the line comes last; else it follows the
-    /// area's fill. The picture counts in half-EMUs.
+    /// area, then the chart in it, and the area's line last. The picture counts in half-EMUs.
     fn chart_items(
         &mut self,
         (drawing, size): (&Floating, Size),
@@ -1751,13 +1749,9 @@ impl Layout<'_> {
         (x, y): (Length, Length),
     ) -> Vec<Item> {
         let parts = self.shape_parts(drawing, (x, y), size);
-        let (mut items, line) = if decisions::chart_area_line_last(&self.context.quirks) {
-            let mut line = parts.line;
-            line.extend(parts.over);
-            (parts.under, line)
-        } else {
-            (parts.into_items(), Vec::new())
-        };
+        // quirk: ChartAreaLine::Last (src/quirks.rs)
+        let (mut items, mut line) = (parts.under, parts.line);
+        line.extend(parts.over);
         // A frame beyond the range of a length leaves the columns out with a warning, as
         // `show_floating` leaves out a box, and so do columns that their layout gives no place.
         let Some(frame) = Edges::placed(x, y, size.width, size.height) else {
@@ -1772,11 +1766,8 @@ impl Layout<'_> {
                     device: &self.device,
                     width: &|font, glyph| shaper.plain_written_width(font, glyph),
                 };
-                items.extend(decisions::placed_chart_items(
-                    &self.context.quirks,
-                    columns,
-                    |items| super::chart::written(items, &writer),
-                ));
+                // quirk: ChartPlaces::Written (src/quirks.rs)
+                items.extend(super::chart::written(columns, &writer));
                 for feature in drawn.left_out() {
                     self.warn_of_feature(feature, drawing.part.as_str());
                 }
@@ -2307,10 +2298,10 @@ impl Layout<'_> {
         let Some((blur, offset, color, is_vml)) = shadow else {
             return;
         };
-        let cast = decisions::shape_shadow(&self.context.quirks, || {
-            super::shadow::items_with_glow(blur, offset, color?, glow_radius, items)
-        })
-        .flatten();
+        // quirk: ShapeShadows::Picture (src/quirks.rs)
+        let cast = color.and_then(|color| {
+            super::shadow::items_with_glow(blur, offset, color, glow_radius, items)
+        });
         if let Some(shadow_items) = cast {
             drawn.extend(shadow_items);
         } else if !is_vml {
@@ -2369,8 +2360,7 @@ impl Layout<'_> {
     /// that opacity, or is mixed with white. A shape whose custom path gives a place out of
     /// range is left out with a warning. A shape that takes a style of the theme, or a part of
     /// one, that F-Office does not draw warns of it here, where the theme is known. The shape's
-    /// own outer shadow goes before it where the target draws shadows ([`decisions::shape_shadow`]);
-    /// where it does not, or the shape casts nothing, the shadow warns.
+    /// own outer shadow goes before it; where the shape casts nothing, the shadow warns.
     fn shape_parts(
         &mut self,
         drawing: &Floating,
@@ -2410,27 +2400,9 @@ impl Layout<'_> {
                 .ok()
                 .flatten()
         });
-        let pictures = decisions::pattern_fills(&self.context.quirks, || {
-            [look.pattern(), look.line_pattern()].map(|pattern| {
-                pattern.and_then(|p| super::pattern_fills::picture(p, &theme.colors))
-            })
-        });
-        // Without the pictures, the area of a pattern fill is left out and a pattern line is
-        // drawn in its foreground color, each with the warning of what it leaves out.
-        let left_out = [
-            (look.pattern(), DrawingMlFeature::PatternFill),
-            (look.line_pattern(), DrawingMlFeature::LineFill),
-        ];
-        for (_, feature) in left_out
-            .into_iter()
-            .filter(|(pattern, _)| pictures.is_none() && pattern.is_some())
-        {
-            self.output.warnings.push(crate::Warning::DrawingMl {
-                part: drawing.part.clone(),
-                warning: DrawingMlWarning::FeatureNotSupported { feature },
-            });
-        }
-        let pictures = pictures.unwrap_or_default();
+        // quirk: PatternFills::Tiled (src/quirks.rs)
+        let pictures = [look.pattern(), look.line_pattern()]
+            .map(|pattern| pattern.and_then(|p| super::pattern_fills::picture(p, &theme.colors)));
         let fill = fill
             .or_else(|| effect_gradient.as_ref().map(|_| f_office_paint::Rgb::BLACK))
             .or_else(|| pictures[0].as_ref().map(|_| f_office_paint::Rgb::BLACK));
@@ -2610,11 +2582,10 @@ impl Layout<'_> {
             return;
         };
         let theme = &self.shaper.theme().shapes;
-        let cast = decisions::shape_shadow(&self.context.quirks, || {
-            let color = glow.color(theme)?;
-            super::shadow::glow_items(glow.radius, color, items)
-        })
-        .flatten();
+        // quirk: ShapeShadows::Picture (src/quirks.rs)
+        let cast = glow
+            .color(theme)
+            .and_then(|color| super::shadow::glow_items(glow.radius, color, items));
         if let Some(glow_items) = cast {
             drawn.extend(glow_items);
         } else {
@@ -2637,11 +2608,10 @@ impl Layout<'_> {
     ) -> Option<Item> {
         let inner = look.inner_shadow()?;
         let theme = &self.shaper.theme().shapes;
-        let cast = decisions::shape_shadow(&self.context.quirks, || {
-            let (offset, color) = inner.resolve(theme)?;
+        // quirk: ShapeShadows::Picture (src/quirks.rs)
+        let cast = inner.resolve(theme).and_then(|(offset, color)| {
             super::shadow::inner_shadow_item(inner.blur, offset, color, target)
-        })
-        .flatten();
+        });
         if cast.is_none() {
             self.output.warnings.push(crate::Warning::DrawingMl {
                 part: drawing.part.clone(),
@@ -2660,10 +2630,8 @@ impl Layout<'_> {
         items: &[Item],
         part: &f_office_warnings::Name,
     ) -> Option<Item> {
-        let cast = decisions::shape_shadow(&self.context.quirks, || {
-            super::shadow::shape_reflection_item(reflection, items)
-        })
-        .flatten();
+        // quirk: ShapeShadows::Picture (src/quirks.rs)
+        let cast = super::shadow::shape_reflection_item(reflection, items);
         if cast.is_none() {
             self.output.warnings.push(crate::Warning::DrawingMl {
                 part: part.clone(),
@@ -2683,7 +2651,7 @@ impl Layout<'_> {
     fn aligned_effect(&self, drawing: &Floating, size: Size) -> Edges<Length> {
         // quirk: VmlTextPath::InkAligned (src/quirks.rs)
         let Some(path) = &drawing.text_path else {
-            return self.own_aligned_effect(drawing);
+            return Self::own_aligned_effect(drawing);
         };
         let Ok((rows, em)) = self.text_path_letters(path) else {
             return drawing.effect;
@@ -2707,14 +2675,12 @@ impl Layout<'_> {
     /// size where the target aligns that box ([`decisions::vml_aligned_extents`]). A size that
     /// the layout gives the drawing, such as a text box's fit to its text, keeps the room of
     /// the written size.
-    fn own_aligned_effect(&self, drawing: &Floating) -> Edges<Length> {
+    fn own_aligned_effect(drawing: &Floating) -> Edges<Length> {
         match drawing.written_in {
             DrawingMarkup::DrawingMl => drawing.effect,
-            DrawingMarkup::Vml => decisions::vml_aligned_extents(
-                &self.context.quirks,
-                drawing.effect,
-                (drawing.width, drawing.height),
-            ),
+            DrawingMarkup::Vml => {
+                decisions::vml_aligned_extents(drawing.effect, (drawing.width, drawing.height))
+            }
         }
     }
 

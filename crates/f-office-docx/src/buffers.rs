@@ -309,13 +309,8 @@ fn mark_run(
     if starts_carried {
         *carried = false;
     }
-    let length = buffer_only(run, counting)
-        + run
-            .content
-            .iter()
-            .map(|content| length_of(content, counting))
-            .sum::<usize>();
-    let (open, held) = open_marks(run, counting);
+    let length = buffer_only(run, counting) + run.content.iter().map(length_of).sum::<usize>();
+    let (open, held) = open_marks(run);
     let overflows = *filled + length > TEXT_BUFFER_LENGTH + open;
     // Word gathers the text of a binary Word file in buffers of the file's pages, which the
     // file's conversion marks on the runs that start a text object (`Run::starts_object`), so
@@ -340,16 +335,15 @@ fn mark_run(
 /// and the code of the fields that the run held, and those of the field that Word makes of a
 /// hyperlink with the characters of its address, on a target that counts them.
 fn buffer_only(run: &Run, counting: &Counting<'_>) -> usize {
-    counting
-        .settings
-        .buffer_only(&run.buffer_only, counting.target)
+    crate::reader::settings::ReaderSettings::buffer_only(&run.buffer_only, counting.target)
 }
 
 /// The marks of open fields that a run leaves out of a buffer's length and that a buffer it
 /// starts holds again (`BufferOnly::open` and `BufferOnly::held`), on a target that counts
 /// them.
-fn open_marks(run: &Run, counting: &Counting<'_>) -> (usize, usize) {
-    counting.settings.open_marks(&run.buffer_only)
+fn open_marks(run: &Run) -> (usize, usize) {
+    // quirk: FieldBuffer::MarksAndCode (src/quirks.rs)
+    (run.buffer_only.open, run.buffer_only.held)
 }
 
 /// The characters of the external address `target` in the code of the field that Word makes of
@@ -391,15 +385,15 @@ pub(crate) fn field_characters(content: &[Content]) -> usize {
 }
 
 /// The characters of a run's content in UTF-16 code units: its text and the code of a field,
-/// nothing for a bookmark, a mark of [`TEXT_BUFFER_MARK_LENGTH`] or nothing for a comment's
-/// anchor (its reference) as `counting` says, and a mark for each other piece of content, such
+/// nothing for a bookmark, and a mark of [`TEXT_BUFFER_MARK_LENGTH`] for each other piece of content, such
 /// as a tab, a line break or a field's mark. Each kind of content is named, so that a new kind
 /// does not compile until it is counted.
-fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
+fn length_of(content: &Content) -> usize {
     match content {
-        Content::CommentAnchor(_) => counting.settings.comment_anchor_length(),
+        Content::Text(text) | Content::FieldCode(text) => text.encode_utf16().count(),
         // A value that Word computes counts as its field's stored result, which the reader
-        // leaves as buffer-only characters, on a target that counts the marks of fields.
+        // leaves as buffer-only characters.
+        // quirk: FieldBuffer::MarksAndCode (src/quirks.rs)
         Content::PageNumber
         | Content::PageCount
         | Content::Date(_)
@@ -408,9 +402,8 @@ fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
         | Content::StyleRef(_)
         | Content::PageRef(_)
         | Content::NumberRef(_)
-        | Content::If(_) => counting.settings.computed_value_length(),
-        Content::Text(text) | Content::FieldCode(text) => text.encode_utf16().count(),
-        Content::Bookmark(_)
+        | Content::If(_)
+        | Content::Bookmark(_)
         | Content::FieldMark
         | Content::HyperlinkEdge
         | Content::ControlEdge
@@ -435,7 +428,9 @@ fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
         | Content::DropDown(_)
         | Content::DropDownMark(_)
         | Content::Bidi(_) => 0,
-        Content::Tab
+        // quirk: CommentBuffer::ReferenceMark (src/quirks.rs)
+        Content::CommentAnchor(_)
+        | Content::Tab
         | Content::PositionTab { .. }
         | Content::LineBreak
         | Content::ClearingBreak
@@ -461,10 +456,18 @@ fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
 #[cfg(test)]
 mod tests {
     use crate::body::{Block, Body, Content, Paragraph, Run};
-    use crate::quirks::{BodyFieldResults, CommentBuffer, FieldBuffer};
+    use crate::quirks::BodyFieldResults;
     use crate::reader::PartReader;
     use crate::reader::settings::ReaderSettings;
     use f_office_xml::{Document, Limits};
+
+    /// The count of a story without relationships.
+    fn text_only() -> super::Counting<'static> {
+        super::Counting {
+            settings: ReaderSettings::base(),
+            target: &|_| 0,
+        }
+    }
 
     /// A paragraph of runs of `x` with these lengths.
     fn paragraph(lengths: &[usize]) -> Block {
@@ -478,16 +481,6 @@ mod tests {
                 .collect(),
             ..Paragraph::empty()
         })
-    }
-
-    /// F-Office's count before the hyperlink rule, with no relationships.
-    fn text_only() -> super::Counting<'static> {
-        super::Counting {
-            settings: ReaderSettings::base()
-                .with_fields(FieldBuffer::ResultOnly)
-                .with_comments(CommentBuffer::Nothing),
-            target: &|_| 0,
-        }
     }
 
     /// The runs of each paragraph that start a buffer.
@@ -646,9 +639,7 @@ mod tests {
             (link(470), 41),
         ];
         let counting = super::Counting {
-            settings: ReaderSettings::base()
-                .with_fields(FieldBuffer::MarksAndCode)
-                .with_comments(CommentBuffer::Nothing),
+            settings: ReaderSettings::base(),
             target: &|_| 0,
         };
         for (case, count) in cases {
@@ -712,9 +703,7 @@ mod tests {
             ),
         ];
         let counting = super::Counting {
-            settings: ReaderSettings::base()
-                .with_fields(FieldBuffer::MarksAndCode)
-                .with_comments(CommentBuffer::Nothing),
+            settings: ReaderSettings::base(),
             target: &|id| {
                 if id == "rId9" {
                     super::address_characters("http://a.b/#xy")
@@ -772,9 +761,7 @@ mod tests {
             ),
         ];
         let counting = super::Counting {
-            settings: ReaderSettings::base()
-                .with_fields(FieldBuffer::MarksAndCode)
-                .with_comments(CommentBuffer::Nothing),
+            settings: ReaderSettings::base(),
             target: &|_| 0,
         };
         for (case, count) in cases {
@@ -874,8 +861,7 @@ mod tests {
     }
 
     /// The counts that Word gives for hyperlinks and fields on a target that counts a field's
-    /// marks and code, and F-Office's count before the rule, which counts a field's result
-    /// alone and a hyperlink's text alone.
+    /// marks and code.
     #[test]
     fn counts_fields_and_hyperlinks_as_the_quirk_says() {
         let link = |attributes: &str, runs: &str| {
@@ -887,41 +873,33 @@ mod tests {
         let simple_page =
             r#"<w:p><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>"#;
         let cases = [
-            (link(r#"w:anchor="a""#, ham), 27, 4),
-            (link(r#"w:anchor="none""#, ham), 30, 4),
-            (link(r#"w:anchor="abcdefghijklmnop""#, ham), 42, 4),
-            (link(r#"r:id="rId9""#, ham), 34, 4),
-            (link(r#"w:anchor="none" w:tooltip="tip""#, ham), 39, 4),
-            (link(r#"w:anchor="none" w:history="1""#, ham), 27, 4),
-            (link(r#"w:anchor="none" w:tgtFrame="_blank""#, ham), 42, 4),
+            (link(r#"w:anchor="a""#, ham), 27),
+            (link(r#"w:anchor="none""#, ham), 30),
+            (link(r#"w:anchor="abcdefghijklmnop""#, ham), 42),
+            (link(r#"r:id="rId9""#, ham), 34),
+            (link(r#"w:anchor="none" w:tooltip="tip""#, ham), 39),
+            (link(r#"w:anchor="none" w:history="1""#, ham), 27),
+            (link(r#"w:anchor="none" w:tgtFrame="_blank""#, ham), 42),
             (
                 link(
                     r#"w:anchor="none""#,
                     "<w:r><w:t>Ha</w:t></w:r><w:r><w:t>m</w:t></w:r>",
                 ),
                 30,
-                4,
             ),
-            (field.to_owned(), 29, 4),
-            (page.to_owned(), 11, 2),
-            (simple_page.to_owned(), 11, 2),
+            (field.to_owned(), 29),
+            (page.to_owned(), 11),
+            (simple_page.to_owned(), 11),
         ];
         // The address of `rId9` has 11 characters.
         let counting = super::Counting {
-            settings: ReaderSettings::base()
-                .with_fields(FieldBuffer::MarksAndCode)
-                .with_comments(CommentBuffer::Nothing),
+            settings: ReaderSettings::base(),
             target: &|id| if id == "rId9" { 11 } else { 0 },
         };
-        for (between, field_count, text_count) in cases {
+        for (between, field_count) in cases {
             assert_eq!(
                 trailing_run_start(&between, &counting),
                 [82 - field_count],
-                "{between}"
-            );
-            assert_eq!(
-                trailing_run_start(&between, &text_only()),
-                [82 - text_count],
                 "{between}"
             );
         }
@@ -933,9 +911,7 @@ mod tests {
     #[test]
     fn counts_a_deleted_run_as_the_same_run_live() {
         let counting = super::Counting {
-            settings: ReaderSettings::base()
-                .with_fields(FieldBuffer::MarksAndCode)
-                .with_comments(CommentBuffer::ReferenceMark),
+            settings: ReaderSettings::base(),
             target: &|_| 0,
         };
         let alternate = format!(
@@ -973,12 +949,6 @@ mod tests {
     /// the marks of its range nothing, beside 3 letters and the paragraph's end.
     #[test]
     fn counts_a_comment_reference_as_a_mark() {
-        let counting = super::Counting {
-            settings: text_only()
-                .settings
-                .with_comments(CommentBuffer::ReferenceMark),
-            ..text_only()
-        };
         let letters = "<w:r><w:t>Ham</w:t></w:r>";
         let reference = |id: u32| format!(r#"<w:r><w:commentReference w:id="{id}"/></w:r>"#);
         let range =
@@ -990,9 +960,7 @@ mod tests {
             (range.clone(), 4),
             (format!("{letters}{}{}", reference(1), reference(2)), 6),
         ] {
-            assert_eq!(count_after(&case, &counting), Some(word), "{case}");
-            // F-Office's count before the rule leaves the reference out.
-            assert_eq!(count_after(&case, &text_only()), Some(4), "{case}");
+            assert_eq!(count_after(&case, &text_only()), Some(word), "{case}");
         }
     }
 

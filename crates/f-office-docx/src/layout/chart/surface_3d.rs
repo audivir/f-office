@@ -316,11 +316,10 @@ impl Layout<'_> {
         if chart.plot_place == PlotPlace::Automatic {
             plot.right -= ser_room;
         }
-        let context = self.context;
         let (axis, twin) = if is_top_down(scene) {
             (axis, plot)
         } else {
-            decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
+            decisions::chart_axis_room((axis, plot), |(axis, plot)| {
                 let line = self.chart_line(chart, chart.value_label_size)?;
                 let m = moved(self.counted_3d_plot(chart, (&axis, plot), frame)?);
                 let front_h = scene_front_height(chart, scene, m)?;

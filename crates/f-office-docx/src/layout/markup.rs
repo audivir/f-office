@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use f_office_paint::{Item, Point, Rect, Rgb};
-use f_office_units::scale::{LINE, TENTHS};
+use f_office_units::scale::LINE;
 use f_office_units::{Length, div_round, div_round_i128};
 
 use super::Layout;
@@ -16,7 +16,7 @@ mod formats;
 mod round;
 mod stack;
 mod words;
-use super::decisions::{BracketBar, MarkupFit};
+use super::decisions::BracketBar;
 use crate::body::{Block, Content, ParagraphId, Run};
 use crate::comments::Comments;
 use crate::grid::{DOT, Device, Rounding};
@@ -27,10 +27,8 @@ use crate::styles::Styles;
 use f_office_fonts::FontId;
 
 use crate::params::{
-    BALLOON_BOTTOM, BALLOON_PADDING, BALLOON_SIZE, BALLOON_START, BALLOON_TOP, BALLOON_WIDTH,
-    MARKUP_FORM_SCALE_STEPS as FORM_STEPS, MARKUP_GRAY_START as GRAY_START,
-    MARKUP_PAPER_MARGIN as PAPER_MARGIN, MARKUP_REACH, MARKUP_SCALE_STEPS as STEPS,
-    MARKUP_TOP_OFFSET as TOP_OFFSET_TENTHS, MARKUP_X_PIVOT as X_PIVOT, MORE_BUTTON_WIDTH,
+    BALLOON_PADDING, BALLOON_SIZE, BALLOON_TOP, MARKUP_FORM_SCALE_STEPS as FORM_STEPS,
+    MARKUP_REACH, MORE_BUTTON_WIDTH,
 };
 
 /// The style whose size balloon text has.
@@ -435,58 +433,28 @@ pub(super) struct Transform {
 
 impl Transform {
     /// The transform of a page of a width and height with a text column that ends at `right`,
-    /// fitted on its paper as `fit` says. The page and the markup area reach `MARKUP_REACH`
-    /// right of the text column.
+    /// fitted on its paper, a form `across` wide and `down` high. The page and the markup area
+    /// reach `MARKUP_REACH` right of the text column.
     fn of(
         device: &Device,
-        fit: MarkupFit,
-        (width, height): (Length, Length),
+        (across, down): (Length, Length),
+        height: Length,
         right: Length,
     ) -> Self {
-        let (width, height) = (device.snap(width), device.snap(height));
+        let height = device.snap(height);
         let span = (right + dots(MARKUP_REACH)).units().max(1);
-        match fit {
-            MarkupFit::PageInSteps => Self::in_steps(device, (width, height), span),
-            // The span fills the form's width at the nearest whole step of the scale, from the
-            // paper's left edge, and the page is centered on the form's height at the unrounded
-            // fit, as `PageInSteps` centers it.
-            MarkupFit::FormWidth {
-                form: (across, down),
-            } => {
-                let steps = div_round(across.units() * FORM_STEPS, span);
-                let top = div_round_i128(
-                    i128::from(down.units()) * i128::from(span)
-                        - i128::from(height.units()) * i128::from(across.units()),
-                    2 * i128::from(span),
-                );
-                Self {
-                    scale: (steps, FORM_STEPS),
-                    x0: Length::ZERO,
-                    y0: Length::from_units(i64::try_from(top).unwrap_or(0)),
-                }
-            }
-        }
-    }
-
-    /// The transform of a page on itself: Word fits the page and the markup area, `span`
-    /// half-EMUs wide, into the paper's width, less a margin, at a scale that is a whole number
-    /// of steps below the fit, and centers the page on the paper's height at the fit itself.
-    /// The fit and the top count in `i128`.
-    fn in_steps(device: &Device, (width, height): (Length, Length), span: i64) -> Self {
-        let fit = (
-            i128::from((width - dots(PAPER_MARGIN)).units()),
-            i128::from(span),
+        // The span fills the form's width at the nearest whole step of the scale, from the
+        // paper's left edge, and the page is centered on the form's height at the unrounded fit.
+        let steps = div_round(across.units() * FORM_STEPS, span);
+        let top = div_round_i128(
+            i128::from(down.units()) * i128::from(span)
+                - i128::from(height.units()) * i128::from(across.units()),
+            2 * i128::from(span),
         );
-        let steps = i64::try_from(i128::from(STEPS) * fit.0 / fit.1).unwrap_or(STEPS);
-        let h = i128::from(height.units());
-        let tenths = i128::from(TENTHS);
-        let numerator =
-            h * (fit.1 - fit.0) * tenths + i128::from(TOP_OFFSET_TENTHS * DOT) * 2 * fit.1;
-        let top = i64::try_from(numerator / (2 * tenths * fit.1)).unwrap_or(0);
         Self {
-            scale: (steps, STEPS),
-            x0: dots(div_round(X_PIVOT * (STEPS - steps), STEPS)),
-            y0: device.snap(Length::from_units(top)),
+            scale: (steps, FORM_STEPS),
+            x0: Length::ZERO,
+            y0: Length::from_units(i64::try_from(top).unwrap_or(0)),
         }
     }
 
@@ -660,36 +628,24 @@ impl Layout<'_> {
             // itself keeps its exact size for the target's PDF writer.
             let (width, height) = (self.device.snap(width), self.device.snap(height));
             let right = self.device.snap(width - section.right);
-            let fit = super::decisions::markup_fit(
-                &self.context.quirks,
+            // quirk: MarkupPaper::FormWidth (src/quirks.rs)
+            let form = crate::params::PAPER_FORM_CLASS_RULE.paper(
                 (width, height),
                 section.orientation,
                 self.device.dot_size().dots_per_inch(),
             );
-            let t = Transform::of(&self.device, fit, (width, height), right);
+            let t = Transform::of(&self.device, form, height, right);
             fills.push(self.fill_items(&fill_index, index, Some(t)));
+            let round = super::decisions::round_balloons();
             let gray = (
-                right + dots(GRAY_START),
+                right + round.gray_start,
                 Length::ZERO,
-                dots(MARKUP_REACH - GRAY_START),
+                dots(MARKUP_REACH) - round.gray_start,
                 height,
             );
-            let round = super::decisions::round_balloons(&self.context.quirks);
-            let gray = match round {
-                None => gray,
-                Some(round) => (
-                    right + round.gray_start,
-                    Length::ZERO,
-                    dots(MARKUP_REACH) - round.gray_start,
-                    height,
-                ),
-            };
             let mut items = vec![fill(gray, GRAY)];
             let page = (index, right, &section);
-            items.extend(match round {
-                None => self.balloons(page, &balloon_index, &labels),
-                Some(round) => self.round_balloons(page, &balloon_index, &labels, (t, round)),
-            });
+            items.extend(self.round_balloons(page, &balloon_index, &labels, (t, round)));
             fronts.push((items, t));
         }
         // The records of each page's lines go with their glyphs, in one pass over all lines.
@@ -856,53 +812,6 @@ impl Layout<'_> {
         found
     }
 
-    /// The square balloons of a page whose text column ends at `right`, from the top down. A
-    /// balloon starts at the top of its anchor's line, or below the balloon above it, and the
-    /// page's margins move and cut the stack ([`stack::stack`]).
-    fn balloons(
-        &mut self,
-        (page, right, section): (usize, Length, &crate::body::Section),
-        by_page: &PageBalloonsIndex,
-        labels: &[String],
-    ) -> Vec<Item> {
-        let mut items = Vec::new();
-        let left = right + dots(BALLOON_START);
-        let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
-        let column = balloon_column(section, (left, dots(BALLOON_WIDTH - 2 * BALLOON_PADDING)));
-        let room = stack::Room {
-            top: section.top,
-            bottom: section.height - section.bottom,
-            above: dots(BALLOON_TOP),
-            below: dots(BALLOON_BOTTOM),
-            gap: Length::ZERO,
-        };
-        for Stacked {
-            balloon,
-            top,
-            text,
-            end,
-            ..
-        } in self.stacked_balloons((page, by_page, labels), &column, (room, None))
-        {
-            let end = end + room.below;
-            let balloon_box = (left, top, dots(BALLOON_WIDTH), end - top);
-            if draw_connectors {
-                items.extend(connector_line(
-                    &self.device,
-                    right,
-                    left,
-                    balloon.anchor.top,
-                    top,
-                    balloon.line,
-                ));
-            }
-            items.push(fill(balloon_box, balloon.fill));
-            items.extend(outline(&self.device, balloon_box, balloon.line));
-            items.extend(text);
-        }
-        items
-    }
-
     /// The round balloons of a page whose text column ends at `right` and that the paper holds
     /// by `t`, from the top down, at the places `round`. A balloon's line starts at the top of
     /// its anchor's line, or the places' gap below the line of the balloon above it, and the
@@ -977,9 +886,6 @@ impl Layout<'_> {
     /// [`BalloonShape::Round`](crate::quirks::BalloonShape::Round): each line keeps its start,
     /// and each glyph follows the one before it by that one's width in whole paper dots.
     pub(super) fn on_paper(&self, mut text: Vec<Item>, t: Transform) -> Vec<Item> {
-        if super::decisions::round_balloons(&self.context.quirks).is_none() {
-            return text;
-        }
         let Some(size) = self.balloon_size() else {
             return text;
         };
@@ -1098,8 +1004,7 @@ impl Layout<'_> {
             .by_id
             .get(id)
             .filter(|c| !c.hidden)?;
-        let form = super::decisions::comment_label(&self.context.quirks);
-        let props = self.label_props(form.family);
+        let props = self.label_props(super::decisions::SEGOE_UI);
         let blocks = balloon_blocks(&comment.blocks, props.size.unwrap_or(BALLOON_SIZE));
         let label = format!(
             "Commented [{}{}]: ",
@@ -1107,7 +1012,8 @@ impl Layout<'_> {
             labels.get(index.get()).map_or("", String::as_str)
         );
         let run = Run {
-            label: form.label,
+            // quirk: CommentLabel::SegoeLabel (src/quirks.rs)
+            label: true,
             ..text_run(props, label)
         };
         let mut blocks = blocks;
@@ -1126,7 +1032,7 @@ impl Layout<'_> {
 
     /// The text of the balloon of a deleted table cell: the label "Deleted Cells".
     fn cell_balloon_text(&self) -> Vec<Block> {
-        let props = self.label_props(super::decisions::comment_label(&self.context.quirks).family);
+        let props = self.label_props(super::decisions::SEGOE_UI);
         let size = props.size.unwrap_or(BALLOON_SIZE);
         let runs = vec![text_run(props, "Deleted Cells".to_owned())];
         balloon_blocks(&[self.label_paragraph(runs)], size)
@@ -1199,19 +1105,13 @@ pub(crate) struct BalloonKinds {
 /// text, and the words of a change of formatting's balloon where the target shows those
 /// balloons. Their family is one that the document need not name, such as the one that Word for
 /// Windows writes its own text in, so the fonts that a document needs hold it too.
-pub(crate) fn balloon_text_props(
-    styles: &Styles,
-    quirks: &crate::quirks::Quirks,
-    kinds: BalloonKinds,
-) -> Vec<RunProps> {
-    let label = (kinds.labels).then(|| super::decisions::comment_label(quirks).family);
+pub(crate) fn balloon_text_props(styles: &Styles, kinds: BalloonKinds) -> Vec<RunProps> {
+    let label = (kinds.labels).then_some(super::decisions::SEGOE_UI);
     let format = (kinds.formats)
-        .then(|| super::decisions::format_balloon_font(quirks))
-        .flatten();
-    let button = (kinds.labels)
-        .then(|| super::decisions::round_balloons(quirks))
-        .flatten()
-        .map(|round| button_props(round.button_face));
+        // quirk: FormatBalloons::Shown (src/quirks.rs)
+        .then_some(super::decisions::SEGOE_UI);
+    let button =
+        (kinds.labels).then(|| button_props(super::decisions::round_balloons().button_face));
     (label.into_iter().chain(format))
         .map(|family| label_props(styles, family))
         .chain(button)
@@ -1384,58 +1284,9 @@ const BALLOON: super::Story = super::Story {
     list_start: None,
 };
 
-/// Connects a comment anchor at the text column's right edge `right` to the balloon's left edge
-/// `left`, stepping vertically at the gray markup area boundary when the balloon sits below or
-/// above its anchor line.
-fn connector_line(
-    device: &Device,
-    right: Length,
-    left: Length,
-    anchor: Length,
-    balloon_top: Length,
-    color: Rgb,
-) -> Vec<Item> {
-    let stroke = device.dots(1);
-    let y_anchor = anchor + dots(BALLOON_TOP);
-    let y_balloon = balloon_top + dots(BALLOON_TOP);
-    let width = left - right;
-    if width <= Length::ZERO {
-        return Vec::new();
-    }
-    if y_balloon == y_anchor {
-        return vec![fill((right, y_anchor, width, stroke), color)];
-    }
-    let elbow = right + dots(GRAY_START);
-    let left_run = (elbow - right).max(Length::ZERO);
-    let right_run = (left - elbow).max(Length::ZERO);
-    let (high, low) = (y_anchor.min(y_balloon), y_anchor.max(y_balloon));
-    vec![
-        fill((right, y_anchor, left_run, stroke), color),
-        fill((elbow, high, stroke, low - high + stroke), color),
-        fill((elbow, y_balloon, right_run, stroke), color),
-    ]
-}
-
-/// The outline of a balloon: four lines of one device dot.
-fn outline(
-    device: &Device,
-    (x, y, width, height): (Length, Length, Length, Length),
-    color: Rgb,
-) -> Vec<Item> {
-    let line = device.dots(1);
-    vec![
-        fill((x, y, width, line), color),
-        fill((x, y + height - line, width, line), color),
-        fill((x, y, line, height), color),
-        fill((x + width - line, y, line, height), color),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        Anchor, AnchorLine, CellAnchor, CommentMarkup, MarkupFit, Transform, balloon_blocks,
-    };
+    use super::{Anchor, AnchorLine, CellAnchor, CommentMarkup, Transform, balloon_blocks};
     use crate::body::{Block, Content, Paragraph, Run};
     use crate::comments::{Comment, Comments};
     use crate::grid::DOT;
@@ -1456,28 +1307,14 @@ mod tests {
         at: None,
     };
 
-    /// The scale steps, x offset and top of a page that prints on itself, in device dots, from
-    /// its size and right margin in twips.
-    fn transform(width: i64, height: i64, right: i64) -> (i64, i64, i64) {
-        let twips = |n: i64| Length::from_units(n * TWIP);
-        let t = Transform::of(
-            &crate::grid::base_device(),
-            MarkupFit::PageInSteps,
-            (twips(width), twips(height)),
-            twips(width - right),
-        );
-        assert_eq!(t.scale.1, 300);
-        (t.scale.0, t.x0.units() / DOT, t.y0.units() / DOT)
-    }
-
     /// The transform of a page of a size and right margin in twips that fills the width of the
     /// paper form `form`.
     fn on_form(width: i64, height: i64, right: i64, form: (Length, Length)) -> Transform {
         let twips = |n: i64| Length::from_units(n * TWIP);
         Transform::of(
             &crate::grid::base_device(),
-            MarkupFit::FormWidth { form },
-            (twips(width), twips(height)),
+            form,
+            twips(height),
             twips(width - right),
         )
     }
@@ -1500,18 +1337,6 @@ mod tests {
         let narrow = on_form(8_640, 15_840, 1_440, a4);
         assert_eq!(narrow.scale, (570, 600));
         assert_eq!(narrow.y0, Length::from_units(1_133_379));
-    }
-
-    #[test]
-    fn fits_the_page_and_the_markup_area_into_the_paper() {
-        // US Letter with right margins of 1, 0.75 and 1.25 inches, A4, and A4 landscape, as
-        // Word's PDFs draw them.
-        assert_eq!(transform(12_240, 15_840, 1_440), (224, 4, 416));
-        assert_eq!(transform(12_240, 15_840, 1_080), (219, 4, 443));
-        assert_eq!(transform(12_240, 15_840, 1_800), (229, 4, 388));
-        assert_eq!(transform(11_906, 16_838, 1_440), (223, 4, 452));
-        assert_eq!(transform(16_838, 11_906, 1_440).0, 241);
-        assert_eq!(transform(16_838, 11_906, 1_440).1, 3);
     }
 
     #[test]
@@ -1724,32 +1549,6 @@ mod tests {
         assert_eq!(tops, [30, 20]);
     }
 
-    #[test]
-    fn connector_line_draws_straight_and_stepped_elbows() {
-        let device = crate::grid::base_device();
-        let right = Length::from_points(540).unwrap();
-        let left = right + super::dots(super::BALLOON_START);
-        let anchor = Length::from_points(100).unwrap();
-        let straight = super::connector_line(
-            &device,
-            right,
-            left,
-            anchor,
-            anchor,
-            super::rgb(crate::params::BALLOON_LINE),
-        );
-        assert_eq!(straight.len(), 1);
-        let stepped = super::connector_line(
-            &device,
-            right,
-            left,
-            anchor,
-            Length::from_points(140).unwrap(),
-            super::rgb(crate::params::BALLOON_LINE),
-        );
-        assert_eq!(stepped.len(), 3);
-    }
-
     /// The items of the first page of a document of one comment, whose text, paragraph mark and
     /// anchor are in Arial, on `target` with all markup and the quirks' variants `overrides`, in
     /// the fonts `fonts`.
@@ -1820,20 +1619,18 @@ mod tests {
     }
 
     /// The lowest point of the shapes but the markup area on the first page of [`comment_page`]
-    /// in the variant `variant` of `CommentLabel`, where the faces of `family` reach `ascent`
+    /// where the faces of `family` reach `ascent`
     /// and `descent` units of the em's 1000: the bottom of the comment's balloon.
     fn balloon_bottom(
         target: crate::profile::testing::Machine,
-        variant: &str,
         (family, ascent, descent): (&'static str, u16, u16),
     ) -> Length {
-        let overrides = target.overrides().with_quirk("CommentLabel", variant);
         let fonts = crate::layout::testing::Heights {
             family,
             ascent,
             descent,
         };
-        comment_page(target, overrides, &fonts)
+        comment_page(target, target.overrides(), &fonts)
             .iter()
             .filter_map(|item| match item {
                 Item::Rect(rect) if rect.color != super::GRAY => Some(rect.y + rect.height),
@@ -1845,19 +1642,12 @@ mod tests {
     }
 
     #[test]
-    fn sizes_a_balloons_line_by_its_labels_ascent_and_by_its_descent_only_where_it_is_text() {
-        let forms = [
-            ("SegoeLabel", "Segoe UI", false),
-            ("TimesText", "Times New Roman", true),
-        ];
+    fn sizes_a_balloons_line_by_its_labels_ascent_and_not_by_its_descent() {
         for target in crate::profile::testing::Machine::all() {
-            for (variant, family, descent_counts) in forms {
-                let plain = balloon_bottom(target, variant, (family, 800, 200));
-                let tall = balloon_bottom(target, variant, (family, 1_000, 200));
-                let deep = balloon_bottom(target, variant, (family, 800, 400));
-                assert!(tall > plain, "{target:?} {variant}: {tall:?} {plain:?}");
-                assert_eq!(deep > plain, descent_counts, "{target:?} {variant}");
-            }
+            let bottom = |ascent, descent| balloon_bottom(target, ("Segoe UI", ascent, descent));
+            let (plain, tall, deep) = (bottom(800, 200), bottom(1_000, 200), bottom(800, 400));
+            assert!(tall > plain, "{target:?}: {tall:?} {plain:?}");
+            assert_eq!(deep, plain, "{target:?}");
         }
     }
 
@@ -1895,34 +1685,25 @@ mod tests {
         // text ends at the page's bottom margin ends above the paper's bottom.
         let paper = Length::from_units(11 * Length::UNITS_PER_INCH);
         for target in crate::profile::testing::Machine::all() {
-            for (shape, button) in [("Round", (1, 3)), ("Square", (0, 0))] {
-                let overrides = target
-                    .overrides()
-                    .with_quirk("BalloonShape", shape)
-                    .with_quirk("CommentLabel", "SegoeLabel");
-                let fonts = &crate::layout::testing::Fake;
-                let short = comment_page_of(target, overrides.clone(), fonts, 1);
-                let long = comment_page_of(target, overrides, fonts, 200);
-                assert!(
-                    lowest_baseline(&long) < paper,
-                    "{target:?} {shape}: {:?}",
-                    lowest_baseline(&long)
-                );
-                assert!(lowest_baseline(&long) > lowest_baseline(&short));
-                assert_eq!(button_parts(&short), (0, 0), "{target:?} {shape}");
-                assert_eq!(button_parts(&long), button, "{target:?} {shape}");
-            }
+            let overrides = target.overrides();
+            let fonts = &crate::layout::testing::Fake;
+            let short = comment_page_of(target, overrides.clone(), fonts, 1);
+            let long = comment_page_of(target, overrides, fonts, 200);
+            assert!(
+                lowest_baseline(&long) < paper,
+                "{target:?}: {:?}",
+                lowest_baseline(&long)
+            );
+            assert!(lowest_baseline(&long) > lowest_baseline(&short));
+            assert_eq!(button_parts(&short), (0, 0), "{target:?}");
+            assert_eq!(button_parts(&long), (1, 3), "{target:?}");
         }
     }
 
     #[test]
     fn leaves_the_room_above_a_round_balloons_first_line_below_its_last_line() {
         for target in crate::profile::testing::Machine::all() {
-            let overrides = target
-                .overrides()
-                .with_quirk("BalloonShape", "Round")
-                .with_quirk("CommentLabel", "SegoeLabel");
-            let items = comment_page(target, overrides, &crate::layout::testing::Fake);
+            let items = comment_page(target, target.overrides(), &crate::layout::testing::Fake);
             // The balloon's fill is the filled path that starts highest: the connector starts
             // below the balloon's top.
             let fill = items

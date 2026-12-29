@@ -251,8 +251,7 @@ impl Layout<'_> {
     /// another alignment whose free space is negative only because its glyphs fit narrower than
     /// they draw (it fits at the widths of the fit test, [`Line::tested_width`]) shrinks its
     /// spaces by the overrun too, so that it fills its width. An overfull line of a right-to-left
-    /// paragraph, whose spaces take none of its negative free space, moves as
-    /// [`decisions::overfull_right_to_left_offset`] says.
+    /// paragraph, whose spaces take none of its negative free space, moves by that space.
     pub(super) fn alignment_and_shift(
         &self,
         line: &Line,
@@ -303,7 +302,8 @@ impl Layout<'_> {
         let spaces_take =
             shift.spread != Length::ZERO && adjusted_spaces(line, shift.spread).is_some();
         if props.flags().bidi && free < Length::ZERO && !spaces_take {
-            shift.offset = decisions::overfull_right_to_left_offset(&self.context.quirks, free);
+            // quirk: OverfullLineSide::StartSide (src/quirks.rs)
+            shift.offset = free;
         }
         (alignment, shift)
     }

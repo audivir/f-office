@@ -29,8 +29,8 @@ use crate::chart::MissingFlags;
 use crate::ns::{V, W};
 use crate::props::{ListRef, ParaProps};
 use crate::reader::settings::{
-    BorderStyles, FontSizes, LineKinds, ListLevels, NaryLimits, NumberFormats, OwnShadings,
-    TextChildren, TurnedPictures, VmlSizes,
+    BorderStyles, FontSizes, ListLevels, NaryLimits, NumberFormats, OwnShadings, TextChildren,
+    VmlSizes,
 };
 use crate::styles::Styles;
 use crate::warnings::{
@@ -153,15 +153,6 @@ pub(crate) struct PartReader<'d> {
     /// target reads it, for a part of a document ([`crate::parts::read_with`]), and with only a
     /// fill replacing an inherited one for other readers.
     own_shadings: OwnShadings,
-    /// How the part's target draws the kinds of underline and the double line through the text,
-    /// which the reader warns of where the target draws another form: as the document's target
-    /// draws them, for a part of a document ([`crate::parts::read_with`]), and every one as a
-    /// single line for other readers.
-    line_kinds: LineKinds,
-    /// How the part draws a picture whose shape is rotated, and the box that it takes: as the
-    /// document's target does, for a part of a document ([`crate::parts::read_with`]), and by
-    /// whole quarter turns in the frame's room for other readers.
-    turned_pictures: TurnedPictures,
     /// Where the part places the limits of an n-ary operator: as the document's target does,
     /// for a part of a document ([`crate::parts::read_with`]), and at F-Office's fixed places,
     /// without the content of hidden limits, for other readers.
@@ -266,8 +257,6 @@ impl<'d> PartReader<'d> {
             text_children: TextChildren::default(),
             border_styles: BorderStyles::default(),
             own_shadings: OwnShadings::default(),
-            line_kinds: LineKinds::default(),
-            turned_pictures: TurnedPictures::default(),
             nary_limits: NaryLimits::default(),
             text_store: crate::TextStore::PackageMarkup,
             saved_date_picture: None,
@@ -468,8 +457,6 @@ impl<'d> PartReader<'d> {
             .with_text_children(self.text_children)
             .with_border_styles(self.border_styles)
             .with_own_shadings(self.own_shadings)
-            .with_line_kinds(self.line_kinds)
-            .with_turned_pictures(self.turned_pictures)
             .with_nary_limits(self.nary_limits)
             .with_text_store(self.text_store)
             .with_saved_date_picture(self.saved_date_picture)
@@ -659,31 +646,6 @@ impl<'d> PartReader<'d> {
     /// How the part reads a shading that can replace an inherited fill.
     pub(crate) const fn own_shadings(&self) -> OwnShadings {
         self.own_shadings
-    }
-
-    /// The reader, whose target draws the kinds of underline and the double line through the
-    /// text as `kinds` says.
-    #[must_use]
-    pub(crate) const fn with_line_kinds(mut self, kinds: LineKinds) -> Self {
-        self.line_kinds = kinds;
-        self
-    }
-
-    /// How the part's target draws the kinds of underline and the double line through the text.
-    pub(crate) const fn line_kinds(&self) -> LineKinds {
-        self.line_kinds
-    }
-
-    /// The reader, which draws a picture whose shape is rotated as `turns` says.
-    #[must_use]
-    pub(crate) const fn with_turned_pictures(mut self, turns: TurnedPictures) -> Self {
-        self.turned_pictures = turns;
-        self
-    }
-
-    /// How the part draws a picture whose shape is rotated, and the box that it takes.
-    pub(crate) const fn turned_pictures(&self) -> TurnedPictures {
-        self.turned_pictures
     }
 
     /// The reader, which places the limits of an n-ary operator as `limits` says.

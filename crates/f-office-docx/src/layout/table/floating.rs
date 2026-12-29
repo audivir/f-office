@@ -317,8 +317,7 @@ impl Layout<'_> {
     /// The alignment across of a floating table placed by `place` on the current page, with
     /// inside and outside as the start or the end of the page.
     pub(super) fn align_across(&self, place: TablePlacement) -> Option<Align> {
-        decisions::TableRules::of(&self.context.quirks)
-            .across_align(place.x_align, place.x)
+        crate::layout::decisions::TableRules::across_align(place.x_align, place.x)
             .map(|align| align.on_page(self.current_page_is_even()))
     }
 

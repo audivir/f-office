@@ -3,8 +3,8 @@ use crate::enumerations::assert_names;
 use crate::ns::{A, PIC, R, V, W, WP};
 use crate::quirks::{
     BodyFieldResults, ContinuousSectionEnd, ElementsInText, HeaderFieldResults, NumberForms,
-    PageWithoutSection, ParagraphsInText, RepeatedNoteId, SavedDateWithoutPicture, SectionEndFoot,
-    SmallPageSides, SnapToCharsGrid, VerticalSection,
+    PageWithoutSection, ParagraphsInText, RepeatedNoteId, SavedDateWithoutPicture, SmallPageSides,
+    SnapToCharsGrid, VerticalSection,
 };
 use crate::reader::PartReader;
 use crate::warnings::ReadAs;
@@ -816,7 +816,7 @@ fn keeps_a_section_end_of_spaces_marks_and_breaks_empty() {
 fn stays_at_foot(
     xml: &str,
     mode: crate::mode::CompatibilityMode,
-    (ends, foot): (ContinuousSectionEnd, SectionEndFoot),
+    ends: ContinuousSectionEnd,
 ) -> Vec<bool> {
     let doc = Document::parse(
         format!(r#"<w:body xmlns:w="{W}">{xml}</w:body>"#).as_bytes(),
@@ -829,8 +829,7 @@ fn stays_at_foot(
         (
             crate::reader::settings::ReaderSettings::base()
                 .with_body_results(BodyFieldResults::ComputesFields)
-                .with_section_ends(ends)
-                .with_section_end_foot(foot),
+                .with_section_ends(ends),
             crate::mode::ModeRules::of(mode),
         ),
     );
@@ -847,7 +846,6 @@ fn stays_at_foot(
 fn keeps_an_empty_section_end_with_its_line_before_a_continuous_section_on_its_page() {
     use crate::mode::CompatibilityMode::{Mode14, Mode15};
     use ContinuousSectionEnd::{KeepsSpacesWithoutLine, OnlyBlockKeepsLine};
-    use SectionEndFoot::{Moves, Stays};
     let continuous = r#"<w:sectPr><w:type w:val="continuous"/></w:sectPr>"#;
     let end = |inner: &str| format!("<w:p><w:pPr>{continuous}</w:pPr>{inner}</w:p>");
     let text = "<w:p><w:r><w:t>A</w:t></w:r></w:p>";
@@ -867,14 +865,13 @@ fn keeps_an_empty_section_end_with_its_line_before_a_continuous_section_on_its_p
     // The section's only empty block and, in mode 15, the empty paragraph after the table keep
     // their lines, and stay; the continuous section end has none, and text moves.
     let kept = vec![false, false, true, true, false, false];
-    assert_eq!(stays(Mode15, (KeepsSpacesWithoutLine, Stays)), kept);
+    assert_eq!(stays(Mode15, KeepsSpacesWithoutLine), kept);
     let after_table = vec![false, false, true, false, false, false];
-    assert_eq!(stays(Mode14, (KeepsSpacesWithoutLine, Stays)), after_table);
+    assert_eq!(stays(Mode14, KeepsSpacesWithoutLine), after_table);
     // Where the empty paragraph of a bookmark after a paragraph keeps its line, it stays too,
     // and the one after the table shows nothing.
     let bookmarked = vec![false, true, true, false, false, false];
-    assert_eq!(stays(Mode15, (OnlyBlockKeepsLine, Stays)), bookmarked);
-    assert_eq!(stays(Mode15, (KeepsSpacesWithoutLine, Moves)), [false; 6]);
+    assert_eq!(stays(Mode15, OnlyBlockKeepsLine), bookmarked);
 }
 
 #[test]
@@ -1428,7 +1425,7 @@ fn reads_a_page_border_of_a_picture_style_as_pieces_where_the_target_draws_them(
     )
     .unwrap();
     for target in crate::profile::testing::Machine::all() {
-        let (top, styles) = top_page_side(&doc, target);
+        let (top, _) = top_page_side(&doc, target);
         let side = super::PieceSide {
             style: crate::props::PieceStyle::DoubleWave,
             size: 8,
@@ -1437,14 +1434,10 @@ fn reads_a_page_border_of_a_picture_style_as_pieces_where_the_target_draws_them(
         };
         assert_eq!(
             top.and_then(super::PageSide::pieces),
-            styles.draws_pieces().then_some(side),
+            Some(side),
             "{target:?}"
         );
-        assert_eq!(
-            top.and_then(super::PageSide::line).is_some(),
-            !styles.draws_pieces(),
-            "{target:?}"
-        );
+        assert_eq!(top.and_then(super::PageSide::line), None, "{target:?}");
     }
 }
 
@@ -3078,7 +3071,7 @@ fn gives_a_simple_fields_value_no_direct_format_and_each_value_its_code_runs_sty
                     .any(|c| matches!(c, Content::PageNumber | Content::PageCount))
             })
             .unwrap();
-        let props = run.direct_props(true, false);
+        let props = run.direct_props(true);
         (
             run.character_style(true).map(str::to_owned),
             props.size,
@@ -3130,7 +3123,7 @@ fn takes_the_one_run_of_a_complex_fields_start_code_and_separator_as_its_code_ru
         .iter()
         .find(|run| run.content.contains(&Content::PageNumber))
         .unwrap();
-    let props = run.direct_props(true, false);
+    let props = run.direct_props(true);
     // Not the format of a simple field's value, which has no code run.
     assert_eq!((props.size, props.bold), (Some(16), Some(true)));
 }
@@ -3157,11 +3150,11 @@ fn keeps_the_style_and_direct_properties_of_the_code_run_in_a_page_reference() {
 #[test]
 fn gives_a_page_number_the_color_of_its_size_and_no_decorations_where_the_target_says_so() {
     use crate::props::Color;
-    use crate::quirks::{ComputedFieldDecorations as Decorations, ComputedFieldFormat as Format};
+    use crate::quirks::ComputedFieldFormat as Format;
     let (red, gray) = (Color::Rgb([255, 0, 0]), Color::Rgb([128, 128, 128]));
     let code = r#"<w:rPr><w:color w:val="FF0000"/></w:rPr>"#;
     let result = r#"<w:rPr><w:color w:val="808080"/><w:u w:val="single"/><w:strike/><w:highlight w:val="yellow"/></w:rPr>"#;
-    let shown = |instruction: &str, format: Format, decorations: Decorations| {
+    let shown = |instruction: &str, format: Format| {
         let parsed = body(&format!(
             r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r>{code}<w:instrText>{instruction}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r>{result}<w:t>9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
         ));
@@ -3174,23 +3167,16 @@ fn gives_a_page_number_the_color_of_its_size_and_no_decorations_where_the_target
                     .any(|c| matches!(c, Content::PageNumber | Content::PageCount))
             })
             .unwrap();
-        let props = run.direct_props(format == Format::CodeRun, decorations == Decorations::Drawn);
+        let props = run.direct_props(format == Format::CodeRun);
         let decorated =
             props.underline.is_some() || props.strike.is_some() || props.highlight.is_some();
         (props.color, decorated)
     };
-    let win = (Format::CodeRun, Decorations::Dropped);
-    assert_eq!(shown(" PAGE ", win.0, win.1), (Some(red), false));
-    assert_eq!(
-        shown(r" NUMPAGES \* CHARFORMAT ", win.0, win.1),
-        (Some(red), false)
-    );
-    assert_eq!(
-        shown(r" PAGE \* MERGEFORMAT ", win.0, win.1),
-        (Some(gray), false)
-    );
-    let kept = (Format::ResultRun, Decorations::Drawn);
-    assert_eq!(shown(" PAGE ", kept.0, kept.1), (Some(gray), true));
+    let win = Format::CodeRun;
+    assert_eq!(shown(" PAGE ", win), (Some(red), false));
+    assert_eq!(shown(r" NUMPAGES \* CHARFORMAT ", win), (Some(red), false));
+    assert_eq!(shown(r" PAGE \* MERGEFORMAT ", win), (Some(gray), false));
+    assert_eq!(shown(" PAGE ", Format::ResultRun), (Some(gray), false));
 }
 
 #[test]
@@ -3217,7 +3203,7 @@ fn gives_a_styleref_field_the_code_run_format_without_merge_format() {
             .iter()
             .find(|r| r.content.iter().any(|c| matches!(c, Content::StyleRef(_))))
             .unwrap();
-        let props = run.direct_props(true, false);
+        let props = run.direct_props(true);
         (props.bold, props.size)
     };
     let bold12 = r#"<w:rPr><w:b/><w:sz w:val="24"/></w:rPr>"#;
@@ -3269,7 +3255,7 @@ fn style_ref_edge_cases_split_code_lock_and_character_style() {
         r#"<w:r><w:t>X</w:t></w:r>"#,
         r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
     ));
-    let split_props = split.direct_props(true, false);
+    let split_props = split.direct_props(true);
     assert_eq!((split_props.bold, split_props.size), (Some(true), Some(24)));
 
     // Locked STYLEREF keeps its stored text and stored result formatting.
@@ -3286,7 +3272,7 @@ fn style_ref_edge_cases_split_code_lock_and_character_style() {
             .iter()
             .any(|c| matches!(c, Content::Text(t) if t == "X"))
     );
-    let locked_props = locked.direct_props(true, false);
+    let locked_props = locked.direct_props(true);
     assert_eq!(
         (locked_props.bold, locked_props.size),
         (Some(true), Some(24))

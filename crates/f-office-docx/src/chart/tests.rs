@@ -366,24 +366,16 @@ fn leaves_out_the_line_charts_that_it_has_not_measured() {
             ChartReason::LineMarkers,
         ),
         (
-            r#"val="standard""#,
-            r#"val="stacked""#,
-            ChartReason::StackedLines,
-        ),
-        (r#" cap="rnd""#, "", ChartReason::LineLook),
-        (r#"w="28575""#, "", ChartReason::LineLook),
-        (
             "</c:lineChart>",
             "<c:dropLines/></c:lineChart>",
             ChartReason::LineExtras,
         ),
-        (
-            "</c:marker>",
-            r#"</c:marker><c:smooth val="1"/>"#,
-            ChartReason::SmoothLines,
-        ),
     ] {
         assert_eq!(reason(lines.replaced_all(from, to)), Some(why), "{from}");
+    }
+    // A line without a cap or a width of its own is drawn.
+    for left_out in [r#" cap="rnd""#, r#"w="28575""#] {
+        assert_eq!(reason(lines.replaced_all(left_out, "")), None, "{left_out}");
     }
     let legend = format!(
         r#"</c:plotArea><c:legend><c:legendPos val="b"/>{}</c:legend>"#,
@@ -1708,7 +1700,7 @@ fn draws_the_titles_values_and_scales_on_font_lines() {
 }
 
 #[test]
-fn places_an_axis_title_or_value_format_with_the_default_rule_on_font_lines() {
+fn places_an_axis_title_or_value_format_on_font_lines() {
     let default = default_chart("b", TITLE);
     let axis_title = "<c:title><c:tx><c:rich><a:bodyPr/><a:p/></c:rich></c:tx></c:title>";
     let own = |code: &str, linked: &str| {
@@ -1722,24 +1714,23 @@ fn places_an_axis_title_or_value_format_with_the_default_rule_on_font_lines() {
             ),
         )
     };
-    // Both draw them all; FontLines places a chart with an axis title, or with value labels in
-    // another format than General, whether the axis sets it or takes its source's, with the
-    // rule of DefaultChart.
+    // Each rule draws them all, with an axis title and with value labels in any format, whether
+    // the axis sets it or takes its source's.
     assert_rules(vec![
         (
             "value axis title",
             with(&default, "<c:valAx>", axis_title),
-            [DEFAULT_RULE, DEFAULT_RULE],
+            [DEFAULT_RULE, LINE_RULE],
         ),
         (
             "category axis title",
             with(&default, "<c:catAx>", axis_title),
-            [DEFAULT_RULE, DEFAULT_RULE],
+            [DEFAULT_RULE, LINE_RULE],
         ),
         (
             "own percent",
             with(&default, "<c:valAx>", &own("0%", "0")),
-            [DEFAULT_RULE, DEFAULT_RULE],
+            [DEFAULT_RULE, LINE_RULE],
         ),
         (
             "own general",
@@ -1754,12 +1745,12 @@ fn places_an_axis_title_or_value_format_with_the_default_rule_on_font_lines() {
         (
             "cache with decimals",
             cached("0.0"),
-            [DEFAULT_RULE, DEFAULT_RULE],
+            [DEFAULT_RULE, LINE_RULE],
         ),
         (
             "linked to the cache",
             with(&cached("#,##0"), "<c:valAx>", &own("General", "1")),
-            [DEFAULT_RULE, DEFAULT_RULE],
+            [DEFAULT_RULE, LINE_RULE],
         ),
         (
             "own general over the cache",
@@ -1770,29 +1761,22 @@ fn places_an_axis_title_or_value_format_with_the_default_rule_on_font_lines() {
 }
 
 #[test]
-fn gives_the_reason_of_the_targets_own_rule_when_its_fallback_does_not_draw_either() {
-    // FontLines places a chart outside its scope with the rule of DefaultChart; when that rule
-    // does not draw the chart either, the reason is the first condition of FontLines' scope
-    // that the chart does not meet.
+fn draws_a_legend_and_an_axis_title_that_the_default_rule_leaves_out() {
+    // DefaultChart draws no chart whose legend lies elsewhere than at the bottom; FontLines
+    // draws it, with an axis title too.
     let axis_title = "<c:title><c:tx><c:rich><a:bodyPr/><a:p/></c:rich></c:tx></c:title>";
     let doc = parse(&with(&default_chart("t", TITLE), "<c:valAx>", axis_title));
     let reasons = [ChartPlotArea::DefaultChart, ChartPlotArea::FontLines]
         .map(|area| read_on(area, &mut PartReader::new(&doc), doc.root().unwrap()).err());
-    assert_eq!(
-        reasons,
-        [
-            Some(ChartReason::LegendNotAtBottom),
-            Some(ChartReason::AxisTitle)
-        ]
-    );
+    assert_eq!(reasons, [Some(ChartReason::LegendNotAtBottom), None]);
 }
 
 #[test]
 fn draws_the_manual_layouts_and_crossings_that_font_lines_reads() {
     let default = default_chart("b", TITLE);
-    // A manual layout in the edge mode is drawn with each target's rule; one in another mode,
-    // and axes that cross elsewhere than at the automatic zero, with the rule of DefaultChart,
-    // which reads neither.
+    // A manual layout, and axes that cross elsewhere than at the automatic zero, are drawn with
+    // each rule; a manual layout without a size with the rule of DefaultChart, which reads
+    // none.
     assert_rules(vec![
         (
             "edge",
@@ -1824,7 +1808,7 @@ fn draws_the_manual_layouts_and_crossings_that_font_lines_reads() {
         (
             "crosses at the maximum",
             with(&default, "<c:catAx>", r#"<c:crosses val="max"/>"#),
-            [DEFAULT_RULE, DEFAULT_RULE],
+            [DEFAULT_RULE, LINE_RULE],
         ),
     ]);
 }
@@ -1911,7 +1895,8 @@ fn reads_the_texts_of_the_categories_and_the_fills_of_the_labels() {
         Some(f_office_drawingml::color::DrawColor::rgb(gray))
     );
     assert_eq!(columns.value_label_fill, None);
-    // Categories with a point missing, or numbers, give no names.
+    // Categories with a point missing give no names, numbers their texts, and a chart without
+    // categories the places of its points.
     let missing = chart.replaced(
         FIRST_FILL,
         &format!(
@@ -1920,21 +1905,22 @@ fn reads_the_texts_of_the_categories_and_the_fills_of_the_labels() {
         ),
     );
     let numbers = chart.replaced(FIRST_FILL, &format!(r#"{FIRST_FILL}<c:cat><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:cat>"#));
-    for xml in [missing, numbers, chart] {
+    let digits = Some(vec!["1".to_owned(), "2".to_owned()]);
+    for (xml, names) in [(missing, None), (numbers, digits.clone()), (chart, digits)] {
         let doc = parse(&xml);
         let columns = read(&mut PartReader::new(&doc), doc.root().unwrap())
             .unwrap()
             .columns;
-        assert_eq!(columns.category_names, None);
+        assert_eq!(columns.category_names, names);
     }
 }
 
 #[test]
 fn reads_numeric_and_omitted_categories_under_label_codes() {
-    use crate::quirks::{ChartBlankPoints, ChartLabelFormats};
+    use crate::quirks::ChartBlankPoints;
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_label_formats(ChartLabelFormats::Codes, Some(separators))
+        .with_separators(Some(separators))
         .with_blank_points(ChartBlankPoints::AsDisplayed);
     let read_names = |xml: &str| {
         let doc = parse(xml);
@@ -2109,30 +2095,27 @@ fn reads_the_data_labels_of_each_series() {
 #[test]
 fn reads_other_forms_of_data_labels_and_each_series_own() {
     let group = group_value_labels();
-    // Another place, an unsupported part (bubble size / percent on bars), and a number format of
-    // their own are other forms.
-    for other in [
-        r#"<c:dLblPos val="t"/><c:showVal val="1"/>"#,
-        r#"<c:showVal val="1"/><c:showBubbleSize val="1"/>"#,
-        r#"<c:showVal val="1"/><c:showPercent val="1"/>"#,
-        r#"<c:numFmt formatCode="0%" sourceLinked="0"/><c:showVal val="1"/>"#,
+    for (labels, form) in [
+        // Another place and an unsupported part (bubble size / percent on bars) are other forms.
+        (r#"<c:dLblPos val="t"/><c:showVal val="1"/>"#, "other"),
+        (
+            r#"<c:showVal val="1"/><c:showBubbleSize val="1"/>"#,
+            "other",
+        ),
+        (r#"<c:showVal val="1"/><c:showPercent val="1"/>"#, "other"),
+        // Category and series names alongside values, a number format of the labels' own and the
+        // inside positions of a clustered column are drawn as values.
+        (r#"<c:showVal val="1"/><c:showCatName val="1"/>"#, "values"),
+        (
+            r#"<c:numFmt formatCode="0%" sourceLinked="0"/><c:showVal val="1"/>"#,
+            "values",
+        ),
+        (r#"<c:dLblPos val="ctr"/><c:showVal val="1"/>"#, "values"),
+        (r#"<c:dLblPos val="inEnd"/><c:showVal val="1"/>"#, "values"),
+        (r#"<c:dLblPos val="inBase"/><c:showVal val="1"/>"#, "values"),
     ] {
-        let found = label_forms(&group.replaced(r#"<c:showVal val="1"/>"#, other));
-        assert_eq!(found, (vec!["other"; 2], true), "{other}");
-    }
-    // Category and series names alongside values are drawn as values.
-    assert_eq!(
-        label_forms(&group.replaced(
-            r#"<c:showVal val="1"/>"#,
-            r#"<c:showVal val="1"/><c:showCatName val="1"/>"#
-        )),
-        (vec!["values"; 2], false)
-    );
-    // Clustered column inside positions (ctr, inEnd, inBase) are drawn as values.
-    for pos in ["ctr", "inEnd", "inBase"] {
-        let drawn = format!(r#"<c:dLblPos val="{pos}"/><c:showVal val="1"/>"#);
-        let found = label_forms(&group.replaced(r#"<c:showVal val="1"/>"#, &drawn));
-        assert_eq!(found, (vec!["values"; 2], false), "{pos}");
+        let found = label_forms(&group.replaced(r#"<c:showVal val="1"/>"#, labels));
+        assert_eq!(found, (vec![form; 2], form == "other"), "{labels}");
     }
     // Each series' own labels win over the group's, and a label of one point is another form.
     let series_off = group.replaced_all(
@@ -2200,17 +2183,13 @@ fn gives_data_labels_their_size_font_and_insets() {
     );
 }
 
-/// What a target whose quirk `ChartLabelFormats` is `formats`, with the separators `.,` of an
-/// en-US machine, reads of the chart `xml`: the label format of its value labels, and the label
+/// What the target, with the separators `.,` of an en-US machine, reads of the chart `xml`: the label format of its value labels, and the label
 /// format of its first series' data labels, or `None` when it does not draw them.
-fn label_formats(
-    xml: &str,
-    formats: crate::quirks::ChartLabelFormats,
-) -> (Option<super::LabelFormat>, Option<super::LabelFormat>) {
+fn label_formats(xml: &str) -> (Option<super::LabelFormat>, Option<super::LabelFormat>) {
     let doc = parse(xml);
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_label_formats(formats, Some(separators));
+        .with_separators(Some(separators));
     let columns = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
         .unwrap()
         .columns;
@@ -2223,7 +2202,6 @@ fn label_formats(
 
 #[test]
 fn writes_labels_in_their_number_formats_where_the_target_writes_them() {
-    use crate::quirks::ChartLabelFormats::{Codes, Unknown};
     let chart = default_chart("b", TITLE);
     let own = |code: &str| {
         chart.replaced(
@@ -2235,12 +2213,11 @@ fn writes_labels_in_their_number_formats_where_the_target_writes_them() {
     };
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let percent = super::LabelFormat::code("0.0%", separators);
-    // Data labels in a format other than General: drawn in it under Codes only.
-    assert_eq!(label_formats(&own("0.0%"), Unknown).1, None);
-    assert_eq!(label_formats(&own("0.0%"), Codes).1, percent);
+    // Data labels in a format other than General: drawn in it.
+    assert_eq!(label_formats(&own("0.0%")).1, percent);
     // A format that F-Office does not write leaves them out on every target.
-    assert_eq!(label_formats(&own("m/d/yyyy"), Codes).1, None);
-    // Value labels linked to the cache take series 0's cache format under Codes (even when later
+    assert_eq!(label_formats(&own("m/d/yyyy")).1, None);
+    // Value labels linked to the cache take series 0's cache format (even when later
     // series' caches differ), and keep trailing literal spaces from c:formatCode intact.
     let cached = |code: &str| {
         chart.replaced(
@@ -2250,32 +2227,27 @@ fn writes_labels_in_their_number_formats_where_the_target_writes_them() {
             ),
         )
     };
-    assert_eq!(label_formats(&cached("0.0%"), Unknown).0, None);
-    assert_eq!(label_formats(&cached("0.0%"), Codes).0, percent);
+    assert_eq!(label_formats(&cached("0.0%")).0, percent);
     let spaced = super::LabelFormat::code(r"0.0\ \ ", separators);
-    assert_eq!(label_formats(&cached(r"0.0\ \ "), Codes).0, spaced);
+    assert_eq!(label_formats(&cached(r"0.0\ \ ")).0, spaced);
     let both = cached("0.0%").replaced_all(
         "<c:val><c:numRef><c:numCache><c:ptCount",
         "<c:val><c:numRef><c:numCache><c:formatCode>0.0%</c:formatCode><c:ptCount",
     );
-    assert_eq!(label_formats(&both, Codes).0, percent);
+    assert_eq!(label_formats(&both).0, percent);
 }
 
 #[test]
 fn writes_general_in_the_few_characters_of_the_labels_place() {
-    use crate::quirks::ChartLabelFormats::{Codes, Unknown};
     let own = default_chart("b", TITLE).replaced(
         "<c:gapWidth",
         r#"<c:dLbls><c:numFmt formatCode="General" sourceLinked="0"/><c:showVal val="1"/></c:dLbls><c:gapWidth"#,
     );
-    // Every digit under Unknown; under Codes, the data labels' few characters and the value
-    // axis' own.
-    let all = Some(super::LabelFormat::all_digits());
-    assert_eq!(label_formats(&own, Unknown), (all.clone(), all));
+    // The data labels' few characters and the value axis' own.
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let general = |place| Some(super::LabelFormat::general(separators, place));
     assert_eq!(
-        label_formats(&own, Codes),
+        label_formats(&own),
         (
             general(super::LabelPlace::ValueAxis),
             general(super::LabelPlace::Data)
@@ -2433,12 +2405,7 @@ fn leaves_out_a_scatter_chart_of_a_form_that_its_rules_do_not_draw() {
         Some(crate::chart::LegendPlace::Bottom)
     );
     // Each change of the scatter chart, and the reason that leaves it out.
-    let cases: [(&str, String, ChartReason); 7] = [
-        (
-            r#"<c:scatterStyle val="lineMarker"/>"#,
-            r#"<c:scatterStyle val="smoothMarker"/>"#.to_owned(),
-            ChartReason::ScatterStyle,
-        ),
+    let cases: [(&str, String, ChartReason); 6] = [
         (
             r#"<c:varyColors val="0"/>"#,
             r#"<c:varyColors val="1"/>"#.to_owned(),
@@ -2509,19 +2476,14 @@ fn draws_the_markers_alone_of_a_scatter_series_without_a_line() {
     assert_eq!(line_looks(&line), Err(ChartReason::SeriesFill));
 }
 
-/// The forms of the series' lines of the chart `xml` under the quirk `ChartSmoothLines` at
-/// `smooth`, on a target that draws scatter charts, or why it is left out.
-fn line_forms(
-    xml: &str,
-    smooth: crate::quirks::ChartSmoothLines,
-) -> Result<Vec<LineForm>, ChartReason> {
+/// The forms of the series' lines of the chart `xml`, on a target that draws scatter charts, or why it is left out.
+fn line_forms(xml: &str) -> Result<Vec<LineForm>, ChartReason> {
     let doc = parse(xml);
     let part = super::read(
         &mut PartReader::new(&doc),
         doc.root().unwrap(),
         crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_scatter(crate::quirks::ChartScatter::Drawn)
-            .with_smooth_lines(smooth),
+            .with_scatter(crate::quirks::ChartScatter::Drawn),
     )?;
     match part.columns.group {
         ChartGroup::Lines { looks, .. } | ChartGroup::Scatter { looks, .. } => {
@@ -2546,18 +2508,13 @@ fn line_forms(
 /// The width and the dash of a series' line.
 type Stroke = (Option<StyleWidth>, Option<LineDash>);
 
-/// The width and the dash of each series' line of the chart `xml` under the quirk
-/// `ChartLineStrokes` at `strokes`, or why it is left out.
-fn line_strokes(
-    xml: &str,
-    strokes: crate::quirks::ChartLineStrokes,
-) -> Result<Vec<Stroke>, ChartReason> {
+/// The width and the dash of each series' line of the chart `xml`, or why it is left out.
+fn line_strokes(xml: &str) -> Result<Vec<Stroke>, ChartReason> {
     let doc = parse(xml);
     let part = super::read(
         &mut PartReader::new(&doc),
         doc.root().unwrap(),
-        crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_line_strokes(strokes),
+        crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines),
     )?;
     match part.columns.group {
         ChartGroup::Lines { looks, .. } => {
@@ -2582,31 +2539,19 @@ fn line_strokes(
 
 #[test]
 fn takes_the_style_for_the_cap_join_and_width_that_a_series_line_leaves_out() {
-    use crate::quirks::ChartLineStrokes::{StyleRound, Unknown};
     let set = Some(StyleWidth::Set(
         f_office_units::Length::from_emus(28_575).unwrap(),
     ));
     let lines = line_chart();
-    assert_eq!(line_strokes(&lines, StyleRound), Ok(vec![(set, None); 2]));
+    assert_eq!(line_strokes(&lines), Ok(vec![(set, None); 2]));
     // Without the cap and the join: round, as the style's.
     let unwritten = lines.replace(r#" cap="rnd""#, "").replace("<a:round/>", "");
-    assert_eq!(
-        line_strokes(&unwritten, StyleRound),
-        Ok(vec![(set, None); 2])
-    );
-    assert_eq!(
-        line_strokes(&unwritten, Unknown),
-        Err(ChartReason::LineLook)
-    );
+    assert_eq!(line_strokes(&unwritten), Ok(vec![(set, None); 2]));
     // Without the width: the style's.
     let automatic = lines.replace(r#" w="28575""#, "");
     assert_eq!(
-        line_strokes(&automatic, StyleRound),
+        line_strokes(&automatic),
         Ok(vec![(Some(StyleWidth::Automatic), None); 2])
-    );
-    assert_eq!(
-        line_strokes(&automatic, Unknown),
-        Err(ChartReason::LineLook)
     );
     // A cap or a join that is written and not round is not drawn yet.
     for other in [
@@ -2616,22 +2561,17 @@ fn takes_the_style_for_the_cap_join_and_width_that_a_series_line_leaves_out() {
         lines.replace("<a:round/>", "<a:bevel/>"),
         unwritten.replace("</a:ln>", "<a:bevel/></a:ln>"),
     ] {
-        assert_eq!(line_strokes(&other, StyleRound), Err(ChartReason::LineLook));
+        assert_eq!(line_strokes(&other), Err(ChartReason::LineLook));
     }
 }
 
-/// The compound type with which each series' line of the chart `xml` is drawn under the quirk
-/// `ChartCompoundLines` at `compound_lines`.
-fn line_compounds(
-    xml: &str,
-    compound_lines: crate::quirks::ChartCompoundLines,
-) -> Vec<CompoundLine> {
+/// The compound type with which each series' line of the chart `xml` is drawn.
+fn line_compounds(xml: &str) -> Vec<CompoundLine> {
     let doc = parse(xml);
     let part = super::read(
         &mut PartReader::new(&doc),
         doc.root().unwrap(),
-        crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_compound_lines(compound_lines),
+        crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines),
     )
     .unwrap();
     match part.columns.group {
@@ -2654,19 +2594,11 @@ fn line_compounds(
 }
 
 #[test]
-fn draws_a_compound_series_line_as_its_bands_where_the_target_does() {
-    use crate::quirks::ChartCompoundLines::{Bands, Unknown};
+fn draws_a_compound_series_line_as_its_bands() {
     let lines = line_chart();
-    assert_eq!(line_compounds(&lines, Bands), vec![CompoundLine::Single; 2]);
+    assert_eq!(line_compounds(&lines), vec![CompoundLine::Single; 2]);
     let compound = lines.replace(r#" cap="rnd""#, r#" cap="rnd" cmpd="thickThin""#);
-    assert_eq!(
-        line_compounds(&compound, Bands),
-        vec![CompoundLine::ThickThin; 2]
-    );
-    assert_eq!(
-        line_compounds(&compound, Unknown),
-        vec![CompoundLine::Single; 2]
-    );
+    assert_eq!(line_compounds(&compound), vec![CompoundLine::ThickThin; 2]);
 }
 
 /// A marker as the tests compare it: its symbol, whether it has a fill of its own, and its
@@ -2807,7 +2739,6 @@ fn takes_the_style_for_the_parts_that_a_marker_leaves_out() {
 
 #[test]
 fn reads_the_preset_dash_of_a_series_line_where_the_target_draws_it() {
-    use crate::quirks::ChartLineStrokes::{StyleRound, Unknown};
     let set = Some(StyleWidth::Set(
         f_office_units::Length::from_emus(28_575).unwrap(),
     ));
@@ -2823,28 +2754,18 @@ fn reads_the_preset_dash_of_a_series_line_where_the_target_draws_it() {
         ("sysDot", LineDash::SystemDot),
     ] {
         assert_eq!(
-            line_strokes(&dashed(val), StyleRound),
+            line_strokes(&dashed(val)),
             Ok(vec![(set, Some(dash)); 2]),
             "{val}"
         );
-        assert_eq!(
-            line_strokes(&dashed(val), Unknown),
-            Err(ChartReason::LineLook)
-        );
     }
-    assert_eq!(
-        line_strokes(&dashed("solid"), Unknown),
-        Ok(vec![(set, None); 2])
-    );
-    assert_eq!(
-        line_strokes(&dashed("other"), StyleRound),
-        Err(ChartReason::LineLook)
-    );
+    assert_eq!(line_strokes(&dashed("solid")), Ok(vec![(set, None); 2]));
+    assert_eq!(line_strokes(&dashed("other")), Err(ChartReason::LineLook));
     let own = line_chart().replace(
         "<a:round/>",
         r#"<a:custDash><a:ds d="100000" sp="100000"/></a:custDash><a:round/>"#,
     );
-    assert_eq!(line_strokes(&own, StyleRound), Err(ChartReason::LineLook));
+    assert_eq!(line_strokes(&own), Err(ChartReason::LineLook));
 }
 
 #[test]
@@ -2869,33 +2790,29 @@ fn gives_each_preset_dash_its_dashes_and_gaps_in_line_widths() {
 }
 
 #[test]
-fn reads_smooth_lines_where_the_target_draws_them() {
-    use crate::quirks::ChartSmoothLines::{Curves, Unknown};
+fn reads_smooth_lines() {
     let smooth = r#"</c:marker><c:smooth val="1"/>"#;
     // The first series of a line chart smoothed: its own form, the second series straight.
     let lines = line_chart().replacen("</c:marker>", smooth, 1);
     assert_eq!(
-        line_forms(&lines, Curves),
+        line_forms(&lines),
         Ok(vec![LineForm::Smooth, LineForm::Straight])
     );
-    assert_eq!(line_forms(&lines, Unknown), Err(ChartReason::SmoothLines));
     // A scatter chart: the series' own flag decides, and the style of smooth lines and markers
     // is drawn as straight lines and markers where the target draws smooth lines.
     let scatter = scatter_chart().replacen("</c:marker>", smooth, 1);
     assert_eq!(
-        line_forms(&scatter, Curves),
+        line_forms(&scatter),
         Ok(vec![LineForm::Smooth, LineForm::Straight])
     );
-    assert_eq!(line_forms(&scatter, Unknown), Err(ChartReason::SmoothLines));
     let style = scatter_chart().replaced_all(
         r#"<c:scatterStyle val="lineMarker"/>"#,
         r#"<c:scatterStyle val="smoothMarker"/>"#,
     );
     assert_eq!(
-        line_forms(&style, Curves),
+        line_forms(&style),
         Ok(vec![LineForm::Straight, LineForm::Straight])
     );
-    assert_eq!(line_forms(&style, Unknown), Err(ChartReason::ScatterStyle));
 }
 
 #[test]
@@ -3508,9 +3425,7 @@ fn reads_the_shape_of_each_series_of_3d_columns_and_draws_shapes_in_clustered_co
     assert_eq!(group(&cylinders, unknown), other);
     // Box columns are drawn as horizontal bars and stacked on a target that draws those; non-box
     // shapes are drawn in clustered upright and horizontal 3-D bars, not in stacked bars.
-    let all = picture
-        .with_horizontal_bars(crate::quirks::ChartHorizontalBars::Turned)
-        .with_stacked_bars(crate::quirks::ChartStackedBars::Stacked);
+    let all = picture.with_horizontal_bars(crate::quirks::ChartHorizontalBars::Turned);
     for (old, new, cyl_ok) in [
         (r#"<c:barDir val="col"/>"#, r#"<c:barDir val="bar"/>"#, true),
         (
@@ -3780,7 +3695,7 @@ fn colors_bare_bars_with_omitted_or_on_vary_colors_under_varied_rule() {
 #[test]
 fn a_point_label_takes_its_labels_separator_and_format_where_the_target_says_so() {
     use crate::chart::{PercentMode, PointLabelOverride};
-    use crate::quirks::{ChartLabelFormats, ChartPies, ChartPointLabels};
+    use crate::quirks::{ChartPies, ChartPointLabels};
     let point = r#"<c:dLbl><c:idx val="0"/><c:dLblPos val="ctr"/><c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="1"/><c:showSerName val="0"/><c:showPercent val="1"/><c:showBubbleSize val="0"/></c:dLbl>"#;
     let labels = format!(
         r#"{point}<c:numFmt formatCode="0.00%" sourceLinked="0"/><c:dLblPos val="ctr"/><c:showCatName val="1"/>"#
@@ -3790,7 +3705,7 @@ fn a_point_label_takes_its_labels_separator_and_format_where_the_target_says_so(
         let doc = parse(&labeled_pie(&labels, "showPercent"));
         let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
             .with_pies(ChartPies::Inscribed)
-            .with_label_formats(ChartLabelFormats::Codes, Some(separators))
+            .with_separators(Some(separators))
             .with_point_labels(mode);
         let found = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
         let SeriesLabels::Values(text) = &found.columns.series[0].labels else {
@@ -4153,20 +4068,16 @@ const UPRIGHT_BODY: &str = r#"<a:bodyPr rot="0" vert="horz"/>"#;
 /// An axis title's size, line and bold, as [`axis_titles_under`] gives them.
 type TitleSummary = Option<(Length, String, bool)>;
 
-/// The axis titles of the chart `xml` under the plot rules of the font's lines in the style look
-/// with the quirk `ChartAxisTitles` at `titles`: the value axis' title and the category axis' title, or `None`
+/// The axis titles of the chart `xml` under the plot rules of the font's lines in the style look:
+/// the value axis' title and the category axis' title, or `None`
 /// for titles that F-Office does not draw; or why the chart is left out.
-fn axis_titles_under(
-    xml: &str,
-    titles: crate::quirks::ChartAxisTitles,
-) -> Result<Option<[TitleSummary; 2]>, ChartReason> {
+fn axis_titles_under(xml: &str) -> Result<Option<[TitleSummary; 2]>, ChartReason> {
     use crate::quirks::{ChartDeletedAxis, ChartHorizontalBars, ChartStyleLook};
     let doc = parse(xml);
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(ChartStyleLook::StyleTwo)
         .with_horizontal_bars(ChartHorizontalBars::Turned)
-        .with_deleted_axis(ChartDeletedAxis::PlotRoom)
-        .with_axis_titles(titles);
+        .with_deleted_axis(ChartDeletedAxis::PlotRoom);
     let columns = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)?.columns;
     let summary = |title: Option<Box<super::AxisTitle>>| {
         title.map(|title| (title.size, title.text.lines.concat(), title.text.bold))
@@ -4178,8 +4089,7 @@ fn axis_titles_under(
 }
 
 #[test]
-fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() {
-    use crate::quirks::ChartAxisTitles::{BesidePlot, Unknown};
+fn draws_axis_titles_of_one_line_at_the_automatic_place() {
     let default = default_chart("b", TITLE);
     let run = r#"sz="1000" b="0""#;
     let value_title = axis_title(UPWARD_BODY, run, "Amount");
@@ -4191,22 +4101,20 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
     );
     let drawn = |size, text: &str, bold| Some((size, text.to_owned(), bold));
     assert_eq!(
-        axis_titles_under(&value, BesidePlot),
+        axis_titles_under(&value),
         Ok(Some([drawn(half_points(20), "Amount", false), None]))
     );
     assert_eq!(
-        axis_titles_under(&both, BesidePlot),
+        axis_titles_under(&both),
         Ok(Some([
             drawn(half_points(20), "Amount", false),
             drawn(half_points(24), "Quarter", true)
         ]))
     );
     assert_eq!(
-        axis_titles_under(&with(&line_chart(), "<c:valAx>", &value_title), BesidePlot),
+        axis_titles_under(&with(&line_chart(), "<c:valAx>", &value_title)),
         Ok(Some([drawn(half_points(20), "Amount", false), None]))
     );
-    // The earlier rule: the plot area of Word's default chart, without the title.
-    assert_eq!(axis_titles_under(&value, Unknown), Ok(None));
     // A body that writes no turn, and a title that writes no size and no bold: the chart
     // text's size, and bold.
     let unturned = with(
@@ -4215,7 +4123,7 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
         &axis_title("<a:bodyPr/>", "", "Amount"),
     );
     assert_eq!(
-        axis_titles_under(&unturned, BesidePlot),
+        axis_titles_under(&unturned),
         Ok(Some([drawn(half_points(20), "Amount", true), None]))
     );
     for (name, title) in [
@@ -4233,13 +4141,12 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
         ),
     ] {
         let xml = with(&default, "<c:valAx>", &title);
-        assert_eq!(axis_titles_under(&xml, BesidePlot), Ok(None), "{name}");
+        assert_eq!(axis_titles_under(&xml), Ok(None), "{name}");
     }
 }
 
 #[test]
 fn reads_overlay_axis_title_with_flag_and_text() {
-    use crate::quirks::ChartAxisTitles::BesidePlot;
     let default = default_chart("b", TITLE);
     let value_title = axis_title(UPWARD_BODY, r#"sz="1000" b="0""#, "Amount");
     let overlay_xml = with(
@@ -4248,8 +4155,7 @@ fn reads_overlay_axis_title_with_flag_and_text() {
         &value_title.replaced(r#"<c:overlay val="0"/>"#, r#"<c:overlay val="1"/>"#),
     );
     let doc = parse(&overlay_xml);
-    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_axis_titles(BesidePlot);
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines);
     let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
     let crate::chart::AxisTitles::Drawn { value, .. } = part.columns.axis_titles else {
         panic!("expected drawn overlay axis title");
@@ -4261,7 +4167,6 @@ fn reads_overlay_axis_title_with_flag_and_text() {
 
 #[test]
 fn reads_manual_layout_axis_titles() {
-    use crate::quirks::ChartAxisTitles::BesidePlot;
     let default = default_chart("b", TITLE);
     let value_title = axis_title(UPWARD_BODY, r#"sz="1000" b="0""#, "Amount");
     let manual = r#"</c:tx><c:layout><c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.01"/><c:y val="0.3"/></c:manualLayout></c:layout>"#;
@@ -4271,7 +4176,7 @@ fn reads_manual_layout_axis_titles() {
         &value_title.replaced("</c:tx>", manual),
     );
     assert_eq!(
-        axis_titles_under(&xml, BesidePlot),
+        axis_titles_under(&xml),
         Ok(Some([
             Some((half_points(20), "Amount".to_owned(), false)),
             None
@@ -4281,12 +4186,11 @@ fn reads_manual_layout_axis_titles() {
 
 #[test]
 fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
-    use crate::quirks::ChartAxisTitles::BesidePlot;
     let value_title = axis_title(UPWARD_BODY, r#"sz="1000" b="0""#, "Amount");
     // A deleted value axis still draws its title when the target draws axis titles.
     let deleted = with(&deleted_value_chart(), DELETED_VALUE_AXIS, &value_title);
     assert_eq!(
-        axis_titles_under(&deleted, BesidePlot),
+        axis_titles_under(&deleted),
         Ok(Some([
             Some((half_points(20), "Amount".to_owned(), false)),
             None
@@ -4297,13 +4201,13 @@ fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
         default_chart("l", TITLE).replaced_all("<c:ser>", "<c:ser><c:tx><c:v>S</c:v></c:tx>");
     let left = with(&named, "<c:valAx>", &value_title);
     assert!(matches!(
-        axis_titles_under(&left, BesidePlot),
+        axis_titles_under(&left),
         Ok(Some([Some(_), None]))
     ));
     let rows = with(&default_chart("b", TITLE), "<c:valAx>", &value_title)
         .replaced(r#"barDir val="col""#, r#"barDir val="bar""#);
     assert_eq!(
-        axis_titles_under(&rows, BesidePlot),
+        axis_titles_under(&rows),
         Ok(Some([
             Some((half_points(20), "Amount".to_owned(), false)),
             None
@@ -4314,7 +4218,7 @@ fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
     let hbar_ok = with(&default_chart("b", TITLE), "<c:valAx>", &upright)
         .replaced(r#"barDir val="col""#, r#"barDir val="bar""#);
     assert!(matches!(
-        axis_titles_under(&hbar_ok, BesidePlot),
+        axis_titles_under(&hbar_ok),
         Ok(Some([Some(_), None]))
     ));
 }
@@ -4438,15 +4342,13 @@ fn counts_the_categories_by_the_values_whatever_the_names_count() {
 }
 
 #[test]
-fn reads_stacked_and_percent_stacked_bars_where_the_target_draws_them() {
+fn reads_stacked_and_percent_stacked_bars() {
     use crate::quirks::ChartHorizontalBars::Turned;
-    use crate::quirks::ChartStackedBars::{Stacked, Unknown};
 
-    let read_bar = |xml: &str, stacked: crate::quirks::ChartStackedBars| {
+    let read_bar = |xml: &str| {
         let doc = parse(xml);
         let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_horizontal_bars(Turned)
-            .with_stacked_bars(stacked);
+            .with_horizontal_bars(Turned);
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
             .map(|found| found.columns)
     };
@@ -4466,11 +4368,7 @@ fn reads_stacked_and_percent_stacked_bars_where_the_target_draws_them() {
         r#"<c:grouping val="stacked"/>"#,
         r#"<c:grouping val="standard"/>"#,
     );
-    assert_eq!(
-        read_bar(&stacked_col, Unknown),
-        Err(ChartReason::NotClustered)
-    );
-    let col = read_bar(&stacked_col, Stacked).unwrap();
+    let col = read_bar(&stacked_col).unwrap();
     assert_eq!(
         col.group,
         ChartGroup::Columns {
@@ -4481,7 +4379,7 @@ fn reads_stacked_and_percent_stacked_bars_where_the_target_draws_them() {
     );
     assert_eq!(col.default_chart_rule(), Err(ChartReason::NotClustered));
     assert_eq!(col.font_lines_rule(), Ok(PlotRule::FontLines));
-    let bar = read_bar(&percent_bar, Stacked).unwrap();
+    let bar = read_bar(&percent_bar).unwrap();
     assert_eq!(
         bar.group,
         ChartGroup::Bars {
@@ -4490,16 +4388,11 @@ fn reads_stacked_and_percent_stacked_bars_where_the_target_draws_them() {
             stacking: super::BarStacking::PercentStacked,
         }
     );
-    assert_eq!(
-        read_bar(&standard_col, Stacked),
-        Err(ChartReason::NotClustered)
-    );
+    assert_eq!(read_bar(&standard_col), Err(ChartReason::NotClustered));
 }
 
 #[test]
 fn reads_centered_and_default_data_labels_of_stacked_bars() {
-    use crate::quirks::ChartStackedBars::Stacked;
-
     let read_labels = |pos: &str| {
         let dlbls = format!(r#"<c:dLbls>{pos}<c:showVal val="1"/></c:dLbls>"#);
         let xml = default_chart("b", TITLE)
@@ -4509,8 +4402,7 @@ fn reads_centered_and_default_data_labels_of_stacked_bars() {
             )
             .replaced("<c:gapWidth", &format!("{dlbls}<c:gapWidth"));
         let doc = parse(&xml);
-        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_stacked_bars(Stacked);
+        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines);
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
             .unwrap()
             .columns
@@ -4524,18 +4416,13 @@ fn reads_centered_and_default_data_labels_of_stacked_bars() {
     assert!(matches!(out_end.series[0].labels, SeriesLabels::Other));
 }
 
-fn read_doughnut(
-    extra: &str,
-    ser: &str,
-    quirk: crate::quirks::ChartDoughnuts,
-) -> Result<super::Columns, ChartReason> {
+fn read_doughnut(extra: &str, ser: &str) -> Result<super::Columns, ChartReason> {
     let xml = format!(
         r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:doughnutChart><c:varyColors val="1"/>{ser}{extra}</c:doughnutChart></c:plotArea></c:chart></c:chartSpace>"#
     );
     let doc = parse(&xml);
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
-        .with_doughnuts(quirk);
+        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo);
     super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).map(|p| p.columns)
 }
 
@@ -4547,14 +4434,9 @@ fn doughnut_series_xml(idx: usize, extra: &str) -> String {
 
 #[test]
 fn reads_single_series_doughnuts_under_the_doughnuts_quirk() {
-    use crate::quirks::ChartDoughnuts::{Annulus, Unknown};
     let s0 = doughnut_series_xml(0, "");
     let extra = r#"<c:firstSliceAng val="90"/><c:holeSize val="75%"/>"#;
-    assert_eq!(
-        read_doughnut(extra, &s0, Unknown),
-        Err(ChartReason::OtherGroup)
-    );
-    let drawn = read_doughnut(extra, &s0, Annulus).unwrap();
+    let drawn = read_doughnut(extra, &s0).unwrap();
     assert_eq!(
         drawn.group,
         ChartGroup::Doughnut {
@@ -4565,7 +4447,7 @@ fn reads_single_series_doughnuts_under_the_doughnuts_quirk() {
     );
     assert!(matches!(drawn.series[0].fill, SeriesFill::Points(ref f) if f.len() == 2));
     // Omitted holeSize defaults to 0 (solid circle on Word).
-    let omitted = read_doughnut("", &s0, Annulus).unwrap();
+    let omitted = read_doughnut("", &s0).unwrap();
     assert_eq!(
         omitted.group,
         ChartGroup::Doughnut {
@@ -4578,24 +4460,22 @@ fn reads_single_series_doughnuts_under_the_doughnuts_quirk() {
 
 #[test]
 fn reads_multi_series_doughnuts_and_leaves_out_exploded_ones() {
-    use crate::quirks::ChartDoughnuts::Annulus;
     let two = format!(
         "{}{}",
         doughnut_series_xml(0, r#"<c:dLbls><c:showVal val="1"/></c:dLbls>"#),
         doughnut_series_xml(1, "")
     );
-    let multi = read_doughnut(r#"<c:holeSize val="50"/>"#, &two, Annulus).unwrap();
+    let multi = read_doughnut(r#"<c:holeSize val="50"/>"#, &two).unwrap();
     assert_eq!(multi.series.len(), 2);
     assert!(matches!(multi.series[0].labels, SeriesLabels::Values(_)));
     let exploded = doughnut_series_xml(0, r#"<c:explosion val="25"/>"#);
     assert_eq!(
-        read_doughnut(r#"<c:holeSize val="50"/>"#, &exploded, Annulus),
+        read_doughnut(r#"<c:holeSize val="50"/>"#, &exploded),
         Err(ChartReason::PieExplosion)
     );
 }
 
 fn read_unequal_doughnut_fixture() -> super::Columns {
-    use crate::quirks::ChartDoughnuts::Annulus;
     let ring0 = r#"<c:ser><c:idx val="0"/><c:order val="0"/>
         <c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:ln></c:spPr>
         <c:dLbls><c:showVal val="1"/><c:showLeaderLines val="1"/></c:dLbls>
@@ -4615,8 +4495,7 @@ fn read_unequal_doughnut_fixture() -> super::Columns {
     );
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
-        .with_blank_points(crate::quirks::ChartBlankPoints::AsDisplayed)
-        .with_doughnuts(Annulus);
+        .with_blank_points(crate::quirks::ChartBlankPoints::AsDisplayed);
     let doc = parse(&xml);
     super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
         .unwrap()
@@ -4684,30 +4563,19 @@ fn combo_chart_xml(bar_dir: &str, grouping: &str, bar_idx: usize, line_idx: usiz
     )
 }
 
-/// Reads a combination chart XML under `combo`.
-fn read_combo_chart(
-    xml: &str,
-    combo: crate::quirks::ChartComboCharts,
-) -> Result<super::Columns, ChartReason> {
+/// Reads a combination chart XML.
+fn read_combo_chart(xml: &str) -> Result<super::Columns, ChartReason> {
     let doc = parse(xml);
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
-        .with_line_strokes(crate::quirks::ChartLineStrokes::StyleRound)
-        .with_stacked_bars(crate::quirks::ChartStackedBars::Stacked)
-        .with_combo_charts(combo);
+        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo);
     super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).map(|p| p.columns)
 }
 
 #[test]
 fn reads_shared_axis_combo_charts_and_indexes_style_colors_by_idx() {
-    use crate::quirks::ChartComboCharts::{SharedAxes, Unknown};
     use f_office_drawingml::color::{DrawColor, SchemeSlot};
     let reversed = combo_chart_xml("col", "clustered", 1, 0);
-    assert_eq!(
-        read_combo_chart(&reversed, Unknown),
-        Err(ChartReason::NotOneGroup)
-    );
-    let drawn = read_combo_chart(&reversed, SharedAxes).unwrap();
+    let drawn = read_combo_chart(&reversed).unwrap();
     let fills: Vec<_> = drawn.series.iter().map(|s| &s.fill).collect();
     assert_eq!(
         (drawn.bar_series().len(), drawn.line_series().len(), fills),
@@ -4720,10 +4588,10 @@ fn reads_shared_axis_combo_charts_and_indexes_style_colors_by_idx() {
             ]
         )
     );
-    assert!(read_combo_chart(&combo_chart_xml("col", "stacked", 0, 1), SharedAxes).is_ok());
-    assert!(read_combo_chart(&combo_chart_xml("col", "percentStacked", 0, 1), SharedAxes).is_ok());
+    assert!(read_combo_chart(&combo_chart_xml("col", "stacked", 0, 1)).is_ok());
+    assert!(read_combo_chart(&combo_chart_xml("col", "percentStacked", 0, 1)).is_ok());
     assert_eq!(
-        read_combo_chart(&combo_chart_xml("bar", "clustered", 0, 1), SharedAxes),
+        read_combo_chart(&combo_chart_xml("bar", "clustered", 0, 1)),
         Err(ChartReason::NotOneGroup)
     );
 }
@@ -4732,14 +4600,14 @@ fn reads_shared_axis_combo_charts_and_indexes_style_colors_by_idx() {
 fn reads_explicit_axis_crossings_under_set_rule() {
     use super::CategoryCrossing::{At, AutoZero, Max, Min};
     use super::ValueCrossing;
-    use crate::quirks::ChartAxisCrossings::{Set, Unknown};
+
     use crate::reader::settings::PlotRules;
-    let read = |cat: &str, val: &str, quirk| {
+    let read = |cat: &str, val: &str| {
         let xml = default_chart("b", TITLE)
             .replaced("<c:catAx>", &format!("<c:catAx>{cat}"))
             .replaced("<c:valAx>", &format!("<c:valAx>{val}"));
         let doc = parse(&xml);
-        let rules = PlotRules::with_area(ChartPlotArea::FontLines).with_axis_crossings(quirk);
+        let rules = PlotRules::with_area(ChartPlotArea::FontLines);
         let cols = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
             .unwrap()
             .columns;
@@ -4749,40 +4617,31 @@ fn reads_explicit_axis_crossings_under_set_rule() {
     let cat2 = r#"<c:crossesAt val="2"/>"#;
     let val1 = r#"<c:crossesAt val="1"/>"#;
     let val2 = r#"<c:crossesAt val="2"/>"#;
-    assert_eq!(read(cat0, val1, Unknown), (None, ValueCrossing::Start));
     assert_eq!(
-        read(cat0, val1, Set),
+        read(cat0, val1),
         (Some(At(Decimal::parse("0").unwrap())), ValueCrossing::Start)
     );
     assert_eq!(
-        read(cat2, "", Set),
+        read(cat2, ""),
         (Some(At(Decimal::parse("2").unwrap())), ValueCrossing::Start)
     );
     assert_eq!(
-        read(
-            r#"<c:crosses val="min"/>"#,
-            r#"<c:crosses val="min"/>"#,
-            Set
-        ),
+        read(r#"<c:crosses val="min"/>"#, r#"<c:crosses val="min"/>"#),
         (Some(Min), ValueCrossing::Start)
     );
     assert_eq!(
-        read("", r#"<c:crossesAt val="-2"/>"#, Set),
+        read("", r#"<c:crossesAt val="-2"/>"#),
         (Some(AutoZero), ValueCrossing::Start)
     );
     assert_eq!(
-        read("", val2, Set),
+        read("", val2),
         (
             Some(AutoZero),
             ValueCrossing::At(Decimal::parse("2").unwrap())
         )
     );
     assert_eq!(
-        read(
-            r#"<c:crosses val="max"/>"#,
-            r#"<c:crosses val="max"/>"#,
-            Set
-        ),
+        read(r#"<c:crosses val="max"/>"#, r#"<c:crosses val="max"/>"#),
         (Some(Max), ValueCrossing::Max)
     );
 }
@@ -4790,7 +4649,6 @@ fn reads_explicit_axis_crossings_under_set_rule() {
 #[test]
 fn reads_stacked_and_percent_stacked_lines_under_stacked_bars_quirk() {
     use super::BarStacking;
-    use crate::quirks::ChartStackedBars::{Stacked, Unknown};
 
     let xml = |grouping: &str| {
         format!(
@@ -4810,31 +4668,21 @@ fn reads_stacked_and_percent_stacked_lines_under_stacked_bars_quirk() {
         )
     };
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
-    let read_line = |grouping: &str, quirk: crate::quirks::ChartStackedBars| {
+    let read_line = |grouping: &str| {
         let doc = parse(&xml(grouping));
         let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_stacked_bars(quirk)
-            .with_label_formats(crate::quirks::ChartLabelFormats::Codes, Some(separators));
+            .with_separators(Some(separators));
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
     };
 
-    assert_eq!(
-        read_line("stacked", Unknown).map(|_| ()),
-        Err(ChartReason::StackedLines)
-    );
-    assert_eq!(
-        read_line("percentStacked", Unknown).map(|_| ()),
-        Err(ChartReason::StackedLines)
-    );
-
-    let stacked = read_line("stacked", Stacked).unwrap();
+    let stacked = read_line("stacked").unwrap();
     assert_eq!(
         stacked.columns.group.line_stacking(),
         Some(BarStacking::Stacked)
     );
 
     // A 100%-stacked line chart with General sourceLinked axis defaults to `0%` value formatting.
-    let percent = read_line("percentStacked", Stacked).unwrap();
+    let percent = read_line("percentStacked").unwrap();
     assert_eq!(
         percent.columns.group.line_stacking(),
         Some(BarStacking::PercentStacked)
@@ -4887,13 +4735,12 @@ fn combo_secondary_xml(
 
 #[test]
 fn reads_combo_chart_with_secondary_right_value_axis() {
-    use crate::quirks::{ChartComboCharts, ChartLabelFormats, ChartStyleLook};
+    use crate::quirks::ChartStyleLook;
 
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_combo_charts(ChartComboCharts::SharedAxes)
         .with_style_look(ChartStyleLook::StyleTwo)
-        .with_label_formats(ChartLabelFormats::Codes, Some(separators));
+        .with_separators(Some(separators));
 
     let make = |line_val_id: &str, sec_cat_del: &str| {
         combo_secondary_xml(
@@ -4926,10 +4773,9 @@ fn reads_combo_chart_with_secondary_right_value_axis() {
 
 #[test]
 fn reads_columns_on_the_right_value_axis_with_lines_on_the_left_one() {
-    use crate::quirks::{ChartComboCharts, ChartStyleLook};
+    use crate::quirks::ChartStyleLook;
 
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_combo_charts(ChartComboCharts::SharedAxes)
         .with_style_look(ChartStyleLook::StyleTwo);
     let written = combo_secondary_xml("4", "1", "0", "");
     let exchanged = written
@@ -4953,13 +4799,13 @@ fn reads_columns_on_the_right_value_axis_with_lines_on_the_left_one() {
 #[test]
 fn reads_data_label_parts_percent_cat_ser_and_separator() {
     use crate::chart::PercentMode;
-    use crate::quirks::{ChartLabelFormats, ChartPies, ChartStyleLook};
+    use crate::quirks::{ChartPies, ChartStyleLook};
 
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_pies(ChartPies::Inscribed)
         .with_style_look(ChartStyleLook::StyleTwo)
-        .with_label_formats(ChartLabelFormats::Codes, Some(separators));
+        .with_separators(Some(separators));
     let pie_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
       <c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:pieChart><c:varyColors val="1"/>
@@ -5108,13 +4954,13 @@ fn pie_with_point_labels(dlbls: &str) -> super::Part {
 
 /// [`pie_with_point_labels`] under the quirk `ChartLabelKeys` at `keys`.
 fn pie_with_point_labels_and_keys(dlbls: &str, keys: crate::quirks::ChartLabelKeys) -> super::Part {
-    use crate::quirks::{ChartLabelFormats, ChartPies, ChartStyleLook};
+    use crate::quirks::{ChartPies, ChartStyleLook};
 
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_pies(ChartPies::Inscribed)
         .with_style_look(ChartStyleLook::StyleTwo)
-        .with_label_formats(ChartLabelFormats::Codes, Some(separators))
+        .with_separators(Some(separators))
         .with_label_keys(keys);
     let flags = r#"<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>"#;
     let xml = format!(
@@ -5358,7 +5204,6 @@ fn reads_no_overlay_of_a_display_unit_label() {
     // A chart flag that the part does not write reads as on, but a display unit label has no
     // overlay to read.
     let rules = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_axis_titles(crate::quirks::ChartAxisTitles::BesidePlot)
         .with_missing_flags(ChartMissingFlags::BySavingApplication)
         .with_saving_application(SavingApplication::Other);
     assert_eq!(rules.missing_flags(), MissingFlags::On);
@@ -6064,8 +5909,7 @@ fn unit_label_of(units: &str) -> Option<Box<super::AxisTitle>> {
 /// lines with the quirk `ChartAxisTitles` at `BesidePlot`, and whether the chart shows a label.
 fn unit_label_in(xml: &str) -> (Option<Box<super::AxisTitle>>, bool) {
     let doc = parse(xml);
-    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_axis_titles(crate::quirks::ChartAxisTitles::BesidePlot);
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines);
     let columns = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
         .unwrap()
         .columns;
@@ -6377,11 +6221,9 @@ fn omits_uncached_line_series_and_fails_closed_without_surviving_series() {
 
 #[test]
 fn reads_multiline_and_trailing_empty_axis_titles() {
-    use crate::quirks::ChartAxisTitles;
     use crate::reader::settings::PlotRules;
 
-    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_axis_titles(ChartAxisTitles::BesidePlot);
+    let rules = PlotRules::with_area(ChartPlotArea::FontLines);
     let read_val_title = |paragraphs: &str| {
         let title = format!(
             r#"<c:title><c:tx><c:rich><a:bodyPr rot="-5400000" vert="horz"/><a:lstStyle/>{paragraphs}</c:rich></c:tx><c:overlay val="0"/></c:title>"#
@@ -6521,12 +6363,11 @@ fn reads_title_resolved_runs_and_embedded_newlines() {
 
 #[test]
 fn inherits_chart_space_bold_on_titles_and_axis_titles() {
-    use crate::quirks::{ChartAxisTitles, ChartTitleText};
+    use crate::quirks::ChartTitleText;
     use crate::reader::settings::PlotRules;
 
-    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_title_text(ChartTitleText::Drawn)
-        .with_axis_titles(ChartAxisTitles::BesidePlot);
+    let rules =
+        PlotRules::with_area(ChartPlotArea::FontLines).with_title_text(ChartTitleText::Drawn);
     let no_bold_title = rich_title("", r#" sz="1400""#, "", &["Title"]);
     let no_bold_axis = axis_title(UPWARD_BODY, r#"sz="1000""#, "Amount");
     for (space_b, expected_bold) in [("0", false), ("1", true)] {
@@ -6565,12 +6406,11 @@ fn inherits_chart_space_bold_on_titles_and_axis_titles() {
 
 #[test]
 fn reads_mixed_format_chart_and_axis_title_runs() {
-    use crate::quirks::{ChartAxisTitles, ChartTitleText};
+    use crate::quirks::ChartTitleText;
     use crate::reader::settings::PlotRules;
 
-    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_title_text(ChartTitleText::Drawn)
-        .with_axis_titles(ChartAxisTitles::BesidePlot);
+    let rules =
+        PlotRules::with_area(ChartPlotArea::FontLines).with_title_text(ChartTitleText::Drawn);
 
     let mixed_chart = concat!(
         "<c:title><c:tx><c:rich><a:bodyPr/>",
@@ -6637,7 +6477,6 @@ fn reads_mixed_format_chart_and_axis_title_runs() {
 
 #[test]
 fn reads_secondary_value_axis_title_upward_downward_and_default() {
-    use crate::quirks::{ChartAxisTitles, ChartComboCharts};
     use crate::reader::settings::PlotRules;
 
     let combo_xml =
@@ -6647,9 +6486,7 @@ fn reads_secondary_value_axis_title_upward_downward_and_default() {
             r#"<c:title><c:tx><c:rich>{body_pr}<a:p><a:r><a:rPr sz="1000" b="0"/><a:t>Employees</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#
         )
     };
-    let base = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_combo_charts(ChartComboCharts::SharedAxes);
-    let beside = base.with_axis_titles(ChartAxisTitles::BesidePlot);
+    let beside = PlotRules::with_area(ChartPlotArea::FontLines);
     let read_sec = |xml: &str, rules: PlotRules| {
         let doc = parse(xml);
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
@@ -6677,12 +6514,7 @@ fn reads_secondary_value_axis_title_upward_downward_and_default() {
         assert_eq!(sec.text.lines, ["Employees"]);
     }
 
-    // Fail closed when target quirk is Unknown, secondary axis is deleted, or rotation is upright.
-    let upward_xml = combo_xml("0", &rich(r#"<a:bodyPr rot="-5400000"/>"#));
-    assert_eq!(
-        read_sec(&upward_xml, base).err(),
-        Some(ChartReason::AxisTitle)
-    );
+    // Fail closed when the secondary axis is deleted or the rotation is upright.
     assert_eq!(
         read_sec(
             &combo_xml("1", &rich(r#"<a:bodyPr rot="-5400000"/>"#)),
@@ -6901,14 +6733,13 @@ fn reads_every_preset_of_the_schema_and_refuses_unknown_presets_and_other_target
 
 #[test]
 fn reads_stacked_and_percent_stacked_3d_columns_with_percent_format_and_low_labels() {
-    use crate::quirks::{ChartColumns3D, ChartLabelFormats, ChartLowLabels, ChartStackedBars};
+    use crate::quirks::{ChartColumns3D, ChartLowLabels};
     use crate::reader::settings::PlotRules;
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let rules = PlotRules::with_area(ChartPlotArea::FontLines)
         .with_columns_3d(ChartColumns3D::Picture)
-        .with_stacked_bars(ChartStackedBars::Stacked)
         .with_low_labels(ChartLowLabels::BelowPlot)
-        .with_label_formats(ChartLabelFormats::Codes, Some(separators));
+        .with_separators(Some(separators));
     let make = |grouping: &str, cat_extra: &str| {
         columns_3d_chart(RIGHT_ANGLE_VIEW, "", "")
             .replaced(
@@ -6918,7 +6749,6 @@ fn reads_stacked_and_percent_stacked_3d_columns_with_percent_format_and_low_labe
             .replaced("</c:catAx>", &format!("{cat_extra}</c:catAx>"))
     };
 
-    // Stacked 3-D columns require ChartStackedBars::Stacked.
     let stacked_xml = make("stacked", r#"<c:tickLblPos val="low"/>"#);
     let doc = parse(&stacked_xml);
     let stacked = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
@@ -6930,17 +6760,6 @@ fn reads_stacked_and_percent_stacked_3d_columns_with_percent_format_and_low_labe
         }
     ));
     assert!(stacked.columns.axis_forms.low_labels);
-    let without_stacked = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_columns_3d(ChartColumns3D::Picture)
-        .with_low_labels(ChartLowLabels::BelowPlot);
-    assert_eq!(
-        super::read(
-            &mut PartReader::new(&doc),
-            doc.root().unwrap(),
-            without_stacked
-        ),
-        Err(ChartReason::OtherGroup)
-    );
 
     // Percent-stacked 3-D columns default omitted/General value axis format to "0%".
     let pct_xml = make("percentStacked", "");
@@ -7165,11 +6984,10 @@ fn area_test_xml(grouping: &str, cross_between: Option<&str>, extras: &str, low:
 }
 
 fn area_style_rules() -> crate::reader::settings::PlotRules {
-    use crate::quirks::{ChartLowLabels, ChartStackedBars, ChartStyleLook};
+    use crate::quirks::{ChartLowLabels, ChartStyleLook};
     crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(ChartStyleLook::StyleTwo)
         .with_low_labels(ChartLowLabels::BelowPlot)
-        .with_stacked_bars(ChartStackedBars::Stacked)
 }
 
 #[test]
@@ -7319,12 +7137,10 @@ fn reads_plot_area_legend_box_and_bar_series_outlines_under_style_look() {
 
 #[test]
 fn reads_per_point_num_cache_format_code_for_linked_labels_and_value_axis() {
-    use crate::quirks::ChartLabelFormats;
     use crate::reader::settings::PlotRules;
 
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
-    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_label_formats(ChartLabelFormats::Codes, Some(separators));
+    let rules = PlotRules::with_area(ChartPlotArea::FontLines).with_separators(Some(separators));
     let make = |dlbls_fmt: &str, pt0_fmt: &str| {
         let dlbls = format!(
             r#"<c:dLbls>{dlbls_fmt}<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>"#
@@ -7541,7 +7357,7 @@ fn reads_rotated_data_label_turns_and_point_inheritance() {
 
 #[test]
 fn reads_num_lit_values_and_format_codes_for_columns_and_scatter() {
-    use crate::quirks::{ChartLabelFormats, ChartScatter};
+    use crate::quirks::ChartScatter;
 
     let separators = crate::NumberSeparators::new('.', ',').unwrap();
     let col_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Rev</c:v></c:tx><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr><c:dLbls><c:dLblPos val="outEnd"/><c:showVal val="1"/></c:dLbls><c:cat><c:strLit><c:ptCount val="2"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:formatCode>0.0</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>12.5</c:v></c:pt><c:pt idx="1" formatCode="0.00"><c:v>24</c:v></c:pt></c:numLit></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:numFmt formatCode="0.0" sourceLinked="1"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
@@ -7550,7 +7366,7 @@ fn reads_num_lit_values_and_format_codes_for_columns_and_scatter() {
         &mut PartReader::new(&col_doc),
         col_doc.root().unwrap(),
         crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_label_formats(ChartLabelFormats::Codes, Some(separators)),
+            .with_separators(Some(separators)),
     )
     .expect("column chart with c:numLit should read");
     assert_eq!(col_part.columns.series[0].values.len(), 2);
@@ -8308,7 +8124,7 @@ fn reads_numeric_date_axis_scaling_and_1904_epoch() {
 
 #[test]
 fn reads_horizontal_3d_bar_charts_and_gates_on_quirks() {
-    use crate::quirks::{ChartColumns3D, ChartHorizontalBars, ChartStackedBars, ChartStyleLook};
+    use crate::quirks::{ChartColumns3D, ChartHorizontalBars, ChartStyleLook};
 
     let read = |xml: &str, horiz: ChartHorizontalBars| {
         let doc = parse(xml);
@@ -8318,7 +8134,6 @@ fn reads_horizontal_3d_bar_charts_and_gates_on_quirks() {
             crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
                 .with_columns_3d(ChartColumns3D::Picture)
                 .with_horizontal_bars(horiz)
-                .with_stacked_bars(ChartStackedBars::Stacked)
                 .with_style_look(ChartStyleLook::StyleTwo),
         )
     };
@@ -8795,10 +8610,9 @@ fn partial_line_rules() -> (
     crate::reader::settings::PlotRules,
     crate::reader::settings::PlotRules,
 ) {
-    use crate::quirks::{ChartLineStrokes, ChartMarkerLooks, ChartPlotArea, ChartStyleLook};
+    use crate::quirks::{ChartMarkerLooks, ChartPlotArea, ChartStyleLook};
     let full = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(ChartStyleLook::StyleTwo)
-        .with_line_strokes(ChartLineStrokes::StyleRound)
         .with_marker_looks(ChartMarkerLooks::StyleParts);
     let strict = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(ChartStyleLook::StyleTwo);
@@ -8885,11 +8699,11 @@ fn inherits_omitted_and_3d_markers_under_style_parts() {
     );
     assert_eq!(
         read_chart_with_rules(&omit_mk, strict_rules).err(),
-        Some(ChartReason::LineLook)
+        Some(ChartReason::LineMarkers)
     );
 
     // Marker <c:spPr> carrying <a:scene3d> and <a:sp3d> resolves under StyleParts and fails closed
-    // under Unknown.
+    // without it.
     let mk_3d = line_chart().replacen(
         r#"<c:marker><c:symbol val="none"/></c:marker>"#,
         r#"<c:marker><c:symbol val="circle"/><c:size val="12"/><c:spPr><a:solidFill><a:srgbClr val="CCFFCC"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="006600"/></a:solidFill></a:ln><a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d><a:bevelB w="0" h="0" prst="convex"/></a:sp3d></c:spPr></c:marker>"#,
@@ -9511,10 +9325,9 @@ fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
 
 #[test]
 fn reads_perspective_3d_column_views_and_defaults() {
-    use crate::quirks::{ChartColumns3D, ChartHorizontalBars, ChartStackedBars};
+    use crate::quirks::{ChartColumns3D, ChartHorizontalBars};
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_columns_3d(ChartColumns3D::Picture)
-        .with_stacked_bars(ChartStackedBars::Stacked)
         .with_horizontal_bars(ChartHorizontalBars::Turned);
     let read = |xml: &str| {
         let doc = parse(xml);
@@ -9735,16 +9548,10 @@ fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
     use super::{
         BarStacking, CategoryCrossing, ChartGroup, ComboSecond, ValueCrossing, ValueLabels,
     };
-    use crate::quirks::{
-        ChartAxisCrossings, ChartComboCharts, ChartDeletedAxis, ChartLowLabels, ChartStackedBars,
-        ChartStyleLook,
-    };
+    use crate::quirks::{ChartDeletedAxis, ChartLowLabels, ChartStyleLook};
     use crate::reader::settings::PlotRules;
     let rules = PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(ChartStyleLook::StyleTwo)
-        .with_combo_charts(ChartComboCharts::SharedAxes)
-        .with_stacked_bars(ChartStackedBars::Stacked)
-        .with_axis_crossings(ChartAxisCrossings::Set)
         .with_deleted_axis(ChartDeletedAxis::PlotRoom)
         .with_low_labels(ChartLowLabels::BelowPlot);
     let (cats, vals, cat_axes) = vary_cat_val_axes();
@@ -9815,12 +9622,9 @@ fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
 }
 
 fn xy_chart_rules() -> crate::reader::settings::PlotRules {
-    use crate::quirks::{
-        ChartBlankPoints, ChartMarkerLooks, ChartScatter, ChartSmoothLines, ChartStyleLook,
-    };
+    use crate::quirks::{ChartBlankPoints, ChartMarkerLooks, ChartScatter, ChartStyleLook};
     crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_scatter(ChartScatter::Drawn)
-        .with_smooth_lines(ChartSmoothLines::Curves)
         .with_marker_looks(ChartMarkerLooks::StyleParts)
         .with_blank_points(ChartBlankPoints::AsDisplayed)
         .with_style_look(ChartStyleLook::StyleTwo)
@@ -10155,8 +9959,7 @@ fn read_3d_chart_test_xml(
     let (win_rules, _) = vary_test_rules();
     let rules = win_rules
         .with_columns_3d(crate::quirks::ChartColumns3D::Picture)
-        .with_horizontal_bars(crate::quirks::ChartHorizontalBars::Turned)
-        .with_stacked_bars(crate::quirks::ChartStackedBars::Stacked);
+        .with_horizontal_bars(crate::quirks::ChartHorizontalBars::Turned);
     let xml = format!(
         r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/>{view_xml}<c:plotArea><c:layout/>{plot_inner}</c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend></c:chart></c:chartSpace>"#
     );
@@ -10674,7 +10477,6 @@ fn crossed_scatter(axes: &str) -> Part {
     );
     let doc = parse(&xml);
     let rules = xy_chart_rules()
-        .with_axis_crossings(crate::quirks::ChartAxisCrossings::Set)
         .with_deleted_axis(crate::quirks::ChartDeletedAxis::PlotRoom)
         .with_low_labels(crate::quirks::ChartLowLabels::BelowPlot);
     super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).expect("a scatter chart")
