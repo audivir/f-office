@@ -13,7 +13,9 @@ use f_office_xml::{Document, NodeId};
 
 use crate::color::{DrawColor, SchemeColors};
 use crate::custom::{self, CustomGeometry, OutOfRange, Place};
-use crate::dash::{DashStyle, LineDash, MAX_DASHES, ReadDash, read_cap, read_dash};
+use crate::dash::{
+    DashStyle, LineDash, MAX_DASHES, ReadDash, parse_vml_cap, parse_vml_dash, read_cap, read_dash,
+};
 use crate::effect::{Glow, InnerShadow, OuterShadow, Reflection};
 use crate::gradient::{
     EffectGradient, EffectGradientKind, PathGradientKind, ResolvedEffectGradient,
@@ -902,6 +904,21 @@ impl ShapeLook {
     pub fn with_fill_opacity(mut self, opacity: Opacity) -> Self {
         if opacity != Opacity::FULL {
             self.fill = self.fill.map(|color| color.with_opacity(opacity));
+        }
+        self
+    }
+
+    /// Attaches a VML stroke `dashstyle` (named preset or space-separated width multiples) and
+    /// `endcap` (`flat`, `square`, `round`) to this shape's stroke, if present.
+    #[must_use]
+    pub fn with_vml_dash(mut self, dashstyle: Option<&str>, endcap: Option<&str>) -> Self {
+        if let Some(stroke) = &mut self.line {
+            if let Some(dash) = dashstyle.and_then(parse_vml_dash) {
+                stroke.dash = StrokeDash::Own(Some(dash));
+            }
+            if let Some(cap) = endcap.and_then(parse_vml_cap) {
+                stroke.cap = StrokeCapSource::Own(cap);
+            }
         }
         self
     }
