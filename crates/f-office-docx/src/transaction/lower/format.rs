@@ -369,6 +369,26 @@ impl Work<'_> {
         }
     }
 
+    /// Sets the properties `properties` of the mark of `paragraph`.
+    pub(super) fn format_mark(
+        &mut self,
+        paragraph: NodeKey,
+        properties: &[RunProperty],
+    ) -> Result<(), Refusal> {
+        check_run(properties)?;
+        self.text_map(paragraph)?;
+        check_unlocked(&self.part, paragraph)?;
+        let mark = self.mark_properties(paragraph)?;
+        for property in properties {
+            self.set_run_property(mark, property)?;
+        }
+        self.remove_if_empty(mark)?;
+        self.remove_empty_paragraph_properties(paragraph)?;
+        self.changes
+            .record(BlockChange::Changed { node: paragraph });
+        Ok(())
+    }
+
     /// Calls `change` with the properties of each run of `range` and of each mark that it
     /// holds, made when missing, and whether they are a mark's, then removes those that it
     /// leaves empty.

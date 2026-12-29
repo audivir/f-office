@@ -28,13 +28,13 @@ fn sha256(bytes: &[u8]) -> String {
     lowercase_hex(&Sha256::digest(bytes))
 }
 
-/// The base target's profile with Helvetica's line `line`.
+/// The test device's profile with Helvetica's line `line`.
 fn with_line(line: HelveticaLine) -> Profile {
     Profile::base().with_variant(line)
 }
 
-/// An environment with only Word's lines of families and the other names of faces of the base
-/// target's environment.
+/// An environment with only Word's lines of families and the other names of faces of the
+/// test device's environment.
 fn lines_and_names() -> FontEnvironment {
     let base = Profile::base();
     let environment = base.font_environment();
@@ -446,6 +446,29 @@ fn a_family_that_the_configuration_installs_counts_as_listed() {
             "{target}"
         );
     }
+}
+
+#[test]
+fn a_family_that_the_configuration_installs_by_a_localized_name_is_drawn() {
+    let names = [
+        (1, "HGKyokashotai".to_owned()),
+        (1, "HG教科書体".to_owned()),
+        (2, "Regular".to_owned()),
+        (4, "HGKyokashotai".to_owned()),
+        (6, "HGKyokashotai".to_owned()),
+    ];
+    let mut db = FontDb::new();
+    let font = db.add_font(with_name_table(CARLITO, &names)).unwrap()[0];
+    assert_eq!(db.info(font).unwrap().family, "HGKyokashotai");
+    let localized = FamilyName::from_static("HG教科書体");
+    let drawn = |profile: &Profile| {
+        FontChoice::new(&db, profile.font_environment(), profile)
+            .face(&localized, false, false)
+            .map(|chosen| chosen.font)
+    };
+    let target = crate::Target::all().find(|target| listed(*target)).unwrap();
+    assert_eq!(drawn(&Profile::of(target).unwrap()), None);
+    assert_eq!(drawn(&with_installed(target, "HG教科書体")), Some(font));
 }
 
 #[test]
@@ -2609,5 +2632,179 @@ fn unicode_ranges_and_script_range_of_char_match_os2_bits() {
             Some(GURMUKHI_RANGE_BIT),
             None,
         ]
+    );
+}
+
+#[test]
+fn a_heavy_face_of_a_light_weight_class_is_made_bold_by_the_weight_class_alone() {
+    use crate::quirks::SyntheticBoldFace;
+    use crate::text::BoldFaces;
+    let mut db = FontDb::new();
+    let regular = db.add_font(CARLITO.to_vec()).unwrap()[0];
+    let mut info = db.info(regular).unwrap().clone();
+    let base = Profile::base();
+    let both = BoldFaces::of(&base.with_variant(SyntheticBoldFace::BothWeights).quirks());
+    let class = BoldFaces::of(&base.with_variant(SyntheticBoldFace::WeightClass).quirks());
+    // The weight class, the PANOSE weight, and whether each rule makes the bold.
+    for (weight, panose, by_both, by_class) in [
+        (400, 5, true, true),
+        (400, 10, false, true),
+        (599, 8, false, true),
+        (600, 5, false, false),
+        (900, 10, false, false),
+    ] {
+        (info.weight, info.panose_weight) = (weight, panose);
+        let made = (both.makes_bold(&info), class.makes_bold(&info));
+        assert_eq!(made, (by_both, by_class), "{weight} {panose}");
+    }
+}
+
+fn collect_path_colors(items: &[f_office_paint::Item], out: &mut Vec<f_office_paint::Rgb>) {
+    for item in items {
+        match item {
+            f_office_paint::Item::Path(path) => out.push(path.color),
+            f_office_paint::Item::Group(group) => collect_path_colors(&group.items, out),
+            _ => {}
+        }
+    }
+}
+
+fn dual_svg_docx(svgs: &[&[u8]]) -> Vec<u8> {
+    let fallback_png = b"\x89PNG\r\n\x1a\nfallback".to_vec();
+    let image_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="svg" ContentType="image/svg+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let mut body = String::from("<w:body><w:p><w:r><w:t>English body</w:t></w:r></w:p>");
+    for (idx, _) in svgs.iter().enumerate() {
+        let id = idx + 1;
+        let _ = write!(
+            body,
+            r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="1828800" cy="914400"/><wp:docPr id="{id}" name="SVG{id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{id}" name="SVG{id}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg{id}"><a:extLst><a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg{id}"/></a:ext></a:extLst></a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+        );
+    }
+    body.push_str("</w:body>");
+    let mut pkg = crate::testing::package(crate::testing::word("document", &body))
+        .part("[Content_Types].xml", content_types);
+    for (idx, svg) in svgs.iter().enumerate() {
+        let id = idx + 1;
+        pkg = pkg
+            .part(&format!("word/media/image{id}.png"), fallback_png.clone())
+            .part(&format!("word/media/image{id}.svg"), svg.to_vec())
+            .relationship(
+                "word/document.xml",
+                &format!("rIdImg{id}"),
+                image_type,
+                &format!("media/image{id}.png"),
+            )
+            .relationship(
+                "word/document.xml",
+                &format!("rIdSvg{id}"),
+                image_type,
+                &format!("media/image{id}.svg"),
+            );
+    }
+    pkg.zip().unwrap()
+}
+
+#[test]
+fn lazy_font_dir_demand_loads_cjk_and_explicit_svg_font_across_multiple_svgs() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use f_office_paint::Rgb;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("f-office-svg-lazy-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let (latin_path, cjk_path, extra_path, unused_path) = (
+        dir.join("latin.ttf"),
+        dir.join("mock_cjk.ttf"),
+        dir.join("extra.ttf"),
+        dir.join("unused.ttf"),
+    );
+    std::fs::write(&latin_path, CARLITO).unwrap();
+    // Synthetic CJK-only font mapping U+71DF '營', U+6536 '收', U+65E5 '日', U+672C '本', U+8A9E '語'.
+    std::fs::write(
+        &cjk_path,
+        synthetic_script_font(
+            CARLITO,
+            "MockCJK",
+            &[0x6536, 0x65E5, 0x672C, 0x71DF, 0x8A9E],
+            0,
+            None,
+        ),
+    )
+    .unwrap();
+    std::fs::write(&extra_path, with_names(CARLITO, "ExtraSvgFace", "1.0")).unwrap();
+    std::fs::write(&unused_path, with_names(CARLITO, "UnusedSvgFace", "1.0")).unwrap();
+
+    let mut db = FontDb::new();
+    let ids = db
+        .add_files(&[latin_path, cjk_path, extra_path, unused_path])
+        .unwrap();
+    let (_latin_id, cjk_id, extra_id, unused_id) = (ids[0], ids[1], ids[2], ids[3]);
+    assert_eq!(
+        [
+            db.loaded_data(cjk_id).is_none(),
+            db.loaded_data(extra_id).is_none(),
+            db.loaded_data(unused_id).is_none(),
+        ],
+        [true, true, true]
+    );
+
+    let svg_latin =
+        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40" width="120" height="40">
+        <text x="10" y="30" font-family="Carlito" font-size="20" fill="#111111">Hello</text>
+    </svg>"##;
+    let svg_cjk_and_extra = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60" width="240" height="60">
+        <text x="10" y="30" font-family="Carlito" font-size="20" fill="#CC0000">&#x71DF;&#x6536; &#x65E5;&#x672C;&#x8A9E;</text>
+        <text x="10" y="55" font-family="ExtraSvgFace" font-size="20" fill="#008800">X</text>
+    </svg>"##;
+    let bytes = dual_svg_docx(&[svg_latin, svg_cjk_and_extra]);
+    let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let art = crate::ArtPictures::default();
+    let laid = crate::layout_lines(&pkg, (&db, &art), &crate::Options::default())
+        .unwrap()
+        .value;
+
+    let mut path_colors = Vec::new();
+    for page in laid.list.pages() {
+        collect_path_colors(page.items(), &mut path_colors);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(
+        [
+            db.loaded_data(cjk_id).is_some(),
+            db.loaded_data(extra_id).is_some(),
+            db.loaded_data(unused_id).is_none(),
+        ],
+        [true, true, true]
+    );
+    assert!(
+        path_colors.contains(&Rgb {
+            r: 0xCC,
+            g: 0,
+            b: 0
+        }),
+        "CJK SVG text must lower into non-empty #CC0000 vector paths, got {path_colors:?}"
+    );
+    assert!(
+        path_colors.contains(&Rgb {
+            r: 0,
+            g: 0x88,
+            b: 0
+        }),
+        "ExtraSvgFace SVG text must lower into non-empty #008800 vector paths, got {path_colors:?}"
     );
 }

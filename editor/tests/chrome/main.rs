@@ -236,7 +236,7 @@ impl Render for TestDoc {
                     .h(px(ruler.page_height.0 as f32 * ruler.scale))
                     .bg(gpui::white())
                     .border_1()
-                    .border_color(gpui::rgb(0xd9dce5)),
+                    .border_color(gpui::rgb(0xdfdedc)),
             )
     }
 }

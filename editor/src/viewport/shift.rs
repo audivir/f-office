@@ -486,6 +486,7 @@ fn moved(item: &Item, length: Length) -> Option<Item> {
             clip,
             places,
             opacity,
+            mask: None,
         }) => Item::Group(Group {
             items: items
                 .iter()
@@ -503,8 +504,10 @@ fn moved(item: &Item, length: Length) -> Option<Item> {
             }),
             places: *places,
             opacity: *opacity,
+            mask: None,
         }),
-        Item::Gradient(_) | Item::Tiling(_) => return None,
+        // A gradient, a tiling and a group with a soft mask are drawn again, not moved.
+        Item::Gradient(_) | Item::Tiling(_) | Item::Group(_) => return None,
     })
 }
 

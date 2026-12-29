@@ -587,6 +587,13 @@ pub const CHART_EXPONENT_DIGITS: u32 = 2;
 /// - status: specified
 pub const CHART_DIGIT_GROUP: usize = 3;
 
+/// The value labels at each end of a value axis that set the room of its labels: the plot area
+/// starts beside the widest of them, and a wider label between them reaches over that room.
+///
+/// - unit: labels
+/// - status: measured
+pub const CHART_ROOM_END_LABELS: usize = 2;
+
 /// The sections of a number format code at most: for values above zero, below zero, zero and
 /// text (ECMA-376 Part 1, 18.8.31).
 ///
@@ -757,6 +764,13 @@ pub const CHART_PIE_3D_THICKNESS: (i64, i64) = (24, 100);
 /// - unit: share
 /// - status: measured
 pub const CHART_PIE_3D_MARGIN: (i64, i64) = (139, 10_000);
+
+/// How far the disc under a 3-D pie with a shadow reaches beyond the pie, as a share of the slices'
+/// radius: a numerator and a denominator. The view fits the pie together with it.
+///
+/// - unit: share
+/// - status: measured
+pub const CHART_PIE_3D_SHADOW_RIM: (i64, i64) = (6, 100);
 
 /// The units of the slices' radius on which the points that hold a 3-D pie's data labels lie: the
 /// target puts them on whole units across and toward the viewer.
@@ -961,7 +975,7 @@ pub const CHART_PIE_INNER_END_GAP: (i64, i64) = (37, 1000);
 ///
 /// - unit: share
 /// - status: measured
-pub const CHART_PIE_OUTER_END_ACROSS: (i64, i64) = (511, 10_000);
+pub const CHART_PIE_OUTER_END_ACROSS: (i64, i64) = (508, 10_000);
 
 /// The gap down between the circle of a pie and the text boxes of its data labels at the outer
 /// end, as a share of the radius, as [`CHART_PIE_OUTER_END_ACROSS`] is across.
@@ -975,7 +989,7 @@ pub const CHART_PIE_OUTER_END_DOWN: (i64, i64) = (1, 25);
 ///
 /// - unit: share
 /// - status: measured
-pub const CHART_PIE_OUTER_END_WIDTH: (i64, i64) = (127, 125);
+pub const CHART_PIE_OUTER_END_WIDTH: (i64, i64) = (51, 50);
 
 /// How fast a pie's data label at the outer end slides across from its point, within 45
 /// degrees of the vertical, as the slice's bisector leans from the vertical: the share of its
@@ -1118,6 +1132,18 @@ pub const CHART_AXIS_STEP_LIMIT: i64 = 1_000;
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_LINES_LABEL_START: Length = point_parts(650, PERCENT);
+/// The part of its line by which a name of a series axis starts right of the point of the
+/// floor's edge that it names.
+///
+/// - unit: thousandths of the names' line
+/// - status: measured
+pub const CHART_SERIES_NAME_START: i64 = 546;
+/// The part of its line by which a name of a series axis lies further down the floor's edge than
+/// the point of the edge half a line above the one that it names.
+///
+/// - unit: thousandths of the names' line
+/// - status: measured
+pub const CHART_SERIES_NAME_BACK: i64 = 178;
 /// The part of the value labels' line in the gap from the end of the widest value label to
 /// the plot area.
 ///
@@ -1368,7 +1394,7 @@ pub const CHART_AXIS_TITLE_GAP: Length = points(9);
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_VALUE_TITLE_LEFT: Length = point_parts(1_252, PERCENT);
+pub const CHART_VALUE_TITLE_LEFT: Length = point_parts(1_250, PERCENT);
 /// The distance from the plot area's top down to the end of the text of a value axis' unit
 /// label, which reads upward: its text starts its length further down, whatever its length.
 ///
@@ -1381,7 +1407,7 @@ pub const CHART_UNIT_LABEL_END: Length = point_parts(311, PERCENT);
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_245, PERCENT);
+pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_250, PERCENT);
 /// The part of the win line, one part in so many, by which each 100 of `c:lblOffset` moves the
 /// category labels from their axis: a quarter.
 ///
@@ -1510,12 +1536,13 @@ pub const CHART_BUBBLE_FRAME_INSET: Length = points(10);
 /// - unit: percent
 /// - status: specified
 pub const CHART_BUBBLE_DEFAULT_SCALE: u32 = 100;
-/// The stroke width of a negative bubble's black outline when `<c:showNegBubbles val="1"/>`
-/// draws it hollow white-filled: 0.75 pt.
+/// The width of the line around a white shape of a negative value that has no line of its own: a
+/// bubble (`<c:showNegBubbles val="1"/>`), and a bar that its series inverts
+/// (`c:invertIfNegative`): 0.75 pt.
 ///
 /// - unit: points
 /// - status: measured
-pub const CHART_BUBBLE_NEG_OUTLINE_WIDTH: Length = point_parts(75, PERCENT);
+pub const CHART_NEGATIVE_OUTLINE_WIDTH: Length = point_parts(75, PERCENT);
 /// The parts of the difference of an inner point's two neighbors that a smooth chart line's
 /// tangent at the point takes: a sixth.
 ///
@@ -1545,12 +1572,35 @@ pub const CHART_LEGEND_AREA_TITLE: Length = point_parts(900, PERCENT);
 /// - unit: thousandths of the legend's line
 /// - status: measured
 pub const CHART_LEGEND_KEY: i64 = 450;
-/// How much less than half a key's side lies between the key's right edge and the start of its
-/// name: 0.32 pt.
+/// The unit in which the target counts the widths of the glyphs of a chart's title: 1/14,400 inch,
+/// a tenth of a twentieth of a point.
 ///
-/// - unit: hundredths of a point
+/// - unit: 1/200 pt
 /// - status: measured
-pub const CHART_LEGEND_NAME_INSET: Length = point_parts(32, PERCENT);
+pub const CHART_TEXT_UNIT: Length = point_parts(5, THOUSANDTHS);
+/// How often the twentieths of a point of a chart's width count in the units beside which a level
+/// title starts whole dots from its exact place.
+///
+/// - unit: count
+/// - status: measured
+pub const CHART_TITLE_START_SHARE: i64 = 4;
+/// The same for a level data label.
+///
+/// - unit: count
+/// - status: measured
+pub const CHART_LABEL_START_SHARE: i64 = 1;
+/// How far right of its exact place a level title or data label of a chart may start at most, on the
+/// grid of dots on which the target puts it: 6 [`CHART_TEXT_UNIT`]s, 0.03 pt.
+///
+/// - unit: thousandths of a point
+/// - status: measured
+pub const CHART_TITLE_START_ROOM: Length = point_parts(30, THOUSANDTHS);
+/// How much less than half a key's side lies between the key's right edge and the start of its
+/// name: 0.375 pt.
+///
+/// - unit: thousandths of a point
+/// - status: measured
+pub const CHART_LEGEND_NAME_INSET: Length = point_parts(375, THOUSANDTHS);
 /// The width of a line key's area in a legend entry, where a square key's area is two of its
 /// sides: 24 pt. The key stands in its middle, and the name starts
 /// [`CHART_LEGEND_NAME_INSET`] before its end.
@@ -1699,11 +1749,11 @@ pub const CHART_LEGEND_BOX_WRAP_COUNT: (i64, i64) = (8_713, 10_000);
 pub const CHART_LEGEND_BOX_ROW_LOW: i64 = 981;
 /// How far the widest line of a chart title at the corner of its manual layout starts right of
 /// the title's box, and ends left of the frame's right edge when the box moves left to fit:
-/// 2.979 pt.
+/// 3 pt.
 ///
 /// - unit: thousandths of a point
 /// - status: measured
-pub const CHART_TITLE_CORNER_LEFT: Length = point_parts(2_979, THOUSANDTHS);
+pub const CHART_TITLE_CORNER_LEFT: Length = point_parts(3_000, THOUSANDTHS);
 /// How far the line of a chart title at the corner of its manual layout lies below the corner:
 /// 1.505 pt. The title's first baseline lies its face's single line, less its win descent, below
 /// that line's top.
@@ -1712,11 +1762,11 @@ pub const CHART_TITLE_CORNER_LEFT: Length = point_parts(2_979, THOUSANDTHS);
 /// - status: measured
 pub const CHART_TITLE_CORNER_TOP: Length = point_parts(1_505, THOUSANDTHS);
 /// How far the middle of a legend row's keys lies inside the frame's bottom, or inside the top of
-/// the legend's area, beyond half the line: 8.90 pt.
+/// the legend's area, beyond half the line: 8.94 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LEGEND_ROW_INSET: Length = point_parts(890, PERCENT);
+pub const CHART_LEGEND_ROW_INSET: Length = point_parts(894, PERCENT);
 /// How many key sides an entry of a legend row counts for, beside its name.
 ///
 /// - unit: key sides
@@ -1734,11 +1784,11 @@ pub const CHART_LEGEND_ENTRY_FACTOR: i64 = 1_200;
 /// - status: measured
 pub const CHART_LEGEND_ROW_LINES: i64 = 250;
 /// How far before the first key, beyond half a key's side, the extent of a legend row that is
-/// centered on the frame starts: 1.15 pt.
+/// centered on the frame starts: 1.125 pt.
 ///
-/// - unit: hundredths of a point
+/// - unit: thousandths of a point
 /// - status: measured
-pub const CHART_LEGEND_ROW_LEAD: Length = point_parts(115, PERCENT);
+pub const CHART_LEGEND_ROW_LEAD: Length = point_parts(1_125, THOUSANDTHS);
 /// The cap of a legend row, 0.9 of its frame's width. The entries of a row count at most the
 /// cap, so that the spaces of a nearly full row shrink equally; and the row goes on more than
 /// one line when its names' advances and two key sides of each entry pass the cap.
@@ -2242,13 +2292,6 @@ pub const RIGHT_TO_LEFT_LINE_DOTS: i64 = 1;
 /// - status: measured
 pub const WRITER_START_DIGITS: u32 = 5;
 
-/// The share of a text object's steps that must exceed their widths by the same length for
-/// the writer to give the object that length as character spacing: 20 of each 23.
-///
-/// - unit: share of the steps
-/// - status: measured
-pub const WRITER_SPACING_SHARE: (i64, i64) = (20, 23);
-
 /// The part of its own width up to which a stretched space of a filled justified line takes a
 /// share of the free space in proportion to that width, before the spaces take the rest in
 /// equal parts, where the quirk `StretchedSpaceShare::WidthFirst` holds: a half, of a share
@@ -2283,13 +2326,6 @@ pub const WRITER_SPACING_BAND: i64 = 1;
 /// - status: measured
 pub const WRITER_SPACING_LOOKAHEAD: i64 = 7;
 
-/// The steps per point in which the writer of `WriterSpacing::FirstStep` writes a text object's
-/// character spacing, a half rounded up: 1,000, three decimals.
-///
-/// - unit: steps per point
-/// - status: measured
-pub const WRITER_SPACING_STEPS: i64 = 1_000;
-
 /// The significant digits with which the writer of `WrittenSpacing::PrintedDigits` prints a text
 /// object's character spacing in points, a dropped half away from zero: -1.51 pt for an excess
 /// of -1.512 pt, 0.0178 pt for one of 0.01784 pt.
@@ -2305,13 +2341,6 @@ pub const WRITER_SPACING_DIGITS: u32 = 3;
 /// - unit: decimals
 /// - status: fitted
 pub const WRITER_SPACING_LEAST_DECIMALS: u32 = 2;
-
-/// What the writer adds to the ideal adjustment of a step longer than its width and spacing
-/// before it rounds the adjustment half away from zero: a thousandth of an em.
-///
-/// - unit: thousandths of an em
-/// - status: measured
-pub const WRITER_LONGER_EXTRA: i64 = 1;
 
 /// The adjustment below which the writer leaves a step as its width and spacing draw it, and
 /// carries what the step left out to the next one: 3 thousandths of an em. Word writes no
@@ -2626,6 +2655,35 @@ pub const UNDERLINE_DOT_DOT_DASH: [Length; 6] = [
     point_parts(72, PERCENT),
     point_parts(72, PERCENT),
 ];
+
+/// The horizontal half-period between an adjacent crest and trough of a wavy underline
+/// (`wave`, `wavyHeavy`, `wavyDouble`): 1.20 pt (10 dots at 600 dpi), phase-locked to the page
+/// origin with crests at even multiples and troughs at odd multiples.
+///
+/// - unit: points
+/// - status: measured
+pub const UNDERLINE_WAVE_HALF_PERIOD: Length = point_parts(120, PERCENT);
+
+/// The stroke width of a `wave` and each wave of a `wavyDouble` underline: 0.24 pt (2 dots at
+/// 600 dpi).
+///
+/// - unit: points
+/// - status: measured
+pub const UNDERLINE_WAVE_WIDTH: Length = point_parts(24, PERCENT);
+
+/// The stroke width of a `wavyHeavy` underline: 0.96 pt (8 dots at 600 dpi).
+///
+/// - unit: points
+/// - status: measured
+pub const UNDERLINE_WAVY_HEAVY_WIDTH: Length = point_parts(96, PERCENT);
+
+/// The denominator of the cardinal-spline tangent along a wavy underline's clipped zigzag:
+/// each inner vertex's tangent is `(next - prev) / 4`, and each end vertex's tangent is
+/// `(neighbor - end) / 4`.
+///
+/// - unit: parts of the vertex difference
+/// - status: measured
+pub const UNDERLINE_WAVE_SPLINE_PARTS: i64 = 4;
 
 /// The share of a face's depth below the baseline in whole pixels of the device at which the
 /// top of the single underline of a face made for East Asian text lies, before
@@ -3031,6 +3089,27 @@ pub const OL_CHIKI_RANGE_BIT: u32 = 114;
 /// - unit: letters
 /// - status: specified
 pub const SCRIPT_SUBTAG_LETTERS: usize = 4;
+
+/// The fewest letters of the language subtag that starts a language tag (BCP 47, RFC 5646
+/// section 2.2.1), such as `en` in `en-US`; a first subtag of one letter starts an extension
+/// or private use, as `x` in `x-none`, and names no language.
+///
+/// - unit: letters
+/// - status: specified
+pub const LANGUAGE_SUBTAG_FEWEST_LETTERS: usize = 2;
+
+/// The most characters of any subtag of a language tag (BCP 47, RFC 5646 section 2.1).
+///
+/// - unit: characters
+/// - status: specified
+pub const SUBTAG_MOST_CHARACTERS: usize = 8;
+
+/// The length of a region subtag of letters in a language tag (BCP 47, RFC 5646 section
+/// 2.2.4), such as `US` in `en-US`, which the tag's canonical case writes in uppercase.
+///
+/// - unit: letters
+/// - status: specified
+pub const REGION_SUBTAG_LETTERS: usize = 2;
 
 /// The PANOSE family kind of Latin text faces, the first digit of a face's PANOSE number in the
 /// OpenType `OS/2` table, by which the target's table of substitute faces counts a face as sans.
@@ -3912,41 +3991,18 @@ pub const ROMAN_LIMIT: i64 = 4_000;
 
 // The markup pane of comments.
 
-/// The steps of the page scale of a print with markup: a scale is a whole number of 1/300.
+/// The steps of the scale by which a print with markup fills a paper form's width: the scale is
+/// the nearest whole number of 1/600.
 ///
 /// - unit: steps
-/// - status: fitted
-pub const MARKUP_SCALE_STEPS: i64 = 300;
-
-/// What the printed sheet leaves of the paper's width.
-///
-/// - unit: device dots
-/// - status: fitted
-pub const MARKUP_PAPER_MARGIN: i64 = 32;
+/// - status: measured
+pub const MARKUP_FORM_SCALE_STEPS: i64 = 600;
 
 /// How far the markup area reaches right of the text column: 266.4 pt.
 ///
 /// - unit: device dots
 /// - status: fitted
 pub const MARKUP_REACH: i64 = 1_110;
-
-/// Where the gray markup area starts right of the text column.
-///
-/// - unit: device dots
-/// - status: fitted
-pub const MARKUP_GRAY_START: i64 = 38;
-
-/// Where a balloon starts right of the text column.
-///
-/// - unit: device dots
-/// - status: fitted
-pub const BALLOON_START: i64 = 131;
-
-/// The width of a balloon: 230.4 pt.
-///
-/// - unit: device dots
-/// - status: fitted
-pub const BALLOON_WIDTH: i64 = 960;
 
 /// The room between a balloon's side and its text.
 ///
@@ -3959,12 +4015,6 @@ pub const BALLOON_PADDING: i64 = 19;
 /// - unit: device dots
 /// - status: fitted
 pub const BALLOON_TOP: i64 = 9;
-
-/// The room between the bottom of a balloon's last line and the top of the next balloon.
-///
-/// - unit: device dots
-/// - status: fitted
-pub const BALLOON_BOTTOM: i64 = 14;
 
 /// Where the gray markup area starts right of the text column, on the page, where the
 /// balloons have round corners: 7.11 pt.
@@ -3986,6 +4036,12 @@ pub const ROUND_BALLOON_LEFT: Length = point_parts(3_087, PERCENT);
 /// - unit: hundredths of a point
 /// - status: measured
 pub const ROUND_BALLOON_WIDTH: Length = point_parts(23_293, PERCENT);
+
+/// The width of the text of a round balloon, on the page: 224.00 pt.
+///
+/// - unit: hundredths of a point
+/// - status: measured
+pub const ROUND_BALLOON_TEXT_WIDTH: Length = point_parts(22_400, PERCENT);
 
 /// The radius of a round balloon's corners at the middle of its line, on the page: 3.00 pt.
 ///
@@ -4173,18 +4229,6 @@ pub const BRACKET_SERIF_START: Length = point_parts(12, PERCENT);
 /// - status: measured
 pub const DELETED_CELL_COLOR: [u8; 3] = [239, 112, 188];
 
-/// The extra offset of the page from the top of the paper.
-///
-/// - unit: tenths of a device dot
-/// - status: fitted
-pub const MARKUP_TOP_OFFSET: i64 = 27;
-
-/// The point about which the page scale shrinks its x offset.
-///
-/// - unit: device dots
-/// - status: fitted
-pub const MARKUP_X_PIVOT: i64 = 16;
-
 /// The size of balloon text without a "Balloon Text" style.
 ///
 /// - unit: half-points
@@ -4208,10 +4252,31 @@ pub const BALLOON_FILL: [u8; 3] = [213, 237, 255];
 ///
 /// - unit: red, green and blue, with the name
 /// - status: measured
-pub const FORMAT_WORD_COLORS: [([u8; 3], &str); 3] = [
+pub const FORMAT_WORD_COLORS: [([u8; 3], &str); 24] = [
     ([0xFF, 0x00, 0x00], "Red"),
     ([0x00, 0x00, 0xFF], "Blue"),
     ([0xFF, 0xFF, 0x00], "Yellow"),
+    ([0xC0, 0x00, 0x00], "Dark Red"),
+    ([0x80, 0x00, 0x00], "Dark Red"),
+    ([0xFF, 0xC0, 0x00], "Orange"),
+    ([0x92, 0xD0, 0x50], "Light Green"),
+    ([0x00, 0xB0, 0x50], "Green"),
+    ([0x00, 0x80, 0x00], "Green"),
+    ([0x00, 0xB0, 0xF0], "Light Blue"),
+    ([0x00, 0x70, 0xC0], "Blue"),
+    ([0x00, 0x20, 0x60], "Dark Blue"),
+    ([0x00, 0x00, 0x80], "Dark Blue"),
+    ([0x70, 0x30, 0xA0], "Purple"),
+    ([0x80, 0x00, 0x80], "Violet"),
+    ([0x00, 0xFF, 0x00], "Bright Green"),
+    ([0x00, 0x00, 0x00], "Black"),
+    ([0xFF, 0xFF, 0xFF], "White"),
+    ([0x00, 0xFF, 0xFF], "Turquoise"),
+    ([0xFF, 0x00, 0xFF], "Pink"),
+    ([0x00, 0x80, 0x80], "Teal"),
+    ([0x80, 0x80, 0x80], "Grey"),
+    ([0xC0, 0xC0, 0xC0], "Light Grey"),
+    ([0x80, 0x80, 0x00], "Dark Yellow"),
 ];
 
 /// The outline of a balloon.
@@ -4696,6 +4761,14 @@ pub const TURNED_LINE_ROOM: (i64, i64) = (1, 32);
 /// - status: unknown
 pub const EXACT_BASELINE: (i64, i64) = (4, 5);
 
+/// The line whose room above the baseline ([`EXACT_BASELINE`]) the first line of a page keeps
+/// under `w:suppressTopSpacing`, whatever its font and size: one standard line of 12 pt
+/// (`240` twips, [`SPACING_LINE_UNIT`]).
+///
+/// - unit: points
+/// - status: derived
+pub const TOP_SPACING_LINE: Length = points(12);
+
 /// How far below the baseline an East Asian face anchors its `w:textAlignment="bottom"` edge on
 /// Word for Windows: three quarters of its pixel descent (`round_half_up(3 * descent / 4)`),
 /// whereas a non-East-Asian face anchors at half its pixel descent (`floor(descent / 2)`).
@@ -4950,6 +5023,16 @@ pub const NOTES_OF_LINE_TOGETHER_MODE: CompatibilityMode = CompatibilityMode::Mo
 /// - status: measured
 pub const PLACED_ROW_SPLITS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a row with `w:cantSplit` that does not fit on
+/// a page that it starts splits there, on a target whose quirk `CantSplitPageRows` lets the
+/// header rows give way to it. In modes 14 and 12 and in a document that names no mode, the row
+/// stays whole where it starts and runs over the page's foot, below the header rows that repeat
+/// there too.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const CANT_SPLIT_PAGE_ROWS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which the first part of a floating table of the
 /// body placed from the page or the margin that breaks across pages, where the target's quirks
 /// `FloatingTableBreaks` and `FloatingBreakTop` say so, stays in the body: its rows break at the
@@ -5058,6 +5141,13 @@ pub const KEPT_SPLIT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// - status: specified
 pub const PAGE_BREAK_SPACE_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a line that ends in a page break or a column
+/// break is aligned as its paragraph's last line.
+///
+/// - unit: compatibility mode
+/// - status: derived
+pub const BREAK_LINE_ALIGNMENT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which Word ignores `w:splitPgBreakAndParaMark`.
 /// Before this mode (and when no compatibility mode is set), `w:splitPgBreakAndParaMark` keeps
 /// the trailing empty paragraph-mark line after a page break at the end of a paragraph, placing
@@ -5128,7 +5218,7 @@ pub const KERNED_KERN_FEATURE_MODE: CompatibilityMode = CompatibilityMode::Mode1
 pub const LEGACY_RTL_DASH_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
 /// The compatibility mode of Word 2013, from which a target that takes a later column's edge by
-/// its parts (`ColumnEdgeHalves::ColumnParts`) takes it as one length, as `WholeEdge`. Before
+/// its parts (`ColumnEdgeHalves::ColumnParts`) takes it as one length. Before
 /// it, the left margin and each earlier column's width with its space go to the dot one by one.
 ///
 /// - unit: compatibility mode
@@ -5261,28 +5351,6 @@ pub const OFFICE_2023_THEME_COLORS: [[u8; 3]; 12] = [
     [0x96, 0x60, 0x7D],
 ];
 
-/// The color scheme of the Office theme of Word's default template from 2013 to 2022, the theme
-/// of the fonts Calibri and Calibri Light, from `a:dk1` to `a:folHlink`, which a document without
-/// a theme part takes for its theme colors on a target with that template: the colors of that
-/// theme's own theme part.
-///
-/// - unit: red, green and blue
-/// - status: derived
-pub const OFFICE_2013_THEME_COLORS: [[u8; 3]; 12] = [
-    [0x00, 0x00, 0x00],
-    [0xFF, 0xFF, 0xFF],
-    [0x44, 0x54, 0x6A],
-    [0xE7, 0xE6, 0xE6],
-    [0x44, 0x72, 0xC4],
-    [0xED, 0x7D, 0x31],
-    [0xA5, 0xA5, 0xA5],
-    [0xFF, 0xC0, 0x00],
-    [0x5B, 0x9B, 0xD5],
-    [0x70, 0xAD, 0x47],
-    [0x05, 0x63, 0xC1],
-    [0x95, 0x4F, 0x72],
-];
-
 /// The largest font size that a run's `w:sz` or `w:szCs` gives: 2^28 half-points. A larger size
 /// reads as the limit, with the warning `limit-reached` (`Limit::FontSize`), so that a size is
 /// always a length and its products with a font's units and a glyph's advance fit in an `i64`.
@@ -5292,13 +5360,6 @@ pub const OFFICE_2013_THEME_COLORS: [[u8; 3]; 12] = [
 /// - unit: half-points
 /// - status: limit
 pub const MAX_FONT_SIZE: i64 = 268_435_456;
-
-/// The size of superscript and subscript text: two thirds of the run's size, rounded down to
-/// whole half-points.
-///
-/// - unit: share of the font size
-/// - status: fitted
-pub const SCRIPT_SIZE: (i64, i64) = (2, 3);
 
 /// The largest share of the run's size at which a script in a font's own size
 /// (`quirks::ScriptSize::FaceValues`), to the nearest half-point, falls back to
@@ -5590,6 +5651,22 @@ pub const MATH_STACK_TOP_SHIFT_UP: (i64, i64) = (940, 2048);
 /// - status: derived
 pub const MATH_STACK_BOTTOM_SHIFT_DOWN: (i64, i64) = (770, 2048);
 
+/// The smallest gap between the ink of the two parts of a fraction without a bar, in any style
+/// but display style: the `StackGapMin` of Cambria Math's `MATH` table, in font units of its em
+/// of 2048, at the size of the fraction.
+///
+/// - unit: font units per em
+/// - status: derived
+pub const MATH_STACK_GAP_MIN: (i64, i64) = (400, 2048);
+
+/// The smallest gap between the ink of the two parts of a fraction without a bar in display
+/// style: the `StackDisplayStyleGapMin` of Cambria Math's `MATH` table, in font units of its em
+/// of 2048, at the size of the fraction.
+///
+/// - unit: font units per em
+/// - status: derived
+pub const MATH_STACK_DISPLAY_GAP_MIN: (i64, i64) = (660, 2048);
+
 /// The smallest gap between the ink of a part of a fraction and the edge of its bar, for a
 /// fraction in any style but display style: the `FractionNumeratorGapMin` and the
 /// `FractionDenominatorGapMin` of Cambria Math's `MATH` table, which are equal, in font units
@@ -5622,12 +5699,6 @@ pub const MATH_MATRIX_COLUMNS: i64 = 255;
 /// - unit: lines or ems
 /// - status: specified
 pub const MATH_MATRIX_ONE_AND_A_HALF: (i64, i64) = (3, 2);
-
-/// How far a subscript drops: a quarter of the size that it loses.
-///
-/// - unit: parts of the lost size
-/// - status: fitted
-pub const SUBSCRIPT_DROP_PARTS: i64 = 4;
 
 /// The color in which a target that does not draw a text outline in its theme color draws it,
 /// whatever the theme color is.
@@ -5692,6 +5763,15 @@ pub const MAX_GRID_COLUMNS: usize = 1_000;
 /// - unit: fields
 /// - status: limit
 pub const MAX_FIELD_DEPTH: usize = 64;
+
+/// The most nodes after the start of a bookmark among which the reader looks for its end to
+/// give its text to the references to it; a reference to a longer bookmark shows its stored
+/// result. Without the limit, many bookmarks around one another would each copy the paragraph's
+/// text. A bound of the work, not a measure of Word.
+///
+/// - unit: nodes
+/// - status: limit
+pub const MAX_REFERENCE_NODES: usize = 256;
 
 /// The most nested tables (`w:tbl`) that the reader descends into from one root story: a nested
 /// table that starts while this many enclosing tables are open is skipped. Without the limit, a
@@ -5951,7 +6031,9 @@ pub const MIN_TABLE_CELL_CONTENT: Length = twips(6);
 /// The most by which the least width of a cell over several columns of a table of automatic
 /// layout may pass what its columns ask for together, and leave each column the width it asks for
 /// as its least width: 4 twips, whatever the table's border lines and whatever the columns ask
-/// for. A least width that passes them by more grows their least widths to hold it.
+/// for. A least width that passes them by more grows their least widths to hold it. Where the
+/// target says so, the widest line of such a cell's text has the same allowance: by that much or
+/// less it grows no column.
 ///
 /// - unit: half-EMU
 /// - status: measured
@@ -5994,6 +6076,16 @@ pub const FIXED_COLUMN_FLOOR_EXTRA: Length = points(1);
 /// - unit: nesting levels
 /// - status: limit
 pub const MAX_NESTED_TABLE_MEASURE_DEPTH: usize = 8;
+
+// Links.
+
+/// How far the box of a link annotation reaches past the layout places of the linked
+/// characters, before the first and after the end of their advances, where the target's PDF
+/// writer widens it: 1/32 inch.
+///
+/// - unit: pt
+/// - status: measured
+pub const LINK_BOX_PAD: Length = point_parts(9, 4);
 
 // Notes.
 
@@ -6229,3 +6321,28 @@ pub const EMPHASIS_MINGLIU_X: (i64, i64) = (1, 2);
 /// - unit: share of mark pel size
 /// - status: measured
 pub const EMPHASIS_MINGLIU_Y: (i64, i64) = (-577, 1000);
+
+/// Horizontal device-unit ratio `(dot_num, hm_num, pad_num)` for the SVG-to-EMF Form `XObject`
+/// bounding box on a 600 DPI US Letter device (`szlDevice.cx = 5100`, `szlMillimeters.cx = 216`):
+/// `1` dot = `72/600` pt, `1` HIMETRIC (`0.01 mm`) = `17/600` pt, left offset = `3` HIMETRIC
+/// (`51/600` pt), and total width = `(ceil(72 * w_px / 17) * 17 + 72) / 600` pt.
+///
+/// - unit: integer ratio parts
+/// - status: derived
+pub const SVG_EMF_BOX_X: (i128, i128, i128) = (72, 17, 51);
+
+/// Vertical device-unit ratio `(dot_num, hm_num, pad_num)` for the SVG-to-EMF Form `XObject`
+/// bounding box on a 600 DPI US Letter device (`szlDevice.cy = 6600`, `szlMillimeters.cy = 279`):
+/// `1` dot = `93/775` pt, `1` HIMETRIC (`0.01 mm`) = `22/775` pt, top offset = `3` HIMETRIC
+/// (`66/775` pt), and total height = `(ceil(93 * h_px / 22) * 22 + 93) / 775` pt.
+///
+/// - unit: integer ratio parts
+/// - status: derived
+pub const SVG_EMF_BOX_Y: (i128, i128, i128) = (93, 22, 66);
+
+/// How far the bar of a fraction runs past its wider part on each side where one of its parts is
+/// another fraction with a bar alone, as a share `(num, den)` of the font size (`1/10`).
+///
+/// - unit: share of font size
+/// - status: derived
+pub const FRACTION_AROUND_FRACTION: (i64, i64) = (1, 10);

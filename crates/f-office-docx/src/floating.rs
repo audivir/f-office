@@ -352,6 +352,9 @@ pub struct Floating {
     /// pixel bounding rectangle for `w10:wrap type="topAndBottom"` (suppressed under
     /// `w:shapeLayoutLikeWW8` before compatibility mode 15).
     pub(crate) vml_wrap_pad: (Length, Length),
+    /// The text that describes a DrawingML drawing (`wp:docPr/@descr` of `wp:anchor` or
+    /// `wp:inline`), when it is not empty.
+    pub(crate) alt: Option<Box<str>>,
 }
 
 /// The markup that a floating drawing comes from, whose rules its alignment takes.
@@ -496,6 +499,20 @@ impl TextPathRails {
 }
 
 impl Floating {
+    /// Whether the drawing itself is a text box that holds paragraphs.
+    pub(crate) fn is_paragraph_box(&self) -> bool {
+        self.box_text == BoxText::Paragraphs && !self.blocks.is_empty()
+    }
+
+    /// Whether the drawing or a part of its group is a text box that holds paragraphs.
+    pub(crate) fn holds_paragraph_box(&self) -> bool {
+        self.is_paragraph_box()
+            || self
+                .parts
+                .iter()
+                .any(|(_, _, part)| part.holds_paragraph_box())
+    }
+
     /// A drawing of the part `part` with the defaults of every other field: no size, no wrap,
     /// no content and no look, which its reader then sets.
     pub(crate) fn in_part(part: &str) -> Self {
@@ -537,7 +554,20 @@ impl Floating {
             vml_shadow: None,
             written_in: DrawingMarkup::DrawingMl,
             vml_wrap_pad: (Length::ZERO, Length::ZERO),
+            alt: None,
         }
+    }
+}
+
+impl Floating {
+    /// The figure that a tagged PDF shows for the drawing: a DrawingML picture's or chart's,
+    /// alone and not in a group, with the text that describes the drawing; none for another
+    /// drawing.
+    pub(crate) fn figure(&self) -> Option<crate::item_sources::Figure> {
+        let picture = (self.picture.as_ref()).is_some_and(|picture| !picture.from_vml);
+        let shown = (picture || self.chart.is_some()) && self.parts.is_empty();
+        (shown && self.written_in == DrawingMarkup::DrawingMl)
+            .then(|| crate::item_sources::Figure::described_by(self.alt.as_deref()))
     }
 }
 
@@ -718,13 +748,12 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
             .attribute(anchor, None, "relativeHeight")
             .and_then(|value| value.parse().ok())
             .unwrap_or(0),
+        alt: crate::picture::alternative_text(doc, anchor),
         ..Floating::in_part(reader.part())
     };
     if let Some(picture) = Picture::read(reader, anchor, Edges::sized(raw_width, raw_height)) {
         let rotation = crate::picture::rotation(doc, anchor);
-        let turned = reader
-            .turned_pictures()
-            .turned_box((width, height), rotation);
+        let turned = crate::reader::settings::turned_box((width, height), rotation);
         if turned != (width, height) {
             floating.wrap = floating
                 .wrap
@@ -768,7 +797,7 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
 }
 
 /// The wrap `wrap` of a floating picture of `width` by `height` whose box is its frame with
-/// its width and height swapped about its centre (`TurnedPictures::turned_box`): square
+/// its width and height swapped about its centre (`settings::turned_box`): square
 /// wrapping and top and bottom wrapping keep the text out of that box, half the difference
 /// narrower across and taller down, with the effect extent and the wrap distances around it.
 /// A tight or through wrap keeps its polygon.
@@ -1146,6 +1175,7 @@ pub(crate) fn read_inline_shape(
     let mut floating = Floating {
         width,
         height,
+        alt: crate::picture::alternative_text(doc, inline),
         ..Floating::in_part(reader.part())
     };
     if let Some(diagram) = crate::smartart::diagram(doc, data) {

@@ -196,17 +196,11 @@ impl Layout<'_> {
             let ser_ok = Clusters::of(chart, (shape.gap, PERCENT), width)
                 .and_then(|c| {
                     let (_, row_depth, _) = shape_depths(chart, shape, (c.thickness, width))?;
-                    let depths = super::surface_3d::series_label_depths(
-                        chart.bar_series().len(),
-                        row_depth.checked_mul(i64::try_from(chart.bar_series().len()).ok()?)?,
-                        Some(row_depth),
-                    )?;
-                    self.paint_series_axis_labels(
-                        chart,
-                        (width, &depths),
-                        (picture, resolved.legend_twin.right),
-                        items,
-                    )
+                    let rows = chart.bar_series().len();
+                    let floor = row_depth.checked_mul(i64::try_from(rows).ok()?)?;
+                    let depths =
+                        super::surface_3d::series_label_depths(rows, floor, Some(row_depth))?;
+                    self.paint_series_axis_labels(chart, (width, floor, &depths), picture, items)
                 })
                 .is_some();
             all &= ser_ok;
@@ -462,7 +456,8 @@ impl Layout<'_> {
         let (run_units, rise_units, lowest) = perspective_bottom_slope(picture, width)?;
         let span = Length::from_units(run_units);
         let color = self.label_color(chart.category_label_fill.as_ref());
-        let (layout, lines) = self.drawn_form(chart, names, (span, frame, lowest), lines)?;
+        let (layout, lines) =
+            self.drawn_form(chart, names, ((frame.top, span), frame, lowest), lines)?;
         let props = super::category_props(chart, chart.label_size);
         let mut items = Vec::new();
         for (idx, name) in layout.shown(names) {
@@ -920,28 +915,26 @@ impl Layout<'_> {
             plot.right -= ser_room;
         }
         let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
-        let context = self.context;
-        let (axis, twin) =
-            decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
-                let line = self.chart_line(chart, chart.value_label_size)?;
-                let moved = moved(self.counted_3d_plot(chart, (&axis, plot), frame)?);
-                let front_h = front_height(chart, view, moved, shape.depth_series)?;
-                let front = self
-                    .column_picture(chart, shape, (&axis, moved))?
-                    .0
-                    .front(moved, front_h, view)?;
-                let most = spare_room_units(front.bottom - front.top, line);
-                if axis.steps <= most {
-                    return Some((axis, plot));
-                }
-                let axis = ValueAxis::flush_for_chart(chart, most)?;
-                let mut plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
-                if chart.plot_place == PlotPlace::Automatic {
-                    plot.right -= ser_room;
-                }
-                let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
-                Some((axis, plot))
-            })?;
+        let (axis, twin) = decisions::chart_axis_room((axis, plot), |(axis, plot)| {
+            let line = self.chart_line(chart, chart.value_label_size)?;
+            let moved = moved(self.counted_3d_plot(chart, (&axis, plot), frame)?);
+            let front_h = front_height(chart, view, moved, shape.depth_series)?;
+            let front = self
+                .column_picture(chart, shape, (&axis, moved))?
+                .0
+                .front(moved, front_h, view)?;
+            let most = spare_room_units(front.bottom - front.top, line);
+            if axis.steps <= most {
+                return Some((axis, plot));
+            }
+            let axis = ValueAxis::flush_for_chart(chart, most)?;
+            let mut plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
+            if chart.plot_place == PlotPlace::Automatic {
+                plot.right -= ser_room;
+            }
+            let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
+            Some((axis, plot))
+        })?;
         let legend_twin = self.legend_twin_3d(chart, twin, ser_room, frame)?;
         Some(Twin3d {
             axis,

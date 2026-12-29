@@ -10,7 +10,7 @@ use super::{AnchorLine, BALLOON_SIZE, CommentMarkup, LineEdges, balloon_blocks, 
 use crate::body::{Block, Paragraph, ParagraphId, RunChange};
 use crate::layout::{Layout, Resolved};
 use crate::lines::{Line, Piece};
-use crate::props::{FontRef, ListLevel, ListRef, MarkChange, ParaProps, RunProps};
+use crate::props::{FontRef, MarkChange, ParaProps, RunProps};
 
 /// What a balloon of a change of formatting shows the change of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,10 +149,8 @@ impl Layout<'_> {
         {
             return;
         }
-        let Some(family) = crate::layout::decisions::format_balloon_font(&self.context.quirks)
-        else {
-            return;
-        };
+        // quirk: FormatBalloons::Shown (src/quirks.rs)
+        let family = crate::layout::decisions::SEGOE_UI;
         let balloons = self.format_balloons(paragraph, resolved, family);
         self.comment_markup.note_formats(paragraph.id, balloons);
     }
@@ -273,7 +271,7 @@ impl Layout<'_> {
             shown(change.old_style.as_deref(), &change.old),
             shown(style, &change.new),
         );
-        let mut description = Description::default();
+        let mut description = Description::with_decimal_mark(self.context.decimal_mark);
         if style != change.old_style.as_deref() {
             description.note(
                 style
@@ -313,20 +311,16 @@ impl Layout<'_> {
             self.styles.paragraph_style_name(original.style.as_deref()),
             self.styles.paragraph_style_name(direct.style.as_deref()),
         );
-        let mut description = Description::default();
+        let mut description = Description::with_decimal_mark(self.context.decimal_mark);
         if old_style != new_style {
             description.note(new_style.map(words::style_name));
         }
-        let list = |props: &ParaProps| {
-            let level = props.numbering_level.unwrap_or(ListLevel::FIRST).index();
-            props.numbering.and_then(ListRef::id).zip(level)
-        };
-        let (before, after) = (list(&old), list(&new));
+        let (before, after) = (old.list_place(), new.list_place());
         if before != after {
             description.note(after.and_then(|(id, level)| {
-                self.numbering
-                    .level(id, level)
-                    .and_then(|definition| words::list_words(definition, level))
+                self.numbering.level(id, level).and_then(|definition| {
+                    words::list_words(self.context.decimal_mark, definition, level)
+                })
             }));
         }
         words::paragraph_words(

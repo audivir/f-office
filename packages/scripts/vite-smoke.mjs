@@ -3,7 +3,7 @@
  * Real Vite 8 consumer bundler smoke test against packed @f-office/core, @f-office/docs,
  * @f-office/docs-react and @f-office/docs-editor tarballs (zero src/ aliases). Verifies:
  *   1. Clean Vite 8 + React 19 production build
- *   2. Content-hashed WASM (< 11 MiB), lazy dictionaries.postcard (> 2 MiB), worker JS, and CSS emitted
+ *   2. Content-hashed WASM (< 15.5 MiB), lazy dictionaries.postcard (> 2 MiB), worker JS, and CSS emitted
  *   3. The editor's WebAssembly and JavaScript glue emitted byte for byte as their build.json
  *      records them, because the editor's raster worker imports the glue by its own address
  *   4. Zero unresolved bare "@f-office/core", "@f-office/docs" or "@f-office/docs-editor"
@@ -198,10 +198,11 @@ if (editor && canRunDocsEditor()) {
   const wasmSize = statSync(path.join(assetsDir, wasmFile)).size;
   const dictSize = statSync(path.join(assetsDir, dictFile)).size;
   // The optimized WASM measured 8.88 MiB in 0.5.2, 9.19 MiB in 0.6.0, 10.07 MiB in 0.9.1,
-  // and 11.34 MiB in 0.13.0 (with legacy .doc support in f-office-doc). A bundle that
-  // accidentally embeds dictionaries.postcard (>2 MiB) or the extended hyphenation tables
-  // exceeds 13.5 MiB, so 12.5 MiB still catches such a leak.
-  assert.ok(wasmSize < 12.5 * 1024 * 1024, `expected optimized WASM < 12.5 MiB, got ${wasmSize}`);
+  // 11.34 MiB in 0.13.0 (with legacy .doc support in f-office-doc), and 14.06 MiB in 0.15.0
+  // (with collaborative editing in f-office-docs-collab). A bundle that accidentally embeds
+  // dictionaries.postcard (>2 MiB) or the extended hyphenation tables exceeds 16 MiB, so
+  // 15.5 MiB still catches such a leak.
+  assert.ok(wasmSize < 15.5 * 1024 * 1024, `expected optimized WASM < 15.5 MiB, got ${wasmSize}`);
   assert.ok(dictSize > 2 * 1024 * 1024, `expected dictionaries.postcard > 2 MiB, got ${dictSize}`);
 
   for (const jsFile of jsFiles) {

@@ -233,8 +233,8 @@ fn writes_a_turned_line_on_the_page_dots_where_the_writer_writes_a_text_objects_
     // target's writer writes a text object's start at a whole dot of the page; a writer with
     // an offset across the page moves some of them off their dots.
     let mut moved = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.turned_across_dots != TurnedAcrossDots::PageDots {
             continue;
@@ -289,8 +289,8 @@ fn takes_the_text_edge_of_a_cell_after_a_turned_cell_from_the_page_columns_edge(
         r#"<w:tcPr><w:textDirection w:val="btLr"/></w:tcPr>{}"#,
         p("bc")
     );
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let on = (profile.device(), profile.quirks());
         let x = |second: &str| {
             let pass = pass_with(
@@ -329,8 +329,8 @@ fn takes_a_turned_lines_dot_at_a_tie_as_the_sum_of_its_sides_parts_gives_it() {
         table(&props, &[first, 1200], rows) + &section
     };
     let mut checked = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let on = (profile.device(), profile.quirks());
         if on.1.turned_across_dots != TurnedAcrossDots::PageDots {
             continue;
@@ -662,6 +662,7 @@ fn turns_rl_cells_as_tbrl_without_expanding_row_height() {
 
 struct VertFont {
     voy: Option<i16>,
+    frame: Option<(i16, i16)>,
     synthetic_bold: bool,
 }
 
@@ -679,6 +680,7 @@ impl crate::Fonts for VertFont {
                 hhea_ascender: 270,
                 hhea_descender: -64,
                 hhea_line_gap: 0,
+                typo_line_gap: 0,
                 descent: 64,
                 underline_position: -25,
                 underline_thickness: 12,
@@ -693,6 +695,7 @@ impl crate::Fonts for VertFont {
                 east_asian: true,
                 average_width: 128,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             stands_in: false,
             synthetic_bold: bold && self.synthetic_bold,
@@ -708,6 +711,36 @@ impl crate::Fonts for VertFont {
     fn vertical_origin_y(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<i16> {
         self.voy
     }
+    fn ideograph_frame(&self, _font: f_office_fonts::FontId) -> Option<(i16, i16)> {
+        self.frame
+    }
+}
+
+#[test]
+fn the_frame_of_the_ideographs_centers_an_upright_glyph_on_the_line() {
+    let across = |frame| {
+        let font = VertFont {
+            voy: Some(220),
+            frame,
+            synthetic_bold: false,
+        };
+        let run = r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>项目</w:t></w:r>"#;
+        let arts = crate::ArtPictures::new();
+        let options = crate::Options::default();
+        let package = lrtbv_cell_package("tbRlV", run);
+        let list = crate::layout(&package, (&font, &arts), &options)
+            .unwrap()
+            .value;
+        let mut runs = Vec::new();
+        collect_glyph_runs(list.pages()[0].items(), &mut runs);
+        runs[0].glyphs[0].x
+    };
+    // The win metrics put the line's axis (270 - 64) / 2 = 103 units above the baseline, where
+    // the frame from -18 to 212 has its middle at 97: at 12 pt, 40 dots and not 38 from the
+    // baseline, 6/256 of 100 dots, toward the descent, the left of the page.
+    let dots = across(None).units() - across(Some((-18, 212))).units();
+    assert!((2 * 3_047..=3 * 3_049).contains(&dots), "{dots}");
+    assert_eq!(across(Some((-9, 215))), across(None));
 }
 
 #[test]
@@ -738,6 +771,7 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
         (
             &VertFont {
                 voy: None,
+                frame: None,
                 synthetic_bold: false,
             },
             &arts,
@@ -751,6 +785,7 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
         (
             &VertFont {
                 voy: Some(220),
+                frame: None,
                 synthetic_bold: false,
             },
             &arts,
@@ -764,6 +799,7 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
         (
             &VertFont {
                 voy: Some(220),
+                frame: None,
                 synthetic_bold: true,
             },
             &arts,
@@ -838,6 +874,7 @@ fn lrtbv_and_tbv_turn_east_asian_glyphs_counterclockwise_on_horizontal_lines() {
     let arts = crate::ArtPictures::new();
     let font = VertFont {
         voy: Some(220),
+        frame: None,
         synthetic_bold: false,
     };
     let mixed = r#"<w:r><w:rPr><w:sz w:val="36"/></w:rPr><w:t>AB</w:t></w:r><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>项目</w:t></w:r>"#;
@@ -880,6 +917,7 @@ fn lrtbv_synthetic_bold_applies_turned_advance_shrink_and_origin_shift() {
         (
             &VertFont {
                 voy: Some(220),
+                frame: None,
                 synthetic_bold: false,
             },
             &arts,
@@ -896,6 +934,7 @@ fn lrtbv_synthetic_bold_applies_turned_advance_shrink_and_origin_shift() {
         (
             &VertFont {
                 voy: Some(220),
+                frame: None,
                 synthetic_bold: true,
             },
             &arts,
@@ -1002,8 +1041,8 @@ fn aligns_turned_cell_indented_right_edge_from_column_edge() {
         )],
     );
     let mut checked = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.turned_across_dots != TurnedAcrossDots::PageDots
             || quirks.aligned_ends != crate::quirks::AlignedEnds::OnDots

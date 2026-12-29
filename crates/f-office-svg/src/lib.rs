@@ -1,16 +1,18 @@
-//! Vector SVG lowering into [`f_office_paint::Item`] display-list primitives and [`SvgText`] runs.
+//! Vector SVG lowering into [`f_office_paint::Item`] display-list primitives.
 //!
-//! Uses pure-Rust `usvg` with external resource resolution disabled (only bounded inline PNG/JPEG
-//! `data:` URIs are accepted) and explicit limits on input size, node count, and tree depth.
-//! Each file is parsed once, under one set of limits: the crate decompresses an SVGZ file itself
-//! up to [`MAX_SVG_BYTES`], refuses a document type definition, and builds both the drawing and
-//! the text runs from one XML document. Coordinates are evaluated in SVG user space and rounded
-//! once when emitted into display-list integer units ([`Length`]).
+//! Uses pure-Rust `usvg` with `features = ["text"]` (`system-fonts` and `memmap-fonts` disabled)
+//! and external resource resolution disabled (only bounded inline PNG/JPEG `data:` URIs are
+//! accepted), with explicit limits on input size, node count, and tree depth. Each file is parsed
+//! once under one set of limits: the crate decompresses an SVGZ file itself up to
+//! [`MAX_SVG_BYTES`], refuses a document type definition with an internal subset, shapes `<text>`
+//! into vector outlines via the caller's session-scoped [`SvgFonts`], and lowers the resulting
+//! tree in SVG painting order. Coordinates are evaluated in SVG user space and rounded once when
+//! emitted into display-list integer units ([`Length`]).
 
+mod fonts;
 mod lower;
-mod text;
 
-pub use crate::text::{bold_weight, italic_style};
+pub use crate::fonts::{SvgFonts, SvgFontsBuilder, SvgTextNeeds};
 
 use std::borrow::Cow;
 use std::fmt;
@@ -134,43 +136,16 @@ impl PlayOptions {
     }
 }
 
-/// Horizontal text anchor for an [`SvgText`] run (`text-anchor` attribute).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum TextAnchor {
-    /// Baseline origin sits at the start (left edge for LTR) of the text.
-    #[default]
-    Start,
-    /// Baseline origin sits at the horizontal center of the text.
-    Middle,
-    /// Baseline origin sits at the end (right edge for LTR) of the text.
-    End,
+/// Whether the CSS `font-weight` `value` asks for a bold face: `bold`, `bolder`, or `>= 600`.
+#[must_use]
+pub fn bold_weight(value: &str) -> bool {
+    matches!(value, "bold" | "bolder") || value.parse::<u32>().is_ok_and(|weight| weight >= 600)
 }
 
-/// A text run extracted from an SVG `<text>` element for the format crate to shape with its fonts.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SvgText {
-    /// UTF-8 text content.
-    pub text: String,
-    /// Requested font family name (first family in `font-family`).
-    pub family: String,
-    /// Font size in display-list units.
-    pub size: Length,
-    /// Whether the run requests bold weight (`>= 600` or `bold`).
-    pub bold: bool,
-    /// Whether the run requests italic or oblique style.
-    pub italic: bool,
-    /// Fill color after opacity and color effects.
-    pub color: Rgb,
-    /// Baseline anchor x coordinate in display-list units.
-    pub x: Length,
-    /// Baseline anchor y coordinate in display-list units.
-    pub y: Length,
-    /// Horizontal alignment relative to `(x, y)`.
-    pub anchor: TextAnchor,
-    /// Optional rotation/flip applied to the glyph run.
-    pub turn: Option<Turn>,
+/// Whether the CSS `font-style` `value` asks for an italic face: `italic` or `oblique`.
+#[must_use]
+pub fn italic_style(value: &str) -> bool {
+    matches!(value, "italic" | "oblique")
 }
 
 /// One lowered drawing produced from an SVG tree.
@@ -179,8 +154,6 @@ pub struct SvgText {
 pub enum Drawing {
     /// A display-list item (`Path`, `Gradient`, or `Image`).
     Item(Item),
-    /// A text run to be shaped by the format crate.
-    Text(SvgText),
     /// Child drawings clipped to `clip`.
     Clipped(Clipped),
 }
@@ -299,7 +272,7 @@ impl std::error::Error for SvgError {}
 pub fn inspect(bytes: &[u8]) -> Result<SvgInfo, SvgError> {
     let text = svg_text(bytes)?;
     let xml = parse_xml(&text)?;
-    let tree = parse_tree(&xml)?;
+    let tree = parse_tree(&xml, Arc::clone(&fonts::EMPTY_DB))?;
     let size = tree.size();
     let (width_px, height_px) = (size.width(), size.height());
     if !width_px.is_finite() || !height_px.is_finite() || width_px <= 0.0 || height_px <= 0.0 {
@@ -311,12 +284,12 @@ pub fn inspect(bytes: &[u8]) -> Result<SvgInfo, SvgError> {
     })
 }
 
-/// Lowers an SVG (or SVGZ) document into display-list [`Drawing`] items mapped into `frame`,
-/// with a [`Warning`] for each text that is not drawn.
+/// Lowers an SVG (or SVGZ) document into display-list [`Drawing`] items mapped into `frame`.
 ///
 /// External network and filesystem references are disabled; only bounded inline PNG/JPEG data
 /// URIs are accepted. Filters, masks, radial gradients, and patterns return
 /// [`SvgError::Unsupported`] so callers with a paired PNG fallback can fall back cleanly.
+/// Shapes `<text>` using no fonts; callers with loaded fonts should use [`play_with_fonts`].
 ///
 /// # Errors
 ///
@@ -326,29 +299,207 @@ pub fn play(
     frame: Frame,
     options: &PlayOptions,
 ) -> Result<Warned<Vec<Drawing>>, SvgError> {
+    play_with_fonts(bytes, frame, options, |_| None)
+}
+
+/// Lowers an SVG (or SVGZ) document into display-list [`Drawing`] items mapped into `frame`,
+/// lazily obtaining the session's in-memory [`SvgFonts`] only when the SVG contains `<text>`.
+/// Passes the referenced font families and text characters ([`SvgTextNeeds`]) so lazy font
+/// stores can demand-load only the faces this SVG needs.
+///
+/// # Errors
+///
+/// Returns [`SvgError`] on oversized, malformed, resource-limit-exceeding, or unsupported SVGs.
+pub fn play_with_fonts(
+    bytes: &[u8],
+    frame: Frame,
+    options: &PlayOptions,
+    get_fonts: impl FnOnce(&SvgTextNeeds) -> Option<SvgFonts>,
+) -> Result<Warned<Vec<Drawing>>, SvgError> {
     if frame.width <= Length::ZERO || frame.height <= Length::ZERO {
         return Ok(Warned::new(Vec::new(), Warnings::new()));
     }
     let text = svg_text(bytes)?;
     let xml = parse_xml(&text)?;
-    let tree = parse_tree(&xml)?;
-    let mut drawings = lower::lower_tree(&tree, frame, options)?;
     let mut warnings = Warnings::new();
-    drawings.extend(text::extract_texts(
-        &xml,
-        &tree,
-        frame,
-        options,
-        &mut warnings,
-    )?);
+    let has_text = xml
+        .descendants()
+        .any(|node| node.is_element() && node.tag_name().name() == "text");
+    if has_text {
+        count_unplaceable_text(&xml, &mut warnings);
+    }
+    let fontdb = if has_text {
+        let needs = collect_text_needs(&xml);
+        get_fonts(&needs).map_or_else(|| Arc::clone(&fonts::EMPTY_DB), |f| f.shared_db())
+    } else {
+        Arc::clone(&fonts::EMPTY_DB)
+    };
+    let tree = parse_tree(&xml, fontdb)?;
+    let drawings = lower::lower_tree(&tree, frame, options)?;
     Ok(Warned::new(drawings, warnings))
 }
 
+/// Collects distinct referenced font-family names (from `font-family` attributes, inline `style`
+/// declarations, and `<style>` blocks) and distinct non-whitespace characters inside `<text>`,
+/// `<tspan>`, and `<textPath>` elements.
+fn collect_text_needs(xml: &Document<'_>) -> SvgTextNeeds {
+    let mut families = Vec::new();
+    let mut chars = Vec::new();
+    for node in xml.descendants().filter(roxmltree::Node::is_element) {
+        let tag = node.tag_name().name();
+        if tag == "style" {
+            collect_style_families(node, &mut families);
+            continue;
+        }
+        collect_element_families(node, &mut families);
+        if matches!(tag, "text" | "tspan" | "textPath") {
+            collect_element_chars(node, &mut chars);
+        }
+    }
+    SvgTextNeeds { families, chars }
+}
+
+fn collect_style_families(node: roxmltree::Node<'_, '_>, out: &mut Vec<String>) {
+    for child in node.children().filter(roxmltree::Node::is_text) {
+        if let Some(css) = child.text() {
+            push_css_font_families(css, out);
+        }
+    }
+}
+
+fn collect_element_families(node: roxmltree::Node<'_, '_>, out: &mut Vec<String>) {
+    if let Some(attr) = node.attribute("font-family") {
+        push_font_family_list(attr, out);
+    }
+    if let Some(style) = node.attribute("style") {
+        push_css_font_families(style, out);
+    }
+}
+
+fn collect_element_chars(node: roxmltree::Node<'_, '_>, out: &mut Vec<char>) {
+    for child in node.children().filter(roxmltree::Node::is_text) {
+        if let Some(content) = child.text() {
+            for ch in content.chars() {
+                if !ch.is_whitespace() && !out.contains(&ch) {
+                    out.push(ch);
+                }
+            }
+        }
+    }
+}
+
+fn push_css_font_families(css: &str, out: &mut Vec<String>) {
+    let mut rest = css;
+    while let Some(pos) = find_ascii_case_insensitive(rest, "font-family") {
+        let Some(after) = rest.get(pos + "font-family".len()..) else {
+            break;
+        };
+        let after = after.trim_start();
+        let Some(after) = after.strip_prefix(':') else {
+            rest = after;
+            continue;
+        };
+        let end = after.find([';', '}']).unwrap_or(after.len());
+        if let Some(value) = after.get(..end) {
+            push_font_family_list(value, out);
+        }
+        rest = after.get(end..).unwrap_or("");
+    }
+}
+
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    let hay = haystack.as_bytes();
+    let ned = needle.as_bytes();
+    if ned.is_empty() || hay.len() < ned.len() {
+        return None;
+    }
+    hay.windows(ned.len())
+        .position(|window| window.eq_ignore_ascii_case(ned))
+}
+
+fn push_font_family_list(value: &str, out: &mut Vec<String>) {
+    for part in value.split(',') {
+        let trimmed = part.trim();
+        let unquoted = trimmed
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| {
+                trimmed
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+            })
+            .unwrap_or(trimmed)
+            .trim();
+        let lower = unquoted.to_ascii_lowercase();
+        if unquoted.is_empty()
+            || matches!(
+                lower.as_str(),
+                "serif"
+                    | "sans-serif"
+                    | "monospace"
+                    | "cursive"
+                    | "fantasy"
+                    | "system-ui"
+                    | "inherit"
+                    | "initial"
+                    | "unset"
+            )
+            || lower.starts_with("var(")
+        {
+            continue;
+        }
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(unquoted))
+        {
+            out.push(unquoted.to_owned());
+        }
+    }
+}
+
+/// Emits [`Warning::TextNotPlaced`] for `<text>`/`<tspan>` elements carrying a non-finite
+/// transform argument or placement/size attribute, which `usvg` otherwise drops silently during
+/// tree conversion (including when no fonts are loaded).
+fn count_unplaceable_text(xml: &Document<'_>, warnings: &mut Warnings) {
+    for node in xml.descendants() {
+        if !node.is_element() || !matches!(node.tag_name().name(), "text" | "tspan") {
+            continue;
+        }
+        let non_finite_transform = node
+            .attribute("transform")
+            .is_some_and(has_non_finite_transform_arg);
+        let non_finite_attr = ["x", "y", "dx", "dy", "font-size"]
+            .iter()
+            .filter_map(|attr| node.attribute(*attr))
+            .any(has_non_finite_number);
+        if non_finite_transform || non_finite_attr {
+            warnings.push(Warning::TextNotPlaced);
+        }
+    }
+}
+
+fn has_non_finite_transform_arg(value: &str) -> bool {
+    value
+        .split('(')
+        .skip(1)
+        .filter_map(|part| part.split_once(')').map(|(args, _)| args))
+        .any(has_non_finite_number)
+}
+
+fn has_non_finite_number(value: &str) -> bool {
+    value
+        .split(|c: char| c.is_ascii_whitespace() || c == ',' || c == ';')
+        .filter(|tok| !tok.is_empty())
+        .map(|tok| tok.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%'))
+        .any(|num| num.parse::<f32>().is_ok_and(|n| !n.is_finite()))
+}
+
 /// Builds strict `usvg::Options` that disable all filesystem and network loads.
-fn strict_options() -> Options<'static> {
+fn strict_options(fontdb: Arc<usvg::fontdb::Database>) -> Options<'static> {
     Options {
         max_depth: MAX_SVG_DEPTH,
         resources_dir: None,
+        fontdb,
         image_href_resolver: ImageHrefResolver {
             resolve_data: Box::new(|mime, data, _| {
                 if data.len() > MAX_EMBEDDED_IMAGE_BYTES {
@@ -461,8 +612,8 @@ fn has_internal_subset(text: &str) -> bool {
 }
 
 /// The tree that `usvg` builds from the XML document of an SVG file, under [`strict_options`].
-fn parse_tree(xml: &Document<'_>) -> Result<Tree, SvgError> {
-    Tree::from_xmltree(xml, &strict_options()).map_err(|err| match err {
+fn parse_tree(xml: &Document<'_>, fontdb: Arc<usvg::fontdb::Database>) -> Result<Tree, SvgError> {
+    Tree::from_xmltree(xml, &strict_options(fontdb)).map_err(|err| match err {
         usvg::Error::ElementsLimitReached => SvgError::Limit,
         _ => SvgError::Parse,
     })
@@ -525,14 +676,40 @@ pub(crate) fn shared_bytes(data: &Arc<Vec<u8>>) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use f_office_paint::{ImageColor, Item, Opacity, Rgb};
+    use std::cell::Cell;
+    use std::io::Write;
+    use std::sync::LazyLock;
+
+    use f_office_paint::{ImageColor, Item, Opacity, PathItem, Rgb};
     use f_office_units::Length;
 
-    use std::io::Write;
-
     use super::{
-        Drawing, Frame, MAX_SVG_BYTES, PlayOptions, SvgError, TextAnchor, Warning, inspect, play,
+        Drawing, Frame, MAX_SVG_BYTES, PlayOptions, SvgError, SvgFonts, SvgFontsBuilder, Warning,
+        inspect, play, play_with_fonts,
     };
+
+    const CARLITO: &[u8] = include_bytes!(concat!(
+        env!(
+            "F_OFFICE_UNIT_TEST_FONTS",
+            "set F_OFFICE_UNIT_TEST_FONTS to the folder of the test fonts, which holds Carlito-Regular.ttf"
+        ),
+        "/Carlito-Regular.ttf"
+    ));
+
+    static TEST_FONTS: LazyLock<SvgFonts> = LazyLock::new(|| {
+        let mut builder = SvgFontsBuilder::new();
+        builder.add_static_font(CARLITO);
+        builder.add_alias("Calibri", "Carlito");
+        builder.add_alias("Arial", "Carlito");
+        builder.set_sans_serif_family("Carlito");
+        builder.set_serif_family("Carlito");
+        builder.set_monospace_family("Carlito");
+        builder.finish()
+    });
+
+    fn test_fonts() -> SvgFonts {
+        TEST_FONTS.clone()
+    }
 
     /// `text` as one gzip member, as an SVGZ file holds it.
     fn gzip(text: &[u8]) -> Vec<u8> {
@@ -541,21 +718,55 @@ mod tests {
         encoder.finish().unwrap()
     }
 
-    /// The texts of `drawings`, in their order.
-    fn texts(drawings: &[Drawing]) -> Vec<&str> {
-        drawings
-            .iter()
-            .filter_map(|drawing| match drawing {
-                Drawing::Text(text) => Some(text.text.as_str()),
-                _ => None,
-            })
-            .collect()
+    /// All vector [`PathItem`]s in `drawings`, flattened through clips in painting order.
+    fn paths(drawings: &[Drawing]) -> Vec<&PathItem> {
+        let mut out = Vec::new();
+        for drawing in drawings {
+            match drawing {
+                Drawing::Item(Item::Path(path)) => out.push(path),
+                Drawing::Clipped(clipped) => out.extend(paths(&clipped.drawings)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Bounding box `(min_x, min_y, max_x, max_y)` of `path`'s control/end points.
+    fn path_bounds(path: &PathItem) -> (i64, i64, i64, i64) {
+        let mut bounds: Option<(i64, i64, i64, i64)> = None;
+        let mut push = |p: f_office_paint::Point| {
+            let (x, y) = (p.x.units(), p.y.units());
+            bounds = Some(match bounds {
+                Some((min_x, min_y, max_x, max_y)) => {
+                    (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
+                }
+                None => (x, y, x, y),
+            });
+        };
+        for cmd in &path.commands {
+            match *cmd {
+                f_office_paint::PathCommand::MoveTo(p) | f_office_paint::PathCommand::LineTo(p) => {
+                    push(p);
+                }
+                f_office_paint::PathCommand::QuadTo(c, p) => {
+                    push(c);
+                    push(p);
+                }
+                f_office_paint::PathCommand::CubicTo(c0, c1, p) => {
+                    push(c0);
+                    push(c1);
+                    push(p);
+                }
+                f_office_paint::PathCommand::Close => {}
+            }
+        }
+        bounds.expect("path must have at least one point")
     }
 
     const SHAPE_AND_TEXT: &[u8] =
         br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="100" height="50">
             <rect x="0" y="0" width="100" height="50" fill="#1A73E8"/>
-            <text x="10" y="30" font-size="20" fill="#000000">Hi</text>
+            <text x="10" y="30" font-family="Carlito" font-size="20" fill="#000000">Hi</text>
         </svg>"##;
 
     fn one_inch_frame() -> Frame {
@@ -577,9 +788,17 @@ mod tests {
         let info = inspect(svg).unwrap();
         assert!((info.width_px - 100.0).abs() < 0.01);
         assert!((info.height_px - 50.0).abs() < 0.01);
-        let drawings = play(svg, one_inch_frame(), &PlayOptions::new())
-            .unwrap()
-            .value;
+        let called = Cell::new(false);
+        let drawings = play_with_fonts(svg, one_inch_frame(), &PlayOptions::new(), |_| {
+            called.set(true);
+            Some(test_fonts())
+        })
+        .unwrap()
+        .value;
+        assert!(
+            !called.get(),
+            "get_fonts must not run when SVG has no <text>"
+        );
         assert_eq!(drawings.len(), 3);
         assert!(matches!(drawings[0], Drawing::Item(Item::Path(_))));
     }
@@ -618,32 +837,22 @@ mod tests {
                 <clipPath id="c"><circle cx="100" cy="50" r="40"/></clipPath>
             </defs>
             <rect x="0" y="0" width="200" height="100" fill="url(#g)" clip-path="url(#c)"/>
-            <text x="20" y="60" font-family="Calibri" font-size="24" font-weight="bold" text-anchor="middle" fill="#1A73E8">Hi</text>
+            <text x="100" y="60" font-family="Calibri" font-size="24" font-weight="bold" text-anchor="middle" fill="#1A73E8">Hi</text>
         </svg>"##;
         let opts = PlayOptions::new()
             .with_opacity(Opacity::clamped(50_000))
             .with_color(ImageColor::Gray709);
-        let drawings = play(svg, one_inch_frame(), &opts).unwrap().value;
+        let drawings = play_with_fonts(svg, one_inch_frame(), &opts, |_| Some(test_fonts()))
+            .unwrap()
+            .value;
         let has_clip = drawings.iter().any(|d| matches!(d, Drawing::Clipped(_)));
-        let text = drawings
-            .iter()
-            .find_map(|d| match d {
-                Drawing::Text(t) => Some(t),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(
-            (
-                has_clip,
-                text.text.as_str(),
-                text.family.as_str(),
-                text.bold,
-                text.anchor,
-                text.color.r == text.color.g && text.color.g == text.color.b,
-                text.color != Rgb::BLACK,
-            ),
-            (true, "Hi", "Calibri", true, TextAnchor::Middle, true, true)
-        );
+        let text_paths = paths(&drawings);
+        assert!(has_clip);
+        assert!(!text_paths.is_empty(), "text must lower into vector paths");
+        let color = text_paths[0].color;
+        assert_eq!(color.r, color.g);
+        assert_eq!(color.g, color.b);
+        assert_ne!(color, Rgb::BLACK);
     }
 
     #[test]
@@ -768,15 +977,32 @@ mod tests {
 
     #[test]
     fn an_svgz_file_draws_its_text_and_one_that_expands_past_the_limit_is_too_large() {
-        let plain = play(SHAPE_AND_TEXT, one_inch_frame(), &PlayOptions::new()).unwrap();
-        let svgz = play(&gzip(SHAPE_AND_TEXT), one_inch_frame(), &PlayOptions::new()).unwrap();
-        assert_eq!(texts(&svgz.value), ["Hi"]);
+        let plain = play_with_fonts(
+            SHAPE_AND_TEXT,
+            one_inch_frame(),
+            &PlayOptions::new(),
+            |_| Some(test_fonts()),
+        )
+        .unwrap();
+        let svgz = play_with_fonts(
+            &gzip(SHAPE_AND_TEXT),
+            one_inch_frame(),
+            &PlayOptions::new(),
+            |_| Some(test_fonts()),
+        )
+        .unwrap();
+        assert!(
+            paths(&svgz.value).len() >= 2,
+            "expected rect + glyph vector paths"
+        );
         assert_eq!(svgz, plain);
         // A gzip file of two members holds the text of both.
         let (first, second) = SHAPE_AND_TEXT.split_at(40);
         let two_members = [gzip(first), gzip(second)].concat();
         assert_eq!(
-            play(&two_members, one_inch_frame(), &PlayOptions::new()),
+            play_with_fonts(&two_members, one_inch_frame(), &PlayOptions::new(), |_| {
+                Some(test_fonts())
+            }),
             Ok(plain)
         );
 
@@ -805,7 +1031,13 @@ mod tests {
 
     #[test]
     fn a_doctype_without_an_internal_subset_is_taken_and_one_with_one_is_refused_in_both_parts() {
-        let plain = play(SHAPE_AND_TEXT, one_inch_frame(), &PlayOptions::new()).unwrap();
+        let plain = play_with_fonts(
+            SHAPE_AND_TEXT,
+            one_inch_frame(),
+            &PlayOptions::new(),
+            |_| Some(test_fonts()),
+        )
+        .unwrap();
         let body = String::from_utf8(SHAPE_AND_TEXT.to_vec()).unwrap();
         for prolog in [
             r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">"#,
@@ -814,7 +1046,13 @@ mod tests {
         ] {
             let svg = format!("{prolog}\n{body}");
             assert_eq!(
-                play(svg.as_bytes(), one_inch_frame(), &PlayOptions::new()).as_ref(),
+                play_with_fonts(
+                    svg.as_bytes(),
+                    one_inch_frame(),
+                    &PlayOptions::new(),
+                    |_| { Some(test_fonts()) }
+                )
+                .as_ref(),
                 Ok(&plain),
                 "{prolog}"
             );
@@ -838,15 +1076,173 @@ mod tests {
     }
 
     #[test]
-    fn a_text_whose_place_is_not_a_finite_number_is_left_out_with_a_warning() {
+    fn alias_maps_office_family_without_rewriting_xml() {
+        let carlito = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">
+            <text x="10" y="30" font-family="Carlito" font-size="20" fill="#111111">Test</text>
+        </svg>"##;
+        let calibri = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">
+            <text x="10" y="30" font-family="Calibri" font-size="20" fill="#111111">Test</text>
+        </svg>"##;
+        let a = play_with_fonts(carlito, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap();
+        let b = play_with_fonts(calibri, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap();
+        assert_ne!(paths(&a.value), [] as [&PathItem; 0]);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn nested_svg_and_tspan_lower_with_offsets() {
+        let nested = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100">
+            <svg x="100" y="20" width="80" height="60" viewBox="0 0 80 60">
+                <text x="40" y="35" text-anchor="middle" font-family="Arial" font-size="20" fill="#000000">IN</text>
+            </svg>
+        </svg>"##;
+        let nested_out = play_with_fonts(nested, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap()
+        .value;
+        let nested_paths = paths(&nested_out);
+        assert_ne!(nested_paths, [] as [&PathItem; 0]);
+        let (min_x, _, _, _) = path_bounds(nested_paths[0]);
+        assert!(
+            min_x > one_inch_frame().width.units() / 2,
+            "nested <svg x=100> text must sit in the right half, got min_x={min_x}"
+        );
+
+        let tspan = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60">
+            <text x="10" y="35" font-family="Arial" font-size="20" fill="#111111">AB<tspan dx="10" dy="5" fill="#D93025">CD</tspan><tspan fill="#188038">EF</tspan></text>
+        </svg>"##;
+        let tspan_out = play_with_fonts(tspan, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap()
+        .value;
+        let colors: Vec<Rgb> = paths(&tspan_out).iter().map(|p| p.color).collect();
+        for expected in [
+            Rgb {
+                r: 0x11,
+                g: 0x11,
+                b: 0x11,
+            },
+            Rgb {
+                r: 0xD9,
+                g: 0x30,
+                b: 0x25,
+            },
+            Rgb {
+                r: 0x18,
+                g: 0x80,
+                b: 0x38,
+            },
+        ] {
+            assert!(colors.contains(&expected), "missing color {expected:?}");
+        }
+    }
+
+    #[test]
+    fn css_clip_and_zorder_lower_in_painting_order() {
+        let styled = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">
+            <style>.s { font-family: Arial; font-size: 20px; fill: #CC0000; }</style>
+            <text x="10" y="35" class="s">Styled</text>
+        </svg>"#;
+        let styled_out = play_with_fonts(styled, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap()
+        .value;
+        let styled_paths = paths(&styled_out);
+        assert_ne!(styled_paths, [] as [&PathItem; 0]);
+        assert!(styled_paths.iter().all(|p| p.color
+            == Rgb {
+                r: 0xCC,
+                g: 0,
+                b: 0
+            }));
+
+        let clipped = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">
+            <defs><clipPath id="c"><rect x="0" y="0" width="80" height="60"/></clipPath></defs>
+            <text x="10" y="40" font-family="Arial" font-size="24" clip-path="url(#c)" fill="#000000">Clipped</text>
+        </svg>"##;
+        let clipped_out = play_with_fonts(clipped, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap()
+        .value;
+        assert!(
+            clipped_out.iter().any(|d| matches!(d, Drawing::Clipped(_))),
+            "clipped text must emit Drawing::Clipped"
+        );
+
+        let zorder = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">
+            <text x="10" y="40" font-family="Arial" font-size="24" fill="#111111">UNDER</text>
+            <rect x="0" y="0" width="200" height="60" fill="#F9AB00"/>
+        </svg>"##;
+        let zorder_out = play_with_fonts(zorder, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap()
+        .value;
+        let z_paths = paths(&zorder_out);
+        assert!(z_paths.len() >= 2);
+        assert_eq!(
+            z_paths.last().unwrap().color,
+            Rgb {
+                r: 0xF9,
+                g: 0xAB,
+                b: 0x00
+            },
+            "rect painted after text must come last in painting order"
+        );
+    }
+
+    #[test]
+    fn non_finite_text_transform_does_not_panic_or_corrupt_sibling() {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="100" height="50">
             <rect x="0" y="0" width="100" height="50" fill="#1A73E8"/>
-            <text x="10" y="30" font-size="20" transform="scale(1e400)">Far</text>
-            <text x="10" y="30" font-size="20">Near</text>
+            <text x="10" y="30" font-family="Arial" font-size="20" transform="scale(1e400)">Far</text>
+            <text x="10" y="30" font-family="Arial" font-size="20" fill="#000000">Near</text>
         </svg>"##;
-        let played = play(svg, one_inch_frame(), &PlayOptions::new()).unwrap();
-        assert_eq!(texts(&played.value), ["Near"]);
+        let played = play_with_fonts(svg, one_inch_frame(), &PlayOptions::new(), |_| {
+            Some(test_fonts())
+        })
+        .unwrap();
         assert_eq!(played.warnings.count(&Warning::TextNotPlaced), 1);
-        assert_eq!(played.warnings.len(), 1);
+        assert!(
+            paths(&played.value).iter().any(|p| p.color == Rgb::BLACK),
+            "sibling finite text must still lower"
+        );
+    }
+
+    #[test]
+    fn collects_text_needs_from_attributes_css_and_spans() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80">
+            <style>.c { font-family: 'Noto Sans CJK TC', sans-serif; }</style>
+            <g font-family="Georgia, serif">
+                <text class="c" x="10" y="30" style="font-family: 'MS Gothic', monospace">營<tspan font-family="Calibri">收 A</tspan></text>
+            </g>
+        </svg>"#;
+        let mut seen = None;
+        let _ = play_with_fonts(
+            svg.as_bytes(),
+            one_inch_frame(),
+            &PlayOptions::new(),
+            |needs| {
+                seen = Some(needs.clone());
+                Some(test_fonts())
+            },
+        )
+        .unwrap();
+        let needs = seen.expect("callback must receive SvgTextNeeds");
+        assert_eq!(
+            needs.families,
+            vec!["Noto Sans CJK TC", "Georgia", "MS Gothic", "Calibri"]
+        );
+        assert_eq!(needs.chars, vec!['營', '收', 'A']);
     }
 }

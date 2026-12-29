@@ -14,7 +14,7 @@ use f_office_editor::chrome::dialogs::{menu_matches_for, shortcut_sections_for};
 use f_office_editor::chrome::toolbar::ToolbarGroup;
 use f_office_editor::chrome::{ChromeConfig, EditorShell, bind_keys};
 use f_office_editor::contract::{DocHost, EditorCommand, HostAction, HostCapabilities, SyncStatus};
-use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::{AppHost, font_families, hosted_view, open_document};
 use f_office_editor::i18n::{Arg, Catalog, MessageKey, t, t_fmt};
 use f_office_editor::theme::{
@@ -479,7 +479,7 @@ fn embedded_header_off_rtl_menu_bar_aligns_right_away_from_top_left_host_buttons
     .expect("ar.json parses");
     cx.update(|cx| Catalog::set(cx, ar));
 
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let families = font_families(&fonts);
     let (doc, viewport) = open_document(&plain(&[""]), fonts, face_count).expect("doc opens");
     let (_shell, cx) = cx.add_window_view(move |window, cx| {

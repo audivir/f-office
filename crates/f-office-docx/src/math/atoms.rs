@@ -21,12 +21,12 @@ pub(crate) struct ParsedEquation {
     pub(super) part: MathPart,
 }
 
-/// Whether a [`ParsedEquation`] came from an inline/continued `m:oMath` or an `m:oMathPara`.
+/// Whether a [`ParsedEquation`] came from an `m:oMath` or an `m:oMathPara`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EquationKind {
-    /// Single `m:oMath` element (may continue across adjacent inline `m:oMath` equations).
+    /// Single `m:oMath` element, whose spaces take the size of those of the equation before it.
     Inline,
-    /// `m:oMathPara` (or other container): walks its child equations independently.
+    /// `m:oMathPara` (or other container), whose equations keep the sizes of their own spaces.
     Container,
 }
 
@@ -159,6 +159,19 @@ pub(super) enum StructureKind {
 }
 
 impl StructureKind {
+    /// Whether the structure has no sign of its own size that gives its line room, as the bar of
+    /// a fraction, a delimiter, or the space of a function does.
+    pub(super) const fn lacks_line_room(&self) -> bool {
+        !matches!(
+            self,
+            Self::Fraction(_)
+                | Self::Function(_)
+                | Self::Delimiter(_)
+                | Self::Nary(_)
+                | Self::Grid(_)
+        )
+    }
+
     /// The parts of the structure, such as the numerator and the denominator of a fraction, the
     /// elements of a delimiter or the cells of a matrix.
     pub(super) fn parts_mut(&mut self) -> Vec<&mut MathPart> {
@@ -194,7 +207,9 @@ impl StructureKind {
                 .into_iter()
                 .flatten()
                 .collect(),
-            Self::Grid(g) => g.rows.iter_mut().flatten().map(|(_, part)| part).collect(),
+            Self::Grid(g) => (g.rows.iter_mut().flatten().map(|(_, part)| part))
+                .chain(g.numbers.iter_mut().flatten())
+                .collect(),
             Self::Script(s) => match &mut s.parts {
                 ScriptParts::Single(children) => children
                     .iter_mut()
@@ -205,7 +220,12 @@ impl StructureKind {
                     })
                     .collect(),
                 ScriptParts::SubSup(parts) => {
-                    let SubSupParts { base, sub, sup } = &mut **parts;
+                    let SubSupParts {
+                        base,
+                        sub,
+                        sup,
+                        align_scripts: _,
+                    } = &mut **parts;
                     [
                         base.as_mut(),
                         sub.as_mut().map(|s| &mut s.part),
@@ -299,6 +319,8 @@ pub(super) struct DelimiterAtom {
     pub(super) close: String,
     /// True when the delimiter stays at base glyph height rather than growing.
     pub(super) base: bool,
+    /// True when `m:dPr/m:shp` is `"match"` (match content height and center on its midpoint).
+    pub(super) match_shape: bool,
     /// True when nested directly beside the same fence inside a grown outer delimiter.
     pub(super) nested: bool,
     pub(super) elem_script: MathScript,
@@ -360,6 +382,8 @@ pub(super) struct GridAtom {
     pub(super) placeholder_empty: bool,
     pub(super) aligned: bool,
     pub(super) rows: Vec<Vec<(CellJustification, MathPart)>>,
+    /// The equation number of each row of an equation array: what follows its first `#`.
+    pub(super) numbers: Vec<Option<MathPart>>,
 }
 
 /// Child element of an `m:sSub` or `m:sSup` structure in document order.
@@ -374,6 +398,7 @@ pub(super) struct SubSupParts {
     pub(super) base: Option<MathPart>,
     pub(super) sub: Option<ScriptedPart>,
     pub(super) sup: Option<ScriptedPart>,
+    pub(super) align_scripts: bool,
 }
 
 /// Parts of a script structure (`m:sSub`, `m:sSup`, or `m:sSubSup`).
@@ -509,6 +534,22 @@ impl MathPart {
         self.last_non_space().is_some_and(MathItem::is_fraction)
     }
 
+    /// Whether this part is one fraction with a drawn bar alone.
+    pub(super) fn is_barred_fraction(&self) -> bool {
+        let item = self.first_non_space();
+        let mut items = self.items.iter();
+        let alone = items.all(|other| {
+            item.is_some_and(|item| std::ptr::eq(item, other))
+                || matches!(other, MathItem::MathRun(run) if run.text.trim().is_empty())
+        });
+        alone
+            && matches!(
+                item,
+                Some(MathItem::Structure(s))
+                    if matches!(&s.kind, StructureKind::Fraction(f) if f.kind == FractionKind::Bar)
+            )
+    }
+
     /// If this part holds a single math run whose shown text is one binary or relation operator,
     /// or a single baseline `m:groupChr` operator, returns its [`LimitBaseSpace`].
     pub(super) fn single_operator_base(&self) -> Option<LimitBaseSpace> {
@@ -530,6 +571,9 @@ impl MathPart {
             }
             MathItem::Structure(s) => match &s.kind {
                 StructureKind::GroupChr(gc) if gc.single_op.is_some() => Some(LimitBaseSpace::Thin),
+                StructureKind::Limit(inner) => {
+                    inner.base.as_ref().and_then(Self::single_operator_base)
+                }
                 _ => None,
             },
             _ => None,

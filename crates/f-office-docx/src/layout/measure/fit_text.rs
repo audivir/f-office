@@ -10,7 +10,7 @@ use crate::lines::Piece;
 use crate::params::{FIT_TEXT_QUARTER_CELLS, FIT_TEXT_RESIDUAL_FLOOR};
 use crate::props::FitText;
 use crate::styles::FullWidthSpacing;
-use crate::text::{Shaper, SpaceKind};
+use crate::text::{PunctuationHalf, Shaper, SpaceKind};
 
 /// One paragraph run carrying an active `w:rPr/w:fitText` (`width > 0`), recorded before its
 /// `w:spacing` and `w:w` are cleared for unscaled measurement.
@@ -45,24 +45,35 @@ struct FitSpan {
     target: Length,
 }
 
-/// Applies `w:rPr/w:fitText` to all active fitted runs in `pieces[offset..]`.
+/// Applies `w:rPr/w:fitText` to all active fitted runs in `pieces[offset..]`, whose spaces at the
+/// indices `balanced_spaces`, counted from `offset`, have their balanced width.
 ///
 /// Fast-paths out with zero work when `fit_runs` is empty.
 pub(super) fn apply(
     shaper: &mut Shaper<'_>,
     pieces: &mut [Piece],
     offset: usize,
-    fit_runs: &[FitRun],
+    (fit_runs, balanced_spaces): (&[FitRun], &[usize]),
 ) {
     if fit_runs.is_empty() {
         return;
     }
     let spans = collect_spans(pieces, offset, fit_runs);
+    let is_balanced_space = |at: usize| {
+        at.checked_sub(offset)
+            .is_some_and(|at| balanced_spaces.contains(&at))
+    };
     for (index, span) in spans.into_iter().enumerate() {
         let Some(group_id) = u16::try_from(index + 1).ok().and_then(NonZeroU16::new) else {
             break;
         };
-        fit_span(shaper, pieces, &span, fit_runs, group_id);
+        fit_span(
+            shaper,
+            pieces,
+            &span,
+            (fit_runs, &is_balanced_space),
+            group_id,
+        );
     }
 }
 
@@ -153,26 +164,8 @@ fn strip_grid_pitch(pieces: &mut [Piece], indices: &[usize]) {
     }
 }
 
-/// Whether `glyph` occupies a full East Asian cell in `w:fitText`: true for
-/// [`Shaper::is_full_width_cell`], and also for non-Latin-1 glyphs whose resolved East Asian face
-/// has a full-em unscaled advance (`own_unscaled == face.size`), covering Cyrillic, Greek, and
-/// geometric symbols in East Asian fonts when `w:hint="eastAsia"` is omitted.
-fn is_full_width_cell(
-    shaper: &Shaper<'_>,
-    glyph: &crate::text::Glyph,
-    own_unscaled: Length,
-) -> bool {
-    if shaper.is_full_width_cell(glyph) {
-        return true;
-    }
-    glyph.ch > '\u{00FF}'
-        && shaper.faces().get(glyph.face).is_some_and(|face| {
-            face.metrics.east_asian && face.size > Length::ZERO && own_unscaled == face.size
-        })
-}
-
 /// Applies horizontal compression (when `natural - span.target > FIT_TEXT_RESIDUAL_FLOOR`) and
-/// expansion / residual spacing to a multi-character span, returning whether the span changed.
+/// expansion / residual spacing to a multi-character span.
 /// When `tail_only_residual` is set (a mismatched pre-fitted compressed span carrying `w:w < 100`
 /// and negative `w:spacing`), post-compression shortfall is placed on the final glyph rather than
 /// distributed across inner gaps.
@@ -183,7 +176,7 @@ fn fit_multi_span(
     glyphs: &[(usize, bool)],
     (last_idx, last_ext_auto, natural): (usize, Length, Length),
     tail_only_residual: bool,
-) -> bool {
+) {
     let compressed = natural - span.target > FIT_TEXT_RESIDUAL_FLOOR && natural > Length::ZERO;
     if compressed {
         let pct = i64::try_from(
@@ -197,26 +190,22 @@ fn fit_multi_span(
     }
     let current = span_current_width(pieces, glyphs, last_idx, last_ext_auto);
     let deficit = span.target - current;
-    let expanded = if compressed && tail_only_residual && deficit > Length::ZERO {
+    if compressed && tail_only_residual && deficit > Length::ZERO {
         adjust_span_tail(shaper, pieces, last_idx, last_ext_auto, deficit);
-        true
     } else if compressed && deficit > FIT_TEXT_RESIDUAL_FLOOR {
         expand_compressed_residual(shaper, pieces, glyphs, deficit, last_idx, last_ext_auto);
-        true
-    } else if !compressed && deficit > Length::ZERO {
-        expand_span(shaper, pieces, glyphs, deficit, last_idx)
-    } else {
-        false
-    };
-    compressed || expanded
+    } else if !compressed && deficit > FIT_TEXT_RESIDUAL_FLOOR {
+        expand_span(shaper, pieces, glyphs, deficit, last_idx);
+    }
 }
 
-/// Fits a single merged span `span` inside `pieces` to `span.target`.
+/// Fits a single merged span `span` inside `pieces` to `span.target`. A space that
+/// `is_balanced_space` finds counts as a full-width cell.
 fn fit_span(
     shaper: &mut Shaper<'_>,
     pieces: &mut [Piece],
     span: &FitSpan,
-    fit_runs: &[FitRun],
+    (fit_runs, is_balanced_space): (&[FitRun], &dyn Fn(usize) -> bool),
     group_id: NonZeroU16,
 ) {
     let indices: Vec<usize> = (span.start..span.end)
@@ -239,21 +228,13 @@ fn fit_span(
         .iter()
         .map(|&idx| {
             let full = match pieces.get(idx) {
-                Some(Piece::Glyph(g)) => {
-                    let auto_part = if idx == last_idx {
-                        last_ext_auto
-                    } else {
-                        g.trailing_auto_space
-                    };
-                    is_full_width_cell(shaper, g, g.advance - auto_part)
-                }
+                Some(Piece::Glyph(g)) => is_balanced_space(idx) || shaper.is_full_width_cell(g),
                 _ => false,
             };
             (idx, full)
         })
         .collect();
     let mut has_pos_spacing = false;
-    let mut inner_pos_spacing = false;
     let mut has_neg_spacing = false;
     let mut has_compress_scale = false;
     for &(i, _) in &glyphs {
@@ -265,7 +246,6 @@ fn fit_span(
         };
         if let Some(sp) = entry.original_spacing {
             has_pos_spacing |= sp > Length::ZERO;
-            inner_pos_spacing |= sp > Length::ZERO && i != last_idx;
             has_neg_spacing |= sp < Length::ZERO;
         }
         has_compress_scale |= entry.original_scale.is_some_and(|p| p < PERCENT);
@@ -279,12 +259,19 @@ fn fit_span(
         has_pos_spacing,
     );
     if has_pos_spacing && (prefit - span.target).units().abs() <= FIT_TEXT_RESIDUAL_FLOOR.units() {
-        restore_original_fit(shaper, pieces, span, last_idx, last_ext_auto, fit_runs);
+        restore_original_fit(
+            shaper,
+            pieces,
+            span,
+            &glyphs,
+            (last_idx, last_ext_auto),
+            fit_runs,
+        );
         mark_span_pieces(pieces, span, group_id);
         return;
     }
-    // A span that is fitted again leaves out positive spacing that only its last character has.
-    let prefit = if has_pos_spacing && !inner_pos_spacing {
+    // A span that is fitted again leaves out the spacing that its characters had.
+    let prefit = if has_pos_spacing {
         span_natural_width(
             shaper,
             pieces,
@@ -302,16 +289,15 @@ fn fit_span(
     } else {
         prefit
     };
-    if fit_multi_span(
+    fit_multi_span(
         shaper,
         pieces,
         span,
         &glyphs,
         (last_idx, last_ext_auto, natural),
         tail_only_residual,
-    ) {
-        mark_span_pieces(pieces, span, group_id);
-    }
+    );
+    mark_span_pieces(pieces, span, group_id);
 }
 
 /// Restores each glyph's pre-fit `w:w` horizontal scale and `w:spacing` when those
@@ -320,11 +306,10 @@ fn restore_original_fit(
     shaper: &mut Shaper<'_>,
     pieces: &mut [Piece],
     span: &FitSpan,
-    last_idx: usize,
-    last_ext_auto: Length,
+    glyphs: &[(usize, bool)],
+    (last_idx, last_ext_auto): (usize, Length),
     fit_runs: &[FitRun],
 ) {
-    let balanced = shaper.settings().full_width_spacing == FullWidthSpacing::Twice;
     for idx in span.start..span.end {
         let Some(Piece::Glyph(glyph)) = pieces.get_mut(idx) else {
             continue;
@@ -337,7 +322,7 @@ fn restore_original_fit(
         } else {
             glyph.trailing_auto_space
         };
-        let full = !glyph.part && is_full_width_cell(shaper, glyph, glyph.advance - auto_part);
+        let full = glyphs.iter().any(|&(at, full)| at == idx && full);
         if let Some(pct) = entry.original_scale {
             shaper.record_own_width(glyph);
             glyph.face = shaper.scaled_face(glyph.face, Some(pct));
@@ -350,18 +335,11 @@ fn restore_original_fit(
         if !glyph.part
             && let Some(sp) = entry.original_spacing
         {
-            let cells = if balanced && full && !shaper.kana_grid_half(glyph) {
-                2
-            } else {
-                1
-            };
+            let cells = saved_spacing_cells(shaper, glyph, full);
             let own_adv = glyph.advance - auto_part;
             let extra = (sp * cells).max(-own_adv);
-            shaper.record_own_width(glyph);
-            glyph.advance += extra;
-            if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
-                glyph.spacing += own;
-            }
+            let rounded = (extra == sp * cells).then_some((sp, cells));
+            apply_fit_spacing(shaper, glyph, extra, rounded);
         }
     }
 }
@@ -398,7 +376,6 @@ fn span_natural_width(
     fit_runs: &[FitRun],
     has_pos_spacing: bool,
 ) -> Length {
-    let balanced = shaper.settings().full_width_spacing == FullWidthSpacing::Twice;
     let mut total = Length::ZERO;
     for &(idx, full) in glyphs {
         let Some(Piece::Glyph(g)) = pieces.get(idx) else {
@@ -426,11 +403,7 @@ fn span_natural_width(
         let spacing = if has_pos_spacing {
             match entry.and_then(|e| e.original_spacing) {
                 Some(sp) => {
-                    let cells = if balanced && full && !shaper.kana_grid_half(g) {
-                        2
-                    } else {
-                        1
-                    };
+                    let cells = saved_spacing_cells(shaper, g, full);
                     (sp * cells).max(-scaled)
                 }
                 None => Length::ZERO,
@@ -443,12 +416,13 @@ fn span_natural_width(
         } else {
             auto_part
         };
-        total += scaled + spacing + internal_auto;
+        total += scaled + g.counted + spacing + internal_auto;
     }
     total
 }
 
-/// Sum of the current glyph advances inside `glyphs`, excluding external `last_ext_auto`.
+/// Sum of the current glyph advances inside `glyphs`, excluding external `last_ext_auto` and
+/// including each synthetic bold glyph's counted font unit (`Glyph::counted`).
 fn span_current_width(
     pieces: &[Piece],
     glyphs: &[(usize, bool)],
@@ -458,11 +432,12 @@ fn span_current_width(
     let mut total = Length::ZERO;
     for &(idx, _) in glyphs {
         if let Some(Piece::Glyph(g)) = pieces.get(idx) {
-            total += if idx == last_idx {
+            let own = if idx == last_idx {
                 g.advance - last_ext_auto
             } else {
                 g.advance
             };
+            total += own + g.counted;
         }
     }
     total
@@ -538,11 +513,7 @@ fn expand_compressed_residual(
             };
             let cells = if balanced && full { 2 } else { 1 };
             let extra = step * cells;
-            shaper.record_own_width(glyph);
-            glyph.advance += extra;
-            if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
-                glyph.spacing += own;
-            }
+            apply_fit_spacing(shaper, glyph, extra, Some((step, cells)));
             added += extra;
         }
     }
@@ -583,7 +554,7 @@ fn expand_span(
     glyphs: &[(usize, bool)],
     deficit: Length,
     last_idx: usize,
-) -> bool {
+) {
     let balanced = shaper.settings().full_width_spacing == FullWidthSpacing::Twice;
     let inner = glyphs.get(..glyphs.len().saturating_sub(1)).unwrap_or(&[]);
     let weights: Vec<i64> = inner
@@ -595,7 +566,7 @@ fn expand_span(
         .collect();
     let total_weight: i64 = weights.iter().sum();
     if total_weight <= 0 {
-        return false;
+        return;
     }
     // `weight` is in quarter-units (`FIT_TEXT_QUARTER_CELLS` = 1 half-cell / 1 character), so
     // `unit_twips` is the whole-twip spacing per character unit. When the deficit is below one
@@ -603,8 +574,9 @@ fn expand_span(
     let deficit_twips = deficit.units() / Length::UNITS_PER_TWIP;
     let unit_twips = (deficit_twips * FIT_TEXT_QUARTER_CELLS) / total_weight;
     if unit_twips <= 0 {
-        return false;
+        return;
     }
+    let step = Length::from_units(unit_twips * Length::UNITS_PER_TWIP);
     let mut added = Length::ZERO;
     for (&(idx, _), &weight) in inner.iter().zip(&weights) {
         let extra = Length::from_units(
@@ -619,37 +591,67 @@ fn expand_span(
         }
         added += extra;
         if let Some(Piece::Glyph(glyph)) = pieces.get_mut(idx) {
-            shaper.record_own_width(glyph);
-            glyph.advance += extra;
-            if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
-                glyph.spacing += own;
-            }
+            apply_fit_spacing(shaper, glyph, extra, rounded_spacing_cells(extra, step));
         }
     }
     let remainder = deficit - added;
     if remainder > Length::ZERO
         && let Some(Piece::Glyph(last)) = pieces.get_mut(last_idx)
     {
-        shaper.record_own_width(last);
-        last.advance += remainder;
-        if let Some(own) = shaper.settings().spacing_on_its_own(remainder) {
-            last.spacing += own;
-        }
+        apply_fit_spacing(shaper, last, remainder, None);
     }
-    true
 }
 
-/// Gap expansion weight in quarter-cells for `glyph`.
+/// Returns `(step, cells)` when `extra` is an exact 1- or 2-cell multiple of `step`.
+fn rounded_spacing_cells(extra: Length, step: Length) -> Option<(Length, i64)> {
+    if extra == step * 2 {
+        Some((step, 2))
+    } else if extra == step {
+        Some((step, 1))
+    } else {
+        None
+    }
+}
+
+/// Adds `extra` spacing to `glyph` inside a `w:fitText` span, recording the base half-cell
+/// `run_spacing` and line-fit rounding when `rounded` gives `(step, cells)`.
+fn apply_fit_spacing(
+    shaper: &Shaper<'_>,
+    glyph: &mut crate::text::Glyph,
+    extra: Length,
+    rounded: Option<(Length, i64)>,
+) {
+    shaper.record_own_width(glyph);
+    if let Some((step, cells)) = rounded {
+        glyph.run_spacing = step;
+        glyph.fit_rounding += shaper.settings().spacing_fit_rounding(step, cells);
+    }
+    glyph.advance += extra;
+    if let Some(own) = shaper.settings().spacing_on_its_own(extra) {
+        glyph.spacing += own;
+    }
+}
+
+/// How many times `glyph` takes the `w:spacing` that its run had before the fit.
+fn saved_spacing_cells(shaper: &Shaper<'_>, glyph: &crate::text::Glyph, full_width: bool) -> i64 {
+    let twice = shaper.settings().full_width_spacing == FullWidthSpacing::Twice
+        && full_width
+        && !shaper.takes_half_cell(glyph);
+    if twice { 2 } else { 1 }
+}
+
+/// Gap expansion weight in quarter-cells for `glyph`. A mark whose blank half the next mark closed
+/// takes half the room of a whole one.
 fn gap_weight(glyph: &crate::text::Glyph, full_width: bool, balanced: bool) -> i64 {
-    let is_full = full_width
-        || matches!(
-            glyph.space,
-            SpaceKind::Balanced | SpaceKind::BalancedStretch | SpaceKind::BalancedShrink
-        );
-    let base = if balanced && is_full {
+    let base = if balanced && full_width {
         2 * FIT_TEXT_QUARTER_CELLS
     } else {
         FIT_TEXT_QUARTER_CELLS
+    };
+    let base = if glyph.punctuation_half.is_shortened() {
+        base / 2
+    } else {
+        base
     };
     let auto = if glyph.trailing_auto_space > Length::ZERO {
         if balanced { 2 } else { 1 }
@@ -660,14 +662,32 @@ fn gap_weight(glyph: &crate::text::Glyph, full_width: bool, balanced: bool) -> i
 }
 
 /// Marks every glyph in `span` with `group_id` and fixes spaces inside the span so line breaking
-/// and justification treat the fitted span as an atomic unit.
+/// and justification treat the fitted span as an atomic unit. Its punctuation gives a line no room:
+/// no mark shrinks or hangs, and the line doesn't count its blank half.
 fn mark_span_pieces(pieces: &mut [Piece], span: &FitSpan, group_id: NonZeroU16) {
     for idx in span.start..span.end {
         if let Some(Piece::Glyph(glyph)) = pieces.get_mut(idx) {
             glyph.fit_text = Some(group_id);
+            glyph.punctuation_half = PunctuationHalf::Absent;
             if glyph.ch.is_whitespace() {
                 glyph.space = SpaceKind::Fixed;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FIT_TEXT_QUARTER_CELLS, gap_weight};
+    use crate::text::{FaceIndex, Glyph, PunctuationHalf};
+    use f_office_units::Length;
+
+    #[test]
+    fn a_mark_without_its_blank_half_takes_half_the_room_of_a_fitted_span() {
+        let mut mark = Glyph::plain(FaceIndex::nth(0), '」');
+        assert_eq!(gap_weight(&mark, true, false), FIT_TEXT_QUARTER_CELLS);
+        mark.punctuation_half = PunctuationHalf::OpenShortened(Length::from_units(5));
+        assert_eq!(gap_weight(&mark, true, false), FIT_TEXT_QUARTER_CELLS / 2);
+        assert_eq!(gap_weight(&mark, true, true), FIT_TEXT_QUARTER_CELLS);
     }
 }

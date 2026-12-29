@@ -379,7 +379,8 @@ fn classify_warning(
             Some("Original embedded image kept"),
             count,
         ),
-        Warning::SignatureBroken | Warning::NoteKept => {}
+        // These change nothing that the pages show.
+        Warning::SignatureBroken | Warning::NoteKept | Warning::UntaggedPage { .. } => {}
     }
 }
 
@@ -457,7 +458,6 @@ fn docx_feature_label(feature: DocxFeature) -> &'static str {
         DocxFeature::TextEffect => "Text shadow, glow, or outline effect",
         DocxFeature::TextOutlineFill => "Gradient or transparent text outline",
         DocxFeature::MathStructure => "Unsupported equation structure",
-        DocxFeature::DoubleStrike => "Double strikethrough",
         DocxFeature::EastAsianLayout => "East Asian emphasis or combined text",
         DocxFeature::AutoHyphenation => "Automatic hyphenation",
         DocxFeature::SectionTextDirection => "Vertical or rotated section text",
@@ -467,7 +467,6 @@ fn docx_feature_label(feature: DocxFeature) -> &'static str {
         DocxFeature::ParagraphTextDirection => "Rotated paragraph text in frame",
         DocxFeature::TurnedTextBox => "Rotated text box",
         DocxFeature::MirrorIndents => "Mirrored page indents",
-        DocxFeature::GridRightIndent => "Grid-snapped right indent",
         DocxFeature::FrameOverlap => "Non-overlapping frame adjustment",
         DocxFeature::TextBoxTightWrap => "Tight text wrapping around text box",
         DocxFeature::RowAlignment => "Row-specific table alignment",
@@ -669,6 +668,38 @@ mod tests {
         );
     }
 
+    /// Numbers that a browser formats for Arabic locales with European digits carry the Arabic
+    /// letter mark after the percent sign (`ar-SA`) and before the minus sign (`ar-EG`). Carlito
+    /// lacks the mark, and no target draws its missing glyph or warns of it.
+    #[test]
+    fn the_arabic_letter_mark_of_a_number_gives_no_missing_glyph() {
+        let body = format!(
+            "<w:p><w:pPr>{CARLITO_RUN}</w:pPr><w:r>{CARLITO_RUN}<w:t>18%\u{061C} \u{061C}-18</w:t></w:r></w:p>"
+        );
+        let bytes = docx_with(&body, false);
+        let fonts = carlito();
+        for target in crate::Target::all() {
+            let mut options = Options {
+                configuration: crate::Configuration::of(target),
+                ..Options::base()
+            };
+            options
+                .configuration
+                .fonts
+                .installed
+                .insert("Carlito".to_owned(), true);
+            let opened = Document::open(&bytes, &fonts, &options).unwrap();
+            let missing = opened.warnings.iter().any(|(warning, _)| {
+                matches!(
+                    warning,
+                    Warning::Docx(f_office_docx::Warning::GlyphMissing { .. })
+                )
+            });
+            assert!(!missing, "{target:?}: {:?}", opened.warnings);
+            assert_eq!(opened.value.fidelity().missing_glyphs, [], "{target:?}");
+        }
+    }
+
     #[test]
     fn missing_font_with_empty_font_db_reports_degraded_missing() {
         let rpr = r#"<w:rPr><w:rFonts w:ascii="MyBrandFont" w:hAnsi="MyBrandFont"/></w:rPr>"#;
@@ -786,7 +817,7 @@ mod tests {
         }));
         warnings.push(Warning::Docx(f_office_docx::Warning::FeatureNotSupported {
             part: Name::new("word/document.xml"),
-            feature: f_office_docx::warnings::Feature::DoubleStrike,
+            feature: f_office_docx::warnings::Feature::MirrorIndents,
         }));
 
         let records = vec![FontRecord::new(
@@ -811,7 +842,7 @@ mod tests {
                     count: 2,
                 },
                 super::OmissionDetail {
-                    label: "Double strikethrough",
+                    label: "Mirrored page indents",
                     count: 1,
                 },
             ]

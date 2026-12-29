@@ -15,6 +15,7 @@ use crate::props::{ParaProps, RunProps};
 use super::super::{Layout, Resolved};
 
 /// Where a paragraph stands among run-on paragraphs.
+#[derive(Clone)]
 pub(in crate::layout) enum RunOn {
     /// The paragraph lays out alone.
     Alone,
@@ -26,6 +27,7 @@ pub(in crate::layout) enum RunOn {
 }
 
 /// What a run-on paragraph keeps of its leads.
+#[derive(Clone)]
 pub(in crate::layout) struct Joined {
     /// The properties of the first line where they differ from those of the other lines: the
     /// paragraph's properties with the indents and the alignment of its first lead, when only
@@ -42,6 +44,20 @@ pub(in crate::layout) struct Joined {
 }
 
 impl Resolved {
+    /// Returns `self`, or a clone with paragraph indents cleared when `dropped` is true (a
+    /// display equation whose unbreakable part outgrew its indents).
+    pub(in crate::layout) fn without_indents_if(
+        &self,
+        dropped: bool,
+    ) -> std::borrow::Cow<'_, Self> {
+        if !dropped {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut copy = self.clone();
+        super::super::Layout::clear_indents(std::rc::Rc::make_mut(&mut copy.props));
+        std::borrow::Cow::Owned(copy)
+    }
+
     /// Whether the paragraph is a run-on lead, which takes no room of its own.
     pub(in crate::layout) fn runs_on(&self) -> bool {
         matches!(self.run_on, RunOn::Lead)

@@ -434,9 +434,20 @@ fn split_table_cell_keeps_continuation_page_outer_wrap_bands() {
     .list;
     assert_eq!(['X', 'Y', 'Z'].map(|c| find(&m15, c).0), [2, 2, 2]);
 
-    // Mode 14: page 2 still keeps the header band, so X stays on page 2 while Y and Z move to page 3.
+    // Mode 14: page 2 still keeps the header band, so X stays on page 2 while Y and Z move to page 3,
+    // both under AtTop and under InsideHeight (where page-starting rows stay above the band
+    // instead of looping onto new empty pages).
     let m14 = lay_out_with_header(&body, NORMAL, Some(14), Some(&band_header));
     assert_eq!(['X', 'Y', 'Z'].map(|c| find(&m14, c).0), [1, 2, 2]);
+    let m14_inside = pass_with(
+        &body,
+        (NORMAL, Some(14)),
+        Some(&band_header),
+        Numbering::default(),
+        on_base_with(|p| p.with_variant(crate::quirks::InlineTableWraps::InsideHeight)),
+    )
+    .list;
+    assert_eq!(['X', 'Y', 'Z'].map(|c| find(&m14_inside, c).0), [1, 2, 2]);
 }
 
 #[test]

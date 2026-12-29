@@ -15,8 +15,7 @@ fn accepted(body: &str) -> Document {
     accept(
         &mut doc,
         crate::reader::settings::ReaderSettings::base()
-            .with_insertions(crate::quirks::InsertionRevision::Author)
-            .with_comments(crate::quirks::CommentBuffer::ReferenceMark),
+            .with_insertions(crate::quirks::InsertionRevision::Author),
     );
     doc
 }
@@ -92,9 +91,7 @@ fn makes_one_revision_of_the_insertions_of_one_author_or_of_one_author_and_minut
         let mut doc = parsed(insertions);
         accept(
             &mut doc,
-            crate::reader::settings::ReaderSettings::base()
-                .with_insertions(revision)
-                .with_comments(crate::quirks::CommentBuffer::ReferenceMark),
+            crate::reader::settings::ReaderSettings::base().with_insertions(revision),
         );
         let p = doc.child(body(&doc), W, "p").unwrap();
         doc.child_elements(p)
@@ -330,8 +327,7 @@ fn joins_a_long_chain_of_deleted_marks_without_a_walk_for_each() {
     accept(
         &mut doc,
         crate::reader::settings::ReaderSettings::base()
-            .with_insertions(crate::quirks::InsertionRevision::Author)
-            .with_comments(crate::quirks::CommentBuffer::ReferenceMark),
+            .with_insertions(crate::quirks::InsertionRevision::Author),
     );
     // Each paragraph of the chains takes at most three steps: the walk reads the block after it
     // once, a paragraph that joins moves its two children, and one before the table reads the

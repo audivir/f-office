@@ -425,7 +425,7 @@ type Act =
   | { op: "open-new"; sameName: boolean }
   | { op: "replace-bytes" }
   | { op: "rename"; failRemote: boolean }
-  | { op: "set-target"; target: "word-win" | "word-mac" | "word-web" }
+  | { op: "set-target"; target: "word-win" | "another" }
   | { op: "close" }
   | { op: "export-docx" }
   | { op: "set-markup-mode"; mode: MarkupMode }
@@ -1211,7 +1211,7 @@ function choices(snap: Snap): Choice<Act>[] {
       "set-target",
       g.object({
         op: "set-target",
-        target: g.element(["word-win", "word-mac", "word-web"] as const),
+        target: g.element(["word-win", "another"] as const),
       }),
       3,
     ),

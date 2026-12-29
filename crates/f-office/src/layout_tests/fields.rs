@@ -3,6 +3,8 @@
 
 use std::fmt::Write as _;
 
+use f_office_docx::testing::WordParts as _;
+
 use super::{
     CARLITO_RUN, RELATIONSHIPS, SECTION, anchored_at, capacity, carlito, carlito_line, docx, field,
     lines, para, render, text_box,
@@ -243,5 +245,72 @@ fn sizes_a_header_by_the_styleref_text_of_its_page() {
     assert!(
         ys.windows(2).all(|pair| pair[1] - pair[0] > 10.0),
         "{pages:?}"
+    );
+}
+
+#[test]
+fn resolves_pageref_and_ref_bookmarks_across_ascii_and_unicode_case() {
+    let numbering = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;
+    let queries = [
+        r" PAGEREF totalmark \h ",
+        r" PAGEREF TOTALMARK \h ",
+        r" REF totalmark \h ",
+        r" REF TOTALMARK \r ",
+        r" PAGEREF übersicht \h ",
+        r" REF ÜBERSICHT \h ",
+        r" REF übersicht \r ",
+        r" PAGEREF раздел \h ",
+        r" REF раздел \h ",
+        r" PAGEREF αλφα \h ",
+        r" REF αλφα \h ",
+    ]
+    .iter()
+    .fold(String::new(), |mut out, code| {
+        let _ = write!(out, "<w:p>{}</w:p>", field(code));
+        out
+    });
+    let targets = [
+        (0, "TotalMark", "Alpha42", true),
+        (1, "Übersicht", "Beta77", true),
+        (2, "Раздел", "Gamma88", false),
+        (3, "Αλφα", "Delta99", false),
+    ]
+    .iter()
+    .fold(String::new(), |mut out, (id, name, text, numbered)| {
+        let ppr = if *numbered {
+            r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#
+        } else {
+            ""
+        };
+        let _ = write!(
+            out,
+            r#"<w:p>{ppr}<w:bookmarkStart w:id="{id}" w:name="{name}"/><w:r>{CARLITO_RUN}<w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="{id}"/></w:p>"#
+        );
+        out
+    });
+    let body = format!(
+        r#"{queries}<w:p><w:r><w:br w:type="page"/></w:r></w:p>{targets}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr>"#
+    );
+    let file = f_office_docx::testing::docx(&body)
+        .plain_styles()
+        .word_part("rNum", "numbering", "numbering.xml", "numbering", numbering)
+        .zip()
+        .unwrap();
+    let options = crate::Options {
+        overrides: crate::Options::base()
+            .overrides
+            .with_quirk("BodyFieldResults", "ComputesFieldsAndReferences"),
+        ..crate::Options::base()
+    };
+    let document = crate::Document::open(&file, &carlito(), &options)
+        .unwrap()
+        .value;
+    let pages = lines(document.display_list());
+    let first: Vec<&str> = pages[0].iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(
+        first,
+        [
+            "2", "2", "Alpha42", "1", "2", "Beta77", "2", "2", "Gamma88", "2", "Delta99"
+        ]
     );
 }

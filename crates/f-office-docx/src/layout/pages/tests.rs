@@ -30,7 +30,11 @@ fn gives_the_page_after_a_continuous_section_break_the_default_header() {
 /// The x in half-EMUs of the header's character `h` and of the body's character `b`, each
 /// the first of a line indented `indent` twips, on a page `width` by `height` twips with
 /// margins of one inch, for each target.
-fn header_and_body_starts(width: i64, height: i64, indent: i64) -> Vec<(crate::Target, i64, i64)> {
+fn header_and_body_starts(
+    width: i64,
+    height: i64,
+    indent: i64,
+) -> Vec<(crate::profile::testing::Machine, i64, i64)> {
     let line = |ch: char| {
         format!(r#"<w:p><w:pPr><w:ind w:left="{indent}"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#)
     };
@@ -39,11 +43,12 @@ fn header_and_body_starts(width: i64, height: i64, indent: i64) -> Vec<(crate::T
     );
     let bytes = package(&line('b'), &line('h'), &page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    crate::Target::all()
+    crate::profile::testing::Machine::all()
         .map(|target| {
             let options = crate::Options {
-                configuration: crate::Configuration::of(target),
-                ..crate::Options::base()
+                configuration: target.configuration(),
+                overrides: target.overrides(),
+                ..crate::Options::with_markup()
             };
             let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
                 .unwrap()
@@ -125,12 +130,41 @@ fn footnote_over_two_pages(props: &str) -> DisplayList {
     .value
 }
 
+/// The pages of the package `bytes` on `target`, at the device's places, with the gap from the
+/// top of the first page's first rule to the baseline of the character `n`, in device dots, and
+/// the rule's left edge, in units.
+fn gap_below_the_first_rule(
+    bytes: &[u8],
+    target: crate::profile::testing::Machine,
+) -> (DisplayList, i64, i64) {
+    let package = f_office_opc::Package::open(bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        configuration: target.configuration(),
+        overrides: target.overrides(),
+        device_places: true,
+        ..crate::Options::with_markup()
+    };
+    let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
+        .unwrap()
+        .value;
+    let (top, left) = list.pages()[0]
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            f_office_paint::Item::Rect(r) => Some((r.y.units(), r.x.units())),
+            _ => None,
+        })
+        .unwrap();
+    let (_, _, baseline) = find(&list, 'n');
+    (list, baseline - top / crate::grid::DOT, left)
+}
+
 /// On `target`, with a style `Normal` of the paragraph properties `normal` and settings that
 /// list no separators: the gap from the top of the rule of Word's own footnote separator to the
 /// baseline of the footnote's character `n`, in device dots, and the rule's left edge less the
 /// left edge of the body's character `a`, which takes `Normal`'s indent, in units, at the
 /// device's places.
-fn own_separator_gap(target: crate::Target, normal: &str) -> (i64, i64) {
+fn own_separator_gap(target: crate::profile::testing::Machine, normal: &str) -> (i64, i64) {
     let note = r#"<w:footnote w:id="1"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0"/></w:pPr><w:r><w:t>n</w:t></w:r></w:p></w:footnote>"#;
     let reference =
         r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
@@ -142,29 +176,9 @@ fn own_separator_gap(target: crate::Target, normal: &str) -> (i64, i64) {
         .word_part("t1", "styles", "styles.xml", "styles", &styles)
         .zip()
         .unwrap();
-    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let options = crate::Options {
-        configuration: crate::Configuration::of(target),
-        device_places: true,
-        ..crate::Options::base()
-    };
-    let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
-        .unwrap()
-        .value;
-    let rule = list.pages()[0]
-        .items()
-        .iter()
-        .find_map(|item| match item {
-            f_office_paint::Item::Rect(r) => Some(r),
-            _ => None,
-        })
-        .unwrap();
-    let (_, _, baseline) = find(&list, 'n');
+    let (list, gap, rule_left) = gap_below_the_first_rule(&bytes, target);
     let (_, start, _) = find(&list, 'a');
-    (
-        baseline - rule.y.units() / crate::grid::DOT,
-        rule.x.units() - start,
-    )
+    (gap, rule_left - start)
 }
 
 #[test]
@@ -190,6 +204,50 @@ fn lays_out_words_own_separator_without_the_spacing_of_normal_where_the_target_d
             OwnSeparatorSpacing::Inherited => assert!(spaced_gap > unspaced_gap, "{variant:?}"),
             // It keeps single lines with nothing before or after.
             OwnSeparatorSpacing::Plain => assert_eq!(spaced_gap, unspaced_gap),
+        }
+    }
+}
+
+/// On `target`, with settings that list no special endnotes and written separators whose
+/// paragraphs have the properties `separator`: the gap from the top of the rule above the
+/// endnotes to the baseline of the endnote's character `n`, in device dots.
+fn endnote_separator_gap(target: crate::profile::testing::Machine, separator: &str) -> i64 {
+    let plain = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let notes = format!(
+        r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:pPr>{separator}</w:pPr><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr>{separator}</w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:endnote><w:endnote w:id="1"><w:p><w:pPr>{plain}</w:pPr><w:r><w:t>n</w:t></w:r></w:p></w:endnote>"#
+    );
+    let reference = format!(
+        r#"<w:p><w:pPr>{plain}</w:pPr><w:r><w:t>a</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>"#
+    );
+    let bytes = docx(&reference)
+        .plain_styles()
+        .word_part("t0", "endnotes", "endnotes.xml", "endnotes", &notes)
+        .zip()
+        .unwrap();
+    gap_below_the_first_rule(&bytes, target).1
+}
+
+#[test]
+fn draws_words_own_endnote_separator_where_the_settings_list_none_and_the_target_does() {
+    use crate::quirks::UnlistedEndnoteSeparator;
+    // Written separators with 20 pt after and 1.5 lines, and with single lines and nothing
+    // after.
+    let spaced = r#"<w:spacing w:before="0" w:after="400" w:line="360" w:lineRule="auto"/>"#;
+    let unspaced = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    for variant in [
+        UnlistedEndnoteSeparator::Written,
+        UnlistedEndnoteSeparator::Own,
+    ] {
+        let target = target_where(|quirks| quirks.unlisted_endnote_separator == variant);
+        let spaced_gap = endnote_separator_gap(target, spaced);
+        let unspaced_gap = endnote_separator_gap(target, unspaced);
+        match variant {
+            // The written separator's space after and lines stand above the endnote.
+            UnlistedEndnoteSeparator::Written => {
+                assert!(spaced_gap > unspaced_gap, "{variant:?}");
+            }
+            // Word's own separator stands there, and the written one changes nothing.
+            UnlistedEndnoteSeparator::Own => assert_eq!(spaced_gap, unspaced_gap),
         }
     }
 }
@@ -286,7 +344,10 @@ fn cuts_a_shaded_footnote_over_two_pages_at_the_items_of_its_lines() {
 /// The rectangles of the first page of a Letter document whose page borders are `borders`,
 /// 24 pt from the page, laid out for the target `target`: x, y, width and height in hundredths
 /// of a point, and the gray of the color.
-fn page_border_rects(borders: &str, target: crate::Target) -> Vec<([i64; 4], u8)> {
+fn page_border_rects(
+    borders: &str,
+    target: crate::profile::testing::Machine,
+) -> Vec<([i64; 4], u8)> {
     border_rects_in(([1440; 4], "page"), borders, target)
 }
 
@@ -296,7 +357,7 @@ fn page_border_rects(borders: &str, target: crate::Target) -> Vec<([i64; 4], u8)
 fn border_rects_in(
     (margins, offset_from): ([u32; 4], &str),
     borders: &str,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
 ) -> Vec<([i64; 4], u8)> {
     let [top, right, bottom, left] = margins;
     let section = format!(
@@ -305,8 +366,9 @@ fn border_rects_in(
     let bytes = package(&p("a"), &p("h"), &section);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
-        ..crate::Options::base()
+        configuration: target.configuration(),
+        overrides: target.overrides(),
+        ..crate::Options::with_markup()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
         .unwrap()
@@ -326,9 +388,9 @@ fn border_rects_in(
 }
 
 /// A target whose quirks pass `test`.
-fn target_where(test: impl Fn(&crate::quirks::Quirks) -> bool) -> crate::Target {
-    crate::Target::all()
-        .find(|&target| test(&crate::profile::Profile::of(target).unwrap().quirks()))
+fn target_where(test: impl Fn(&crate::quirks::Quirks) -> bool) -> crate::profile::testing::Machine {
+    crate::profile::testing::Machine::all()
+        .find(|&target| test(&target.profile().unwrap().quirks()))
         .unwrap()
 }
 
@@ -387,10 +449,8 @@ fn single_sides(space: u32) -> String {
 
 /// A target that puts a page border's outer edges on its dots of 0.12 pt with the space from
 /// the page rounded down and the margins in fixed-point points.
-fn floor_edges_target() -> crate::Target {
-    target_where(|quirks| {
-        quirks.page_border_edges == crate::quirks::PageBorderEdges::FloorAndFixedPoint
-    })
+fn floor_edges_target() -> crate::profile::testing::Machine {
+    crate::profile::testing::Machine::Word
 }
 
 #[test]
@@ -528,7 +588,7 @@ fn cuts_a_page_borders_width_to_whole_twips() {
 
 /// A target that joins the corners of a page border by the kind of its sides and rounds page
 /// border lines down.
-fn nesting_target() -> crate::Target {
+fn nesting_target() -> crate::profile::testing::Machine {
     target_where(|quirks| {
         quirks.page_border_corners == crate::quirks::PageBorderCorners::Nested
             && quirks.page_border_lines == crate::quirks::PageBorderLines::Down
@@ -591,9 +651,7 @@ fn runs_the_top_and_the_bottom_over_a_side_of_other_lines() {
 /// The rectangles of a page border whose top and bottom are of the style `across` and whose
 /// left and right are of the style `down`, each at 3 pt, on a target that draws sides of pieces.
 fn mixed_side_rects(across: &str, down: &str) -> Vec<([i64; 4], u8)> {
-    let pieces = target_where(|quirks| {
-        quirks.picture_page_borders == crate::quirks::PicturePageBorders::Pieces
-    });
+    let pieces = crate::profile::testing::Machine::Word;
     let sides = ["top", "left", "bottom", "right"]
         .map(|side| {
             let style = if side == "top" || side == "bottom" {
@@ -701,12 +759,8 @@ fn lays_a_side_of_several_lines_measured_from_the_text_out_from_its_inner_dot() 
 /// point, on the first page of a Letter document with margins of one inch whose header and
 /// footer, each two lines exactly 20 pt high, lie `distance` twips from the page's edges where
 /// the section shows them (`shown`), with a border of single lines of 1 pt 4 pt from the text and
-/// the settings `settings`, laid out with the quirk `PageBorderSurround` `variant`.
-fn surround_sides(
-    (settings, variant): (&str, &str),
-    shown: (bool, bool),
-    distance: u32,
-) -> (i64, i64) {
+/// the settings `settings`.
+fn surround_sides(settings: &str, shown: (bool, bool), distance: u32) -> (i64, i64) {
     let lines = |label: &str| {
         let line = format!(
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>{label}</w:t></w:r></w:p>"#
@@ -735,7 +789,6 @@ fn surround_sides(
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default().with_quirk("PageBorderSurround", variant),
         ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -771,39 +824,19 @@ fn surrounds_the_header_and_the_footer_unless_the_settings_put_them_outside_the_
     let header = "<w:bordersDoNotSurroundHeader/>";
     let both = "<w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter/>";
     let parts = (true, true);
-    // At the margins: 5 pt above 72 pt and below 720 pt, whatever the settings say.
-    near(surround_sides((both, "Margins"), parts, 720), (6700, 72500));
     // Around the header and the footer: 5 pt above 36 pt and below 756 pt.
-    near(
-        surround_sides((none, "Surrounds"), parts, 720),
-        (3100, 76100),
-    );
+    near(surround_sides(none, parts, 720), (3100, 76100));
     // Outside the border, the header moves the top side to 5 pt above the body's top at 76 pt,
     // and the footer the bottom side to 5 pt below the body's end at 716 pt.
-    near(
-        surround_sides((header, "Surrounds"), parts, 720),
-        (7100, 76100),
-    );
-    near(
-        surround_sides((both, "Surrounds"), parts, 720),
-        (7100, 72100),
-    );
-    // A page without a header or a footer keeps the margins; one with a header only surrounds
+    near(surround_sides(header, parts, 720), (7100, 76100));
+    near(surround_sides(both, parts, 720), (7100, 72100));
+    // A page without a header or a footer keeps the margins, 5 pt above 72 pt and below 720 pt; one with a header only surrounds
     // the header.
-    near(
-        surround_sides((none, "Surrounds"), (false, false), 720),
-        (6700, 72500),
-    );
-    near(
-        surround_sides((none, "Surrounds"), (true, false), 720),
-        (3100, 72500),
-    );
+    near(surround_sides(none, (false, false), 720), (6700, 72500));
+    near(surround_sides(none, (true, false), 720), (3100, 72500));
     // Distances of 90 pt, larger than the margins, move the sides in to 5 pt above 90 pt and
     // below 702 pt.
-    near(
-        surround_sides((none, "Surrounds"), parts, 1800),
-        (8500, 70700),
-    );
+    near(surround_sides(none, parts, 1800), (8500, 70700));
 }
 
 #[test]
@@ -915,7 +948,7 @@ fn centered_shape_top(
     let bytes = parts.zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default().with_quirk("StoryMarginArea", area),
+        overrides: crate::profile::testing::overrides().with_quirk("StoryMarginArea", area),
         ..crate::Options::base()
     };
     shape_top(
@@ -991,9 +1024,8 @@ fn keeps_a_body_drawing_above_the_footnotes_found_on_its_page_where_the_body_are
 }
 
 /// The baseline of the body's character `a`, the one line of a section whose `w:vAlign` is
-/// `align`, with a footnote referenced from that line when `note` holds, under the variant
-/// `variant` of `AlignmentWithNotes`.
-fn aligned_line(align: &str, note: bool, variant: &str) -> i64 {
+/// `align`, with a footnote referenced from that line when `note` holds.
+fn aligned_line(align: &str, note: bool) -> i64 {
     let footnote = r#"<w:footnote w:id="1"><w:p><w:r><w:t>n</w:t></w:r></w:p></w:footnote>"#;
     let reference = if note {
         r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#
@@ -1010,7 +1042,6 @@ fn aligned_line(align: &str, note: bool, variant: &str) -> i64 {
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default().with_quirk("AlignmentWithNotes", variant),
         ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1020,21 +1051,64 @@ fn aligned_line(align: &str, note: bool, variant: &str) -> i64 {
 }
 
 #[test]
-fn keeps_a_centered_page_with_a_footnote_at_the_top_where_the_target_does() {
-    // Without a footnote, both variants center the line: it lies below the line of a page
-    // whose section is top-aligned.
-    let top = aligned_line("top", false, "AlignsPage");
-    for variant in ["AlignsPage", "TopWithNotes"] {
-        assert!(aligned_line("center", false, variant) > top, "{variant}");
-        assert!(aligned_line("bottom", false, variant) > top, "{variant}");
-    }
-    // With a footnote, the plain reading centers the line in the room above the footnote, and
-    // Word's variant keeps it at the top margin.
-    let top_with_note = aligned_line("top", true, "AlignsPage");
-    assert_eq!(top_with_note, top);
+fn keeps_a_centered_page_with_a_footnote_at_the_top() {
+    let top = aligned_line("top", false);
+    assert_eq!(aligned_line("top", true), top);
     for align in ["center", "bottom"] {
-        assert!(aligned_line(align, true, "AlignsPage") > top, "{align}");
-        assert_eq!(aligned_line(align, true, "TopWithNotes"), top, "{align}");
+        assert!(aligned_line(align, false) > top, "{align}");
+        // With a footnote, the line stays at the top margin.
+        assert_eq!(aligned_line(align, true), top, "{align}");
+    }
+}
+
+/// The baselines in half-EMUs of the characters `a`, `b` and `c`, the three lines of a section
+/// whose `w:vAlign` is `align` on a page whose room below them is not whole dots.
+fn aligned_baselines(align: &str) -> Vec<i64> {
+    let body = format!(
+        r#"{}{}{}<w:sectPr><w:pgSz w:w="12240" w:h="15843"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1441" w:left="1440"/><w:vAlign w:val="{align}"/></w:sectPr>"#,
+        p("a"),
+        p("b"),
+        p("c")
+    );
+    let bytes = docx(&body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        overrides: crate::profile::Overrides::default(),
+        ..crate::Options::base()
+    };
+    let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
+        .unwrap()
+        .value;
+    let mut baselines = Vec::new();
+    for item in list.pages().iter().flat_map(f_office_paint::Page::painted) {
+        let f_office_paint::Painted::Glyphs(run) = item else {
+            continue;
+        };
+        for glyph in &run.glyphs {
+            let text = run.glyph_text(glyph).unwrap();
+            if text.starts_with(['a', 'b', 'c']) {
+                baselines.push(glyph.y.units());
+            }
+        }
+    }
+    baselines
+}
+
+#[test]
+fn lays_out_a_centered_page_at_its_move() {
+    // Laid out at its move, each line takes the dot of its own moved place.
+    let top = aligned_baselines("top");
+    for align in ["center", "bottom"] {
+        let laid = aligned_baselines(align);
+        assert_eq!(laid.len(), 3, "{align}");
+        assert!(
+            laid.iter().all(|y| y.rem_euclid(crate::grid::DOT) == 0),
+            "{align}"
+        );
+        assert!(
+            laid.iter().zip(&top).all(|(moved, at)| moved > at),
+            "{align}"
+        );
     }
 }
 
@@ -1148,11 +1222,11 @@ fn art_border_paths(
     );
     let bytes = package(&p("a"), &p("h"), &section);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let target = target_where(|quirks| quirks.art_page_borders == art);
     let options = crate::Options {
-        configuration: crate::Configuration::of(target_where(|quirks| {
-            quirks.art_page_borders == art
-        })),
-        ..crate::Options::base()
+        configuration: target.configuration(),
+        overrides: target.overrides(),
+        ..crate::Options::with_markup()
     };
     let laid_out = crate::layout(&package, (&Fake, pictures), &options).unwrap();
     // The border is one group of the page's items, without a clip, whose every point the
@@ -1394,7 +1468,7 @@ fn pushed_header_wrap_list(top_mar: i32, body: &str, area: &str) -> DisplayList 
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default().with_quirk("StoryMarginArea", area),
+        overrides: crate::profile::testing::overrides().with_quirk("StoryMarginArea", area),
         ..crate::Options::base()
     };
     crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1442,12 +1516,7 @@ fn continuation_table_row_below_header_wrap_keeps_page_top_border() {
     assert_eq!(p2_first.2, p1_first.2);
 }
 
-fn valign_layout(
-    body: &str,
-    footnotes: Option<&str>,
-    mode: u32,
-    variant: &str,
-) -> crate::DisplayList {
+fn valign_layout(body: &str, footnotes: Option<&str>, mode: u32) -> crate::DisplayList {
     let settings = format!(
         r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
     );
@@ -1464,7 +1533,6 @@ fn valign_layout(
     let bytes = doc.zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default().with_quirk("AlignmentWithNotes", variant),
         ..crate::Options::base()
     };
     crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1483,13 +1551,11 @@ fn vertically_justifies_blocks_with_valign_both() {
         ),
         None,
         15,
-        "TopWithNotes",
     );
     let one = valign_layout(
         &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"),
         None,
         15,
-        "TopWithNotes",
     );
     assert_eq!(find(&one, 'a').2, find(&top_only, 'a').2);
 
@@ -1500,7 +1566,6 @@ fn vertically_justifies_blocks_with_valign_both() {
         ),
         None,
         15,
-        "TopWithNotes",
     );
     let ya = find(&three, 'a').2;
     let yb = find(&three, 'b').2;
@@ -1520,7 +1585,6 @@ fn vertically_justifies_blocks_with_valign_both() {
         &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{tbl}<w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"),
         None,
         15,
-        "TopWithNotes",
     );
     let yx = find(&with_tbl, 'x').2;
     let yy = find(&with_tbl, 'y').2;
@@ -1545,46 +1609,21 @@ fn aligns_beneath_text_footnotes_and_mode_dependent_both_notes() {
             pos = pos,
         )
     };
-    let top_list = valign_layout(
-        &body("top", "beneathText"),
-        Some(fn_xml),
-        15,
-        "TopWithNotes",
-    );
+    let top_list = valign_layout(&body("top", "beneathText"), Some(fn_xml), 15);
     let top_a = find(&top_list, 'a').2;
     let top_n = find(&top_list, 'n').2;
 
     // Center + beneathText aligns body and footnote together in mode 15 and mode 12 (mode 12 sits
     // half notes_height lower since it does not double-subtract notes_height).
-    let c15 = valign_layout(
-        &body("center", "beneathText"),
-        Some(fn_xml),
-        15,
-        "TopWithNotes",
-    );
-    let c12 = valign_layout(
-        &body("center", "beneathText"),
-        Some(fn_xml),
-        12,
-        "TopWithNotes",
-    );
+    let c15 = valign_layout(&body("center", "beneathText"), Some(fn_xml), 15);
+    let c12 = valign_layout(&body("center", "beneathText"), Some(fn_xml), 12);
     assert!(find(&c15, 'a').2 > top_a + 400);
     assert_eq!(find(&c15, 'n').2 - find(&c15, 'a').2, top_n - top_a);
     assert!(find(&c12, 'a').2 > find(&c15, 'a').2);
 
     // Both + pageBottom justifies in mode 15, stays at top in mode 14 under TopWithNotes.
-    let b15 = valign_layout(
-        &body("both", "pageBottom"),
-        Some(fn_xml),
-        15,
-        "TopWithNotes",
-    );
-    let b14 = valign_layout(
-        &body("both", "pageBottom"),
-        Some(fn_xml),
-        14,
-        "TopWithNotes",
-    );
+    let b15 = valign_layout(&body("both", "pageBottom"), Some(fn_xml), 15);
+    let b14 = valign_layout(&body("both", "pageBottom"), Some(fn_xml), 14);
     assert!(find(&b15, 'b').2 > find(&top_list, 'b').2 + 1000);
     assert_eq!(find(&b14, 'b').2, find(&top_list, 'b').2);
 }
@@ -1642,16 +1681,114 @@ fn centers_floating_shape_with_body() {
         &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"),
         None,
         15,
-        "TopWithNotes",
     );
     let with_box = valign_layout(
         &format!("<w:p><w:r><w:t>a</w:t></w:r>{box_xml}</w:p>{sect}"),
         None,
         15,
-        "TopWithNotes",
     );
     // Tall floating box lowers the content bottom, so 'a' shifts less than without the box, and
     // 'q' inside the box shifts down with 'a' rather than staying near the top margin.
     assert!(find(&with_box, 'a').2 < find(&plain, 'a').2);
     assert!(find(&with_box, 'q').2 > 1000);
+}
+
+/// The layout, on the test device, of a body whose first section ends on page 1 at a
+/// continuous break and whose second section holds a table of one row of `cell` lines of `c`,
+/// which goes on to the next page, and a line of `z`. Each section has a header of `header`
+/// lines of `h` and a footer of `footer` lines of `f`, by the section, as `(header, footer)`.
+fn row_after_a_continuous_section(sections: [(usize, usize); 2], cell: usize) -> DisplayList {
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
+    let references = |number: usize| {
+        format!(
+            r#"<w:headerReference w:type="default" r:id="h{number}"/><w:footerReference w:type="default" r:id="f{number}"/>"#
+        )
+    };
+    let first = format!("{}{page}", references(1));
+    let second = format!(r#"{}<w:type w:val="continuous"/>{page}"#, references(2));
+    let cell = p("c").repeat(cell);
+    let body = format!(
+        concat!(
+            "{a}{a}",
+            r#"<w:p><w:pPr><w:sectPr>{first}</w:sectPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr>{cell}</w:tc></w:tr></w:tbl>"#,
+            "{z}<w:sectPr>{second}</w:sectPr>",
+        ),
+        a = p("a"),
+        first = first,
+        cell = cell,
+        z = p("z"),
+        second = second,
+    );
+    let mut package = docx(&body).plain_styles();
+    for (number, (header, footer)) in (1..).zip(sections) {
+        package = package
+            .word_part(
+                &format!("h{number}"),
+                "header",
+                &format!("header{number}.xml"),
+                "hdr",
+                &p("h").repeat(header),
+            )
+            .word_part(
+                &format!("f{number}"),
+                "footer",
+                &format!("footer{number}.xml"),
+                "ftr",
+                &p("f").repeat(footer),
+            );
+    }
+    let bytes = package.zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    crate::layout(
+        &package,
+        (&Fake, &crate::ArtPictures::new()),
+        &crate::Options::base(),
+    )
+    .unwrap()
+    .value
+}
+
+/// The baselines of the lines of `c` on page `page`, in device dots.
+fn cell_baselines(list: &DisplayList, page: usize) -> Vec<i64> {
+    find_all(list, 'c')
+        .into_iter()
+        .filter(|&(on, _, _)| on == page)
+        .map(|(_, _, baseline)| baseline)
+        .collect()
+}
+
+/// The rest of a row that goes on to the page after the page on which its continuous section
+/// started starts below the header of its own section, also when the section before has a
+/// taller header: it starts where it starts when both sections have the short header.
+#[test]
+fn the_rest_of_a_row_after_a_continuous_section_starts_in_the_frame_of_its_section() {
+    let tall = row_after_a_continuous_section([(8, 1), (1, 1)], 90);
+    let short = row_after_a_continuous_section([(1, 1), (1, 1)], 90);
+    assert!(
+        find(&tall, 'a').2 > find(&short, 'a').2,
+        "the tall header of the first section must push the first page's body down"
+    );
+    let (tall_rest, short_rest) = (cell_baselines(&tall, 1), cell_baselines(&short, 1));
+    assert!(
+        !tall_rest.is_empty(),
+        "the row must go on to the second page"
+    );
+    assert_eq!(tall_rest.first(), short_rest.first());
+}
+
+/// The rest of a row on the page after the page on which its continuous section started ends
+/// above the footer of its own section, also when the section before has a taller footer.
+#[test]
+fn the_rest_of_a_row_after_a_continuous_section_ends_in_the_frame_of_its_section() {
+    let tall = row_after_a_continuous_section([(1, 10), (1, 1)], 160);
+    let short = row_after_a_continuous_section([(1, 1), (1, 1)], 160);
+    let (tall_rest, short_rest) = (cell_baselines(&tall, 1), cell_baselines(&short, 1));
+    assert!(
+        !cell_baselines(&short, 2).is_empty(),
+        "the row must go on past the second page"
+    );
+    assert_eq!(tall_rest.last(), short_rest.last());
+    assert_eq!(tall_rest.len(), short_rest.len());
 }

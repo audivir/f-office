@@ -29,7 +29,7 @@ fn split(props: &str, rule: ParagraphPartFrames) -> ([Vec<Rect>; 2], Vec<(usize,
 
 /// The rectangles of the first two pages, each sorted, and the page and baseline of each line
 /// of a paragraph of six lines with the properties `props`, after 60 lines that leave room
-/// for four of its lines on the first page, laid out for the base target with the quirks that
+/// for four of its lines on the first page, laid out for the test device with the quirks that
 /// `change` sets.
 fn six_lines(
     props: &str,
@@ -150,7 +150,9 @@ fn counts_the_bookmark_of_a_paragraph_of_a_page_break_on_the_page_that_it_starts
         let target = on_base_with(|p| p.with_variant(rule));
         let pass = pass_with(body, (NORMAL, None), None, Numbering::default(), target);
         assert_eq!(
-            pass.bookmarks.get("m").map(String::as_str),
+            pass.bookmarks
+                .get(&crate::bookmark::BookmarkKey::new("m"))
+                .map(String::as_str),
             Some("2"),
             "{rule:?}"
         );

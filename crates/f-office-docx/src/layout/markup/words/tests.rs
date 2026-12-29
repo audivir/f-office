@@ -6,7 +6,7 @@ use f_office_units::Length;
 use super::{Description, Side, list_words, paragraph_words, run_words};
 use crate::numbering::{Format, LabelAlign, Level};
 use crate::props::{
-    Alignment, Color, FontRef, LineSpacing, ParaProps, RunProps, Strike, TabKind, TabMark, TabStop,
+    Alignment, Color, FontRef, LineSpacing, ParaProps, RunProps, TabKind, TabMark, TabStop,
     Underline, VerticalAlign,
 };
 
@@ -162,7 +162,7 @@ fn words_of_colors_underlines_and_effects() {
         (run_with(|p| p.caps = Some(true)), "All caps"),
         (run_with(|p| p.small_caps = Some(true)), "Small caps"),
         (
-            run_with(|p| p.strike = Some(Strike::Double)),
+            run_with(|p| p.double_strike = Some(true)),
             "Double strikethrough",
         ),
         (
@@ -171,7 +171,7 @@ fn words_of_colors_underlines_and_effects() {
         ),
         (
             run_with(|p| p.spacing = Length::from_twips(20)),
-            "Expanded by 1 pt",
+            "Expanded by  1 pt",
         ),
         (
             run_with(|p| p.shading = Some(Color::Rgb([0xFF, 0xFF, 0]))),
@@ -239,7 +239,7 @@ fn paragraph_with(change: impl FnOnce(&mut ParaProps)) -> ParaProps {
 fn words_of_alignments_indents_and_spacing() {
     let plain = ParaProps::default();
     let fifteen = Length::from_twips(300).unwrap_or_default();
-    let cases = [
+    let cases = vec![
         (
             paragraph_with(|p| p.alignment = Some(Alignment::Center)),
             "Centred",
@@ -254,45 +254,45 @@ fn words_of_alignments_indents_and_spacing() {
         ),
         (
             paragraph_with(|p| p.indent_left = twips(720)),
-            "Indent: Left: 1.27 cm",
+            "Indent: Left:  1.27 cm",
         ),
         (
             paragraph_with(|p| p.indent_first = twips(720)),
-            "Indent: First line: 1.27 cm",
+            "Indent: First line:  1.27 cm",
         ),
         (
             paragraph_with(|p| {
                 p.indent_left = twips(720);
                 p.indent_first = twips(-360);
             }),
-            "Indent: Left: 0.63 cm, Hanging: 0.63 cm",
+            "Indent: Left:  0.63 cm, Hanging:  0.63 cm",
         ),
         (
             paragraph_with(|p| p.indent_right = twips(720)),
-            "Right: 1.27 cm",
+            "Right:  1.27 cm",
         ),
         (
             paragraph_with(|p| p.before = twips(240)),
-            "Space Before: 12 pt",
+            "Space Before:  12 pt",
         ),
         (
             paragraph_with(|p| p.line = Some(LineSpacing::Exact(fifteen))),
-            "Line spacing: Exactly 15 pt",
+            "Line spacing:  Exactly 15 pt",
         ),
         (
             paragraph_with(|p| p.line = Some(LineSpacing::AtLeast(fifteen))),
-            "Line spacing: At least 15 pt",
+            "Line spacing:  At least 15 pt",
         ),
         (
             paragraph_with(|p| p.line = Some(LineSpacing::Auto(276))),
-            "Line spacing: Multiple 1.15 li",
+            "Line spacing:  Multiple 1.15 li",
         ),
         (
             paragraph_with(|p| {
                 p.before = twips(120);
                 p.line = Some(LineSpacing::Auto(360));
             }),
-            "Space Before: 6 pt, Line spacing: 1.5 lines",
+            "Space Before:  6 pt, Line spacing:  1.5 lines",
         ),
         (
             paragraph_with(|p| {
@@ -300,7 +300,7 @@ fn words_of_alignments_indents_and_spacing() {
                 p.indent_left = twips(720);
                 p.alignment = Some(Alignment::Center);
             }),
-            "Centred, Indent: Left: 1.27 cm, Space After: 12 pt",
+            "Centred, Indent: Left:  1.27 cm, Space After:  12 pt",
         ),
         (
             paragraph_with(|p| p.keep_next = Some(true)),
@@ -316,11 +316,14 @@ fn words_of_alignments_indents_and_spacing() {
     let indented = paragraph_with(|p| p.indent_left = twips(720));
     assert_eq!(
         paragraph(&indented, &plain),
-        "Formatted: Indent: Left: 0 cm"
+        "Formatted: Indent: Left:  0 cm"
     );
     let after = paragraph_with(|p| p.after = twips(240));
     let no_after = paragraph_with(|p| p.after = twips(0));
-    assert_eq!(paragraph(&after, &no_after), "Formatted: Space After: 0 pt");
+    assert_eq!(
+        paragraph(&after, &no_after),
+        "Formatted: Space After:  0 pt"
+    );
     let single = paragraph_with(|p| p.line = Some(LineSpacing::SINGLE));
     assert_eq!(
         paragraph_words(sides(&plain, &single), Description::default()),
@@ -376,11 +379,11 @@ fn words_of_flags_and_tab_stops() {
                     stop(9360, TabKind::Right, None),
                 ];
             }),
-            "Tab stops: 8.25 cm, Centred + 16.51 cm, Right",
+            "Tab stops:  8.25 cm, Centred +  16.51 cm, Right",
         ),
         (
             paragraph_with(|p| p.tabs = vec![stop(4320, TabKind::Decimal, Some('.'))]),
-            "Tab stops: 7.62 cm, Decimal aligned,Leader: \u{2026}",
+            "Tab stops:  7.62 cm, Decimal aligned,Leader: \u{2026}",
         ),
     ];
     for (props, expected) in cases {
@@ -389,11 +392,11 @@ fn words_of_flags_and_tab_stops() {
     let tabbed = paragraph_with(|p| p.tabs = vec![stop(2880, TabKind::Left, None)]);
     assert_eq!(
         paragraph(&tabbed, &plain),
-        "Formatted: Tab stops: Not at 5.08 cm"
+        "Formatted: Tab stops: Not at  5.08 cm"
     );
     assert_eq!(
         paragraph(&plain, &tabbed),
-        "Formatted: Tab stops: 5.08 cm, Left"
+        "Formatted: Tab stops:  5.08 cm, Left"
     );
 }
 
@@ -415,14 +418,85 @@ fn words_of_numbers_and_bullets() {
         picture: None,
     };
     assert_eq!(
-        list_words(&level(Format::Decimal), 0).as_deref(),
+        list_words('.', &level(Format::Decimal), 0).as_deref(),
         Some(
             "Numbered + Level: 1 + Numbering Style: 1, 2, 3, \u{2026} + Start at: 1 + \
-             Alignment: Left + Aligned at: 0.63 cm + Indent at: 1.27 cm"
+             Alignment: Left + Aligned at:  0.63 cm + Indent at:  1.27 cm"
         )
     );
     assert_eq!(
-        list_words(&level(Format::Bullet), 0).as_deref(),
-        Some("Bulleted + Level: 1 + Aligned at: 0.63 cm + Indent at: 1.27 cm")
+        list_words('.', &level(Format::Bullet), 0).as_deref(),
+        Some("Bulleted + Level: 1 + Aligned at:  0.63 cm + Indent at:  1.27 cm")
+    );
+}
+
+#[test]
+fn names_underline_before_color_and_drops_repeated_space_label() {
+    let plain_run = plain();
+    let underlined_red = run_with(|p| {
+        p.color = Some(Color::Rgb([0xFF, 0, 0]));
+        p.underline = Some(Underline::Single);
+    });
+    assert_eq!(
+        words(&run(&plain_run, &underlined_red)),
+        "Formatted: Underline, Font colour: Red"
+    );
+
+    let plain_para = ParaProps::default();
+    let both = paragraph_with(|p| {
+        p.before = twips(100);
+        p.after = twips(160);
+    });
+    assert_eq!(
+        paragraph(&plain_para, &both),
+        "Formatted: Space Before:  5 pt, After:  8 pt"
+    );
+    let double = paragraph_with(|p| p.line = Some(LineSpacing::Auto(480)));
+    assert_eq!(
+        paragraph(&plain_para, &double),
+        "Formatted: Line spacing:  Double"
+    );
+    let one_half = paragraph_with(|p| p.line = Some(LineSpacing::Auto(360)));
+    let single = paragraph_with(|p| p.line = Some(LineSpacing::Auto(240)));
+    assert_eq!(
+        paragraph(&one_half, &single),
+        "Formatted: Line spacing:  single"
+    );
+}
+
+#[test]
+fn uses_the_machines_decimal_mark_and_rounds_centimetres_half_toward_zero() {
+    let twips = |count: i64| Length::from_units(count * Length::UNITS_PER_TWIP);
+    let texts = [100, 333, 360, 500, -100].map(|n| super::centimetres('.', twips(n)));
+    // 0.176, 0.587, 0.635, 0.882 and -0.176 cm.
+    assert_eq!(
+        texts,
+        ["0.18 cm", "0.59 cm", "0.63 cm", "0.88 cm", "-0.18 cm"]
+    );
+
+    let new_para = paragraph_with(|p| {
+        p.indent_left = Length::from_twips(720);
+        p.line = Some(LineSpacing::Auto(360));
+        p.before = Length::from_twips(210);
+    });
+    assert_eq!(
+        words(&paragraph_words(
+            sides(&ParaProps::default(), &new_para),
+            Description::with_decimal_mark(','),
+        )),
+        "Formatted: Indent: Left:  1,27 cm, Space Before:  10,5 pt, Line spacing:  1,5 lines"
+    );
+
+    let new_run = run_with(|p| {
+        p.size = Some(27);
+        p.color = Some(Color::Rgb([0x80, 0x80, 0x80]));
+    });
+    assert_eq!(
+        words(&run_words(
+            sides(&plain(), &new_run),
+            Description::with_decimal_mark(','),
+            &family,
+        )),
+        "Formatted: Font: 13,5 pt, Font colour: Grey"
     );
 }

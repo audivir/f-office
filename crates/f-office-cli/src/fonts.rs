@@ -3,53 +3,27 @@
 //! fonts of the families that they lack, in a build that carries them.
 
 use std::ffi::OsString;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
 use std::path::PathBuf;
 
 use f_office::FontDatabase;
 #[cfg(not(target_arch = "wasm32"))]
-use f_office_fonts::is_font_file;
+use f_office_fonts::{FolderProblem, FontFiles};
 
 use crate::failure::{ErrorKind, Failure};
 use crate::output::Notes;
 
-/// The deepest subfolder of a font folder that is searched, counted from the folder itself at
-/// 0. Font folders of systems nest a few levels; the limit ends a walk through a loop of
-/// folders that links did not make.
-pub(crate) const FOLDER_DEPTH_LIMIT: usize = 16;
-
-/// The most font files that one command adds from all its folders. A system holds a few
-/// thousand at most; the limit bounds the work of a folder that holds far more.
-pub(crate) const FONT_FILE_LIMIT: usize = 50_000;
-
 /// The font folders of the system, in the order in which their fonts are added, of the
 /// variables that `var` gives: the user's folders first, so that a font that the user added
-/// comes before the system's copy of it.
+/// comes before the system's copy of it ([`f_office_fonts::system_font_folders`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn system_folders(var: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
-    let home = var("HOME").map(PathBuf::from);
-    let mut folders = Vec::new();
-    if cfg!(target_os = "macos") {
-        folders.extend(home.iter().map(|home| home.join("Library/Fonts")));
-        folders.push(PathBuf::from("/Library/Fonts"));
-        folders.push(PathBuf::from("/System/Library/Fonts"));
-    } else if cfg!(windows) {
-        if let Some(local) = var("LOCALAPPDATA") {
-            folders.push(PathBuf::from(local).join("Microsoft/Windows/Fonts"));
-        }
-        if let Some(windows) = var("WINDIR") {
-            folders.push(PathBuf::from(windows).join("Fonts"));
-        }
-    } else {
-        let data = var("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|home| home.join(".local/share")));
-        folders.extend(data.map(|data| data.join("fonts")));
-        folders.extend(home.iter().map(|home| home.join(".fonts")));
-        folders.push(PathBuf::from("/usr/local/share/fonts"));
-        folders.push(PathBuf::from("/usr/share/fonts"));
-    }
-    folders
+    f_office_fonts::system_font_folders(var)
+}
+
+/// A WebAssembly build has no font folders: its host gives the fonts of the layout.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn system_folders(_var: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// A WebAssembly build reads no font folder: its host gives the fonts of the layout.
@@ -82,7 +56,7 @@ pub(crate) fn load(
     system: &[PathBuf],
     out: &mut dyn Notes,
 ) -> Result<FontDatabase, Failure> {
-    let mut walk = Walk::default();
+    let mut walk = FontFiles::default();
     for folder in given {
         if let Err(error) = std::fs::read_dir(folder) {
             return Err(Failure::new(
@@ -94,11 +68,14 @@ pub(crate) fn load(
                 ),
             ));
         }
-        walk.folder(folder, out);
+        walk.walk(folder);
     }
     // A system folder that does not exist is one that this system does not have.
     for folder in system.iter().filter(|folder| folder.is_dir()) {
-        walk.folder(folder, out);
+        walk.walk(folder);
+    }
+    for problem in &walk.problems {
+        warn_of(problem, out);
     }
     let mut fonts = FontDatabase::new();
     let mut faces = 0;
@@ -119,82 +96,18 @@ pub(crate) fn load(
     Ok(fonts)
 }
 
-/// The font files that the walks of the folders found, in the order of their folders and, in
-/// each folder, of their names.
+/// Warns on `out` of a part of the font folders that the walk did not search.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Default)]
-struct Walk {
-    files: Vec<PathBuf>,
-    /// Whether the walks stopped at [`FONT_FILE_LIMIT`].
-    full: bool,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Walk {
-    /// Adds the font files of `root` and its subfolders, depth first in the order of the names.
-    fn folder(&mut self, root: &Path, out: &mut dyn Notes) {
-        let mut stack = vec![(root.to_owned(), 0)];
-        let mut too_deep = false;
-        while let Some((folder, depth)) = stack.pop() {
-            let Ok(listing) = std::fs::read_dir(&folder) else {
-                out.warning(
-                    "font-folder-not-read",
-                    &format!("the font folder {} cannot be read", folder.display()),
-                    1,
-                );
-                continue;
-            };
-            let mut entries: Vec<_> = listing.filter_map(Result::ok).collect();
-            entries.sort_by_key(std::fs::DirEntry::file_name);
-            let mut subfolders = Vec::new();
-            for entry in entries {
-                let path = entry.path();
-                // A link to a folder is not followed, so that no loop of links walks forever.
-                let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-                if is_folder {
-                    if depth < FOLDER_DEPTH_LIMIT {
-                        subfolders.push((path, depth + 1));
-                    } else {
-                        too_deep = true;
-                    }
-                } else if is_font_file(&path) && path.is_file() {
-                    if self.files.len() >= FONT_FILE_LIMIT {
-                        self.warn_full(out);
-                        return;
-                    }
-                    self.files.push(path);
-                }
-            }
-            // The stack takes the last first, so the subfolders go on in reverse.
-            stack.extend(subfolders.into_iter().rev());
-        }
-        if too_deep {
-            out.warning(
-                "font-folder-depth-limit",
-                &format!(
-                    "the font folder {} has subfolders deeper than {FOLDER_DEPTH_LIMIT} levels, \
-                     whose fonts are not added",
-                    root.display()
-                ),
-                1,
-            );
-        }
-    }
-
-    /// Warns once that the walks stopped at [`FONT_FILE_LIMIT`].
-    fn warn_full(&mut self, out: &mut dyn Notes) {
-        if !self.full {
-            self.full = true;
-            out.warning(
-                "font-file-limit",
-                &format!(
-                    "the font folders hold more than {FONT_FILE_LIMIT} font files; the rest are \
-                     not added: pass --no-system-fonts and --fonts with fewer files"
-                ),
-                1,
-            );
-        }
-    }
+fn warn_of(problem: &FolderProblem, out: &mut dyn Notes) {
+    let (kind, advice) = match problem {
+        FolderProblem::TooDeep(_) => ("font-folder-depth-limit", ""),
+        FolderProblem::TooManyFiles => (
+            "font-file-limit",
+            ": pass --no-system-fonts and --fonts with fewer files",
+        ),
+        _ => ("font-folder-not-read", ""),
+    };
+    out.warning(kind, &format_args!("{problem}{advice}"), 1);
 }
 
 /// Adds to `fonts` the open fonts of this build whose families `fonts` lacks (such as Arimo CF and

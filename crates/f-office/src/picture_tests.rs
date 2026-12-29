@@ -3,12 +3,13 @@
 use std::io::Cursor;
 
 use f_office_docx::testing::{self, WordParts as _};
-use f_office_paint::{ImageFormat, ImageItem, Item, Page, Painted, PictureCrop};
+use f_office_paint::{ImageFormat, ImageItem, Item, Page, Painted};
 
 use super::{Document, Options};
 use crate::test_fonts::{CARLITO_RUN, carlito};
 
-const NAMESPACES: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#;
+/// The prefixes of DrawingML that the drawing of a run names, each with its namespace.
+pub(super) const NAMESPACES: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#;
 
 /// Half-EMUs in a point.
 const POINT: i64 = super::Length::UNITS_PER_POINT;
@@ -392,9 +393,9 @@ fn places_a_drawing_from_the_top_border_of_its_paragraph() {
             _ => None,
         })
         .unwrap();
-    // The picture's top is the border's top, not the text's 9 pt lower, within half a device
-    // unit of the grid that the border snaps to.
-    assert!((picture - border).abs() <= DOT / 2, "{picture} {border}");
+    // The picture's top is the border's top, not the text's 9 pt lower, within a dot of the
+    // device, on which the border's place and room round apart.
+    assert!((picture - border).abs() <= DOT, "{picture} {border}");
 }
 
 /// An EMF file whose 1 by 1 inch frame is 100 by 100 device pixels, with a black rectangle in
@@ -556,40 +557,29 @@ fn columns_png() -> Vec<u8> {
 }
 
 #[test]
-fn writes_a_cropped_picture_as_its_visible_part_where_the_writer_does() {
-    // A crop of 32% at the left puts the edge 2.56 pixels into the 8 by 4 file, which a writer
-    // that crops rounds to the nearest pixel, 3.
+fn writes_a_cropped_picture_as_its_visible_part() {
+    // A crop of 32% at the left puts the edge 2.56 pixels into the 8 by 4 file, which the writer
+    // rounds to the nearest pixel, 3.
     let paragraph = picture_paragraph("rId1", r#"<a:srcRect l="32000"/>"#);
     let file = docx_with_image(&paragraph, "body.png", columns_png());
     let fonts = carlito();
-    // The picture's extent is 72 by 36 pt. A writer that crops draws the 5 by 4 pixels from
-    // column 3 on there with no clip; the others draw the whole file under a clip of it.
-    let extent = [72 * POINT, 36 * POINT];
-    let part = (false, extent, (5, 4), [90, 0, 0], [210, 0, 0]);
-    let whole = (true, extent, (8, 4), [0, 0, 0], [210, 0, 0]);
-    let mut kinds = Vec::new();
-    for target in crate::Target::all() {
-        let (shown, crop) = cropped_on(target, &file, &fonts);
-        let expected = match crop {
-            PictureCrop::VisiblePart | PictureCrop::VisiblePartAtScale => part,
-            PictureCrop::WholeFileUnderClip => whole,
-        };
-        assert_eq!(shown, expected, "{target}");
-        kinds.push(crop);
-    }
-    assert!(
-        kinds.iter().any(|kind| kind.keeps_visible_part())
-            && kinds.contains(&PictureCrop::WholeFileUnderClip),
-        "{kinds:?}"
+    // The picture's extent is 72 by 36 pt. The writer draws the 5 by 4 pixels from column 3 on
+    // there with no clip.
+    let part = (
+        false,
+        [72 * POINT, 36 * POINT],
+        (5, 4),
+        [90, 0, 0],
+        [210, 0, 0],
     );
+    assert_eq!(cropped(&file, &fonts), part);
 }
 
 #[test]
 fn keeps_the_part_that_the_file_fills_where_a_crop_lies_below_zero() {
     // A crop of -25% at the right makes the frame of 72 pt a quarter wider than the file, which
-    // fills 57.6 pt of it, and a crop of 25% at the bottom keeps 3 of the file's 4 rows. A
-    // writer that crops keeps those 8 by 3 pixels and draws them where the file fills the
-    // frame.
+    // fills 57.6 pt of it, and a crop of 25% at the bottom keeps 3 of the file's 4 rows. The
+    // writer keeps those 8 by 3 pixels and draws them where the file fills the frame.
     let paragraph = picture_paragraph("rId1", r#"<a:srcRect r="-25000" b="25000"/>"#);
     let file = docx_with_image(&paragraph, "body.png", columns_png());
     let fonts = carlito();
@@ -600,37 +590,16 @@ fn keeps_the_part_that_the_file_fills_where_a_crop_lies_below_zero() {
         [0, 0, 0],
         [210, 0, 0],
     );
-    let whole = (
-        true,
-        [72 * POINT, 36 * POINT],
-        (8, 4),
-        [0, 0, 0],
-        [210, 0, 0],
-    );
-    for target in crate::Target::all() {
-        let (shown, crop) = cropped_on(target, &file, &fonts);
-        let expected = match crop {
-            PictureCrop::VisiblePart | PictureCrop::VisiblePartAtScale => part,
-            PictureCrop::WholeFileUnderClip => whole,
-        };
-        assert_eq!(shown, expected, "{target}");
-    }
+    assert_eq!(cropped(&file, &fonts), part);
 }
 
-/// What the second picture of the first page of `file` shows on `target`, with the crop of the
-/// target's PDF writer.
-fn cropped_on(target: crate::Target, file: &[u8], fonts: &crate::FontDb) -> (Shown, PictureCrop) {
-    let crop = crate::suite::profile::Profile::of(target)
+/// What the second picture of the first page of `file` shows on the default target.
+fn cropped(file: &[u8], fonts: &crate::FontDb) -> Shown {
+    let document = Document::open(file, fonts, &Options::default())
         .unwrap()
-        .writer()
-        .picture_crop();
-    let options = Options {
-        configuration: crate::Configuration::of(target),
-        ..Options::base()
-    };
-    let document = Document::open(file, fonts, &options).unwrap().value;
+        .value;
     let (images, _) = images_and_baselines(&document.pages()[0]);
-    (shown(images[1]), crop)
+    shown(images[1])
 }
 
 /// Whether a picture has a clip, the size of what it shows in units, its pixels, and its first

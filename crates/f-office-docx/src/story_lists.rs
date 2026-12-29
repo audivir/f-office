@@ -14,7 +14,6 @@ use crate::box_lists::{BoxLists, MARKUPS};
 use crate::cascade::counted_lists;
 use crate::layout::{PartStory, SectionLayout};
 use crate::numbering::{ListCounters, Numbering};
-use crate::props::{ListLevel, ListRef};
 use crate::styles::{Styles, TableStyle};
 
 /// A count of the lists through the paragraphs of a story.
@@ -67,9 +66,7 @@ impl ListCount {
     fn paragraph(&mut self, paragraph: &Paragraph, styles: &Styles, cell: Option<&TableStyle>) {
         let (mut props, _) = styles.paragraph(paragraph.props.style.as_deref(), cell);
         props.apply(&paragraph.props);
-        let level = props.numbering_level.unwrap_or(ListLevel::FIRST).index();
-        let list = props.numbering.and_then(ListRef::id).zip(level);
-        let (new, original) = counted_lists(styles, paragraph, cell, list);
+        let (new, original) = counted_lists(styles, paragraph, cell, props.list_place());
         self.numbering.next_label(new, original);
     }
 }

@@ -26,8 +26,8 @@ fn starts_a_tables_top_line_at_the_dot_of_its_top_as_a_line_top() {
     ) + r#"<w:sectPr><w:pgMar w:top="1134"/></w:sectPr>"#;
     let top = Length::from_twips(1134).unwrap();
     let mut moved = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let list = pass_with(
             &body,
@@ -53,21 +53,18 @@ fn starts_a_tables_top_line_at_the_dot_of_its_top_as_a_line_top() {
 }
 
 #[test]
-fn starts_each_line_of_a_double_top_border_at_the_dot_of_its_own_top() {
-    // A double border of 0.75 pt lines draws its second line 1.5 pt below its first. At a top
-    // margin of 1,135 twips the first line's top lies past the middle of a dot, so the second
-    // line takes the dot of its own top, not the dot of the first line's dot plus 1.5 pt,
-    // which is half a dot past a whole dot.
+fn stacks_the_lines_of_a_double_top_border_from_the_dot_of_the_first_ones_top() {
+    // A double border of 0.75 pt lines has a gap of 0.75 pt, 6.25 dots of 0.12 pt each: the first
+    // line lies at the dot of its top, and the second below two parts of 6 dots, or of 3 on the
+    // test device's dots of 0.24 pt.
     let body = table(
         r#"<w:tblBorders><w:top w:val="double" w:sz="6"/></w:tblBorders>"#,
         &[2000],
         &[("", &[&p("a")])],
     ) + r#"<w:sectPr><w:pgMar w:top="1135"/></w:sectPr>"#;
     let top = Length::from_twips(1135).unwrap();
-    let second = top + Length::from_twips(30).unwrap();
-    let mut rounded_twice = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let list = pass_with(
             &body,
@@ -87,15 +84,13 @@ fn starts_each_line_of_a_double_top_border_at_the_dot_of_its_own_top() {
             .collect();
         tops.sort();
         tops.dedup();
-        assert_eq!(
-            tops,
-            [device.top_dot(top), device.top_dot(second)],
-            "{target}"
-        );
-        let twice = device.snap(device.top_dot(top) + Length::from_twips(30).unwrap());
-        rounded_twice |= twice != device.top_dot(second);
+        let part = match target {
+            crate::profile::testing::Machine::TestDevice => 3,
+            crate::profile::testing::Machine::Word => 6,
+        };
+        let first = device.top_dot(top);
+        assert_eq!(tops, [first, first + device.dots(2 * part)], "{target}");
     }
-    assert!(rounded_twice);
 }
 
 #[test]
@@ -115,8 +110,8 @@ fn starts_a_lower_rows_top_line_at_the_dot_of_its_twips_rest() {
             &[(row, &[&p("a")]), (row, &[&p("b")])],
         ) + &format!(r#"<w:sectPr><w:pgMar w:top="{margin}"/></w:sectPr>"#);
         let second = Length::from_twips(margin + 240).unwrap();
-        for target in crate::Target::all() {
-            let profile = crate::profile::Profile::of(target).unwrap();
+        for target in crate::profile::testing::Machine::all() {
+            let profile = target.profile().unwrap();
             let device = profile.device();
             let list = pass_with(
                 &body,
@@ -148,13 +143,18 @@ fn starts_a_lower_rows_top_line_at_the_dot_of_its_twips_rest() {
 }
 
 /// The tops of the lines across of the first page of `body` that lie within a dot of `near`.
-fn tops_near(body: &str, target: crate::Target, near: Length) -> Vec<Length> {
+fn tops_near(body: &str, target: crate::profile::testing::Machine, near: Length) -> Vec<Length> {
     tops_near_on(body, target, 0, near)
 }
 
 /// The tops of the lines across of page `page` of `body` that lie within a dot of `near`.
-fn tops_near_on(body: &str, target: crate::Target, page: usize, near: Length) -> Vec<Length> {
-    let profile = crate::profile::Profile::of(target).unwrap();
+fn tops_near_on(
+    body: &str,
+    target: crate::profile::testing::Machine,
+    page: usize,
+    near: Length,
+) -> Vec<Length> {
+    let profile = target.profile().unwrap();
     let device = profile.device();
     let list = pass_with(
         body,
@@ -202,8 +202,8 @@ fn ends_a_pages_part_of_a_table_at_the_dot_of_the_rest_of_the_row_that_moves_on(
     };
     let foot = Length::from_twips(1134 + 480).unwrap();
     let mut rested = false;
-    for target in crate::Target::all() {
-        let device = crate::profile::Profile::of(target).unwrap().device();
+    for target in crate::profile::testing::Machine::all() {
+        let device = target.profile().unwrap().device();
         let held = tops_near(&page(15840), target, foot);
         assert_eq!(held.len(), 1, "{target}");
         assert_eq!(tops_near(&page(3154), target, foot), held, "{target}");
@@ -229,8 +229,8 @@ fn starts_a_row_line_below_grid_lines_at_the_dot_of_their_entered_pitch() {
         + r#"<w:sectPr><w:pgMar w:top="1446"/><w:docGrid w:type="lines" w:linePitch="361"/></w:sectPr>"#;
     let top = Length::from_twips(1446 + 12 * 361).unwrap();
     let mut moved = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let list = pass_with(
             &body,
@@ -267,21 +267,16 @@ fn starts_a_row_line_below_grid_lines_at_the_dot_of_their_entered_pitch() {
 #[test]
 fn stacks_the_parts_of_a_table_line_of_several_lines_in_whole_dots() {
     // `thinThickThinMediumGap` at 3 pt: thin lines and gaps of 1.5 pt, 12.5 dots of 0.12 pt,
-    // and the line of 3 pt, 25 dots. A target that places such a border as one line of all its
-    // parts gives each part whole dots, 12, 12, 25, 12 and 12, one after the other from the
-    // first line's top.
+    // and the line of 3 pt, 25 dots. Each part takes whole dots, 12, 12, 25, 12 and 12, one after
+    // the other from the first line's top; on the test device's dots of 0.24 pt, 6, 6, 13, 6 and 6.
     let body = table(
         r#"<w:tblBorders><w:top w:val="thinThickThinMediumGap" w:sz="24"/></w:tblBorders>"#,
         &[2000],
         &[("", &[&p("a")])],
     );
-    let mut checked = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
-        if quirks.compound_table_lines != crate::quirks::CompoundTableLines::WholeBorder {
-            continue;
-        }
         let device = profile.device();
         let list = pass_with(
             &body,
@@ -302,18 +297,20 @@ fn stacks_the_parts_of_a_table_line_of_several_lines_in_whole_dots() {
         lines.sort();
         lines.dedup();
         let first = lines[0].0;
+        let (thin, thick) = match target {
+            crate::profile::testing::Machine::TestDevice => (6, 13),
+            crate::profile::testing::Machine::Word => (12, 25),
+        };
         assert_eq!(
             lines,
             [
-                (first, device.dots(12)),
-                (first + device.dots(24), device.dots(25)),
-                (first + device.dots(61), device.dots(12)),
+                (first, device.dots(thin)),
+                (first + device.dots(2 * thin), device.dots(thick)),
+                (first + device.dots(3 * thin + thick), device.dots(thin)),
             ],
             "{target}"
         );
-        checked = true;
     }
-    assert!(checked);
 }
 
 /// A table of one column of 2,000 twips with the rows `rows`, whose lines below and between
@@ -365,8 +362,8 @@ fn ends_the_first_part_of_a_split_row_at_the_dot_of_the_rest_of_its_last_line() 
     );
     let foot = Length::from_twips(1134 + 480).unwrap();
     let mut rested = false;
-    for target in crate::Target::all() {
-        let device = crate::profile::Profile::of(target).unwrap().device();
+    for target in crate::profile::testing::Machine::all() {
+        let device = target.profile().unwrap().device();
         let lines = tops_near(&held, target, foot);
         assert_eq!(lines.len(), 1, "{target}");
         assert_eq!(tops_near(&split, target, foot), lines, "{target}");
@@ -388,8 +385,8 @@ fn carries_the_rest_of_a_split_rows_last_part_to_the_rows_below_it() {
     );
     let held = lined_table(&[("", &[&exact_lines(&["b"])]), (row, &[&p("c")])], 15840);
     let mut rested = false;
-    for target in crate::Target::all() {
-        let device = crate::profile::Profile::of(target).unwrap().device();
+    for target in crate::profile::testing::Machine::all() {
+        let device = target.profile().unwrap().device();
         for end in [1134 + 240, 1134 + 480] {
             let near = Length::from_twips(end).unwrap();
             let lines = tops_near(&held, target, near);
@@ -433,7 +430,7 @@ fn carries_the_rests_of_a_split_rows_top_into_its_cells() {
     let alone = lined_table_below(&[("", &[&upper]), ("", &[&lower])], 15840, 1194);
     let foot = Length::from_twips(1194 + 480).unwrap();
     let mut apart = false;
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let lines = tops_near(&held, target, foot);
         assert_eq!(lines.len(), 1, "{target}");
         assert_eq!(tops_near(&split, target, foot), lines, "{target}");

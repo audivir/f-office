@@ -209,7 +209,8 @@ fn table_kinds() -> Vec<(&'static str, Rows)> {
 }
 
 /// The pages of a reflow of `engine` from the checkpoint of page `page` that converges nowhere,
-/// to the end of the body.
+/// to the end of the body. The reflow sees the kept earlier pass from that page, as the engine's
+/// own reflow does.
 pub(super) fn pages_resumed_from(
     engine: &mut EditableLayoutEngine,
     page: usize,
@@ -217,9 +218,11 @@ pub(super) fn pages_resumed_from(
 ) -> Vec<Page> {
     let ckpt = engine.checkpoints.to_vec()[page].clone();
     let old_total_pages = engine.pages.len();
+    let earlier =
+        (engine.kept_earlier.as_ref()).map_or_default(|kept| kept.seen_from_page(page).unwrap());
     let (_, _, pages) = engine.with_layout(
         (fonts, art),
-        EarlierPass::default(),
+        earlier,
         |parsed, ckpts, recorded_notes, font_choice, layout| {
             let convergence = ConvergenceTarget {
                 old_checkpoints: ckpts,
@@ -833,5 +836,47 @@ fn edits_in_vertically_aligned_section_stay_on_fast_path() {
         );
         let fresh_cell = cold_layout_of(&make_docx(&body_after_cell), &fonts, &art);
         assert_first_pages_match(&engine, &fresh_cell, fresh_cell.list.pages().len());
+    }
+}
+
+/// An edit that changes the free room of a vertically centered or bottom-aligned page changes
+/// the page's move: the reflow lays the page out again at its new move, and its pages match a
+/// layout from scratch.
+#[test]
+fn an_edit_that_moves_a_vertically_aligned_page_matches_a_layout_from_scratch() {
+    for align in ["center", "bottom"] {
+        let rows = Rows {
+            count: 4,
+            ..Rows::default()
+        };
+        let body = table_body(rows, 0, &[]);
+        let make_docx = |body: &str| {
+            let xml = crate::testing::word_2013_document(body).replace(
+                "</w:sectPr>",
+                &format!(r#"<w:vAlign w:val="{align}"/></w:sectPr>"#),
+            );
+            docx_of_main(xml, "")
+        };
+        let fonts = test_fonts();
+        let art = ArtPictures::default();
+        let mut engine = EditableLayoutEngine::open_bytes(
+            &make_docx(&body),
+            Options::default(),
+            (&fonts, &art),
+            None,
+        )
+        .unwrap();
+        // A second line and 7 twips after it: the room changes by a part of a dot.
+        let para_xml = r#"<w:p><w:pPr><w:spacing w:after="7"/></w:pPr><w:r><w:t>Quarterly report</w:t><w:br/><w:t>Second line</w:t></w:r></w:p>"#;
+        let update = engine
+            .update_paragraph(0, para_xml, (&fonts, &art))
+            .unwrap();
+        assert!(!update.fast_path, "{align}: {update:?}");
+        let body_after = body.replace(
+            "<w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p>",
+            para_xml,
+        );
+        let fresh = cold_layout_of(&make_docx(&body_after), &fonts, &art);
+        assert_first_pages_match(&engine, &fresh, fresh.list.pages().len());
     }
 }

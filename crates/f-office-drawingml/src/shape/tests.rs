@@ -1021,6 +1021,126 @@ fn draws_a_picture_line_outside_the_box_with_round_outer_corners() {
 }
 
 #[test]
+fn marks_picture_line_centered_only_with_scene3d_and_nonzero_sp3d() {
+    const SCENE: &str = r#"<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d>"#;
+    let cases = [
+        ("", false),
+        (SCENE, false),
+        (r#"<a:sp3d><a:bevelT w="50800" h="16510"/></a:sp3d>"#, false),
+        (r#"<a:sp3d contourW="6350"/>"#, false),
+        (&format!("{SCENE}<a:sp3d/>"), false),
+        (
+            &format!(
+                r#"{SCENE}<a:sp3d extrusionH="0" contourW="0"><a:bevelT w="0" h="0"/></a:sp3d>"#
+            ),
+            false,
+        ),
+        (
+            &format!(r#"{SCENE}<a:sp3d><a:bevelT w="50800" h="16510"/></a:sp3d>"#),
+            true,
+        ),
+        (&format!(r"{SCENE}<a:sp3d><a:bevelT/></a:sp3d>"), true),
+        (
+            &format!(r#"{SCENE}<a:sp3d><a:bevelB w="50800" h="16510"/></a:sp3d>"#),
+            true,
+        ),
+        (&format!(r#"{SCENE}<a:sp3d contourW="6350"/>"#), true),
+        (&format!(r#"{SCENE}<a:sp3d extrusionH="63500"/>"#), true),
+    ];
+    for (extra, expected) in cases {
+        let xml = format!(
+            concat!(
+                r#"<pic:spPr xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+                r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+                r#"<a:ln w="190500"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#,
+                r#"{}</pic:spPr>"#,
+            ),
+            extra
+        );
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        let props = doc.root().unwrap();
+        let mut warnings = Warnings::new();
+        let got = super::picture_properties(&doc, props, &mut warnings)
+            .line
+            .expect("solid line")
+            .is_centered();
+        assert_eq!(got, expected, "{extra}");
+    }
+}
+
+#[test]
+fn draws_a_centered_picture_line_with_sharp_miter_corners() {
+    let point = |p: i64| Length::from_units(p * Length::UNITS_PER_POINT);
+    let frame = Edges {
+        left: point(100),
+        top: point(100),
+        right: point(172),
+        bottom: point(127),
+    };
+    let Item::Path(ring) = super::centered_ring(frame, point(15), rgb(255, 255, 255)) else {
+        panic!("not a path");
+    };
+    assert_eq!(ring.fill_rule, FillRule::EvenOdd);
+    assert!(
+        !ring
+            .commands
+            .iter()
+            .any(|command| matches!(command, PathCommand::CubicTo(..))),
+        "centered ring must have sharp miter corners with no curves"
+    );
+    let ends: Vec<_> = ring
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some(*p),
+            _ => None,
+        })
+        .collect();
+    let xs: Vec<_> = ends.iter().map(|p| p.x).collect();
+    let ys: Vec<_> = ends.iter().map(|p| p.y).collect();
+    let half = point(15).div_toward_zero(2);
+    let inset = point(15) - half;
+    assert_eq!(
+        (
+            xs.iter().copied().min().unwrap(),
+            xs.iter().copied().max().unwrap()
+        ),
+        (point(100) - half, point(172) + half)
+    );
+    assert_eq!(
+        (
+            ys.iter().copied().min().unwrap(),
+            ys.iter().copied().max().unwrap()
+        ),
+        (point(100) - half, point(127) + half)
+    );
+    assert!(
+        ring.commands
+            .contains(&PathCommand::MoveTo(f_office_paint::Point {
+                x: point(100) + inset,
+                y: point(100) + inset
+            }))
+    );
+    // Odd width (1 unit) still keeps total stroke width equal to width.
+    let one = Length::from_units(1);
+    let Item::Path(thin) = super::centered_ring(frame, one, rgb(0, 0, 0)) else {
+        panic!("not a path");
+    };
+    let thin_xs: Vec<_> = thin
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some(p.x),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        thin_xs.iter().copied().min().unwrap(),
+        point(100) - super::THINNEST.div_toward_zero(2)
+    );
+}
+
+#[test]
 fn reads_canvas_background_fill_and_whole_outline() {
     let xml = concat!(
         r#"<wpc:wpc xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" "#,
@@ -1371,6 +1491,54 @@ fn resolves_path_effect_gradients() {
         }
     );
     assert_eq!(resolved.stops.len(), 3);
+}
+
+#[test]
+fn resolves_tiled_radial_circle_gradient_and_rejects_tiled_rect_or_shape() {
+    use crate::gradient::ResolvedEffectGradientKind;
+    use f_office_paint::Point;
+
+    let pt = |points: i64| Length::from_emus(points * 12_700).unwrap();
+    let frame = Edges::placed(pt(0), pt(0), pt(200), pt(100)).unwrap();
+    let check_circle = |grad: &str, box_: Edges<Length>, (cx, cy): (i64, i64), r_milli_pt: i64| {
+        let (look, theme, warnings) = shape_warned(&format!("{RECT}{grad}"), "");
+        assert_eq!(warnings, vec![]);
+        let resolved = look.resolve_effect_gradient(&theme, box_).unwrap().unwrap();
+        let ResolvedEffectGradientKind::Radial { center, rx, ry } = resolved.kind else {
+            panic!("expected radial gradient");
+        };
+        assert_eq!(
+            center,
+            Point {
+                x: pt(cx),
+                y: pt(cy)
+            }
+        );
+        assert_eq!(rx, ry);
+        assert!((rx.units() - r_milli_pt * 254 / 10).abs() < 254);
+    };
+
+    // Bottom-right corner radial circle with tileRect r=-100000, b=-100000 -> r = hypot(200, 100).
+    let br_tile = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="1A3E92"/></a:gs><a:gs pos="56000"><a:srgbClr val="001B50"/></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="100000" t="100000"/></a:path><a:tileRect r="-100000" b="-100000"/></a:gradFill>"#;
+    check_circle(br_tile, frame, (200, 100), 223_607);
+
+    // Positive tileRect insets shrink the circle around the tile box center.
+    let tile50 = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:path path="circle"/><a:tileRect l="25000" r="25000"/></a:gradFill>"#;
+    check_circle(tile50, frame, (100, 50), 70_711);
+
+    // Asymmetric negative tileRect ignoring fillToRect.
+    let asym = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="00AA44"/></a:gs><a:gs pos="100000"><a:srgbClr val="000033"/></a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="10000" t="20000"/></a:path><a:tileRect l="-20000" t="10000" r="-40000" b="-30000"/></a:gradFill>"#;
+    let asym_frame = Edges::placed(pt(0), pt(0), pt(180), pt(90)).unwrap();
+    check_circle(asym, asym_frame, (108, 63), 153_792);
+
+    // Non-circle path gradients with non-zero tileRect remain unsupported.
+    let rect_tiled = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:path path="rect"/><a:tileRect r="-100000" b="-100000"/></a:gradFill>"#;
+    let (look, theme, _) = shape_warned(&format!("{RECT}{rect_tiled}"), "");
+    assert!(
+        look.resolve_effect_gradient(&theme, frame)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -1777,4 +1945,70 @@ fn round_capped_compound_dashed_shape_uses_shared_caps() {
     // Flat-cap compound dashes keep per-band paths unchanged for now.
     let tri_flat = draw("tri", "flat", cust, &[1, 1, 2, 1, 1]);
     assert_eq!(tri_flat.len(), 3);
+}
+
+#[test]
+fn round_capped_compound_dashed_rect_starts_cw_from_bottom_left() {
+    let emu = |v| Length::from_emus(v).unwrap();
+    let w = emu(57_150); // 4.5 pt
+    let h = emu(914_400); // 72 pt
+    let frame = Edges::placed(Length::ZERO, Length::ZERO, emu(3_657_600), h).unwrap();
+    let cust =
+        r#"<a:custDash><a:ds d="400000" sp="200000"/><a:ds d="100000" sp="200000"/></a:custDash>"#;
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}">{RECT}<a:noFill/><a:ln w="57150" cmpd="tri" cap="rnd"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill>{cust}</a:ln></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let look = ShapeLook::read(&doc, (doc.root().ok(), None), &mut warnings);
+    let line = look
+        .drawn_with_theme(
+            &ShapeTheme::default(),
+            frame,
+            None,
+            Some((rgb(0x1F, 0x4E, 0x79), w)),
+            &[1, 1, 2, 1, 1],
+        )
+        .unwrap()
+        .line;
+    let Item::Path(ref p) = line[0] else {
+        panic!("expected combined compound round-dash path");
+    };
+    let mut rotated = look.compound_dashed_outline_points(frame);
+    super::rotate_closed_polyline(&mut rotated, w);
+    assert_eq!(
+        rotated.first().copied(),
+        Some(super::point(Length::ZERO, h - w))
+    );
+    assert_eq!(
+        rotated.get(1).copied(),
+        Some(super::point(Length::ZERO, Length::ZERO))
+    );
+    // Zero-radius roundRect must also stay clockwise (bottom-left -> top-left) so negated band
+    // distances never swap thinThick/thickThin outer and inner strokes.
+    let rr0_xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst></a:prstGeom></a:spPr>"#
+    );
+    let rr0_doc = Document::parse(rr0_xml.as_bytes(), &Limits::default()).unwrap();
+    let rr0 = ShapeLook::read(&rr0_doc, (rr0_doc.root().ok(), None), &mut warnings);
+    let rr0_pts = rr0.compound_dashed_outline_points(frame);
+    assert_eq!(
+        rr0_pts.first().copied(),
+        Some(super::point(Length::ZERO, h))
+    );
+    assert_eq!(
+        rr0_pts.get(1).copied(),
+        Some(super::point(Length::ZERO, Length::ZERO))
+    );
+    // First MoveTo on the left edge sits at bottom - w (4.5 pt above BL) or its cap radius.
+    let first_y = p
+        .commands
+        .iter()
+        .find_map(|c| match *c {
+            PathCommand::LineTo(pt) | PathCommand::MoveTo(pt) => Some(pt.y.units()),
+            _ => None,
+        })
+        .unwrap();
+    assert!((first_y - (h - w).units()).abs() <= w.units());
+    assert!(p.commands.len() > 20);
 }

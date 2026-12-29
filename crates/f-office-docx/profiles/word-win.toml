@@ -1,15 +1,15 @@
-# The target profile of Word for Windows, as its PDF export shows it. It lists only what
-# differs from the base profile, Word for Mac.
+# The target profile of Word for Windows, as its PDF export shows it.
 #
-# Only the profile module of f-office-docx reads this file.
+# Only the profile module of f-office-docx reads this file. The layout reads parameters and
+# quirks, the output stage reads the writer, and no code asks which target it draws for. The
+# table `configuration` gives the defaults of the configuration, in the configuration's shape.
 id = "word-win"
-inherits = "word-mac"
 version = 1
 product = "Word for Windows, Microsoft 365 Apps"
 builds = "16.0.20729.20116"
 renderer = "Windows 11 25H2, PDF export"
 
-# The font environment, in place of the inherited one: the families that the target lacks, its
+# The font environment: the families that the target lacks, its
 # full font listing, and the faces that the layout takes as the target's own.
 [fonts]
 environment = "fonts/word-win.toml"
@@ -57,6 +57,21 @@ value = 600
 [writer.page_sides]
 value = "fixed_point"
 
+# The writer does not stretch a page: it has no steps of a vertical stretch.
+[writer.vertical_stretch_steps]
+value = 0
+
+# Without a stretch, the writer has no distance of a stretch to round.
+[writer.glyph_stretch_steps_per_inch]
+value = "off"
+
+# Without a stretch, the writer counts no steps: no stretch offset and no stretch factors.
+[writer.stretch_offset]
+value = 0
+
+[writer.stretch_factors]
+value = ""
+
 # The writer writes each place across and down the page in whole steps of 1/3000 inch (0.024
 # pt) as if the page were c steps wider and taller, c from the page's paper form
 # (`quirks.PageOffsetSizes`): a dot k of 1/600 inch becomes 5 k + round(round(16 k c / D) / 16)
@@ -91,6 +106,11 @@ value = 5
 # the page's foot is written 1007.88 pt. Pictures keep their five significant digits.
 [writer.least_decimals]
 value = 2
+
+# A writer with digits holds a glyph's baseline as its own points in single precision, not as a
+# count of steps of its own.
+[writer.baseline_steps_per_inch]
+value = "off"
 
 # The writer holds each edge of a filled rectangle as the single-precision product of its whole
 # steps of 1/3000 inch and the step of 0.024 pt in single precision, and writes the rectangle's
@@ -403,6 +423,11 @@ value = "ByKind"
 [quirks.MathBarDots]
 value = "SixtyFourths"
 
+# The indents of a display equation in a right-to-left paragraph keep their sides,
+# except in a table cell.
+[quirks.DisplayEquationIndents]
+value = "AsWritten"
+
 # The steps start again at the first glyph of an equation's math text after spaces of the
 # equation, such as the spaces around an operator: it goes to the dot nearest to its exact place.
 [quirks.EquationSpaceStarts]
@@ -615,6 +640,12 @@ value = "FromColumnEdge"
 # in fixed-point points, a half up. A floating or nested table keeps the dot below.
 [quirks.TableEdgeHalves]
 value = "FixedPoint"
+
+# A vertical line of a left-aligned table whose center lies on exactly half a dot left of the
+# dot of its column's edge takes the dot below, away from the edge; one on half a dot right of
+# it takes the dot above.
+[quirks.LeftTableHalves]
+value = "AwayFromEdge"
 
 # The text of a centered table's cells before mode 15 starts from the table's place with the
 # half twip of an odd free width dropped toward the left, and then rounds to the device as in
@@ -1224,6 +1255,12 @@ value = "LastHeader"
 [quirks.SplitPartBelowHeaders]
 value = "PageTop"
 
+# From mode 15 the header rows repeat above a row with w:cantSplit, or above a part of it on a
+# later page, only where the rest of the row fits below them; below mode 15 the row stays whole
+# where it starts and runs over the page's foot.
+[quirks.CantSplitPageRows]
+value = "HeadersGiveWay"
+
 [quirks.RowLineRoom]
 value = "CellsAbove"
 
@@ -1394,6 +1431,11 @@ value = "CornerSquares"
 # A merged cell whose content is centered or at the bottom lays its content out from its exact
 # aligned top once it ends, as a cell of one row does: each line takes its own dot.
 [quirks.MergedCellLines]
+value = "FromAlignedTop"
+
+# A page whose section centers its body or puts it at the bottom is laid out from its moved
+# top, as a centered table cell is: each line takes the dot of its own moved place.
+[quirks.AlignedPageLines]
 value = "FromAlignedTop"
 
 # A w:framePr of a paragraph in a table cell, other than a drop cap, makes no frame: the
@@ -1891,10 +1933,20 @@ value = "LineBox"
 [quirks.ChartAreaLine]
 value = "Last"
 
+# A manual plot area moves up for labels turned 45 degrees that hang from an axis inside it, and
+# shows them whole.
+[quirks.ChartManualPlotMoves]
+value = "ForTurnedLabels"
+
 # The PDF writer leaves the lines, the bars and the other rectangles of a chart where the chart's
-# layout puts them.
-[quirks.ChartRectangles]
-value = "InPlace"
+# layout puts them, and moves the start of each line of its text as that of the page's text.
+[quirks.ChartPlaces]
+value = "Written"
+
+# A title, an axis title and a data label of a chart step by whole dots, each word from the dot
+# nearest its own place, on a baseline whole dots below the line's top.
+[quirks.ChartBoxSteps]
+value = "WholeDots"
 
 # An inline chart, its area's line too, shows nothing above or below the box of its line, the
 # box that cuts an inline picture, outside a text box, a frame and a table cell.
@@ -2101,6 +2153,11 @@ value = "RowFlow"
 [quirks.CellUpwardWraps]
 value = "AnyPlace"
 
+# Word for Windows floats a table in a table cell placed down from the page or the margin as one
+# that hangs on the text, with its offset down counted from the top of the cell's text.
+[quirks.CellTableAnchors]
+value = "CellTop"
+
 # Word for Windows moves an inline table of the body for a square or top and bottom wrap that
 # starts inside the table's height too: before mode 15 the rows that it meets, from mode 15 the
 # whole table.
@@ -2175,12 +2232,51 @@ value = "OneBox"
 [quirks.SpanLeastWidth]
 value = "Allowance"
 
+# A cell over several columns of a table of automatic layout that all ask for a percent changes
+# them only when it is wider than they are after the earlier such cells, in the order of the rows,
+# whatever width it asks for. Such a cell raises no least width before the fit, but the twips that
+# the rounding of its shares leaves raise the columns that take them: one each from its first
+# column where it is not narrower than the columns' largest widths, otherwise the columns that can
+# still grow to their largest widths, each the twips divided by their number, rounded up. Then
+# each column under it widens to its share of the cell's least width, rounded down with its
+# leftover twips, paid by the columns after it in order and then by the columns before it in
+# equal parts.
+[quirks.PercentSpanLeast]
+value = "SharesPaidRightThenLeft"
+
 # A cell over several columns of a table of automatic layout counts toward its columns' widest
 # widths as a cell of one column does: a cell that asks for a width in twips counts that width,
 # and the widest line of its text grows none of its columns; a cell that asks for none counts the
 # widest line of its text, also in the columns that ask for a width.
 [quirks.SpanWidest]
 value = "AsCells"
+
+# Each column's share of the least width and of the widest line of a cell over several columns
+# of a table of automatic layout beyond what the columns ask for together, and of the twips that
+# the cell asks for where they widen columns that ask for a width, is rounded to the nearest
+# twip; the twips that the shares lack go one per column from the first, and twips that they
+# pass it by stay.
+[quirks.SpanShareRounding]
+value = "NearestTwip"
+
+# The cells over several columns of a table of automatic layout count in their columns one at a
+# time, in the order of the rows and from the left in a row: each cell's width in twips where
+# some of its columns ask for no width, then its least width, then the widest line of its text,
+# which is shared in proportion to the widths that the least width left.
+[quirks.SpanBoundsOrder]
+value = "InRowOrder"
+
+# The widest line of a cell over several columns of a table of automatic layout that passes
+# what its columns ask for together by no more than the allowance of its least width leaves the
+# columns as they are.
+[quirks.SpanWidestAllowance]
+value = "Allowance"
+
+# A table of automatic layout that stretches its columns' widest widths to its preferred width
+# gives each column its share of the width to the nearest twip; the twips that the shares lack
+# or pass the width by are given or taken back one per column from the first.
+[quirks.ColumnStretchShares]
+value = "NearestFromFirst"
 
 # Before mode 15, a first-line indent that starts the first line right of the left indent does
 # not count in the least width of a paragraph in a cell: its first word counts from the left
@@ -2424,6 +2520,11 @@ value = "KeptPastStart"
 # whatever Normal and the document defaults give; it takes their indent and run size.
 [quirks.OwnSeparatorSpacing]
 value = "Plain"
+
+# Where the settings list no special endnotes, Word draws its own separator and continuation
+# separator above the endnotes, as above such footnotes, and the written ones change nothing.
+[quirks.UnlistedEndnoteSeparator]
+value = "Own"
 
 # Widow control counts a paragraph's lines as the drawings beside it break them: when only the
 # last line would go to the next page, the line before it goes too, once.
@@ -2670,7 +2771,7 @@ value = "DoubleLinesInGreen"
 value = "Breaks"
 
 # A print with markup fills the width of the page's paper form with the page and its markup
-# area, at the exact scale, and centers the page on the form's height.
+# area, at the nearest scale in whole steps of 1/600, and centers the page on the form's height.
 [quirks.MarkupPaper]
 value = "FormWidth"
 
@@ -2680,8 +2781,10 @@ value = "FormWidth"
 value = "Shown"
 
 # A print with markup draws each balloon with round corners and a line 0.48 pt wide, from 30.87 pt
-# right of the text column, and a dotted line from its anchor in the text to it; the gray markup
-# area starts 7.11 pt right of the text column.
+# right of the text column, a 224.00 pt text width, and a dotted line from its anchor in the text
+# to it; the gray markup area starts 7.11 pt right of the text column. Word's own words in a
+# balloon step by whole dots of the paper without external leading and with 600-DPI device line
+# heights.
 [quirks.BalloonShape]
 value = "Round"
 
@@ -2953,6 +3056,19 @@ value = "LikeLineStart"
 [quirks.EmDashCompound]
 value = "EndsWord"
 
+# Under compressPunctuation before mode 15 a mark that hangs in its script, drawn with the East Asian
+# font but not a full-width cell, such as a closing curly quote, ends its word also in a paragraph
+# that hangs no mark, such as one in a table cell, as where the paragraph hangs it: a line may end
+# after it before an opening curly quote.
+[quirks.UnhungMarkCompound]
+value = "EndsWord"
+
+# Contextual spacing compares the paragraph right after a table that does not float, in the body or
+# in a table cell, with the row-end mark of the table's last row, which has the default paragraph
+# style: such a paragraph of the default style loses its space before.
+[quirks.ContextAfterTable]
+value = "RowMark"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.
@@ -3007,6 +3123,52 @@ value = "Steps"
 [quirks.StartMarkShare]
 value = "HalfBefore"
 
+# Word for Windows makes the bold of every face whose weight class is below 600 itself, whatever its
+# PANOSE weight, such as Impact and the heavy Japanese HG faces.
+[quirks.SyntheticBoldFace]
+value = "WeightClass"
+
+# Word for Windows writes the box of a link 2.25 pt past the layout places of the linked text on
+# each side, over the space before on a paragraph's first line, and a link's destination at the
+# corner of its target's box in whole points.
+[quirks.LinkBoxes]
+value = "LayoutPlaces"
+
+[quirks.PictureImage]
+value = "DrawsStoredImage"
+
+[quirks.SuperscriptRise]
+value = "RoundsToNearest"
+
+[quirks.HiddenLastMark]
+value = "HidesEmptyParagraph"
+
+[quirks.ListLabelDescent]
+value = "LeftOutOfLine"
+
+[quirks.TextBoxContent]
+value = "LaidOutAsText"
+
+[quirks.TocLinkStyle]
+value = "OmitsSelectedStyle"
+
+# The PDF writer takes a hyperlink as a field: it starts a text object at the first drawn glyph
+# of the hyperlink's content and at the first drawn glyph after its end.
+[quirks.HyperlinkObjects]
+value = "StartsObject"
+
+# The theme of Word's default template is the Office theme since 2023, with Aptos and Aptos
+# Display: a document without default run properties and without a theme part draws its text in
+# Aptos, and its theme colors take the colors of that theme.
+[quirks.TemplateTheme]
+value = "Office2023"
+
+# A document whose settings hold `w:linkStyles` and name no attached template takes the
+# style Normal of Word's own template, with each of the template's defaults that differs from
+# the document's default.
+[quirks.LinkedStyles]
+value = "Template"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main
@@ -3018,9 +3180,8 @@ value = "HalfBefore"
 # attribute that their type does not declare, or name a style, a list, a comment range end, a
 # drawing ID or a bookmark ID amiss. A style ID amiss is no style also when it is the English ID
 # of a built-in style, such as `CommentText` or `Header`: the text takes no formatting of the
-# built-in style that the styles part does not define. The subjects that the base profile counts in files that
-# Word opens, such as a part in the folder `[trash]` without a content type, come before these
-# kinds.
+# built-in style that the styles part does not define. A subject comes before its
+# kind, such as a part in the folder `[trash]` without a content type.
 [open_outcomes.kinds]
 not-xml = "refuses"
 no-content-type = "refuses"
@@ -3044,10 +3205,164 @@ relationship-type-mismatch = "refuses"
 duplicate-drawing-id = "opens"
 duplicate-bookmark-id = "opens"
 
+[open_outcomes.subjects.attribute-missing]
+"w:jc/@w:val" = "refuses"
+"w:numId/@w:val" = "refuses"
+"w:shd/@w:val" = "opens"
+"w:comment/@w:author" = "opens"
+# Page margins without their gutter, which Word reads as a gutter of 0.
+"w:pgMar/@w:gutter" = "opens"
+"m:chr/@m:val" = "opens"
+"m:limLoc/@m:val" = "opens"
+"m:vertJc/@m:val" = "opens"
+"op:property/@fmtid" = "opens"
+"w:color/@w:val" = "opens"
+"w:pgMar/@w:footer" = "opens"
+"w:pgMar/@w:header" = "opens"
+"w:zoom/@w:percent" = "opens"
+
+[open_outcomes.subjects.attribute-unknown]
+"b:Sources/@Version" = "opens"
+"op:property/@formatId" = "opens"
+"v:group/@o:gfxdata" = "opens"
+"v:group/@o:spt" = "opens"
+"v:line/@ID" = "opens"
+"v:line/@o:gfxdata" = "opens"
+"v:oval/@o:gfxdata" = "opens"
+"v:polyline/@o:gfxdata" = "opens"
+"v:rect/@ID" = "opens"
+"v:rect/@o:gfxdata" = "opens"
+"v:rect/@path" = "opens"
+"v:roundrect/@o:gfxdata" = "opens"
+"w:del/@w:authorEmail" = "opens"
+"w:document/@xml:space" = "opens"
+"w:ftr/@xml:space" = "opens"
+"w:gridCol/@w:type" = "opens"
+"w:hdr/@xml:space" = "opens"
+"w:ins/@w:authorEmail" = "opens"
+"w:p/@DeepLBanner" = "opens"
+"w:p/@rsidRDefault" = "opens"
+"w:p/@w:paraId" = "opens"
+"w:p/@w:rsidMove" = "opens"
+"w:p/@w:textId" = "opens"
+"w:r/@xml:space" = "opens"
+"w:rFonts/@w:csTheme" = "opens"
+"w:style/@paragraphProperties" = "opens"
+
 # A table cell or a table row that holds nothing but its properties.
 [open_outcomes.subjects.child-missing]
 "w:tc/w:p" = "refuses"
 "w:tr/w:tc" = "refuses"
+"c:ext/an element" = "opens"
+"c:numRef/c:f" = "opens"
+"c:strRef/c:f" = "opens"
+"m:box/m:e" = "opens"
+"m:nary/m:sub" = "opens"
+"op:property/vt:vector" = "opens"
+"w:pPrChange/w:pPr" = "opens"
+"w:tbl/w:tblGrid" = "opens"
+"w:tbl/w:tblPr" = "opens"
+
+[open_outcomes.subjects.child-order]
+"b:Person/b:First" = "opens"
+"c:chart/c:showDLblsOverMax" = "opens"
+"c:dLbls/c:dLbl" = "opens"
+"c:numRef/c:f" = "opens"
+"c:numRef/c:numCache" = "opens"
+"c:strRef/c:f" = "opens"
+"c:strRef/c:strCache" = "opens"
+"m:borderBoxPr/m:strikeH" = "opens"
+"m:borderBoxPr/m:strikeV" = "opens"
+"m:boxPr/m:diff" = "opens"
+"m:eqArrPr/m:rSpRule" = "opens"
+"m:fName/m:r" = "opens"
+"m:mathPr/m:brkBin" = "opens"
+"m:mathPr/m:brkBinSub" = "opens"
+"m:mathPr/m:defJc" = "opens"
+"m:mathPr/m:dispDef" = "opens"
+"m:mathPr/m:interSp" = "opens"
+"m:mathPr/m:intraSp" = "opens"
+"m:mathPr/m:postSp" = "opens"
+"m:mathPr/m:preSp" = "opens"
+"m:mathPr/m:smallFrac" = "opens"
+"w:body/w:p" = "opens"
+"w:compat/w:splitPgBreakAndParaMark" = "opens"
+"w:font/w:charset" = "opens"
+"w:lvl/w:numFmt" = "opens"
+"w:numPr/w:ilvl" = "opens"
+"w:numbering/w:abstractNum" = "opens"
+"w:pBdr/w:left" = "opens"
+"w:pPr/w:autoSpaceDE" = "opens"
+"w:pPr/w:autoSpaceDN" = "opens"
+"w:pPr/w:ind" = "opens"
+"w:pPr/w:jc" = "opens"
+"w:pPr/w:numPr" = "opens"
+"w:pPr/w:pStyle" = "opens"
+"w:pPr/w:rPr" = "opens"
+"w:pPr/w:spacing" = "opens"
+"w:pPr/w:tabs" = "opens"
+"w:pPr/w:widowControl" = "opens"
+"w:r/w:rPr" = "opens"
+"w:sdtPr/w:alias" = "opens"
+"w:sdtPr/w:tag" = "opens"
+"w:sectPr/w:footerReference" = "opens"
+"w:sectPr/w:headerReference" = "opens"
+"w:sectPr/w:paperSrc" = "opens"
+"w:sectPr/w:pgMar" = "opens"
+"w:sectPr/w:pgNumType" = "opens"
+"w:sectPr/w:pgSz" = "opens"
+"w:sectPr/w:type" = "opens"
+"w:settings/m:mathPr" = "opens"
+"w:settings/w:attachedTemplate" = "opens"
+"w:settings/w:bookFoldPrinting" = "opens"
+"w:settings/w:clrSchemeMapping" = "opens"
+"w:settings/w:compat" = "opens"
+"w:settings/w:displayBackgroundShape" = "opens"
+"w:settings/w:doNotDemarcateInvalidXml" = "opens"
+"w:settings/w:doNotIncludeSubdocsInStats" = "opens"
+"w:settings/w:doNotTrackFormatting" = "opens"
+"w:settings/w:doNotTrackMoves" = "opens"
+"w:settings/w:doNotValidateAgainstSchema" = "opens"
+"w:settings/w:documentProtection" = "opens"
+"w:settings/w:evenAndOddHeaders" = "opens"
+"w:settings/w:hideGrammaticalErrors" = "opens"
+"w:settings/w:hideSpellingErrors" = "opens"
+"w:settings/w:hyphenationZone" = "opens"
+"w:settings/w:mailMerge" = "opens"
+"w:settings/w:rsids" = "opens"
+"w:settings/w:stylePaneFormatFilter" = "opens"
+"w:settings/w:themeFontLang" = "opens"
+"w:settings/w:trackRevisions" = "opens"
+"w:settings/w:updateFields" = "opens"
+"w:settings/w:zoom" = "opens"
+"w:style/w:basedOn" = "opens"
+"w:style/w:link" = "opens"
+"w:style/w:name" = "opens"
+"w:style/w:next" = "opens"
+"w:style/w:semiHidden" = "opens"
+"w:style/w:uiPriority" = "opens"
+"w:style/w:unhideWhenUsed" = "opens"
+"w:tbl/w:tblPr" = "opens"
+"w:tblBorders/w:left" = "opens"
+"w:tblCellMar/w:bottom" = "opens"
+"w:tblCellMar/w:top" = "opens"
+"w:tblPr/w:bidiVisual" = "opens"
+"w:tblPr/w:jc" = "opens"
+"w:tblPr/w:tblBorders" = "opens"
+"w:tblPr/w:tblCellMar" = "opens"
+"w:tblPr/w:tblInd" = "opens"
+"w:tblPr/w:tblLayout" = "opens"
+"w:tblPr/w:tblW" = "opens"
+"w:tcBorders/w:left" = "opens"
+"w:tcPr/w:tcMar" = "opens"
+"w:tcPr/w:tcW" = "opens"
+"w:tr/w:tblPrEx" = "opens"
+
+[open_outcomes.subjects.child-repeated]
+"w:p/w:pPr" = "opens"
+"w:pPr/w:outlineLvl" = "opens"
+"w:r/w:rPr" = "opens"
+"w:settings/w:doNotEmbedSmartTags" = "opens"
 
 # A run directly in the body, a text element or a carriage return directly in a paragraph and a
 # paragraph in a run make Word refuse the file; a tab directly in a paragraph, which it reads as
@@ -3060,14 +3375,35 @@ duplicate-bookmark-id = "opens"
 "w:r/w:p" = "refuses"
 "w:rPr/w:jc" = "opens"
 "w:settings/w:uiCompat97To2003" = "opens"
+"b:Source/b:DOI" = "opens"
+"c:dLbls/c:spPr" = "opens"
+"m:mathPr/m:wrapRight" = "opens"
+"m:oMathPara/w:r" = "opens"
+"m:r/w:del" = "opens"
+"m:r/w:ins" = "opens"
+"op:property/vt:superdoc" = "opens"
+"w:p/w:br" = "opens"
+"w:p/w:rPr" = "opens"
+"w:pict/w10:wrap" = "opens"
+"w:r/w:bookmarkEnd" = "opens"
+"w:r/w:bookmarkStart" = "opens"
+"w:sdtPr/w:fieldColor" = "opens"
+"w:sdtPr/w:fieldMultipleImage" = "opens"
+"w:sdtPr/w:fieldType" = "opens"
+"w:sdtPr/w:fieldTypeShort" = "opens"
+"w:settings/w:bordersDontSurroundFooter" = "opens"
+"w:settings/w:bordersDontSurroundHeader" = "opens"
+"w:settings/w:compatSetting" = "opens"
+"w:t/w:p" = "opens"
 
-[open_outcomes.subjects.attribute-missing]
-"w:jc/@w:val" = "refuses"
-"w:numId/@w:val" = "refuses"
-"w:shd/@w:val" = "opens"
-"w:comment/@w:author" = "opens"
-# Page margins without their gutter, which Word reads as a gutter of 0.
-"w:pgMar/@w:gutter" = "opens"
+[open_outcomes.subjects.no-content-type]
+"[trash]" = "opens"
+
+[open_outcomes.subjects.no-such-comment]
+"w:commentRangeStart" = "opens"
+
+[open_outcomes.subjects.target-missing]
+"thumbnail" = "opens"
 
 # A justification that its type lacks makes Word refuse the file; a font size or a color that
 # does not parse, a width with a fraction, a negative space before, an on/off value that is not
@@ -3125,3 +3461,28 @@ duplicate-bookmark-id = "opens"
 "w:pgMar/@w:gutter" = "opens"
 "w:cols/@w:space" = "opens"
 "w:defaultTabStop/@w:val" = "opens"
+"a:buSzPct/@val" = "opens"
+"a:cs/@pitchFamily" = "opens"
+"a:ea/@pitchFamily" = "opens"
+"a:latin/@pitchFamily" = "opens"
+"c:axId/@val" = "opens"
+"c:crossAx/@val" = "opens"
+"c:fmtId/@val" = "opens"
+"v:stroke/@miterlimit" = "opens"
+"w10:wrap/@side" = "opens"
+"w10:wrap/@type" = "opens"
+"w:bottom/@w:sz" = "opens"
+"w:bottom/@w:themeShade" = "opens"
+"w:bottom/@w:w" = "opens"
+"w:charset/@w:val" = "opens"
+"w:col/@w:w" = "opens"
+"w:color/@w:themeColor" = "opens"
+"w:color/@w:themeShade" = "opens"
+"w:color/@w:themeTint" = "opens"
+"w:ind/@w:hanging" = "opens"
+"w:right/@w:sz" = "opens"
+"w:shd/@w:fill" = "opens"
+"w:shd/@w:themeFillTint" = "opens"
+"w:top/@w:sz" = "opens"
+"w:top/@w:themeShade" = "opens"
+"w:top/@w:w" = "opens"

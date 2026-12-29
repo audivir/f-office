@@ -1,7 +1,7 @@
 //! `[MS-DOC]` List Formatting (`PlfLst` section 2.8.15 and `PlfLfo` section 2.8.14) -> `word/numbering.xml`.
 
 use crate::Error;
-use crate::bytes::{read_i32, read_u8, read_u16, read_u32, slice};
+use crate::bytes::{read_i32, read_u8, read_u16, read_u32, records_that_fit, slice};
 use crate::sprm::{ApplySprm, CharProps, ParaProps};
 
 const LSTF_SIZE: usize = 28;
@@ -92,7 +92,7 @@ fn parse_plf_lst(data: &[u8]) -> Result<Vec<AbstractList>, Error> {
         return Ok(Vec::new());
     }
     let c_lst = usize::from(read_u16(data, 0, "PlfLst cLst")?);
-    let mut lstf_meta = Vec::with_capacity(c_lst);
+    let mut lstf_meta = Vec::with_capacity(records_that_fit(c_lst, data.len() - 2, LSTF_SIZE));
     let mut pos = 2usize;
 
     for idx in 0..c_lst {
@@ -108,7 +108,7 @@ fn parse_plf_lst(data: &[u8]) -> Result<Vec<AbstractList>, Error> {
         lstf_meta.push((idx, lsid, level_count, rg_istd));
     }
 
-    let mut abstracts = Vec::with_capacity(c_lst);
+    let mut abstracts = Vec::with_capacity(lstf_meta.len());
     for (idx, lsid, level_count, rg_istd) in lstf_meta {
         let mut levels = Vec::with_capacity(level_count);
         for lvl_i in 0..level_count {
@@ -214,23 +214,7 @@ fn parse_plf_lfo(data: &[u8], abstracts: &[AbstractList]) -> Result<Vec<ListOver
     if data.len() < 4 {
         return Ok(Vec::new());
     }
-    let lfo_mac_raw = read_i32(data, 0, "PlfLfo lfoMac")?;
-    let lfo_mac = usize::try_from(lfo_mac_raw).map_err(|_| Error::Corrupt("negative lfoMac"))?;
-    let mut meta = Vec::with_capacity(lfo_mac);
-
-    for i in 0..lfo_mac {
-        let off = 4 + i * LFO_SIZE;
-        if off + LFO_SIZE > data.len() {
-            break;
-        }
-        let lsid = read_i32(data, off, "LFO lsid")?;
-        let clfolvl = usize::from(read_u8(data, off + 12, "LFO clfolvl")?);
-        let abstract_num_id = abstracts
-            .iter()
-            .find(|a| a.lsid == lsid)
-            .map_or(0, |a| a.abstract_num_id);
-        meta.push((i + 1, abstract_num_id, clfolvl));
-    }
+    let meta = read_lfos(data, abstracts)?;
 
     // LFOData records follow immediately after the lfoMac LFO entries (`[MS-DOC]` section 2.9.132).
     let mut pos = 4 + meta.len() * LFO_SIZE;
@@ -269,6 +253,26 @@ fn parse_plf_lfo(data: &[u8], abstracts: &[AbstractList]) -> Result<Vec<ListOver
         });
     }
     Ok(overrides)
+}
+
+/// Reads the `LFO` records of `PlfLfo` as (`w:numId`, abstract list, `clfolvl`): `lfoMac` of
+/// them, or as many as the bytes after `lfoMac` hold.
+fn read_lfos(data: &[u8], abstracts: &[AbstractList]) -> Result<Vec<(usize, usize, usize)>, Error> {
+    let lfo_mac_raw = read_i32(data, 0, "PlfLfo lfoMac")?;
+    let lfo_mac = usize::try_from(lfo_mac_raw).map_err(|_| Error::Corrupt("negative lfoMac"))?;
+    let count = records_that_fit(lfo_mac, data.len().saturating_sub(4), LFO_SIZE);
+    let mut meta = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = 4 + i * LFO_SIZE;
+        let lsid = read_i32(data, off, "LFO lsid")?;
+        let clfolvl = usize::from(read_u8(data, off + 12, "LFO clfolvl")?);
+        let abstract_num_id = abstracts
+            .iter()
+            .find(|a| a.lsid == lsid)
+            .map_or(0, |a| a.abstract_num_id);
+        meta.push((i + 1, abstract_num_id, clfolvl));
+    }
+    Ok(meta)
 }
 
 /// Maps `[MS-DOC]` `nfc` number format code (`MSONFC`, section 2.9.150) to OOXML `w:numFmt/@w:val`.
@@ -332,5 +336,20 @@ pub(crate) const fn ooxml_list_suff(follow: u8) -> &'static str {
         1 => "space",
         2 => "nothing",
         _ => "tab",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LFO_SIZE, read_lfos};
+
+    #[test]
+    fn an_lfo_count_larger_than_its_bytes_reserves_only_the_records_that_fit() {
+        // `lfoMac` claims 0x0F00_0000 records, about 6 GB of entries, and the bytes hold one.
+        let mut plf_lfo = 0x0F00_0000_i32.to_le_bytes().to_vec();
+        plf_lfo.extend_from_slice(&[0; LFO_SIZE]);
+        let lfos = read_lfos(&plf_lfo, &[]).unwrap();
+        assert_eq!(lfos, [(1, 0, 0)]);
+        assert!(lfos.capacity() < 16, "reserved {} entries", lfos.capacity());
     }
 }

@@ -6,25 +6,39 @@
 use std::error::Error;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::program_files::{copy_program, write_program};
+
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// A new empty folder for one test, in Cargo's folder for the temporary files of the tests. That
+/// folder is on the file system of the built `foffice`, so a test can link the program there
+/// instead of copying it.
 fn temp_dir(label: &str) -> TestResult<PathBuf> {
     let id = SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "foffice-launcher-int-{label}-{}-{id}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// Puts the built `foffice` at `path`: a hard link to it, or a copy where the file system cannot
+/// link it.
+fn place_foffice(path: &Path) -> TestResult {
+    let real_foffice = Path::new(env!("CARGO_BIN_EXE_foffice"));
+    if fs::hard_link(real_foffice, path).is_err() {
+        copy_program(real_foffice, path)?;
+    }
+    Ok(())
 }
 
 fn write_fake_desktop(script_path: &Path, marker: &Path, source_label: &str) -> TestResult {
@@ -43,8 +57,7 @@ fn write_fake_desktop(script_path: &Path, marker: &Path, source_label: &str) -> 
          mv \"$tmp\" \"$out\"\n",
         marker = marker.display()
     );
-    fs::write(script_path, script)?;
-    fs::set_permissions(script_path, fs::Permissions::from_mode(0o755))?;
+    write_program(script_path, &script)?;
     Ok(())
 }
 
@@ -143,10 +156,7 @@ fn foffice_prefers_sibling_desktop_binary_next_to_executable() -> TestResult {
     let home_dir = dir.join("home");
     fs::create_dir_all(&bundle_dir)?;
     let bundled_foffice = bundle_dir.join("foffice");
-    let real_foffice = Path::new(env!("CARGO_BIN_EXE_foffice"));
-    if fs::hard_link(real_foffice, &bundled_foffice).is_err() {
-        fs::copy(real_foffice, &bundled_foffice)?;
-    }
+    place_foffice(&bundled_foffice)?;
 
     let marker = dir.join("invoked.txt");
     write_fake_desktop(&bundle_dir.join("f-office-desktop"), &marker, "sibling")?;
@@ -180,10 +190,7 @@ fn bare_foffice_launches_sibling_desktop_binary_detached() -> TestResult {
     let bundle_dir = dir.join("bundle");
     fs::create_dir_all(&bundle_dir)?;
     let bundled_foffice = bundle_dir.join("foffice");
-    let real_foffice = Path::new(env!("CARGO_BIN_EXE_foffice"));
-    if fs::hard_link(real_foffice, &bundled_foffice).is_err() {
-        fs::copy(real_foffice, &bundled_foffice)?;
-    }
+    place_foffice(&bundled_foffice)?;
 
     let marker = dir.join("invoked.txt");
     write_fake_desktop(

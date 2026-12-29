@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use f_office_editor::contract::{Affinity, EditPosition, EditorCommand, Selection};
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::view::EditorView;
 use f_office_editor::viewport::Viewport;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -25,7 +25,7 @@ fn long_document() -> Vec<u8> {
 fn assert_pages_of_document(view: &Entity<EditorView>, cx: &mut VisualTestContext) {
     view.read_with(cx, |view, _| {
         let bytes = view.session().to_docx_bytes().expect("a DOCX file");
-        let (fonts, face_count) = load_native_system_fonts();
+        let (fonts, face_count) = load_test_fonts();
         let fresh = DocSession::open_docx_bytes(fonts, face_count, &bytes, None)
             .expect("the document opens");
         let doc = view.doc();
@@ -68,7 +68,7 @@ fn enter_lays_out_the_shown_pages_first_and_the_rest_in_idle_slices(cx: &mut Tes
 #[gpui::test]
 fn go_to_a_page_past_the_pages_of_a_progressive_open_lays_them_out_first(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let mut whole = DocSession::open_docx_bytes(fonts.clone(), face_count, &long_document(), None)
         .expect("the document opens");
     let last = whole.layout_pages_count() - 1;
@@ -111,7 +111,7 @@ fn go_to_a_page_past_the_pages_of_a_progressive_open_lays_them_out_first(cx: &mu
 /// A session of the long document after an Enter at its start, with the first page as the last
 /// page shown, so that paragraphs wait.
 fn session_with_waiting_paragraphs() -> DocSession {
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let mut doc = DocSession::open_docx_bytes(fonts, face_count, &long_document(), None)
         .expect("the document opens");
     doc.set_viewport_horizon(Some(0));

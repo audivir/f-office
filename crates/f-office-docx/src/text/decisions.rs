@@ -5,15 +5,16 @@
 use f_office_fonts::{FamilyName, KerningSource};
 use f_office_units::Length;
 
-use super::face::{DrawnGlow, DrawnReflection, DrawnShadow, EmphasisStyle, TextRelief};
+use super::face::{
+    BoldDrawing, DrawnGlow, DrawnReflection, DrawnShadow, EmphasisStyle, TextRelief,
+};
 use super::script::{InvisibleKind, invisible_kind, mirror};
 use super::{
-    AUTOMATIC_HYPHEN, Edges, HintLanguage, HintedLatin, HintedSet, LINE_END_HYPHEN,
-    MISSING_COMPLEX, MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
+    AUTOMATIC_HYPHEN, HintLanguage, HintedLatin, HintedSet, LINE_END_HYPHEN, MISSING_COMPLEX,
+    MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
     MISSING_SYMBOL_ROMAN, MISSING_THAI_OTHER, MISSING_THAI_SERIF, MISSING_UNICODE_SYMBOL,
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
-    RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale, ShadowRoom, SymbolFont, ThemeScript,
-    charset_serif,
+    RunLines, SOFT_HYPHEN, ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
 use crate::FaceMetrics;
 use crate::body::{BaseBox, RowSpacing};
@@ -26,15 +27,15 @@ use crate::props::{
     EastAsianLanguage, EastAsianScript, EmphasisMark, HighlightColor, OutlineColor, RunProps,
     Strike, TextGlow, TextReflection, TextShadow, ThemeBidiScript, Underline,
 };
+use crate::quirks::SyntheticBoldFace;
 use crate::quirks::{
-    ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
-    DisplayFractionRoom, EmphasisMarks, ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances,
-    HelveticaLine, HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters,
-    KernedDeviceWidths, LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit,
-    LineHeight, MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
-    MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox, ScriptPlacement,
-    ScriptRoom, ScriptSize, ShapedGlyphText, SubstituteFaces, SuffixedFontNames, SymbolText,
-    SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
+    ArabicStretchNeutrals, CharsetClassFaces, DeviceAdvance, DisplayFractionRoom, EmphasisMarks,
+    ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances, HelveticaLine, HighlightColors,
+    HintedFontSide, HintedSlot, InvisibleCharacters, KernedDeviceWidths, LatinAlternate,
+    LeadingFont, LigatureSteps, LimitFont, LineFitUnit, LineHeight, MirroredBracketText,
+    MissingFontFallback, MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox,
+    ScriptRoom, ShapedGlyphText, SuffixedFontNames, SymbolText, SyntheticBoldWidth,
+    TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
 };
 use crate::styles::{
     EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, ScriptRange, SetSource,
@@ -50,10 +51,15 @@ pub(crate) enum Invisible {
     /// The character takes no room, draws nothing and does not size its line.
     Left,
     /// A variation selector that joins the character before it in its paragraph: none inside
-    /// its run, and one that opens its run is drawn as its font's missing glyph, which the
-    /// layout makes a mark without width that sizes the line when a character comes before
-    /// it in the paragraph.
+    /// its run, and one that opens its run is drawn as its font's missing glyph, or for a free
+    /// variation selector as its font's blank space glyph without an advance, which the layout
+    /// makes a mark without width that sizes the line when a character comes before it in the
+    /// paragraph.
     Joined,
+    /// The character takes the face that any other character takes, and is drawn as that
+    /// face's blank space glyph without an advance, so that it draws nothing and its face
+    /// sizes its line.
+    Blank,
 }
 
 /// The resolved outline and optional vector-path fill color of a run with a solid
@@ -151,6 +157,12 @@ pub struct ShaperSettings {
     /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
     /// omitting external leading from single-line metrics and leaded pixel heights.
     pub(crate) no_leading: crate::styles::CompatFlag,
+    /// The dot to which each line's height rounds down, in the balloons that the target writes
+    /// for the paper.
+    pub(crate) line_dot: Option<Length>,
+    /// The dots of the size and their length in thousandths of it, by which the letters of those
+    /// balloons step.
+    pub(crate) dot_steps: Option<(i64, i64)>,
     /// Whether `w:compat/w:suppressTopSpacingWP` is active (option on and compatibility mode
     /// below 15), emulating `WordPerfect` 5.x single-line height (`em + 2 pt` for variable-pitch
     /// non-East-Asian faces, `em` for fixed-pitch, `+ 2 pt` above variable-pitch East Asian
@@ -162,6 +174,9 @@ pub struct ShaperSettings {
     /// Asian font is not `Times New Roman`, and keeping the East Asian room of a face's line
     /// exact in its height.
     pub(crate) use_word97_line_break_rules: crate::styles::CompatFlag,
+    /// The region of Word's machine, whose language a run's text takes where the run names
+    /// none.
+    pub(crate) region: crate::configuration::Region,
 }
 
 impl ShaperSettings {
@@ -198,9 +213,19 @@ impl ShaperSettings {
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
             no_leading,
+            line_dot: None,
+            dot_steps: None,
             suppress_top_spacing_wp,
             use_word97_line_break_rules,
+            region: crate::configuration::Region::default(),
         }
+    }
+
+    /// Returns a copy for a machine of the region `region`.
+    #[must_use]
+    pub(crate) const fn with_region(mut self, region: crate::configuration::Region) -> Self {
+        self.region = region;
+        self
     }
 
     /// Returns a copy with Southeast Asian word-boundary line breaking configured.
@@ -221,7 +246,7 @@ impl ShaperSettings {
         self
     }
 
-    /// The settings of a shaper for a document with the default settings on the base target,
+    /// The settings of a shaper for a document with the default settings on the test device,
     /// for tests.
     #[cfg(test)]
     #[must_use]
@@ -233,7 +258,7 @@ impl ShaperSettings {
         )
     }
 
-    /// The settings of [`Self::base`] on the base target's configuration with some quirks of
+    /// The settings of [`Self::base`] on the test device's configuration with some quirks of
     /// another variant (`change`), for a test that names the variant that it means.
     #[cfg(test)]
     #[must_use]
@@ -283,25 +308,16 @@ impl ShaperSettings {
 
     /// The integer average-width scale ratio `(floor(average * percent / 100), average)` for a
     /// character-scaled run (`w:w`) under `ScaledSteps::NominalSum`, or `None` outside scaled
-    /// runs, on targets using `ScaledSteps::DrawnSize`, or when the ratio is degenerate.
+    /// runs or when the ratio is degenerate.
     #[must_use]
-    pub(super) fn average_width_scale(
-        self,
-        percent: Option<i64>,
-        average: i64,
-    ) -> Option<(i64, i64)> {
+    pub(super) fn average_width_scale(percent: Option<i64>, average: i64) -> Option<(i64, i64)> {
         // quirk: ScaledSteps::NominalSum (src/quirks.rs)
-        match self.quirks.scaled_steps {
-            crate::quirks::ScaledSteps::DrawnSize => None,
-            crate::quirks::ScaledSteps::NominalSum => {
-                let percent = percent.filter(|&p| p > 0 && p != f_office_units::scale::PERCENT)?;
-                if average <= 0 {
-                    return None;
-                }
-                let scaled = (average * percent).div_euclid(f_office_units::scale::PERCENT);
-                (scaled > 0).then_some((scaled, average))
-            }
+        let percent = percent.filter(|&p| p > 0 && p != f_office_units::scale::PERCENT)?;
+        if average <= 0 {
+            return None;
         }
+        let scaled = (average * percent).div_euclid(f_office_units::scale::PERCENT);
+        (scaled > 0).then_some((scaled, average))
     }
 
     /// The size at which a part of an equation takes the shift of its step from a base of the
@@ -324,14 +340,9 @@ impl ShaperSettings {
     /// `BarStructureDots::GlyphBoxes` that size rounded up to whole dots of the layout device.
     #[must_use]
     pub(super) fn bar_size(self, size: Length) -> Length {
-        match self.quirks.bar_structure_dots {
-            // quirk: BarStructureDots::Exact (src/quirks.rs)
-            crate::quirks::BarStructureDots::Exact => size,
-            // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
-            crate::quirks::BarStructureDots::GlyphBoxes => self
-                .dot
-                .dots(self.dot.count(size, crate::grid::Rounding::Up)),
-        }
+        // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+        self.dot
+            .dots(self.dot.count(size, crate::grid::Rounding::Up))
     }
 
     /// The lowest and the highest point of a glyph's box above its baseline in whole dots, as
@@ -339,37 +350,25 @@ impl ShaperSettings {
     /// `BarStructureDots::GlyphBoxes`, from the ink's lowest and highest point `ink` in font units
     /// of a font with `em` units per em, at the size `size` rounded to the nearest whole dot: its
     /// top on the nearest dot of the ink's top, and its height, the ink's highest point less its
-    /// lowest, on the nearest dot, so that its bottom lies that height below its top. None under
-    /// `BarStructureDots::Exact`, where the bar takes the glyph's ink at the size itself.
+    /// lowest, on the nearest dot, so that its bottom lies that height below its top.
     #[must_use]
     pub(super) fn bar_glyph_box(
         self,
         size: Length,
         (low, high): (i64, i64),
         em: i64,
-    ) -> Option<(Length, Length)> {
-        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em)?;
-        Some((self.dot.dots(bottom), self.dot.dots(top)))
+    ) -> (Length, Length) {
+        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em);
+        (self.dot.dots(bottom), self.dot.dots(top))
     }
 
     #[must_use]
-    fn bar_glyph_box_dots(
-        self,
-        size: Length,
-        (low, high): (i64, i64),
-        em: i64,
-    ) -> Option<(i64, i64)> {
-        match self.quirks.bar_structure_dots {
-            // quirk: BarStructureDots::Exact (src/quirks.rs)
-            crate::quirks::BarStructureDots::Exact => None,
-            // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
-            crate::quirks::BarStructureDots::GlyphBoxes => {
-                let pixels = self.dot.count(size, crate::grid::Rounding::HalfUp);
-                let top = f_office_units::div_round(high * pixels, em);
-                let height = f_office_units::div_round((high - low) * pixels, em);
-                Some((top - height, top))
-            }
-        }
+    fn bar_glyph_box_dots(self, size: Length, (low, high): (i64, i64), em: i64) -> (i64, i64) {
+        // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+        let pixels = self.dot.count(size, crate::grid::Rounding::HalfUp);
+        let top = f_office_units::div_round(high * pixels, em);
+        let height = f_office_units::div_round((high - low) * pixels, em);
+        (top - height, top)
     }
 
     /// The whole-dot vertical shift (up positive) that centers a glyph with ink `(low, high)` in
@@ -385,11 +384,9 @@ impl ShaperSettings {
         size: Length,
         (low, high): (i64, i64),
         em: i64,
-    ) -> Option<Length> {
-        let crate::quirks::FractionBarEdges::WholeDotsUp = self.quirks.fraction_bar_edges else {
-            return None;
-        };
-        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em)?;
+    ) -> Length {
+        // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
+        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em);
         let axis_dots = self.dot.math_axis_dots(
             size,
             (
@@ -398,17 +395,7 @@ impl ShaperSettings {
             ),
         );
         let height = top - bottom;
-        Some(self.dot.dots(axis_dots - top + height.div_euclid(2)))
-    }
-
-    /// The vertical shift (up positive) that centers a glyph with ink `(low, high)` in font
-    /// units of a font with `em` units per em at `size` on the math axis, falling back to the
-    /// exact shift when [`Self::whole_dot_math_axis_shift`] does not apply.
-    #[cfg(test)]
-    #[must_use]
-    pub(super) fn math_axis_shift(self, size: Length, (low, high): (i64, i64), em: i64) -> Length {
-        self.whole_dot_math_axis_shift(size, (low, high), em)
-            .unwrap_or_else(|| exact_math_axis_shift(size, (low, high), em))
+        self.dot.dots(axis_dots - top + height.div_euclid(2))
     }
 
     /// Where the device places a radical's root sign under `RootSignPlace::WholeDots`, at the
@@ -514,18 +501,12 @@ impl ShaperSettings {
     }
 
     /// The least height that the vertical variant of a growing n-ary operator must reach for an
-    /// element whose need about the math axis is `need`, or none where the variant covers the
-    /// element's ink instead (`NaryGrowth::Cover`).
+    /// element whose need about the math axis is `need`.
     #[must_use]
-    pub(super) fn nary_least_height(self, need: Length) -> Option<Length> {
-        match self.quirks.nary_growth {
-            crate::quirks::NaryGrowth::Cover => None,
-            // quirk: NaryGrowth::AxisShare (src/quirks.rs)
-            crate::quirks::NaryGrowth::AxisShare => {
-                let (share, of) = crate::params::MATH_NARY_GROWTH_SHARE;
-                Some((need * share).div_round(of))
-            }
-        }
+    pub(super) fn nary_least_height(need: Length) -> Length {
+        // quirk: NaryGrowth::AxisShare (src/quirks.rs)
+        let (share, of) = crate::params::MATH_NARY_GROWTH_SHARE;
+        (need * share).div_round(of)
     }
 
     /// The room in its line of the shadow, glow, and reflection of a run's text with line
@@ -800,7 +781,7 @@ impl ShaperSettings {
         (left, right): (char, char),
         sizes: (bool, bool),
         same_runs: (bool, bool),
-        open_type: (bool, bool),
+        open_type: (bool, bool, bool),
     ) -> Option<crate::KerningTable> {
         // quirk: KerningTableRead (src/quirks.rs), whose variant the document's mode takes.
         self.quirks.kerning_table_read.for_pair(
@@ -857,26 +838,24 @@ impl ShaperSettings {
             (InvisibleCharacters::OperatorsDrawnSelectorsJoined, InvisibleKind::Operator) => {
                 Invisible::Drawn
             }
-            (InvisibleCharacters::OperatorsDrawnSelectorsJoined, InvisibleKind::Selector) => {
-                Invisible::Joined
+            (InvisibleCharacters::OperatorsDrawnSelectorsJoined, InvisibleKind::Blank) => {
+                Invisible::Blank
             }
+            (
+                InvisibleCharacters::OperatorsDrawnSelectorsJoined,
+                InvisibleKind::Selector | InvisibleKind::FreeSelector,
+            ) => Invisible::Joined,
         }
     }
 
     /// Whether the shaper leaves `ch` out of a text whose glyphs come from the font's layout
     /// tables, in text of an equation when `math` holds: every character that it does not
-    /// draw as any other.
+    /// draw, as any other or as a blank glyph.
     pub(crate) const fn leaves_out(self, ch: char, math: bool) -> bool {
-        !matches!(self.invisible(ch, math), Invisible::Drawn)
-    }
-
-    /// What a synthetic bold adds to the advance of each of its glyphs of a face of the size
-    /// `size`, but spaces and the later parts of a ligature: a fiftieth of the size under
-    /// `SyntheticBoldWidth::WidensByFiftieth`. `None` under the other variants.
-    pub(crate) fn bold_widening(self, size: Length) -> Option<Length> {
-        // quirk: SyntheticBoldWidth::WidensByFiftieth (src/quirks.rs)
-        (self.quirks.synthetic_bold_width == SyntheticBoldWidth::WidensByFiftieth)
-            .then(|| Length::from_units(size.units() / crate::params::SYNTHETIC_BOLD_PARTS))
+        matches!(
+            self.invisible(ch, math),
+            Invisible::Left | Invisible::Joined
+        )
     }
 
     /// What the edge check and the segment rule count beside the advance of a glyph of a
@@ -887,6 +866,29 @@ impl ShaperSettings {
         // quirk: SyntheticBoldWidth::CountsAFontUnit (src/quirks.rs)
         (self.quirks.synthetic_bold_width == SyntheticBoldWidth::CountsAFontUnit)
             .then_some((size, units_per_em))
+    }
+
+    /// What of a run the target draws with the outline of the bold that it makes itself, where
+    /// the run is of a synthetic bold face when `synthetic`: under
+    /// `SyntheticBoldWidth::CountsAFontUnit` the effects of the text, and the text too where the
+    /// target draws it as a path in a color or as a picture of its 3-D format; and nothing under
+    /// the other variants.
+    pub(crate) fn bold_drawing(
+        self,
+        synthetic: bool,
+        (path_fill, depth): (Option<f_office_paint::Rgb>, bool),
+    ) -> BoldDrawing {
+        match self.quirks.synthetic_bold_width {
+            // quirk: SyntheticBoldWidth::CountsAFontUnit (src/quirks.rs)
+            SyntheticBoldWidth::CountsAFontUnit if synthetic => {
+                if path_fill.is_some() || depth {
+                    BoldDrawing::TextToo
+                } else {
+                    BoldDrawing::Effects
+                }
+            }
+            _ => BoldDrawing::Line,
+        }
     }
 
     /// The advance of a synthetic bold glyph inside a turned frame (`tbRlV`, `tbRl`, `btLr`)
@@ -1048,17 +1050,6 @@ impl ShaperSettings {
 }
 
 impl ShaperSettings {
-    /// The upright face that an italic complex script run takes instead of its italic face,
-    /// which `upright` gives, under `ComplexItalicFace::UprightForLanguage`. `None` where the
-    /// run keeps its italic face.
-    pub(crate) fn complex_upright<T>(self, upright: impl FnOnce() -> Option<T>) -> Option<T> {
-        match self.quirks.complex_italic_face {
-            ComplexItalicFace::Italic => None,
-            // quirk: ComplexItalicFace::UprightForLanguage (src/quirks.rs)
-            ComplexItalicFace::UprightForLanguage => upright(),
-        }
-    }
-
     /// The family before the suffix of a suffixed font name `written`, such as Times New Roman
     /// CYR, with the suffix's character set, on a target that draws such a name with that
     /// family (`SuffixedFontNames::DrawBase`). `None` for another name, and on a target where
@@ -1068,18 +1059,6 @@ impl ShaperSettings {
             // quirk: SuffixedFontNames::DrawBase (src/quirks.rs)
             SuffixedFontNames::DrawBase => SuffixCharset::split(written),
             SuffixedFontNames::Missing => None,
-        }
-    }
-
-    /// The face from the table of substitute faces, which `substitute` gives, for a character
-    /// that its face lacks or that the target draws with a substitute by its block
-    /// (`SubstituteFaces::ByBlock`). `None` where the target substitutes by its list of East
-    /// Asian fonts only.
-    pub(crate) fn block_substitute<T>(self, substitute: impl FnOnce() -> Option<T>) -> Option<T> {
-        match self.quirks.substitute_faces {
-            SubstituteFaces::EastAsianList => None,
-            // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-            SubstituteFaces::ByBlock => substitute(),
         }
     }
 
@@ -1199,17 +1178,6 @@ impl ShaperSettings {
         }
     }
 
-    /// The family that a named complex script font that is missing gives way to for complex
-    /// script text: Arial, or under `MissingComplexFont::ByFontTable` the family that its font
-    /// table entry gives, which `by_table` reads.
-    pub(crate) fn missing_complex_font(self, by_table: impl FnOnce() -> FamilyName) -> FamilyName {
-        match self.quirks.missing_complex_font {
-            MissingComplexFont::Arial => MISSING_COMPLEX,
-            // quirk: MissingComplexFont::ByFontTable (src/quirks.rs)
-            MissingComplexFont::ByFontTable => by_table(),
-        }
-    }
-
     /// The font that a missing font whose font table entry names the East Asian set `set` gives
     /// way to: the one font of the set, `set_font`, or under `CharsetClassFaces::RomanSerif` the
     /// set's serif font where the entry's font class, which `entry` reads, is roman and the set
@@ -1272,45 +1240,9 @@ impl ShaperSettings {
                 .unwrap_or(MissingFontSet::LatinFallback),
         }
     }
-
-    /// The face of the other characters of a run's complex script text, those that are not
-    /// letters of a complex script, where its complex script font is missing: the letters' face
-    /// (`None`), or under `MissingComplexOthers::LatinFallback` the face that `latin` gives.
-    pub(crate) fn missing_complex_others<T>(self, latin: impl FnOnce() -> Option<T>) -> Option<T> {
-        match self.quirks.missing_complex_others {
-            MissingComplexOthers::LettersFace => None,
-            // quirk: MissingComplexOthers::LatinFallback (src/quirks.rs)
-            MissingComplexOthers::LatinFallback => latin(),
-        }
-    }
 }
 
 impl ShaperSettings {
-    /// How a superscript or subscript of a face moves: by the size that it loses, no higher
-    /// than the cap that `cap` gives, or under `ScriptPlacement::AlignsLineEdges` to the edges
-    /// of its line, which `edges` gives.
-    pub(super) fn script_move<'e>(
-        self,
-        cap: impl FnOnce() -> Option<Length>,
-        edges: impl FnOnce() -> Edges<'e>,
-    ) -> ScriptMove<'e> {
-        match self.quirks.script_placement {
-            ScriptPlacement::LostSize => ScriptMove::LostSize(cap()),
-            // quirk: ScriptPlacement::AlignsLineEdges (src/quirks.rs)
-            ScriptPlacement::AlignsLineEdges => ScriptMove::LineEdges(edges()),
-        }
-    }
-
-    /// How large a superscript or subscript is: two thirds of its run's size, or under
-    /// `ScriptSize::FaceValues` the share of its font, which `of_face` gives.
-    pub(super) fn script_scale(self, of_face: impl FnOnce() -> ScriptScale) -> ScriptScale {
-        match self.quirks.script_size {
-            ScriptSize::TwoThirds => ScriptScale::TwoThirds,
-            // quirk: ScriptSize::FaceValues (src/quirks.rs)
-            ScriptSize::FaceValues => of_face(),
-        }
-    }
-
     /// How the line gives a run of an equation its room, from where the run lies: a display's
     /// n-ary operator drawn with the larger variant of its glyph or a run in a limit over or
     /// under it (`operator`), a part of a fraction that takes the room of its ink below the
@@ -1322,11 +1254,20 @@ impl ShaperSettings {
     /// (`EquationMathFont`). The room of the ink with the leading above it for an operator, a
     /// part and, under `DisplayFractionRoom::Ink`, a part of a display's fraction; under
     /// `ScriptRoom::Ink` the room of the font's lines and of the ink for a script outside a
-    /// fraction; without a leading the room of the ink below the line for a part; and
-    /// otherwise the room of the font's lines.
+    /// fraction (and for any math run, including `m:nor`, whose own font has a `MATH` table or
+    /// borrows the equation's math font under `LeadingFont::EquationMathFont`), but of the ink
+    /// alone for one of another size than its equation; without a leading the room of the ink
+    /// below the line for a part; and otherwise the room of the font's lines.
     pub(super) fn math_room(
         self,
-        (operator, part, in_fraction, in_script, off_equation_size): (bool, bool, bool, bool, bool),
+        (operator, part, in_fraction, in_script, off_equation_size, is_math): (
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+        ),
         (own, equation): (
             impl FnOnce() -> Option<Length>,
             impl FnOnce() -> Option<Length>,
@@ -1336,18 +1277,27 @@ impl ShaperSettings {
         let display_part =
             in_fraction && self.quirks.display_fraction_room == DisplayFractionRoom::Ink;
         // quirk: ScriptRoom::Ink (src/quirks.rs)
-        let script = !in_fraction && self.quirks.script_room == ScriptRoom::Ink && in_script;
+        let ink_room = !in_fraction && self.quirks.script_room == ScriptRoom::Ink;
+        let script = ink_room && in_script;
+        let math_base = ink_room && is_math;
         let borrows = match self.quirks.leading_font {
             // quirk: LeadingFont::ScriptsOnly (src/quirks.rs)
             LeadingFont::ScriptsOnly => in_script && !in_fraction,
             // quirk: LeadingFont::EquationMathFont (src/quirks.rs)
             LeadingFont::EquationMathFont => true,
         };
-        let leading = (operator || part || display_part || script || off_equation_size)
+        let explicit = operator || part || display_part || script || off_equation_size;
+        let leading = (explicit || math_base)
             .then(|| own().or_else(|| borrows.then(equation).flatten()))
             .flatten();
         match leading {
-            Some(leading) if script => MathRoom::LinesAndInk { leading },
+            Some(leading)
+                if (script || math_base)
+                    && !off_equation_size
+                    && !(operator || part || display_part) =>
+            {
+                MathRoom::LinesAndInk { leading }
+            }
             Some(leading) => MathRoom::Ink { leading },
             None if part => MathRoom::InkBelow,
             None => MathRoom::Lines,
@@ -1544,23 +1494,21 @@ impl ShaperSettings {
         SingleLine {
             line_height: self.quirks.line_height,
             no_leading: self.no_leading,
+            dot: self.line_dot,
             wp_line: WpLine::of(self.suppress_top_spacing_wp, self.no_leading),
             room: RoomUnits::of(self.use_word97_line_break_rules),
         }
     }
 
     /// The lines of a run whose properties give the underline `under` and the line through
-    /// `through`, as the target draws them: every line that is on as a single one, or under
-    /// `UnderlineForms::ByKind` each kind as itself but the waves, which stay single.
+    /// `through`, as the target draws them: each kind as itself (`UnderlineForms::ByKind`).
     pub(crate) fn run_lines(
-        self,
         (under, through): (Option<Underline>, Option<Strike>),
         change_bar: bool,
     ) -> RunLines {
-        // quirk: UnderlineForms (src/quirks.rs)
-        let forms = self.quirks.underline_forms;
-        let under = under.map_or(Underline::None, |kind| forms.under(kind));
-        let through = through.map_or(Strike::None, |kind| forms.through(kind));
+        // quirk: UnderlineForms::ByKind (src/quirks.rs)
+        let under = under.unwrap_or(Underline::None);
+        let through = through.unwrap_or(Strike::None);
         RunLines {
             under,
             under_color: None,
@@ -1621,6 +1569,8 @@ impl RoomUnits {
 pub struct SingleLine {
     line_height: LineHeight,
     no_leading: crate::styles::CompatFlag,
+    /// The dot to which the line's height rounds down, if it does.
+    dot: Option<Length>,
     wp_line: WpLine,
     room: RoomUnits,
 }
@@ -1632,9 +1582,31 @@ impl SingleLine {
         Self {
             line_height,
             no_leading: crate::styles::CompatFlag::Off,
+            dot: None,
             wp_line: WpLine::Off,
             room: RoomUnits::Whole,
         }
+    }
+
+    /// The rule with the heights of lines rounded down to whole dots `dot`, for tests.
+    #[cfg(test)]
+    pub(crate) const fn in_dots(self, dot: Length) -> Self {
+        Self {
+            dot: Some(dot),
+            ..self
+        }
+    }
+
+    /// The height of a line of a face of `m` at `size`, in whole device dots when this rule
+    /// sizes lines on the layout device (`dot` set): `round(script_top * pels / em) +
+    /// round(descent * pels / em)` dots at `pels = round(size / dot)`.
+    pub(crate) fn device_line_height(self, m: &FaceMetrics, size: Length) -> Option<Length> {
+        let dot = self.dot?;
+        let pels = f_office_units::div_round(size.units(), dot.units().max(1));
+        let em = i64::from(m.units_per_em.max(1));
+        let ascent = f_office_units::div_round(i64::from(m.script_top) * pels, em);
+        let descent = f_office_units::div_round(i64::from(m.descent) * pels, em);
+        Some(dot * (ascent + descent))
     }
 
     /// Specializes this single-line rule for a face whose pitch is fixed when `fixed_pitch` holds.
@@ -1666,6 +1638,9 @@ impl SingleLine {
     /// `params::HEIGHT_PARTS_PER_POINT` of a point, or `None` if it is not an exact whole number
     /// of parts.
     pub(crate) fn whole_line_parts(self, m: &FaceMetrics, size: Length) -> Option<i64> {
+        if self.dot.is_some() {
+            return None;
+        }
         let wp_parts = match self.wp_line {
             WpLine::EmPlusTwoPt => 2 * crate::params::HEIGHT_PARTS_PER_POINT,
             WpLine::Off | WpLine::EmOnly => 0,
@@ -1773,9 +1748,30 @@ impl SingleLine {
 }
 
 /// The target's rule for the families that a stand-in lays out with its own line metrics,
-/// which are those of the base target, in place of the line of the face that draws them.
+/// which are those of the test device, in place of the line of the face that draws them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StandInLines(HelveticaLine);
+
+/// Which faces the target makes bold itself ([`SyntheticBoldFace`]), which only the font choice
+/// reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BoldFaces(SyntheticBoldFace);
+
+impl BoldFaces {
+    /// The rule of the target with `quirks`.
+    pub(crate) const fn of(quirks: &crate::quirks::Quirks) -> Self {
+        Self(quirks.synthetic_bold_face)
+    }
+
+    /// Whether the target makes the bold of `face` itself where a run asks for bold.
+    pub(crate) const fn makes_bold(self, face: &f_office_fonts::FaceInfo) -> bool {
+        match self.0 {
+            SyntheticBoldFace::BothWeights => face.light(),
+            // quirk: SyntheticBoldFace::WeightClass (src/quirks.rs)
+            SyntheticBoldFace::WeightClass => !face.bold(),
+        }
+    }
+}
 
 impl StandInLines {
     /// The rule of the target with `quirks`.

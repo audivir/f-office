@@ -59,7 +59,7 @@ describe("hydration of a server render", () => {
       // The page's own script sets this before the first paint.
       document.documentElement.dataset["theme"] = "dark";
       watch.observe(document.documentElement, { attributes: true });
-      window.history.replaceState(null, "", "/?target=word-mac");
+      window.history.replaceState(null, "", "/?target=word-win");
     });
     await act(async () => {
       await Promise.resolve();
@@ -77,7 +77,7 @@ describe("hydration of a server render", () => {
     const viewer = must(
       container.querySelector<FOfficeDocsElement>("f-office-docs"),
     );
-    expect(viewer.target).toBe("word-mac");
+    expect(viewer.target).toBe("word-win");
   });
 
   it("keeps the system theme without an attribute, so the page's style decides", async () => {

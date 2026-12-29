@@ -603,26 +603,6 @@ fn exact_centered_non_vdmx_uses_whole_pixel_heights() {
             "space_for_ul={space_for_ul}"
         );
     }
-
-    // By contrast, on a non-exact multi-height line, the tallest non-VDMX piece stays on the
-    // line's baseline (zero shift) instead of double-rounding snap(-M) + K.
-    let small = r#"<w:r><w:rPr><w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/><w:sz w:val="18"/></w:rPr><w:t>s</w:t></w:r>"#;
-    let multi = |align: &str| {
-        format!(
-            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/><w:textAlignment w:val="{align}"/></w:pPr>{small}{run}</w:p>"#
-        )
-    };
-    let multi_auto = lay_out_with_fonts(&MixedMetricFonts, &multi("auto"), false, |p| {
-        p.with_variant(CenteredLine::MiddlesShared)
-    });
-    let multi_center = lay_out_with_fonts(&MixedMetricFonts, &multi("center"), false, |p| {
-        p.with_variant(CenteredLine::MiddlesShared)
-    });
-    assert_eq!(
-        baseline(&multi_center, 'e'),
-        baseline(&multi_auto, 'e'),
-        "tallest non-VDMX piece keeps zero shift on non-exact centered line"
-    );
 }
 
 #[test]
@@ -703,6 +683,71 @@ fn grid_centered_line_rounds_ascent_and_descent_inside_eff_whole() {
         dot,
         "pitch 315 (odd 131 dots)"
     );
+}
+
+/// A centered line of 1.5 lines in the face `face` with the runs `runs` of (text, size in half
+/// points), where the page rounds the middle that the runs share.
+fn centered_multiple(face: &str, runs: &[(&str, u32)]) -> DisplayList {
+    let runs = runs.iter().fold(String::new(), |runs, (text, size)| {
+        runs + &format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="{face}" w:hAnsi="{face}" w:eastAsia="{face}"/><w:sz w:val="{size}"/></w:rPr><w:t>{text}</w:t></w:r>"#
+        )
+    });
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {MULTIPLE}/><w:textAlignment w:val="center"/></w:pPr>{runs}</w:p>"#
+    );
+    lay_out_with_fonts(&MixedMetricFonts, &body, false, |profile| {
+        profile
+            .with_variant(CenteredLine::MiddlesShared)
+            .with_variant(CenteredMultiple::MiddleRounded)
+    })
+}
+
+#[test]
+fn sizes_of_a_face_without_vdmx_lie_whole_pixel_heights_apart() {
+    // At 24 pt the em is 100 dots of the test device: 86 above the baseline and 14 below, so the
+    // middle lies 36 dots above it. At 13 pt it is 54 dots, 46 and 8, and the middle lies 19 above.
+    let device = crate::grid::base_device();
+    for (tall, small, apart) in [(48, 26, 17), (48, 31, 12), (30, 20, 8)] {
+        let line = centered_multiple("EastAsian", &[("s", small), ("e", tall)]);
+        assert_eq!(
+            baseline(&line, 'e') - baseline(&line, 's'),
+            device.dots(apart).units(),
+            "{small} beside {tall}"
+        );
+    }
+}
+
+#[test]
+fn a_smaller_run_leaves_the_tallest_where_it_lies_alone() {
+    for size in [20, 22, 24, 30, 40, 48] {
+        let alone = centered_multiple("EastAsian", &[("e", size)]);
+        let mixed = centered_multiple("EastAsian", &[("s", 14), ("e", size)]);
+        assert_eq!(baseline(&mixed, 'e'), baseline(&alone, 'e'), "{size}");
+    }
+}
+
+/// The two rows of a run of two lines in one are raised and lowered, so their win lines do not
+/// tell where the middle of a line of text lies.
+#[test]
+fn the_page_rounds_no_middle_beside_two_lines_in_one() {
+    use crate::quirks::CombineLayout;
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {MULTIPLE}/><w:textAlignment w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/><w:sz w:val="32"/></w:rPr><w:t>e</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/><w:sz w:val="56"/><w:eastAsianLayout w:id="1" w:combine="1"/></w:rPr><w:t>一二三四</w:t></w:r></w:p>"#
+    );
+    let [kept, rounded] = [
+        CenteredMultiple::OnBaseline,
+        CenteredMultiple::MiddleRounded,
+    ]
+    .map(|multiple| {
+        lay_out_with_fonts(&MixedMetricFonts, &body, false, |profile| {
+            profile
+                .with_variant(CenteredLine::MiddlesShared)
+                .with_variant(CombineLayout::Stacked)
+                .with_variant(multiple)
+        })
+    });
+    assert_eq!(baseline(&rounded, 'e'), baseline(&kept, 'e'));
 }
 
 /// The baseline of the first glyph of `ch` in `list`, in half-EMUs.

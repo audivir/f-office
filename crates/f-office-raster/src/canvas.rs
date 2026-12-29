@@ -69,6 +69,15 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// A canvas on `context`, which has this canvas's size, for the same page and the same part
+    /// of it.
+    pub(crate) fn alike<'b>(&self, context: &'b mut RenderContext) -> Canvas<'b> {
+        match &self.region {
+            Some(region) => Canvas::region(context, self.page, region.corner),
+            None => Canvas::page(context, self.page),
+        }
+    }
+
     /// The page in its pixels.
     pub(crate) fn page_rect(&self) -> kurbo::Rect {
         kurbo::Rect::new(0.0, 0.0, f64::from(self.page.0), f64::from(self.page.1))

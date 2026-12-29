@@ -11,14 +11,15 @@ pub(crate) fn kind(code: &str) -> Option<&str> {
 }
 
 /// Whether a field of the code `code` links as a hyperlink does: a `HYPERLINK` field, or a
-/// reference (`REF`, `PAGEREF`) with the switch [`REF_LINK`].
+/// reference to a bookmark (`REF`, `PAGEREF`, `NOTEREF`) with the switch [`REF_LINK`].
 pub(crate) fn links(code: &str) -> bool {
     let Some(kind) = kind(code) else {
         return false;
     };
     let is = |name: &str| kind.eq_ignore_ascii_case(name);
     is("HYPERLINK")
-        || ((is("REF") || is("PAGEREF")) && words_after_kind(code).any(|word| REF_LINK.is(word)))
+        || ((is("REF") || is("PAGEREF") || is("NOTEREF"))
+            && words_after_kind(code).any(|word| REF_LINK.is(word)))
 }
 
 /// The code after its kind, from the space that ends the kind; empty for a code that holds only

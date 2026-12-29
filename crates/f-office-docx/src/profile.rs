@@ -1,7 +1,7 @@
 //! Targets and their profiles. A target is the product whose pages a layout reproduces, and its
 //! profile is a versioned data file in `profiles/`: Word's behaviors and numbers, and in its
-//! table `configuration` the defaults of the configuration. The base profile is the root, every
-//! other profile inherits from it along `inherits` and lists only what differs, and the caller's
+//! table `configuration` the defaults of the configuration. A profile can inherit from another
+//! along `inherits` and list only what differs, and the caller's
 //! configuration and, in a development build, the override's layers come after the chain
 //! ([`Overrides`]). A later layer wins, tables merge key by key, and the merged profile records
 //! which layer set each value (`Profile::origin`).
@@ -42,6 +42,10 @@ mod layer;
 mod overrides;
 #[cfg(any(test, feature = "development"))]
 mod raw;
+#[cfg(all(feature = "development", feature = "testing"))]
+pub mod testing;
+#[cfg(all(test, not(all(feature = "development", feature = "testing"))))]
+pub(crate) mod testing;
 
 #[cfg(feature = "development")]
 pub use facts::{Entry, Facts, Section};
@@ -59,19 +63,13 @@ pub(crate) use overrides::Overrides;
 use layer::decimal_fraction;
 
 /// The product whose pages a layout reproduces. The default target is Word for Windows
-/// (`word-win`). Preview targets (`word-mac`, `word-web`) are gated behind the
-/// `preview-targets` feature.
+/// (`word-win`), the only target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Target(Id);
 
-/// The Word product of a target: Word for Windows by default, plus preview Word for Mac
-/// and Word for the web when `preview-targets` is enabled.
+/// The Word product of a target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Id {
-    #[cfg(any(test, feature = "preview-targets"))]
-    Mac,
-    #[cfg(any(test, feature = "preview-targets"))]
-    Web,
     #[default]
     Win,
 }
@@ -83,18 +81,6 @@ type PerTarget<T> = [OnceLock<T>; TARGETS.len()];
 
 impl Id {
     /// The cell of this target in `cells`.
-    #[cfg(any(test, feature = "preview-targets"))]
-    const fn cell<T>(self, cells: &PerTarget<T>) -> &OnceLock<T> {
-        let [mac, web, win] = cells;
-        match self {
-            Self::Mac => mac,
-            Self::Web => web,
-            Self::Win => win,
-        }
-    }
-
-    /// The cell of this target in `cells`.
-    #[cfg(not(any(test, feature = "preview-targets")))]
     const fn cell<T>(self, cells: &PerTarget<T>) -> &OnceLock<T> {
         let [win] = cells;
         match self {
@@ -103,16 +89,7 @@ impl Id {
     }
 }
 
-/// The ID of each enabled target's profile.
-#[cfg(any(test, feature = "preview-targets"))]
-const TARGETS: [(Id, &str); 3] = [
-    (Id::Mac, "word-mac"),
-    (Id::Web, "word-web"),
-    (Id::Win, "word-win"),
-];
-
-/// The ID of each enabled target's profile.
-#[cfg(not(any(test, feature = "preview-targets")))]
+/// The ID of each target's profile.
 const TARGETS: [(Id, &str); 1] = [(Id::Win, "word-win")];
 
 /// A file of the profiles by its name, with the JSON that the build makes of it, `$json` in
@@ -123,47 +100,17 @@ macro_rules! built {
     };
 }
 
-/// The profiles by their IDs. Even when `preview-targets` is off, `word-mac` stays
-/// embedded as the inheritance root of `word-win`.
-#[cfg(any(test, feature = "preview-targets"))]
-const BUILT_IN: [(&str, &str); 3] = [
-    built!("word-mac", "word-mac.json"),
-    built!("word-web", "word-web.json"),
-    built!("word-win", "word-win.json"),
-];
-
-/// The profiles by their IDs (`word-mac` is kept solely as the inheritance root of `word-win`).
-#[cfg(not(any(test, feature = "preview-targets")))]
-const BUILT_IN: [(&str, &str); 2] = [
-    built!("word-mac", "word-mac.json"),
-    built!("word-win", "word-win.json"),
-];
+/// The profiles by their IDs.
+const BUILT_IN: [(&str, &str); 1] = [built!("word-win", "word-win.json")];
 
 /// The font environments that a profile can name (`fonts.environment`), by their paths in the
 /// folder of the profiles.
-#[cfg(any(test, feature = "preview-targets"))]
-const FONT_ENVIRONMENTS: [(&str, &str); 3] = [
-    built!("fonts/word-mac.toml", "fonts-word-mac.json"),
-    built!("fonts/word-web.toml", "fonts-word-web.json"),
-    built!("fonts/word-win.toml", "fonts-word-win.json"),
-];
-
-/// The font environments for enabled targets only.
-#[cfg(not(any(test, feature = "preview-targets")))]
 const FONT_ENVIRONMENTS: [(&str, &str); 1] = [built!("fonts/word-win.toml", "fonts-word-win.json")];
 
 impl Target {
-    /// Every enabled target. When `preview-targets` is enabled, the inheritance root comes
-    /// first.
+    /// Every target.
     pub fn all() -> impl Iterator<Item = Self> {
         TARGETS.iter().map(|(id, _)| Self(*id))
-    }
-
-    /// The base profile target from which other profiles inherit (`word-mac`).
-    #[cfg(any(test, feature = "development"))]
-    #[must_use]
-    pub const fn base() -> Self {
-        Self(Id::Mac)
     }
 
     /// The ID of the target's profile.
@@ -584,6 +531,9 @@ pub struct Profile {
     /// The time zone of the machine in minutes east of UTC (`zone_minutes`), or none when no
     /// layer gives one.
     zone_minutes: Option<i32>,
+    /// The decimal mark of the numbers of the machine (`number_separators`), a point when no
+    /// layer gives one.
+    decimal_mark: char,
     /// The screen of the machine (`screen`), when a quirk draws on its pixels.
     screen: Option<crate::configuration::ScreenPixels>,
     /// Configured proofing languages for automatic hyphenation, or none to use the target
@@ -742,9 +692,8 @@ impl Profile {
         let number_separators = own.configuration.number_separators;
         // A target that writes chart labels in their number formats writes the separators of
         // its machine.
-        if quirks.chart_label_formats == crate::quirks::ChartLabelFormats::Codes
-            && number_separators.is_none()
-        {
+        // quirk: ChartLabelFormats::Codes (src/quirks.rs)
+        if number_separators.is_none() {
             return Err(Error::Missing("number_separators"));
         }
         let zone_minutes = own.configuration.zone_minutes;
@@ -793,6 +742,7 @@ impl Profile {
             symbol_fonts,
             file_metrics,
             zone_minutes,
+            decimal_mark: number_separators.unwrap_or_default().decimal(),
             screen,
             proofing_languages,
             sea_line_break,
@@ -803,10 +753,11 @@ impl Profile {
         })
     }
 
-    /// The base target's profile, for tests.
+    /// The profile of the plain test device ([`testing`]), for tests.
     #[cfg(test)]
     pub(crate) fn base() -> Self {
-        Self::of(Target::base()).expect("the base profile reads")
+        Self::resolve(&testing::configuration(), &testing::overrides())
+            .expect("the profile of the test device reads")
     }
 
     /// The profile with the quirk `Q` at `variant`, in an override's layer after this one's,
@@ -909,6 +860,12 @@ impl Profile {
         crate::text::StandInLines::of(&self.quirks)
     }
 
+    /// Which faces the target makes bold itself, which only the font choice reads.
+    #[must_use]
+    pub(crate) const fn bold_faces(&self) -> crate::text::BoldFaces {
+        crate::text::BoldFaces::of(&self.quirks)
+    }
+
     /// How the target's PDF writer writes the page size. Only the output stage reads it.
     #[must_use]
     pub const fn writer(&self) -> Writer {
@@ -941,6 +898,11 @@ impl Profile {
                 self.zone_minutes.ok_or(Error::Missing("zone_minutes"))
             }
         }
+    }
+
+    /// The decimal mark of the numbers of the machine, in the words of balloons.
+    pub(crate) const fn decimal_mark(&self) -> char {
+        self.decimal_mark
     }
 
     /// The layout device, which only the layout reads. See `src/grid.rs`.

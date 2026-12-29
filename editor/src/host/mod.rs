@@ -1473,7 +1473,9 @@ pub fn open_document(
 /// The user-facing font families for the editor's font picker, each once in alphabetical order:
 /// every real Windows/Word family backed by Compatifont (`f_office_docx::compatifont_word_families`)
 /// plus any non-CF real system/loaded family in `fonts`. Stand-in `* CF` names (such as `Arimo CF`
-/// or `Tinos CF`) are always excluded so users never select or save them into `.docx` files.
+/// or `Tinos CF`) are always excluded so users never select or save them into `.docx` files, and
+/// so are hidden families, such as the system's own faces whose names start with a dot
+/// ([`f_office_fonts::FamilyName::is_hidden`]).
 #[must_use]
 pub fn font_families(fonts: &f_office_fonts::FontDb) -> Vec<SharedString> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -1486,6 +1488,7 @@ pub fn font_families(fonts: &f_office_fonts::FontDb) -> Vec<SharedString> {
     for (_, face) in fonts.faces() {
         let family = face.family.trim();
         if !family.is_empty()
+            && !f_office_fonts::FamilyName::new(family).is_hidden()
             && !f_office_docx::is_compatifont_stand_in(family)
             && seen.insert(family.to_ascii_lowercase())
         {
@@ -1608,7 +1611,7 @@ mod tests {
         DocHost, EditorCommand, EditorSession, EditorViewState, FindQuery, HostAction,
         HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode, UiDialog, ZoomLevel,
     };
-    use crate::doc::{DocSession, load_native_system_fonts};
+    use crate::doc::{DocSession, load_test_fonts};
     use crate::export::DocumentRevision;
     use crate::view::sample_editor;
 
@@ -1717,7 +1720,7 @@ mod tests {
     /// Opens the app's window on the sample document, with `host`.
     fn open_sample(cx: &mut TestAppContext, host: RecordingHost) -> OpenSample {
         cx.update(gpui_component::init);
-        let (fonts, face_count) = load_native_system_fonts();
+        let (fonts, face_count) = load_test_fonts();
         let families = font_families(&fonts);
         let (doc, viewport) =
             sample_editor(fonts.clone(), face_count).expect("the sample lays out");

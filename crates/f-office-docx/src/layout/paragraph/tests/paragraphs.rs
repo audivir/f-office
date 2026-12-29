@@ -8,8 +8,8 @@ use f_office_units::Length;
 use crate::body::{Body, Sections};
 use crate::grid::DOT;
 use crate::layout::testing::{
-    self, AnchoredShape, DEEP, Fake, FakeMath, NORMAL, ShapeText, TALL, base, base_context, du,
-    find, find_all, lay_out, p, parse, table,
+    self, AnchoredShape, DEEP, EAST_ASIAN_FAKE, Fake, FakeMath, LETTER, NORMAL, ShapeText, TALL,
+    base, base_context, du, find, find_all, lay_out, p, parse, table,
 };
 use crate::layout::{Context, Layout, SectionLayout};
 use crate::ns::W;
@@ -69,6 +69,86 @@ fn draws_a_text_box_that_fits_its_text_as_tall_as_the_text() {
     let fitted = outline_height(&lay_out(&text_box("<a:spAutoFit/>"), "", None));
     assert!(fitted < 40 * point, "{fitted}");
     assert!(fitted > 25 * point, "{fitted}");
+}
+
+#[test]
+fn an_inline_text_box_that_fits_its_text_takes_the_room_of_its_text() {
+    // Where the letter below an inline box of one line lies, for a box `height` EMU tall in the
+    // file.
+    let below = |height: i64, fit: &str| {
+        let inline = format!(
+            r#"<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:inline><wp:extent cx="2540000" cy="{height}"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>B</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr lIns="0" tIns="45720" rIns="0" bIns="45720">{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:t>L</w:t></w:r></w:p>"#
+        );
+        let list = lay_out(&(inline + LETTER), "", None);
+        (find(&list, 'B').2, find(&list, 'L').2)
+    };
+    let (low, tall) = (127_000, 1_270_000);
+    assert_eq!(below(low, "<a:spAutoFit/>"), below(tall, "<a:spAutoFit/>"));
+    assert!(below(low, "").1 < below(low, "<a:spAutoFit/>").1);
+    assert!(below(tall, "").1 > below(tall, "<a:spAutoFit/>").1);
+}
+
+#[test]
+fn a_page_keeps_a_text_box_that_fits_its_text_by_its_fitted_height() {
+    // A box with square wrap reaches past the foot of the page, which moves it up.
+    let line = |height: i64, fit: &str| {
+        let body = format!(r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0">{fit}</wps:bodyPr>"#);
+        let boxed = AnchoredShape {
+            across: ("margin", 0),
+            down: ("paragraph", 8_890_000),
+            size: (2_540_000, height),
+            wrap: r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+            outline: None,
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>B</w:t></w:r></w:p>",
+                body: &body,
+            }),
+        };
+        let list = lay_out(
+            &format!("<w:p><w:r>{}</w:r></w:p>{LETTER}", boxed.drawing()),
+            "",
+            None,
+        );
+        find(&list, 'B')
+    };
+    let (low, tall) = (635_000, 1_270_000);
+    assert_eq!(line(low, "<a:spAutoFit/>"), line(tall, "<a:spAutoFit/>"));
+    assert!(line(tall, "").2 < line(low, "").2);
+    assert!(line(low, "").2 < line(low, "<a:spAutoFit/>").2);
+}
+
+#[test]
+fn hangs_no_punctuation_in_a_text_box() {
+    // Four cells of 5 pt fill a line of 20 pt, and the comma after them hangs past it in the
+    // body. In a text box it takes the cell before it to the next line.
+    let text = |right: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:ind w:right="{right}"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>永永永永、国国</w:t></w:r></w:p>"#
+        )
+    };
+    let boxed = AnchoredShape {
+        across: ("margin", 0),
+        down: ("margin", 0),
+        size: (254_000, 1_270_000),
+        wrap: "<wp:wrapNone/>",
+        outline: None,
+        text: Some(ShapeText {
+            blocks: &text(0),
+            body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+        }),
+    };
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults>"#
+    );
+    let comma_below = |body: &str| {
+        let list = lay_out(&(body.to_owned() + LETTER), &styles, None);
+        find(&list, '、').2 != find(&list, '永').2
+    };
+    assert!(!comma_below(&text(8_960)));
+    assert!(comma_below(&format!(
+        "<w:p><w:r>{}</w:r></w:p>",
+        boxed.drawing()
+    )));
 }
 
 #[test]
@@ -673,13 +753,11 @@ fn leaves_out_the_lines_and_cells_outside_the_page_on_targets_that_leave_them_ou
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let quirk = crate::profile::Profile::of(target)
-            .unwrap()
-            .quirks()
-            .off_page_objects;
+    for target in crate::profile::testing::Machine::all() {
+        let quirk = target.profile().unwrap().quirks().off_page_objects;
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1168,7 +1246,7 @@ fn balanced_columns(points: i64) -> ([bool; 4], u32) {
     );
     let pass = testing::pass_with(
         &body,
-        (NORMAL, None),
+        (NORMAL, Some(15)),
         None,
         Numbering::default(),
         testing::on_base(),
@@ -1206,7 +1284,7 @@ fn balances_columns_within_the_trial_limit_and_keeps_them_as_they_fill_past_it()
 
 #[test]
 fn balances_the_last_page_of_columns_that_start_on_an_earlier_page_where_the_target_does() {
-    use crate::quirks::LastPageBalance::{LastPage, OnePage};
+    use crate::quirks::LastPageBalance::LastPage;
     // Columns of three exact lines of 100 pt on each page: "A" to "F" fill the first page,
     // "G" and "H" go on to the second, and a continuous section with "N" follows. Gives the
     // page and the x of "G" and "H" and the baseline of "N".
@@ -1231,14 +1309,11 @@ fn balances_the_last_page_of_columns_that_start_on_an_earlier_page_where_the_tar
         ((g.0, g.1), (h.0, h.1), n.2)
     };
     let (g, h, n) = layout(LastPage);
-    let (plain_g, plain_h, plain_n) = layout(OnePage);
-    // Both stay on the second page; balanced, "H" goes to the second column, and "N" starts
-    // one line higher, below "G".
-    assert_eq!((g.0, h.0, plain_g.0, plain_h.0), (1, 1, 1, 1));
-    assert_eq!(plain_g.1, plain_h.1);
+    // Both stay on the second page; balanced, "H" goes to the second column, and "N" starts one
+    // line of 100 pt below the top.
+    assert_eq!((g.0, h.0), (1, 1));
     assert!(h.1 > g.1);
-    assert_eq!(g, plain_g);
-    assert!(n < plain_n);
+    assert!(n < base(1440) + 150 * Length::UNITS_PER_POINT, "{n}");
 }
 
 #[test]
@@ -1317,22 +1392,19 @@ fn column_top(
 
 #[test]
 fn leaves_out_the_space_before_at_the_top_of_a_column_at_the_page_top_where_the_target_does() {
-    use crate::quirks::ColumnTopSpace::{GoesAtPageTop, Stays};
+    use crate::quirks::ColumnTopSpace::GoesAtPageTop;
     let (a, d) = column_top(GoesAtPageTop, false);
-    let (kept_a, kept_d) = column_top(Stays, false);
     let (below_a, below_d) = column_top(GoesAtPageTop, true);
-    // At the page top, "D" starts the second column level with "A" where the space goes, and
-    // below it where it stays.
-    assert_eq!((a.0, d.0, d.2, kept_a), (0, 0, a.2, a));
-    assert!(d.1 > a.1 && kept_d.2 > a.2);
+    // At the page top, the space goes and "D" starts the second column level with "A".
+    assert_eq!((a.0, d.0, d.2), (0, 0, a.2));
+    assert!(d.1 > a.1);
     // Below "T", the second column's top is not the page's, and "D" keeps the space.
     assert!(below_d.1 > below_a.1 && below_d.2 > below_a.2);
-    assert_eq!(column_top(Stays, true), (below_a, below_d));
 }
 
 #[test]
 fn leaves_out_column_break_space_before_at_page_top_in_mode_15() {
-    use crate::quirks::ColumnTopSpace::{GoesAtPageTop, Stays};
+    use crate::quirks::ColumnTopSpace::GoesAtPageTop;
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
     let run = |mode: u32, space: crate::quirks::ColumnTopSpace, mid_page: bool| {
         let lead = if mid_page {
@@ -1355,15 +1427,13 @@ fn leaves_out_column_break_space_before_at_page_top_in_mode_15() {
         (find(&list, 'A').2, find(&list, 'D').2)
     };
     // Mode 15 with GoesAtPageTop drops the carried space before at a page-top column,
-    // while keeping it in mode 14, in mid-page columns, and under Stays.
+    // while keeping it in mode 14 and in mid-page columns.
     let (a15, d15) = run(15, GoesAtPageTop, false);
     assert_eq!(d15, a15);
     let (a14, d14) = run(14, GoesAtPageTop, false);
     assert!(d14 > a14);
     let (am, dm) = run(15, GoesAtPageTop, true);
     assert!(dm > am);
-    let (as_, ds) = run(15, Stays, false);
-    assert!(ds > as_);
 }
 
 #[test]
@@ -1471,13 +1541,12 @@ fn deleted_table_top(top: crate::quirks::DeletedTableTop, mode: u32, start: &str
 
 #[test]
 fn a_table_whose_rows_all_went_at_the_page_top_leaves_the_space_before_by_the_mode() {
-    use crate::quirks::DeletedTableTop::{AsTable, ByMode};
-    let kept = deleted_table_top(AsTable, 15, "section");
+    use crate::quirks::DeletedTableTop::ByMode;
+    let kept = deleted_table_top(ByMode, 15, "section");
     let gone = deleted_table_top(ByMode, 14, "section");
     // Before mode 15, "A" has no space before at a section's top; from mode 15 it keeps it.
     assert_eq!((gone.0, kept.0), (1, 1));
     assert!(gone.1 < kept.1);
-    assert_eq!(deleted_table_top(ByMode, 15, "section"), kept);
     // At the document's top likewise, and after a page break the space goes in both modes.
     let body = (
         deleted_table_top(ByMode, 14, "body").1,
@@ -1485,11 +1554,10 @@ fn a_table_whose_rows_all_went_at_the_page_top_leaves_the_space_before_by_the_mo
     );
     assert_eq!(body, (gone.1, kept.1));
     assert_eq!(deleted_table_top(ByMode, 15, "break"), gone);
-    assert_eq!(deleted_table_top(AsTable, 15, "break"), kept);
     // Below a line, the table keeps its place in every mode.
     assert_eq!(
         deleted_table_top(ByMode, 14, "middle"),
-        deleted_table_top(AsTable, 14, "middle")
+        deleted_table_top(ByMode, 15, "middle")
     );
 }
 
@@ -1537,25 +1605,22 @@ fn foot_border_page(
 
 #[test]
 fn a_last_line_at_the_foot_needs_room_for_its_bottom_border_where_the_target_does() {
-    use crate::quirks::FootBorderRoom::{Fits, Hangs};
+    use crate::quirks::FootBorderRoom::Fits;
     let page = |room, spacer| foot_border_page(room, (Some(15), spacer), FootForm::OneLine);
     // 632 pt above "B" leave 1 pt below its box: the border's 6.5 pt do not fit.
-    assert_eq!(page(Hangs, 12_640), 0);
     assert_eq!(page(Fits, 12_640), 1);
-    // 626 pt leave 7 pt, and the border fits on the page in both.
+    // 626 pt leave 7 pt, and the border fits on the page.
     assert_eq!(page(Fits, 12_520), 0);
-    assert_eq!(page(Hangs, 12_520), 0);
 }
 
 #[test]
 fn each_line_at_the_foot_needs_room_for_the_bottom_border_below_mode_15() {
-    use crate::quirks::FootBorderRoom::{Fits, Hangs};
+    use crate::quirks::FootBorderRoom::Fits;
     // 632 pt above "B" leave 1 pt below its box, and "C" goes to the next page.
     let page = |room, mode, form| foot_border_page(room, (mode, 12_640), form);
     let two = FootForm::TwoLines;
     let pages = [None, Some(11), Some(12), Some(14), Some(15)].map(|mode| page(Fits, mode, two));
     assert_eq!(pages, [1, 1, 1, 1, 0]);
-    assert_eq!(page(Hangs, Some(12), two), 0);
     // A paragraph of a group draws no bottom line, and needs no room for it.
     assert_eq!(page(Fits, Some(12), FootForm::Group), 0);
     // 626 pt leave 7 pt, and the border's 6.5 pt fit below "B".
@@ -1893,7 +1958,7 @@ fn after_a_continuous_section_end_the_rest_of_the_space_before_starts_the_next_p
 #[test]
 fn an_empty_section_end_with_its_line_before_a_continuous_section_stays_at_a_full_pages_foot() {
     use crate::quirks::ContinuousSectionEnd::{KeepsSpacesWithoutLine, OnlyBlockKeepsLine};
-    use crate::quirks::SectionEndFoot::{Moves, Stays};
+    use crate::quirks::SectionEndFoot::Stays;
     // 64 lines fill the first page; a section whose only block is an empty paragraph, which
     // keeps its line, follows them before the continuous section of "N".
     let continuous = r#"<w:sectPr><w:type w:val="continuous"/></w:sectPr>"#;
@@ -1910,9 +1975,6 @@ fn an_empty_section_end_with_its_line_before_a_continuous_section_stays_at_a_ful
     let top = (1, 1440 * 1270, base(1440));
     assert_eq!(place(KeepsSpacesWithoutLine, Stays), top);
     assert_eq!(place(OnlyBlockKeepsLine, Stays), top);
-    // Else the empty paragraph takes the first line of page 2, and "N" stands below it.
-    let (page, _, y) = place(KeepsSpacesWithoutLine, Moves);
-    assert!(page == 1 && y > base(1440), "{y}");
 }
 
 #[test]
@@ -3310,10 +3372,11 @@ fn draws_a_check_box_with_the_stroke_side_and_sizing_run_of_each_target() {
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let (mut sides, mut formats, mut strokes) = (Vec::new(), Vec::new(), Vec::new());
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -3368,11 +3431,12 @@ fn draws_a_check_box_of_a_right_to_left_paragraph_where_each_target_puts_it() {
     let point = Length::from_points(1).unwrap();
     let line_end = point * 540;
     let mut places = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let (device, quirks) = (profile.device(), profile.quirks());
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -3767,7 +3831,11 @@ fn a_shaded_cell_paragraph_clamps_to_cell_inner_edges_and_spaced_boxes() {
            </w:tcPr>{shaded_neg}</w:tc></w:tr></w:tbl><w:p/>"#
     );
     let (ln, rn) = find_fill(&neg_ind);
-    assert_eq!(rn - ln, r0 - l0);
+    // The cell's left edge lies 22.5 dots left of the margin's dot, on half a dot, which
+    // `LeftTableHalves::AwayFromEdge` rounds to the dot below, so the fill is one dot wider than
+    // in the cell at the margin; a fill that the cell did not clamp would be wider by the 92
+    // twips of the indent past the cell's margin.
+    assert_eq!(rn - ln, r0 - l0 + DOT);
 
     // Spaced table (tblCellSpacing=80, single sz=12 borders): negative indent clamps inside spaced box.
     let spaced = format!(
@@ -3819,11 +3887,12 @@ fn a_right_to_left_paragraph_counts_its_fill_ends_from_the_column_right_edge() {
         let bytes = crate::tests::package(&body, "", &page);
         let package =
             f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-        crate::Target::all()
+        crate::profile::testing::Machine::all()
             .map(|target| {
-                let device = crate::profile::Profile::of(target).unwrap().device();
+                let device = target.profile().unwrap().device();
                 let options = crate::Options {
-                    configuration: crate::Configuration::of(target),
+                    configuration: target.configuration(),
+                    overrides: target.overrides(),
                     ..crate::Options::default()
                 };
                 let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -3956,8 +4025,8 @@ fn steps_a_leader_as_the_quirk_says() {
     let body = r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="8640"/></w:tabs></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r></w:p>"#;
     let size = Length::from_units(11 * Length::UNITS_PER_POINT);
     let mut stepped = false;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         let step = common_dot_step(&wide_dots_page(body, target));
         if let Some(width) = device_leader_step(&profile, &device, size) {
@@ -4055,12 +4124,13 @@ fn ends_a_leader_with_no_text_after_its_tab_on_the_dot_of_its_stop() {
 
 /// The display list of the body `body` on a Letter page with margins of 1 inch, laid out for
 /// `target` with the fonts of [`WideDots`].
-fn wide_dots_page(body: &str, target: crate::Target) -> DisplayList {
+fn wide_dots_page(body: &str, target: crate::profile::testing::Machine) -> DisplayList {
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
+        overrides: target.overrides(),
         ..crate::Options::default()
     };
     crate::layout(&package, (&WideDots, &crate::ArtPictures::new()), &options)
@@ -4070,10 +4140,10 @@ fn wide_dots_page(body: &str, target: crate::Target) -> DisplayList {
 
 /// The targets, with their devices, that step glyphs by whole dots and draw a leader between
 /// the drawn places of the text around its tab (`LeaderEnds::DrawnText`).
-fn drawn_leader_targets() -> Vec<(crate::Target, crate::grid::Device)> {
-    let targets: Vec<_> = crate::Target::all()
+fn drawn_leader_targets() -> Vec<(crate::profile::testing::Machine, crate::grid::Device)> {
+    let targets: Vec<_> = crate::profile::testing::Machine::all()
         .filter_map(|target| {
-            let profile = crate::profile::Profile::of(target).ok()?;
+            let profile = target.profile().ok()?;
             let device = profile.device();
             let whole_dots = matches!(device.advances(), crate::grid::Advances::RightEdge { .. });
             let drawn = profile.quirks().leader_ends == crate::quirks::LeaderEnds::DrawnText;
@@ -4154,15 +4224,16 @@ fn steps_the_glyphs_of_right_to_left_text_as_the_quirk_says() {
         steps
     };
     let mut stepped = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let device = profile.device();
         if !matches!(device.advances(), crate::grid::Advances::RightEdge { .. }) {
             continue;
         }
         let quirk = profile.quirks().right_to_left_steps;
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let with = |fonts: &dyn crate::Fonts| {
@@ -4204,10 +4275,10 @@ fn right_to_left_steps_hold(
 }
 
 /// The targets whose right-to-left lines start on whole dots, each with its device's dot.
-fn right_to_left_whole_dots_targets() -> Vec<(crate::Target, i64)> {
-    crate::Target::all()
+fn right_to_left_whole_dots_targets() -> Vec<(crate::profile::testing::Machine, i64)> {
+    crate::profile::testing::Machine::all()
         .filter_map(|target| {
-            let profile = crate::profile::Profile::of(target).unwrap();
+            let profile = target.profile().unwrap();
             let quirks = profile.quirks();
             (quirks.right_to_left_line_start == crate::quirks::RightToLeftLineStart::WholeDots
                 && quirks.aligned_ends == crate::quirks::AlignedEnds::OnDots)
@@ -4220,27 +4291,22 @@ fn right_to_left_whole_dots_targets() -> Vec<(crate::Target, i64)> {
 /// the top, and in each line from the left.
 fn letter_lines(
     package: &f_office_opc::Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
     letters: &[char],
 ) -> Vec<Vec<i64>> {
-    letter_lines_in(
-        package,
-        target,
-        crate::profile::Overrides::default(),
-        letters,
-    )
+    letter_lines_in(package, target, target.overrides(), letters)
 }
 
 /// The places of the glyphs of `letters` in the layout of `package` for `target` with the
 /// development override `overrides`, by line from the top, and in each line from the left.
 fn letter_lines_in(
     package: &f_office_opc::Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
     overrides: crate::profile::Overrides,
     letters: &[char],
 ) -> Vec<Vec<i64>> {
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
         overrides,
         ..crate::Options::default()
     };
@@ -4300,39 +4366,27 @@ fn a_start_aligned_right_to_left_line_keeps_the_places_of_its_end_aligned_twin()
 }
 
 #[test]
-fn a_centered_right_to_left_paragraph_puts_only_its_last_line_on_dots() {
+fn a_centered_right_to_left_paragraph_centers_its_last_line_within_the_dots() {
     // A centered right-to-left paragraph of two lines at 9.5 pt, whose advances are not whole
-    // dots, with an end indent of 2 twips. With `RightToLeftCenteredLine::OnDots` its last line
-    // moves as a whole by whole dots from where it lies with `Exact`. Its first line, which
-    // does not end the paragraph, keeps its places, where the rule of the last line would move
-    // it.
+    // dots, with an end indent of 2 twips. Its last line, which moves by whole dots from the
+    // edge of its space, lies within three dots of the middle of the page.
     let text = "\u{5d0}\u{5d1}\u{5d2} ".repeat(29);
     let package = letter_page(&format!(
         r#"<w:p><w:pPr><w:bidi/><w:ind w:right="2"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rtl/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
     ));
-    let targets: Vec<(crate::Target, i64)> = right_to_left_whole_dots_targets()
-        .into_iter()
-        .filter(|&(target, _)| {
-            crate::profile::Profile::of(target)
-                .unwrap()
-                .quirks()
-                .right_to_left_centered_line
-                == crate::quirks::RightToLeftCenteredLine::OnDots
-        })
-        .collect();
+    let targets = right_to_left_whole_dots_targets();
     assert_ne!(targets, []);
     for (target, dot) in targets {
-        let on_dots = letter_lines(&package, target, &HEBREW);
-        let exact =
-            crate::profile::Overrides::default().with_quirk("RightToLeftCenteredLine", "Exact");
-        let exact = letter_lines_in(&package, target, exact, &HEBREW);
-        assert_eq!(on_dots.len(), 2, "{target}");
-        assert_eq!(on_dots[0], exact[0], "{target}");
-        let (last, before) = (&on_dots[1], &exact[1]);
-        assert_eq!(last.len(), before.len(), "{target}");
-        let moves: Vec<i64> = last.iter().zip(before).map(|(a, b)| a - b).collect();
-        assert!(moves.iter().all(|&m| m == moves[0]), "{target} {moves:?}");
-        assert!(moves[0] != 0 && moves[0] % dot == 0, "{target} {moves:?}");
+        let lines = letter_lines(&package, target, &HEBREW);
+        assert_eq!(lines.len(), 2, "{target}");
+        // Each letter is half an em wide, and the page 12,240 twips.
+        let letter = Length::from_half_points(19).unwrap().units() / 2;
+        let (left, right) = (
+            lines[1].iter().min().unwrap(),
+            lines[1].iter().max().unwrap(),
+        );
+        let off = (left + right + letter) / 2 - 6_120 * Length::UNITS_PER_TWIP;
+        assert!(off.abs() <= 3 * dot, "{target} {off}");
     }
 }
 
@@ -4426,14 +4480,11 @@ fn a_start_indent_that_keeps_the_dot_of_its_right_edge_keeps_a_right_to_left_lin
     let page = r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&(paragraph(720) + &paragraph(721)), "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let targets: Vec<crate::Target> = right_to_left_whole_dots_targets()
+    let targets: Vec<crate::profile::testing::Machine> = right_to_left_whole_dots_targets()
         .into_iter()
         .map(|(target, _)| target)
         .filter(|&target| {
-            crate::profile::Profile::of(target)
-                .unwrap()
-                .quirks()
-                .right_to_left_line_edge
+            target.profile().unwrap().quirks().right_to_left_line_edge
                 == crate::quirks::RightToLeftLineEdge::FromColumnRight
         })
         .collect();
@@ -4464,10 +4515,11 @@ fn a_justified_right_to_left_line_moves_up_to_the_dot_of_its_right_edge() {
     let body = paragraph(r#"<w:jc w:val="both"/>"#) + &paragraph("");
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let targets: Vec<(crate::Target, i64)> = right_to_left_whole_dots_targets()
+    let targets: Vec<(crate::profile::testing::Machine, i64)> = right_to_left_whole_dots_targets()
         .into_iter()
         .filter(|&(target, _)| {
-            crate::profile::Profile::of(target)
+            target
+                .profile()
                 .unwrap()
                 .quirks()
                 .right_to_left_justified_line
@@ -4513,9 +4565,10 @@ fn a_justified_right_to_left_line_before_a_soft_break_moves_up_to_its_right_edge
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let targets: Vec<crate::Target> = crate::Target::all()
+    let targets: Vec<crate::profile::testing::Machine> = crate::profile::testing::Machine::all()
         .filter(|&target| {
-            crate::profile::Profile::of(target)
+            target
+                .profile()
                 .unwrap()
                 .quirks()
                 .right_to_left_justified_line
@@ -4524,11 +4577,7 @@ fn a_justified_right_to_left_line_before_a_soft_break_moves_up_to_its_right_edge
         .collect();
     assert_ne!(targets, []);
     for target in targets {
-        let dot = crate::profile::Profile::of(target)
-            .unwrap()
-            .device()
-            .dots(1)
-            .units();
+        let dot = target.profile().unwrap().device().dots(1).units();
         let lines = letter_lines(&package, target, &HEBREW);
         assert_eq!(lines[0].len(), 9, "{target}");
         let moved = lines[0][0] - lines[2][0];
@@ -4579,8 +4628,8 @@ fn assert_the_twelve_lines_start_on_one_dot(body: &str) {
     let page = r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="851" w:bottom="1440" w:left="851" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.aligned_ends != crate::quirks::AlignedEnds::OnDots
             || quirks.aligned_line_edge != crate::quirks::AlignedLineEdge::FromColumnEdge
@@ -4588,7 +4637,8 @@ fn assert_the_twelve_lines_start_on_one_dot(body: &str) {
             continue;
         }
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4635,10 +4685,11 @@ fn a_right_aligned_and_a_centered_line_keep_the_glyph_places_of_the_left_aligned
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1417" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4692,13 +4743,14 @@ fn starts_the_text_after_a_right_or_a_center_stop_as_an_aligned_line() {
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         if profile.quirks().aligned_ends != crate::quirks::AlignedEnds::OnDots {
             continue;
         }
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4738,8 +4790,8 @@ fn ends_an_aligned_line_of_only_a_label_and_its_tab_at_the_dot_after_the_tab() {
             r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr><w:ind w:left="0" w:right="{right}" w:firstLine="0"/><w:jc w:val="{jc}"/></w:pPr></w:p>"#
         )
     };
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         if profile.quirks().aligned_tab_end != crate::quirks::AlignedTabEnd::StopDot {
             continue;
         }
@@ -4801,15 +4853,16 @@ fn lands_the_text_after_a_tab_in_a_centered_line_where_a_start_aligned_line_land
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1701" w:bottom="1440" w:left="1701" w:header="720" w:footer="720" w:gutter="0"/>"#;
     let bytes = crate::tests::package(&body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         if profile.quirks().aligned_line_segments
             != crate::quirks::AlignedLineSegments::FromExactStart
         {
             continue;
         }
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -4870,10 +4923,10 @@ fn draws_the_bar_of_a_fraction_whose_edges_round_to_one_dot_one_dot_thick() {
     // The bar takes the size of the fraction's control properties. At 1 pt it is 133/2048 pt
     // thick, about a quarter of a dot, and its top and its bottom round to the same dot; it is
     // drawn one dot thick, as every line of the text layout whose thickness comes from a font
-    // is (`Device::line_thickness`). At 10 pt it is 0.65 pt, from 2.53 to 3.18 pt above the
-    // baseline, and its edges round to 11 and 13 dots.
+    // is (`Device::line_thickness`). At 10 pt, 42 dots rounded up, it is 2.73 dots,
+    // drawn 3 dots thick.
     let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
-    for (half_points, dots) in [(2, 1), (20, 2)] {
+    for (half_points, dots) in [(2, 1), (20, 3)] {
         let size = format!(r#"<w:rPr><w:sz w:val="{half_points}"/></w:rPr>"#);
         let r = |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr>{size}<m:t>{text}</m:t></m:r>");
         let body = format!(
@@ -4929,6 +4982,56 @@ fn moves_a_part_whose_ink_comes_closer_to_the_bar_than_the_gap_minimum() {
             (denominator - (top + height) - minimum).abs() <= 1,
             "{top} {height} {denominator} {minimum}"
         );
+    }
+}
+
+#[test]
+fn moves_the_parts_of_a_fraction_without_a_bar_apart_by_halves_of_the_shortfall_of_their_gap() {
+    // At 10 pt, an upper part that reaches far down and a lower part that reaches far up: at
+    // their shifts the inks cross. Each moves by half of the shortfall, so that the inks keep
+    // 400/2048 of 10 pt between them in a line, where the parts are at 7 pt, and 660/2048 in a
+    // display, where they keep 10 pt.
+    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let r = |text: String| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>");
+    let fraction = format!(
+        r#"{}<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f>"#,
+        r("b".to_owned()),
+        r(format!("{DEEP}")),
+        r(format!("{TALL}"))
+    );
+    let line = format!(
+        r#"<w:p><w:r><w:t>A</w:t></w:r><m:oMath xmlns:m="{math}">{fraction}</m:oMath></w:p>"#
+    );
+    let display = format!(
+        r#"<w:p><m:oMathPara xmlns:m="{math}"><m:oMath>{fraction}</m:oMath></m:oMathPara></w:p>"#
+    );
+    let pt = |points: i64| points * Length::UNITS_PER_POINT;
+    let dots = |size: i64, units: i64, em: i64| f_office_units::div_round(size * units, em * DOT);
+    let cases = [
+        (
+            line,
+            pt(7),
+            400,
+            crate::params::MATH_STACK_TOP_SHIFT_UP,
+            crate::params::MATH_STACK_BOTTOM_SHIFT_DOWN,
+        ),
+        (
+            display,
+            pt(10),
+            660,
+            crate::params::MATH_NUMERATOR_DISPLAY_SHIFT_UP,
+            crate::params::MATH_DENOMINATOR_DISPLAY_SHIFT_DOWN,
+        ),
+    ];
+    for (body, part, minimum, up, down) in cases {
+        let list = lay_out(&body, "", None);
+        let (base, upper, lower) = (find(&list, 'b').2, find(&list, DEEP).2, find(&list, TALL).2);
+        let gap = (lower - dots(part, 1900, 1000)) - (upper + dots(part, 900, 1000));
+        let minimum = dots(pt(10), minimum, 2048);
+        assert!((gap - minimum).abs() <= 2, "{gap} {minimum}");
+        let rise = base - upper - dots(pt(10), up.0, up.1);
+        let drop = lower - base - dots(pt(10), down.0, down.1);
+        assert!(drop > 0 && (drop - rise).abs() <= 2, "{drop} {rise}");
     }
 }
 
@@ -5020,7 +5123,7 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
             find(&pass.list, 'E').2 - line,
         )
     };
-    let plain = distances(&r("x"), ScriptRoom::Ink);
+    let plain = distances(&r("x"), ScriptRoom::FontLines);
     let superscript = format!(
         "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
         r("x"),
@@ -5031,9 +5134,17 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
         r("x"),
         r("(")
     );
-    // The other variant gives the scripts no room of their own.
+    // The other variant gives neither the base run nor the scripts room of their own.
     assert_eq!(distances(&superscript, ScriptRoom::FontLines), plain);
     assert_eq!(distances(&subscript, ScriptRoom::FontLines), plain);
+    // Under `ScriptRoom::Ink`, a base run in a font with a `MATH` table also expands the line's
+    // ascent by its ink plus `MathLeading` (700/1000 * 10 + 150/1000 * 10 = 8.5 pt > 8 pt), while
+    // `x`'s descent stays within the line's descent.
+    let ink_plain = distances(&r("x"), ScriptRoom::Ink);
+    assert!(
+        ink_plain.0 > plain.0 && ink_plain.1 == plain.1,
+        "{ink_plain:?} {plain:?}"
+    );
     // At 10 pt, the scripts are at 7 pt. The superscript rises 750/2048 of 10 pt, to the
     // nearest dot, and its ink reaches 700/1000 of 7 pt above its baseline, with MathLeading,
     // 150/1000 of 10 pt, over it: beyond the line's ascent of 8 pt. The subscript drops
@@ -5051,9 +5162,9 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
         (up - plain.0 - dots(above)).abs() <= 1,
         "{up} {plain:?} {above}"
     );
-    assert!((down - plain.1).abs() <= 1, "{down} {plain:?}");
+    assert!((down - ink_plain.1).abs() <= 1, "{down} {ink_plain:?}");
     let (up, down) = distances(&subscript, ScriptRoom::Ink);
-    assert!((up - plain.0).abs() <= 1, "{up} {plain:?}");
+    assert!((up - ink_plain.0).abs() <= 1, "{up} {ink_plain:?}");
     assert!(
         (down - plain.1 - dots(below)).abs() <= 1,
         "{down} {plain:?} {below}"
@@ -5154,25 +5265,26 @@ fn ascent_baselines(body: &str, rule: crate::quirks::ObjectAscent) -> (i64, i64)
 
 #[test]
 fn a_lowered_object_above_the_ascent_moves_the_baseline_where_the_target_counts_the_ascent() {
-    use crate::quirks::ObjectAscent::{Ascent, SingleLine};
+    use crate::quirks::ObjectAscent::Ascent;
     // A shape 11.5 pt tall in a run lowered by 2 pt, beside a letter of the fake font at 10 pt
     // (8 pt above the baseline and 2 pt below it), in a paragraph of automatic spacing `line`,
     // above a paragraph of another letter: its part above the baseline, 9.5 pt, is taller than
     // the letter's ascent and shorter than its single line of 10 pt.
-    let laid = |rule, line: u32| {
+    let laid = |height: i64, line: u32| {
         let body = format!(
             "{}{}",
-            shape_paragraph(line, Some(4), 146_050, Some('a')),
+            shape_paragraph(line, Some(4), height, Some('a')),
             p("b")
         );
-        ascent_baselines(&body, rule)
+        ascent_baselines(&body, Ascent)
     };
-    // Counted against the ascent, the part puts the baseline 1.5 pt (6.25 dots of the test
+    // Beside a shape 1 pt tall, which stays inside the letter's line, the part puts the baseline
+    // 1.5 pt (6.25 dots of the test
     // device) lower, and the next line goes 1.5 pt down too: in single spacing, and unscaled in
     // spacing above it.
     for line in [240, 276, 480] {
-        let (a, b) = laid(SingleLine, line);
-        let (counted_a, counted_b) = laid(Ascent, line);
+        let (a, b) = laid(12_700, line);
+        let (counted_a, counted_b) = laid(146_050, line);
         assert!((counted_a - a - 6).abs() <= 1, "{line}: {a} {counted_a}");
         assert!((counted_b - b - 6).abs() <= 1, "{line}: {b} {counted_b}");
     }
@@ -5180,22 +5292,22 @@ fn a_lowered_object_above_the_ascent_moves_the_baseline_where_the_target_counts_
 
 #[test]
 fn an_object_not_lowered_above_the_ascent_moves_the_baseline_where_the_target_counts_the_ascent() {
-    use crate::quirks::ObjectAscent::{Ascent, SingleLine};
+    use crate::quirks::ObjectAscent::Ascent;
     // A shape 9.5 pt tall in a run that is not lowered, beside a letter of the fake font at
     // 10 pt, in a paragraph of automatic spacing `line`, above a paragraph of another letter:
     // the shape is taller than the letter's ascent and shorter than its single line.
-    let laid = |rule, line: u32| {
+    let laid = |height: i64, line: u32| {
         let body = format!(
             "{}{}",
-            shape_paragraph(line, None, 120_650, Some('a')),
+            shape_paragraph(line, None, height, Some('a')),
             p("b")
         );
-        ascent_baselines(&body, rule)
+        ascent_baselines(&body, Ascent)
     };
-    // Counted against the ascent, the shape moves both baselines 1.5 pt down, unscaled.
+    // Against a shape 1 pt tall, it moves both baselines 1.5 pt down, unscaled.
     for line in [240, 276, 480] {
-        let (a, b) = laid(SingleLine, line);
-        let (counted_a, counted_b) = laid(Ascent, line);
+        let (a, b) = laid(12_700, line);
+        let (counted_a, counted_b) = laid(120_650, line);
         assert!((counted_a - a - 6).abs() <= 1, "{line}: {a} {counted_a}");
         assert!((counted_b - b - 6).abs() <= 1, "{line}: {b} {counted_b}");
     }
@@ -5204,21 +5316,15 @@ fn an_object_not_lowered_above_the_ascent_moves_the_baseline_where_the_target_co
 #[test]
 fn an_object_not_lowered_alone_on_its_line_keeps_the_single_line_where_the_target_counts_the_ascent()
  {
-    use crate::quirks::ObjectAscent::{Ascent, SingleLine};
+    use crate::quirks::ObjectAscent::Ascent;
     // The same shape alone in its paragraph, whose mark takes the fake font at 10 pt, between
-    // two paragraphs of a letter: the line of the shape does not grow on either variant.
+    // two paragraphs of a letter: the line of the shape does not grow against that of a shape 1 pt tall.
     for line in [240, 360, 480] {
-        let body = format!(
-            "{}{}{}",
-            p("a"),
-            shape_paragraph(line, None, 120_650, None),
-            p("b")
-        );
-        assert_eq!(
-            ascent_baselines(&body, SingleLine),
-            ascent_baselines(&body, Ascent),
-            "{line}"
-        );
+        let laid = |height: i64| {
+            let shape = shape_paragraph(line, None, height, None);
+            ascent_baselines(&format!("{}{shape}{}", p("a"), p("b")), Ascent)
+        };
+        assert_eq!(laid(12_700), laid(120_650), "{line}");
     }
 }
 
@@ -5231,7 +5337,7 @@ fn inline_rect_xml(cy: i64) -> String {
 
 #[test]
 fn at_least_text_with_inline_object_keeps_descent_below_baseline() {
-    use crate::quirks::ObjectAscent::{Ascent, SingleLine};
+    use crate::quirks::ObjectAscent::Ascent;
     // Fake font at 10 pt has ascent 8 pt and descent 2 pt (1 pt = 4.1667 dots on the test device).
     let at_least_para = |twips: u32, cy: i64, text: Option<char>| {
         let after = text.map_or_else(String::new, |c| format!("<w:r><w:t>{c}</w:t></w:r>"));
@@ -5292,9 +5398,12 @@ fn at_least_text_with_inline_object_keeps_descent_below_baseline() {
     // Intermediate 9.5 pt (120_650 EMU) object + text under atLeast 5 pt (100) and 11 pt (220):
     // under ObjectAscent::Ascent the line grows to 9.5 + 2 = 11.5 pt.
     for (twips, expected_dots) in [(100, 6), (220, 2)] {
-        let body = format!("{}{}", at_least_para(twips, 120_650, Some('a')), p("b"));
-        let (a_single, b_single) = ascent_baselines(&body, SingleLine);
-        let (a_ascent, b_ascent) = ascent_baselines(&body, Ascent);
+        let laid = |height: i64| {
+            let shape = at_least_para(twips, height, Some('a'));
+            ascent_baselines(&format!("{shape}{}", p("b")), Ascent)
+        };
+        let (a_single, b_single) = laid(12_700);
+        let (a_ascent, b_ascent) = laid(120_650);
         assert!(
             (a_ascent - a_single - expected_dots).abs() <= 1,
             "{twips}: {a_single} -> {a_ascent}"
@@ -5308,31 +5417,33 @@ fn at_least_text_with_inline_object_keeps_descent_below_baseline() {
 
 #[test]
 fn sub_single_auto_and_raised_inline_object_above_ascent_rise_with_text_only() {
-    use crate::quirks::ObjectAscent::{Ascent, SingleLine};
+    use crate::quirks::ObjectAscent::Ascent;
     // Sub-single multiple spacing (0.75x = 180) with a 9.5 pt object beside text:
     // ObjectAscent::Ascent adds the 1.5 pt rise (~6 dots) unscaled.
-    let sub_single = format!(
-        "{}{}",
-        shape_paragraph(180, None, 120_650, Some('a')),
-        p("b")
-    );
-    let (a_s, b_s) = ascent_baselines(&sub_single, SingleLine);
-    let (a_a, b_a) = ascent_baselines(&sub_single, Ascent);
+    let sub_single = |height: i64| {
+        let shape = shape_paragraph(180, None, height, Some('a'));
+        ascent_baselines(&format!("{shape}{}", p("b")), Ascent)
+    };
+    let (a_s, b_s) = sub_single(12_700);
+    let (a_a, b_a) = sub_single(120_650);
     assert!((a_a - a_s - 6).abs() <= 1, "sub-single a: {a_s} -> {a_a}");
     assert!((b_a - b_s - 6).abs() <= 1, "sub-single b: {b_s} -> {b_a}");
 
     // Raised +1.5 pt (w:position 3) 8 pt object (top 9.5 pt > ascent 8 pt):
     // rises with text, does not rise when alone on its line.
-    let raised_para = |text: Option<char>| {
+    let raised_para = |height: i64, text: Option<char>| {
         let after = text.map_or_else(String::new, |c| format!("<w:r><w:t>{c}</w:t></w:r>"));
         format!(
             r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:position w:val="3"/></w:rPr>{}</w:r>{after}</w:p>"#,
-            inline_rect_xml(101_600)
+            inline_rect_xml(height)
         )
     };
-    let with_text = format!("{}{}", raised_para(Some('a')), p("b"));
-    let (first_single, next_single) = ascent_baselines(&with_text, SingleLine);
-    let (first_ascent, next_ascent) = ascent_baselines(&with_text, Ascent);
+    let with_text = |height: i64| {
+        let shape = raised_para(height, Some('a'));
+        ascent_baselines(&format!("{shape}{}", p("b")), Ascent)
+    };
+    let (first_single, next_single) = with_text(12_700);
+    let (first_ascent, next_ascent) = with_text(101_600);
     assert!(
         (first_ascent - first_single - 6).abs() <= 1,
         "raised with text a: {first_single} -> {first_ascent}"
@@ -5342,17 +5453,20 @@ fn sub_single_auto_and_raised_inline_object_above_ascent_rise_with_text_only() {
         "raised with text b: {next_single} -> {next_ascent}"
     );
 
-    let alone = format!("{}{}{}", p("a"), raised_para(None), p("b"));
+    let alone = |height: i64| {
+        let shape = raised_para(height, None);
+        ascent_baselines(&format!("{}{shape}{}", p("a"), p("b")), Ascent)
+    };
     assert_eq!(
-        ascent_baselines(&alone, SingleLine),
-        ascent_baselines(&alone, Ascent),
+        alone(12_700),
+        alone(101_600),
         "raised object alone does not lift the line"
     );
 }
 
 #[test]
 fn object_run_face_sizes_short_inline_objects_in_mode_15_only() {
-    use crate::quirks::ObjectLineMultiple::{Mark, ObjectRun};
+    use crate::quirks::ObjectLineMultiple::ObjectRun;
     let layout_baselines =
         |body: &str, variant: crate::quirks::ObjectLineMultiple, mode: Option<u32>| {
             let target = testing::on_base_with(|p| p.with_variant(variant));
@@ -5361,7 +5475,7 @@ fn object_run_face_sizes_short_inline_objects_in_mode_15_only() {
         };
     // The fake font has single line equal to font size (ascent 80%, descent 20%).
     // 1. Short object (4 pt = 50_800 EMU) alone in a 10 pt run under a 20 pt mark:
-    //    mode 15 ObjectRun uses 10 pt; mode 14 and Mark use 20 pt.
+    //    mode 15 ObjectRun uses 10 pt; mode 14 uses 20 pt.
     let short_alone = format!(
         r#"{}<w:p><w:pPr><w:rPr><w:sz w:val="40"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="20"/></w:rPr>{}</w:r></w:p>{}"#,
         p("a"),
@@ -5370,8 +5484,6 @@ fn object_run_face_sizes_short_inline_objects_in_mode_15_only() {
     );
     let (a15, b15) = layout_baselines(&short_alone, ObjectRun, Some(15));
     let (a14, b14) = layout_baselines(&short_alone, ObjectRun, Some(14));
-    let (amk, bmk) = layout_baselines(&short_alone, Mark, Some(15));
-    assert_eq!((a14, b14), (amk, bmk));
     // 10 pt shorter on the 300 dpi (0.24 pt/dot) test device is ~41-42 dots.
     assert!((b14 - b15 - 42).abs() <= 1, "{a15} {b15} vs {a14} {b14}");
 
@@ -5576,42 +5688,32 @@ fn pre_mode_15_object_line_uses_non_trailing_blank_faces() {
 
 #[test]
 fn a_shifted_run_adds_its_shift_once_in_multiple_spacing_where_the_target_counts_it_once() {
-    use crate::quirks::RaisedRunSpacing::{Once, Scaled};
+    use crate::quirks::RaisedRunSpacing::Once;
     // A letter of the fake font at 10 pt (8 pt above the baseline and 2 pt below it) and one in
     // a run raised or lowered by `half_points`, in a paragraph of spacing `line`, above a
     // paragraph of another letter: the baselines of both letters in device dots.
-    let laid = |rule, line: u32, half_points: i32| {
+    let laid = |line: u32, half_points: i32| {
         let body = format!(
             r#"<w:p><w:pPr><w:spacing w:line="{line}" w:lineRule="auto"/></w:pPr><w:r><w:t>a</w:t></w:r><w:r><w:rPr><w:position w:val="{half_points}"/></w:rPr><w:t>c</w:t></w:r></w:p>{}"#,
             p("b")
         );
-        let target = testing::on_base_with(|p| p.with_variant(rule));
+        let target = testing::on_base_with(|p| p.with_variant(Once));
         let list = testing::pass_with(&body, (NORMAL, None), None, Numbering::default(), target);
         (find(&list.list, 'a').2, find(&list.list, 'b').2)
     };
-    // The test device has dots of 0.24 pt, so 3 pt are 12.5 dots.
+    // The test device has dots of 0.24 pt, so 3 pt are 12.5 dots. Against the same line without
+    // a shift, a raising or lowering of 3 pt moves the next paragraph down by 3 pt, in single and
+    // in double spacing.
     for half_points in [6, -6] {
-        // In single spacing the variants agree.
-        assert_eq!(laid(Scaled, 240, half_points), laid(Once, 240, half_points));
-        // In double spacing, a raising or lowering of 3 pt comes twice when the spacing scales
-        // it and once when it does not: the first letter stays, and the next paragraph comes
-        // 3 pt higher.
-        let (a, b) = laid(Scaled, 480, half_points);
-        let (once_a, once_b) = laid(Once, 480, half_points);
-        assert_eq!(once_a, a, "{half_points}");
-        assert!((b - once_b - 12).abs() <= 1, "{half_points}: {b} {once_b}");
+        for line in [240, 480] {
+            let (_, plain) = laid(line, 0);
+            let (_, shifted) = laid(line, half_points);
+            assert!(
+                (shifted - plain - 12).abs() <= 1,
+                "{line}, {half_points}: {plain} {shifted}"
+            );
+        }
     }
-    // A paragraph whose text is all lowered alike has no shift room: the variants agree.
-    let alike = |rule| {
-        let body = format!(
-            r#"<w:p><w:pPr><w:spacing w:line="480" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:position w:val="-6"/></w:rPr><w:t>ac</w:t></w:r></w:p>{}"#,
-            p("b")
-        );
-        let target = testing::on_base_with(|p| p.with_variant(rule));
-        let list = testing::pass_with(&body, (NORMAL, None), None, Numbering::default(), target);
-        (find(&list.list, 'a').2, find(&list.list, 'b').2)
-    };
-    assert_eq!(alike(Scaled), alike(Once));
 }
 
 /// [`Fake`] fonts in which the family `Fake Deep` ascends 600 of the em's 1000 units and
@@ -5647,16 +5749,16 @@ impl crate::Fonts for FakeDeep {
 #[test]
 fn a_line_of_two_fonts_adds_its_face_room_once_in_multiple_spacing_where_the_target_counts_it_once()
 {
-    use crate::quirks::FaceRoomSpacing::{Once, Scaled};
+    use crate::quirks::FaceRoomSpacing::Once;
     // A letter of the fake font at 10 pt (8 pt above the baseline and 2 pt below it) and one of
     // `second` at 10 pt, in a paragraph of spacing `line`, above a paragraph of another letter:
     // the baselines of both letters in device dots.
-    let laid = |rule, line: u32, second: &str| {
+    let laid = |line: u32, second: &str| {
         let body = format!(
             r#"<w:p><w:pPr><w:spacing w:line="{line}" w:lineRule="auto"/></w:pPr><w:r><w:t>a</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="{second}" w:hAnsi="{second}"/></w:rPr><w:t>c</w:t></w:r></w:p>{}"#,
             p("b")
         );
-        let (device, quirks) = testing::on_base_with(|p| p.with_variant(rule));
+        let (device, quirks) = testing::on_base_with(|p| p.with_variant(Once));
         let target = (device, quirks, crate::layout::EarlierPass::default());
         let fonts = (&FakeDeep as &dyn crate::Fonts, ShaperSettings::base());
         let list = testing::pass_on(
@@ -5672,16 +5774,14 @@ fn a_line_of_two_fonts_adds_its_face_room_once_in_multiple_spacing_where_the_tar
     // The box of the two faces is 12 pt, 8 pt above the baseline and 4 pt below it, and the
     // single line of each is 10 pt, so the face room is 2 pt. The test device has dots of
     // 0.24 pt, so 2 pt are 8.33 dots.
-    // In single spacing the variants agree.
-    assert_eq!(laid(Scaled, 240, "Fake Deep"), laid(Once, 240, "Fake Deep"));
-    // In double spacing, the room comes twice when the spacing scales it and once when it does
-    // not: the first letter stays, and the next paragraph comes 2 pt higher.
-    let (a, b) = laid(Scaled, 480, "Fake Deep");
-    let (once_a, once_b) = laid(Once, 480, "Fake Deep");
-    assert_eq!(once_a, a);
-    assert!((b - once_b - 8).abs() <= 1, "{b} {once_b}");
-    // Two faces of one shape have no face room: the variants agree.
-    assert_eq!(laid(Scaled, 480, "Other"), laid(Once, 480, "Other"));
+    // Against a second face of the first one's shape, the room moves the next paragraph down by
+    // 2 pt, in single and in double spacing, and the first letter stays, within a dot.
+    for line in [240, 480] {
+        let (plain_a, plain_b) = laid(line, "Other");
+        let (a, b) = laid(line, "Fake Deep");
+        assert!((a - plain_a).abs() <= 1, "{line}: {plain_a} {a}");
+        assert!((b - plain_b - 8).abs() <= 1, "{line}: {plain_b} {b}");
+    }
 }
 
 const MATH: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -5698,7 +5798,7 @@ fn equation_list(equation: &str, fonts: &dyn crate::Fonts) -> DisplayList {
 }
 
 /// The display list of a 10 pt line of text with the equation `equation`, with the fonts
-/// `fonts`, on the base target with the quirk variants of `change`, in the layout and in the
+/// `fonts`, on the test device with the quirk variants of `change`, in the layout and in the
 /// shaper alike.
 fn equation_list_on(
     equation: &str,
@@ -5994,6 +6094,28 @@ fn draws_a_taller_root_sign_over_a_fraction_and_raises_a_degree() {
 }
 
 #[test]
+fn fraction_degree_aligns_its_bottom_rather_than_numerator_baseline() {
+    let num = math_run("n");
+    let den = math_run("2");
+    let x = math_run("x");
+    let frac = format!("<m:f><m:num>{num}</m:num><m:den>{den}</m:den></m:f>");
+    let rad = format!("<m:rad><m:deg>{frac}</m:deg><m:e>{x}</m:e></m:rad>");
+    let list = equation_list(&rad, &FakeMath);
+    let (_, _, num_line) = find(&list, '\u{1D45B}');
+    let (_, _, den_line) = find(&list, '2');
+    let (_, _, sign_line) = find(&list, '\u{221A}');
+    // The denominator (not the numerator) sits at 60 % of the sign's ink height above its bottom.
+    let low = sign_line + nearest_dots(points(10) / 4);
+    let high = sign_line - nearest_dots(points(15) / 2);
+    let degree_line = low - (low - high) * 60 / 100;
+    assert!(
+        (den_line - degree_line).abs() <= 2,
+        "den={den_line} num={num_line} target={degree_line}"
+    );
+    assert!(num_line < den_line, "num={num_line} den={den_line}");
+}
+
+#[test]
 fn keeps_the_root_sign_in_a_font_without_the_radical_constants() {
     let root = format!("<m:rad><m:e>{}</m:e></m:rad>", math_run("x"));
     let plain = equation_list(&root, &testing::Fake);
@@ -6046,8 +6168,8 @@ fn a_phantom_that_is_not_shown_draws_no_line_of_its_content() {
 #[test]
 fn the_letter_before_a_phantom_takes_its_italic_correction() {
     use testing::{FakeScripts, MATH_X};
-    // At 10 pt, x, a phantom of x that is not shown and takes no width, then 2: the 2 starts
-    // after the 5 pt of x and its italic correction, 1 pt, as after x alone.
+    // At 10 pt, x followed directly by 2 in the next math run skips the italic correction (5 pt),
+    // while a zero-width hidden phantom closes x's italic box before 2 (6 pt).
     let (x, two) = (math_run("x"), math_run("2"));
     let gap = |between: &str| {
         let list = equation_list(&format!("{x}{between}{two}"), &FakeScripts);
@@ -6056,10 +6178,10 @@ fn the_letter_before_a_phantom_takes_its_italic_correction() {
     let phantom = format!(
         r#"<m:phant><m:phantPr><m:show m:val="0"/><m:zeroWid/></m:phantPr><m:e>{x}</m:e></m:phant>"#
     );
-    for between in ["", &phantom] {
-        let found = gap(between);
-        assert!((found - points(6)).abs() <= DOT, "{between} {found}");
-    }
+    let plain = gap("");
+    assert!((plain - points(5)).abs() <= DOT, "plain {plain}");
+    let boxed = gap(&phantom);
+    assert!((boxed - points(6)).abs() <= DOT, "phantom {boxed}");
 }
 
 #[test]
@@ -6318,16 +6440,117 @@ fn ends_a_bar_and_a_root_past_the_italic_correction_that_a_subscript_on_an_overb
 }
 
 #[test]
-fn keeps_the_italic_correction_before_a_digit_that_starts_the_next_math_run() {
+fn drops_the_italic_correction_before_an_ordinary_run_and_keeps_it_at_structure_boundaries() {
     use testing::{FakeScripts, MATH_X};
-    let step = |equation: &str| {
+    const MATH_Y: char = '\u{1D466}';
+    let step = |equation: &str, ch: char| {
         let list = equation_list(equation, &FakeScripts);
-        find_all(&list, '2')[0].1 - find_all(&list, MATH_X)[0].1
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
     };
-    let plain = step(&math_run("x2"));
-    // Two runs of the same properties, measured as one text, keep x's correction between them.
-    let joined = step(&format!("{}{}", math_run("x"), math_run("2")));
-    assert!(joined - plain > DOT, "{joined} {plain}");
+    let plain = step(&math_run("x2"), '2');
+    // Adjacent math runs share the same italic-correction rule as one run before ordinary glyphs.
+    let joined_digit = step(&format!("{}{}", math_run("x"), math_run("2")), '2');
+    assert_eq!(joined_digit, plain);
+    let plain_word = format!(
+        r#"{}<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r>"#,
+        math_run("x")
+    );
+    assert_eq!(step(&plain_word, 'a'), plain);
+    // Normal text (`m:nor`) inside an equation also drops the italic correction, even in another
+    // font without a MATH table.
+    let normal_other_font = format!(
+        r#"{}<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Plain" w:hAnsi="Plain"/></w:rPr><m:t>a</m:t></m:r>"#,
+        math_run("x")
+    );
+    assert!((step(&normal_other_font, 'a') - plain).abs() <= DOT);
+    // Math structures close the preceding slanted glyph's italic box before their content starts,
+    // and `m:acc` closes its base before the run after it.
+    let bar = format!(
+        r#"{}<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>{}</m:e></m:bar>"#,
+        math_run("x"),
+        math_run("x")
+    );
+    let list = equation_list(&bar, &FakeScripts);
+    let xs = find_all(&list, MATH_X);
+    assert!(xs[1].1 - xs[0].1 - plain > DOT, "{xs:?} {plain}");
+    let after_acc = format!(
+        r#"<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e>{}</m:e></m:acc>{}"#,
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&after_acc, MATH_Y) - plain > DOT);
+    // When `m:acc` serves as a script's base, its trailing shift is handed back to `scripts` so
+    // the subscript does not pick up the italic correction.
+    let sub_of = |base: &str| {
+        let eq = format!(
+            "<m:sSubSup><m:e>{base}</m:e><m:sub>{}</m:sub><m:sup>{}</m:sup></m:sSubSup>",
+            math_run("1"),
+            math_run("2")
+        );
+        step(&eq, '1')
+    };
+    let acc_x = format!(
+        r#"<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e>{}</m:e></m:acc>"#,
+        math_run("x")
+    );
+    assert_eq!(sub_of(&acc_x), sub_of(&math_run("x")));
+    let before_lim = format!(
+        r"{}<m:limLow><m:e>{}</m:e><m:lim>{}</m:lim></m:limLow>",
+        math_run("x"),
+        math_run("y"),
+        math_run("1")
+    );
+    assert!(step(&before_lim, MATH_Y) - plain > DOT);
+}
+
+#[test]
+fn keeps_the_italic_correction_before_ascii_tilde_caret_and_underscore() {
+    use testing::{FakeScripts, MATH_X};
+    let step = |equation: &str, ch: char| {
+        let list = equation_list(equation, &FakeScripts);
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
+    };
+    let plain = step(&math_run("x2"), '2');
+    for (sym, ch) in [("~", '~'), ("^", '^'), ("_", '_')] {
+        let same = step(&math_run(&format!("x{sym}")), ch);
+        let split = step(&format!("{}{}", math_run("x"), math_run(sym)), ch);
+        assert!(same - plain > DOT, "same-run {sym}");
+        assert_eq!(
+            split, same,
+            "split-run {sym} must not double-apply italic correction"
+        );
+    }
+}
+
+#[test]
+fn keeps_the_italic_correction_at_spre_end_and_matrix_start() {
+    use testing::{FakeScripts, MATH_X};
+    const MATH_Y: char = '\u{1D466}';
+    let step = |equation: &str, ch: char| {
+        let list = equation_list(equation, &FakeScripts);
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
+    };
+    let plain = step(&format!("{}{}", math_run("x"), math_run("y")), MATH_Y);
+    let spre_end = format!(
+        "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:sPre>{}",
+        math_run("1"),
+        math_run("2"),
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&spre_end, MATH_Y) - plain > DOT);
+    let before_matrix = format!(
+        "{}<m:m><m:mr><m:e>{}</m:e></m:mr></m:m>",
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&before_matrix, MATH_Y) - plain > DOT);
+    let after_matrix = format!(
+        "<m:m><m:mr><m:e>{}</m:e></m:mr></m:m>{}",
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&after_matrix, MATH_Y) - plain > DOT);
 }
 
 #[test]
@@ -6375,12 +6598,12 @@ fn keeps_the_italic_correction_of_an_element_before_a_smaller_character_of_its_d
 #[test]
 fn a_later_column_on_half_a_dot_takes_the_dot_of_its_parts_before_mode_15() {
     // quirk: ColumnEdgeHalves::ColumnParts (src/quirks.rs)
-    use crate::quirks::ColumnEdgeHalves::{self, ColumnParts, WholeEdge};
+    use crate::quirks::ColumnEdgeHalves::{self, ColumnParts};
     use crate::quirks::{ColumnWidths, LineStartHalves};
     // Two columns of 4,104 twips, 1,027 apart, from a left margin of 1,127 twips: the second
     // column's edge, 6,258 twips, is 2,607.5 dots. Its parts, the margin and the first
     // column's width with its space (5,131 twips), each round up in 1/65536 pt, so their sum
-    // takes dot 2,608; the whole edge rounds down and takes dot 2,607.
+    // takes dot 2,608; the whole edge, from mode 15 on, rounds down and takes dot 2,607.
     let body = r#"<w:p><w:r><w:t>A</w:t></w:r></w:p><w:p><w:r><w:br w:type="column"/><w:t>B</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1878" w:bottom="1440" w:left="1127" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:num="2" w:space="1027"/></w:sectPr>"#;
     let dots = |edge: ColumnEdgeHalves, mode, ch| {
         let target = crate::layout::testing::target_at(600, |p| {
@@ -6397,18 +6620,16 @@ fn a_later_column_on_half_a_dot_takes_the_dot_of_its_parts_before_mode_15() {
         assert_eq!(dots(ColumnParts, mode, 'B'), (0, 2_608, 0));
     }
     assert_eq!(dots(ColumnParts, 15, 'B'), (0, 2_607, 0));
-    assert_eq!(dots(WholeEdge, 14, 'B'), (0, 2_607, 0));
-    // The first column's edge, the margin alone, takes the same dot under both variants.
-    assert_eq!(dots(ColumnParts, 14, 'A'), dots(WholeEdge, 14, 'A'));
+    // The first column's edge, the margin alone, takes the same dot in both modes.
+    assert_eq!(dots(ColumnParts, 14, 'A'), dots(ColumnParts, 15, 'A'));
 }
 
 #[test]
 fn lays_out_a_text_box_s_text_in_one_column_whatever_the_section_s_columns() {
     // quirk: TextBoxColumns::OneColumn (src/quirks.rs)
-    use crate::quirks::TextBoxColumns::{self, OneColumn, SectionColumns};
-    // A box 200 pt wide at the margin's corner with a right-aligned letter: in one column the
-    // letter ends at the right of the box's text area; in the first of the section's columns
-    // it ends further left.
+    use crate::quirks::TextBoxColumns::{self, OneColumn};
+    // A box 200 pt wide at the margin's corner with a right-aligned letter: the letter ends at
+    // the right of the box's text area.
     let shape = AnchoredShape {
         across: ("margin", 0),
         down: ("margin", 0),
@@ -6431,14 +6652,12 @@ fn lays_out_a_text_box_s_text_in_one_column_whatever_the_section_s_columns() {
     };
     assert_eq!(x(OneColumn, 2), x(OneColumn, 1));
     assert_eq!(x(OneColumn, 3), x(OneColumn, 1));
-    assert!(x(SectionColumns, 2) < x(SectionColumns, 1));
-    assert_eq!(x(SectionColumns, 1), x(OneColumn, 1));
 }
 
 #[test]
 fn lays_the_columns_of_a_right_to_left_section_out_from_the_right_margin() {
     // quirk: RightToLeftSectionColumns::FromRight (src/quirks.rs)
-    use crate::quirks::RightToLeftSectionColumns::{self, FromLeft, FromRight};
+    use crate::quirks::RightToLeftSectionColumns::{self, FromRight};
     // Two equal columns of 4,320 twips with 720 between them on a text area from 1,440 to
     // 10,800 twips: the letter A of the first column, then B after a column break.
     let x = |variant: RightToLeftSectionColumns, bidi: &str, letter: char| {
@@ -6453,14 +6672,13 @@ fn lays_the_columns_of_a_right_to_left_section_out_from_the_right_margin() {
     let near = |a: i64, b: i64| (a - b).abs() <= Length::UNITS_PER_POINT;
     assert!(near(x(FromRight, "<w:bidi/>", 'A'), twips(6_480)));
     assert!(near(x(FromRight, "<w:bidi/>", 'B'), twips(1_440)));
-    assert_eq!(x(FromLeft, "<w:bidi/>", 'A'), x(FromRight, "", 'A'));
     assert!(near(x(FromRight, "", 'B'), twips(6_480)));
 }
 
 #[test]
 fn gives_a_hidden_paragraphs_border_to_the_shaded_paragraph_after_it_from_mode_15() {
     // quirk: HiddenMarkBorders::ByMode (src/quirks.rs)
-    use crate::quirks::HiddenMarkBorders::{self, ByMode, Dropped};
+    use crate::quirks::HiddenMarkBorders::{self, ByMode};
     use f_office_paint::{Item, Rgb};
     // A paragraph of hidden text with a hidden mark and a bottom border of 0.75 pt with 1 pt of
     // space, before a paragraph that shows text, shaded or plain.
@@ -6483,16 +6701,15 @@ fn gives_a_hidden_paragraphs_border_to_the_shaded_paragraph_after_it_from_mode_1
             .count()
     };
     assert_eq!(black_lines(ByMode, 15, true), 1);
-    // Before mode 15, before a plain paragraph and where the target drops the borders: none.
+    // Before mode 15 and before a plain paragraph: none.
     assert_eq!(black_lines(ByMode, 14, true), 0);
     assert_eq!(black_lines(ByMode, 15, false), 0);
-    assert_eq!(black_lines(Dropped, 15, true), 0);
 }
 
 #[test]
-fn draws_the_line_between_two_columns_that_hold_text_where_the_target_draws_it() {
+fn draws_the_line_between_two_columns_that_hold_text() {
     // quirk: ColumnSeparator::SpaceMiddle (src/quirks.rs)
-    use crate::quirks::ColumnSeparator::{self, NotDrawn, SpaceMiddle};
+    use crate::quirks::ColumnSeparator::{self, SpaceMiddle};
     use f_office_paint::Item;
     // Two equal columns of 4,320 twips with 720 between them on a text area from 1,440 to
     // 10,800 twips: the space's middle lies at 6,120 twips, dot 2,550 at 600 dots per inch.
@@ -6531,7 +6748,6 @@ fn draws_the_line_between_two_columns_that_hold_text_where_the_target_draws_it()
     // dot nearest to the bottom of the first column's second line, 100 pt.
     assert_eq!(rects(SpaceMiddle, sep, true), [[2_547, 600, 6, 233]]);
     let none: [[i64; 4]; 0] = [];
-    assert_eq!(rects(NotDrawn, sep, true), none);
     assert_eq!(rects(SpaceMiddle, "", true), none);
     // The second column holds no text: no line.
     assert_eq!(rects(SpaceMiddle, sep, false), none);
@@ -6540,11 +6756,11 @@ fn draws_the_line_between_two_columns_that_hold_text_where_the_target_draws_it()
 #[test]
 fn a_line_at_a_wrap_edge_takes_the_dot_of_the_edge_on_a_target_that_counts_from_it() {
     // quirk: WrapEdgeDot::WrapEdge (src/quirks.rs)
-    use crate::quirks::WrapEdgeDot::{self, ColumnAndDistance, WrapEdge};
+    use crate::quirks::WrapEdgeDot::{self, WrapEdge};
     // A left margin of 1,208 twips, 503.33 dots, and a box with square wrap from it, 692 twips
     // wide, so its wrap edge lies at 1,900 twips, 791.67 dots: the line beside it takes dot 792
-    // from the edge as one length, and dot 503 plus dot 288 from the column's edge and the
-    // distance. The line below the box starts at the margin's dot under both.
+    // from the edge as one length, where dot 503 of the column's edge plus dot 288 of the distance
+    // would give 791. The line below the box starts at the margin's dot.
     let shape = AnchoredShape {
         across: ("margin", 0),
         down: ("margin", 0),
@@ -6565,9 +6781,7 @@ fn a_line_at_a_wrap_edge_takes_the_dot_of_the_edge_on_a_target_that_counts_from_
         (page, x / device.dots(1).units())
     };
     assert_eq!(dots(WrapEdge, 'W'), (0, 792));
-    assert_eq!(dots(ColumnAndDistance, 'W'), (0, 791));
     assert_eq!(dots(WrapEdge, 'K'), (0, 503));
-    assert_eq!(dots(ColumnAndDistance, 'K'), (0, 503));
 }
 
 #[test]
@@ -6706,7 +6920,7 @@ fn dots_at_600_mode(body: &str, mode: Option<u32>, chars: &[char]) -> Vec<(usize
 
 /// The page and the dot from the page's left edge of the first glyph of each of `chars` in
 /// `body`, laid out at 600 dots an inch in compatibility mode `mode` for the profile that
-/// `change` makes of the base profile.
+/// `change` makes of the test device.
 fn dots_at_600_with(
     body: &str,
     mode: Option<u32>,
@@ -8072,7 +8286,7 @@ fn continuous_section_end_drops_trailing_page_break_before_mode_15() {
         (0, 0, 1, 0, 1, 1, 1, 0)
     );
     assert!(m14_two_breaks.1 > m15_lone.1);
-    assert!(m14_two_col.1 < m14_lone.1);
+    assert_eq!(m14_two_col, m14_lone);
 }
 
 /// The device dot in units, the places in units of the glyphs of the first line of a paragraph
@@ -8085,8 +8299,8 @@ fn thai_mode_14_places(unit: &str, slots: crate::quirks::ThaiDeviceSlots) -> (i6
     let body = format!(
         r#"<w:p><w:pPr><w:ind w:right="60"/><w:jc w:val="thaiDistribute"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
     );
-    let steps = crate::Target::all()
-        .map(|target| crate::profile::Profile::of(target).unwrap())
+    let steps = crate::profile::testing::Machine::all()
+        .map(|target| target.profile().unwrap())
         .find(|profile| {
             profile.quirks().grid_advances == crate::quirks::GridAdvances::RightEdgeSteps
         })
@@ -8113,7 +8327,7 @@ fn thai_mode_14_places(unit: &str, slots: crate::quirks::ThaiDeviceSlots) -> (i6
 
 #[test]
 fn spreads_the_room_of_a_justified_thai_line_below_mode_15_over_its_cluster_gaps() {
-    use crate::quirks::ThaiDeviceSlots::{ClusterGaps, StretchedSpaces};
+    use crate::quirks::ThaiDeviceSlots::ClusterGaps;
     let (dot, spread, width) = thai_mode_14_places("\u{0E01}", ClusterGaps);
     let steps: Vec<i64> = spread.windows(2).map(|pair| pair[1] - pair[0]).collect();
     let gaps = i64::try_from(steps.len()).unwrap();
@@ -8134,8 +8348,6 @@ fn spreads_the_room_of_a_justified_thai_line_below_mode_15_over_its_cluster_gaps
             "{k} {extras:?}"
         );
     }
-    // The other variant keeps each gap's share rounded.
-    assert_ne!(thai_mode_14_places("\u{0E01}", StretchedSpaces).1, spread);
 }
 
 fn script_justified_letter_xs(

@@ -48,6 +48,7 @@ impl EditorShell {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_color(palette.primary.hsla())
+                    .underline()
                     .cursor_pointer()
                     .child(url)
                     .on_click({

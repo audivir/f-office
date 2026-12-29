@@ -53,9 +53,7 @@ impl Layout<'_> {
         props: &ParaProps,
         place: LinePlace,
     ) -> Cow<'l, Line> {
-        let Some(joints) =
-            decisions::kashida_joints(&self.context.quirks, self.settings, props.kashidas)
-        else {
+        let Some(joints) = decisions::kashida_joints(self.settings, props.kashidas) else {
             return Cow::Borrowed(line);
         };
         let last = self.line_aligned_as_last(line, place);

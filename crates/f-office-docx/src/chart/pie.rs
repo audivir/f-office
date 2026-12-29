@@ -809,7 +809,6 @@ pub(super) fn doughnut_part(
         return Err(ChartReason::OtherGroup);
     };
     let (first_angle, hole_size) = (doughnut.first_angle, doughnut.hole_size);
-    let _ = rules.doughnut_group(first_angle, hole_size, Vec::new())?;
     if doughnut.series.is_empty() {
         return Err(ChartReason::NoSeries);
     }
@@ -822,7 +821,11 @@ pub(super) fn doughnut_part(
         &text,
         &mut warnings,
     )?;
-    let group = rules.doughnut_group(first_angle, hole_size, rings.ring_outlines)?;
+    let group = crate::reader::settings::PlotRules::doughnut_group(
+        first_angle,
+        hole_size,
+        rings.ring_outlines,
+    );
     radial_part(
         doc,
         RadialFrame {
@@ -1135,6 +1138,7 @@ pub(super) fn radial_part(
                 .flatten()
                 .map(Box::new),
             series_outlines,
+            series_inversions: Vec::new(),
             series_shadows,
             series_bevels,
             series_auto_fills,

@@ -40,6 +40,8 @@ mod files;
 mod fonts;
 mod http;
 mod limits;
+#[cfg(feature = "macros")]
+mod macros;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod new;
@@ -250,6 +252,8 @@ pub(crate) fn run_with_desktop_paths(
             .map(|errors| if errors { FILE_HAS_ERRORS } else { 0 }),
         args::Command::Diff(diff) => diff::run(diff, &context, &mut out)
             .map(|differs| if differs { PAGES_DIFFER } else { 0 }),
+        #[cfg(feature = "macros")]
+        args::Command::Macros(macros) => done(macros::run(macros, &context, &mut out)),
         args::Command::Config => done(config::run(&context, &mut out)),
         args::Command::Skill(skill) => done(skill::run(skill, &mut out)),
         args::Command::Report(report) => done(report::run(report, &context, &mut out)),

@@ -6,9 +6,11 @@ use std::borrow::Cow;
 use f_office_units::Length;
 use f_office_units::scale::LINE;
 
+use crate::item_sources::{ItemSource, ShownParagraph};
 use crate::lines::{Line, LineEnd, Piece};
 use crate::params;
 use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps};
+use crate::styles::CompatFlag;
 use crate::text::{FaceIndex, LineSizing};
 
 use super::Layout;
@@ -18,6 +20,7 @@ use super::notes::Foot;
 
 mod aligned;
 mod aligned_tabs;
+mod bold_outline;
 pub(super) mod centered;
 pub(super) mod color_emoji;
 pub(super) mod draw;
@@ -36,7 +39,8 @@ use shift::{
     AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShares, MarkShrink, MarkSides,
     Shift, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
     east_asian_gap_spread, end_mark_blank, end_mark_share, has_centered_end_mark, has_thai_glyph,
-    inner_shrink_capacity, thai_distribute_gap_spread, widen_end_mark_room,
+    inner_shrink_capacity, narrow_unshrunk_start_overrun, thai_distribute_gap_spread,
+    widen_end_mark_room,
 };
 
 /// Where a line goes across the column: its start and width from the column edge, whether it is
@@ -67,6 +71,8 @@ pub(super) struct LinePlace {
     /// Where the line lies among the lines of a display equation that wraps.
     pub(super) equation_line: EquationLine,
     pub(super) paragraph: crate::body::ParagraphId,
+    /// The language of its paragraph.
+    pub(super) language: Option<crate::item_sources::LanguageId>,
 }
 
 /// Where a line lies among the lines of a display equation that wraps ([display
@@ -167,6 +173,30 @@ impl LineSteps {
     }
 }
 
+/// Alignment kind recorded on [`Origin`] for drawing rules that distinguish centered or
+/// justified lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum OriginAlignment {
+    /// Non-centered, non-justified line.
+    #[default]
+    Other,
+    /// Centered line.
+    Center,
+    /// Justified line (`Alignment::Both`).
+    Justified,
+}
+
+impl OriginAlignment {
+    /// Maps a line's layout alignment into the variant needed during drawing.
+    const fn of(alignment: Alignment) -> Self {
+        match alignment {
+            Alignment::Center => Self::Center,
+            Alignment::Both => Self::Justified,
+            Alignment::Start | Alignment::End | Alignment::ThaiDistribute => Self::Other,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Origin {
     x: Length,
@@ -247,10 +277,9 @@ struct Origin {
     /// Whether the line starts at its indent, as a left-aligned or a justified line does, so
     /// that its first glyph hands its rounding on to the next segment.
     starts_at_indent: bool,
-    /// Whether the line is centered, so that its right-to-left text before a space at the end
-    /// of its paragraph ends where the device's steps put the space
-    /// ([`crate::grid::Device::ends_right_to_left_before_trailing_space_on_dot`]).
-    centered: bool,
+    /// Alignment of the line, distinguishing centered lines (for right-to-left trailing spaces)
+    /// and justified lines (for compressed-punctuation East Asian right-edge checks).
+    alignment: OriginAlignment,
     /// How far the exact start of a centered or right-aligned line at its indent lies right of
     /// the dot from which its glyphs take their places: the text after a tab or a list label's
     /// gap adds it to its exact place before it lands on a dot. Zero for every other line.
@@ -370,7 +399,7 @@ impl Layout<'_> {
     fn free_rounding(&self, line: &Line) -> (i128, i128) {
         let spacing = free_glyphs(line)
             .filter(|glyph| glyph.spacing != Length::ZERO)
-            .map(|glyph| crate::grid::counted_spacing_excess(&self.device, glyph.spacing));
+            .map(|glyph| crate::grid::counted_spacing_excess(glyph.spacing));
         let bold = free_glyphs(line).filter_map(|glyph| {
             let (size, per) = self.shaper.bold_counted_extra(glyph)?;
             Some((size - glyph.counted.units() * per, per))
@@ -417,21 +446,18 @@ impl Layout<'_> {
         shift: &Shift,
         shares: (shift::SpaceShares, MarkShrink),
     ) -> Option<CountedShares> {
-        decisions::counted_edge_shares(&self.context.quirks, || {
-            let mut lost = self.free_rounding(line);
-            if line.fit_width() + shift.spread == place.width {
-                let (w_lost, w_per) =
-                    width_parts_rounding(self.column.width, place.start, place.width);
-                lost =
-                    f_office_units::lowest_terms(lost.0 * w_per + w_lost * lost.1, lost.1 * w_per);
-            }
-            shift.counted_shares(
-                line,
-                shares,
-                lost,
-                self.settings.mode_rules.share_rounding(),
-            )
-        })
+        // quirk: EdgeShares::ExactFree (src/quirks.rs)
+        let mut lost = self.free_rounding(line);
+        if line.fit_width() + shift.spread == place.width {
+            let (w_lost, w_per) = width_parts_rounding(self.column.width, place.start, place.width);
+            lost = f_office_units::lowest_terms(lost.0 * w_per + w_lost * lost.1, lost.1 * w_per);
+        }
+        shift.counted_shares(
+            line,
+            shares,
+            lost,
+            self.settings.mode_rules.share_rounding(),
+        )
     }
 
     /// The lowest bottom of any `wrapTopAndBottom` band overlapping a line of box `size` at
@@ -523,16 +549,16 @@ impl Layout<'_> {
 
     /// Whether East Asian punctuation and automatic-space compression (`compressPunctuation`) is
     /// active for this document: `w:characterSpacingControl` is compressed, with `w:useFELayout`
-    /// where the target asks for it ([`decisions::shrinks_marks`]), its justified lines justify
-    /// as lines of East Asian text ([`Self::justifies_east_asian`]), and the document's East
-    /// Asian script is not Korean (`ko-KR`).
+    /// where the target asks for it ([`decisions::shrinks_marks`]), and its justified lines
+    /// justify as lines of East Asian text ([`Self::justifies_east_asian`]). Individual Korean
+    /// runs carry no compressible marks (`BlankMarks::Korean`), while non-Korean East Asian runs
+    /// and universal brackets in non-East-Asian runs still compress even in a Korean document.
     pub(super) fn compresses_punctuation(&self) -> bool {
         decisions::shrinks_marks(
             &self.context.quirks,
             self.settings.punctuation,
             self.settings.character_spacing,
         ) && self.justifies_east_asian()
-            && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
     }
 
     /// Whether a justified line of this document shrinks its East Asian automatic spaces so that
@@ -576,10 +602,12 @@ impl Layout<'_> {
             )
     }
 
-    /// Which sides of the document's compressed marks give up their share: none where only the
-    /// automatic spaces shrink ([`Self::compresses_auto_space_alone`]); in Traditional Chinese,
-    /// `，、。；：` split equally on both sides; in Japanese, `：；・` split equally on both sides
-    /// (and `・` counts as a compressible blank half); other scripts use each mark's blank half.
+    /// Which sides of the document's compressed marks give up their share as the paragraph's
+    /// fallback (individual glyphs override this from their own `east_asian_language`): none where
+    /// only the automatic spaces shrink ([`Self::compresses_auto_space_alone`]); in Traditional
+    /// Chinese, `，、。；：` split equally on both sides; in Japanese, `：；・` split equally on
+    /// both sides (and `・` counts as a compressible blank half); in Korean, unset runs carry no
+    /// compressible marks; other scripts use each mark's blank half.
     fn mark_sides(&self) -> MarkSides {
         if self.compresses_auto_space_alone() {
             return MarkSides::None;
@@ -587,7 +615,8 @@ impl Layout<'_> {
         match self.east_asian_punctuation_script() {
             Some(EastAsianScript::Traditional) => MarkSides::Centered,
             Some(EastAsianScript::Japanese) => MarkSides::Japanese,
-            _ => MarkSides::BlankHalf,
+            Some(EastAsianScript::Korean) => MarkSides::Korean,
+            Some(EastAsianScript::Simplified) | None => MarkSides::BlankHalf,
         }
     }
 
@@ -700,11 +729,7 @@ impl Layout<'_> {
         } else {
             Length::ZERO
         };
-        let end = if self.overflow_punct(props) == crate::lines::OverflowPunct::Hang {
-            CenteredEnd::StaysIn
-        } else {
-            CenteredEnd::Shares
-        };
+        let end = CenteredEnd::of(self.overflow_punct(props), self.end_mark_hangs(line, props));
         let justified = props.justifies_lines();
         let space_cap = self.overfull_space_cap(line, every_line || spaces_every_line, justified);
         if !line.hung && !justified {
@@ -737,10 +762,13 @@ impl Layout<'_> {
         if props.is_distributed() && shift.spread > Length::ZERO {
             let pre_mode15_cap =
                 (!self.uses_width_share_mode()).then(|| self.pre_mode15_space_spread_cap(line));
-            let (auto_space, gap_extra, space_spread) =
-                distribute_gap_spread(line, shift.spread, pre_mode15_cap, |piece| {
-                    self.legacy_space_kerning(&piece)
-                });
+            let (auto_space, gap_extra, space_spread) = distribute_gap_spread(
+                line,
+                shift.spread,
+                pre_mode15_cap,
+                self.shaper.faces(),
+                |piece| self.legacy_space_kerning(&piece),
+            );
             return EastAsianSteps {
                 auto_space,
                 gap_extra,
@@ -915,7 +943,7 @@ impl Layout<'_> {
             );
         }
         let effective = if past > Length::ZERO
-            && !(end_hangs && -free <= space_cap + inner_shrink_capacity(line, sides))
+            && !(end_hangs && -free <= space_cap + inner_shrink_capacity(line, self.mark_shares()))
         {
             free + past
         } else {
@@ -924,20 +952,28 @@ impl Layout<'_> {
         let space_taken = (-effective).min(space_cap);
         let remaining = effective + space_taken;
         let (mark_shrink, auto_space, excess) =
-            compressed_marks_and_auto_space(line, remaining, sides, !every_line)
+            compressed_marks_and_auto_space(line, remaining, self.mark_shares(), !every_line)
                 .unwrap_or_default();
+        let end_share = if excess > Length::ZERO {
+            widen_end_mark_room(line, excess, self.device.dots(1)).unwrap_or_default()
+        } else {
+            narrow_unshrunk_start_overrun(
+                line,
+                remaining,
+                self.mark_shares(),
+                auto_space,
+                self.device.dots(1),
+            )
+            .unwrap_or_default()
+        };
         if past == Length::ZERO
             && mark_shrink.is_zero()
             && auto_space == AutoSpaceSpread::default()
+            && end_share == EndMarkShare::default()
             && remaining < Length::ZERO
         {
             return EastAsianSteps::default();
         }
-        let end_share = if excess > Length::ZERO {
-            widen_end_mark_room(line, excess, self.device.dots(1)).unwrap_or_default()
-        } else {
-            EndMarkShare::default()
-        };
         EastAsianSteps {
             mark_shrink,
             auto_space,
@@ -1013,7 +1049,7 @@ impl Layout<'_> {
             centered_end_mode15(
                 line,
                 remaining_over,
-                sides,
+                self.mark_shares(),
                 end,
                 hung_mode15,
                 self.device.dots(1),
@@ -1087,7 +1123,8 @@ impl Layout<'_> {
         if !props.flags().bidi
             && self.column.within == super::Within::Page
             && self.column.cell.is_none()
-            && let Some(edge) = decisions::wrap_edge(&self.context.quirks, place.edge)
+            // quirk: WrapEdgeDot::WrapEdge (src/quirks.rs)
+            && let Some(edge) = place.edge
         {
             let dot = self
                 .device
@@ -1254,9 +1291,42 @@ impl Layout<'_> {
         self.y_twips = rest.map(|rest| TwipsRest { at: self.y, rest });
     }
 
+    /// How far up `w:suppressTopSpacing` moves a line of a paragraph with `props`, which starts
+    /// at the cursor below `before` of its paragraph's own space before: at the top of a page's
+    /// column, by the room that at-least or exact spacing gives above the baseline past that of
+    /// a line of `params::TOP_SPACING_LINE`. The minimum counts whole, whatever the text's
+    /// descent and size. A line in a table cell or another story, a display equation, and a
+    /// paragraph with a fill or a border above or beside its text stay.
+    pub(super) fn suppressed_top_spacing(&self, props: &ParaProps, before: Length) -> Length {
+        if self.settings.suppress_top_spacing != CompatFlag::On
+            || self.column.cell.is_some()
+            || self.story.is_some()
+            || props.internal.display_equation()
+        {
+            return Length::ZERO;
+        }
+        let page_top = self.page_top(self.output.pages.len());
+        let at_top = self.column_top <= page_top && self.y - before <= self.column_top;
+        let boxed = props.shading_fill().is_some()
+            || (props.borders.as_ref())
+                .is_some_and(|b| b.top.is_some() || b.left.is_some() || b.right.is_some());
+        if !at_top || boxed {
+            return Length::ZERO;
+        }
+        let (part, whole) = params::EXACT_BASELINE;
+        let above = match props.line {
+            Some(LineSpacing::AtLeast(least)) => least,
+            Some(LineSpacing::Exact(height)) => (height * part).div_round(whole),
+            Some(LineSpacing::Auto(_)) | None => return Length::ZERO,
+        };
+        let kept = (params::TOP_SPACING_LINE * part).div_round(whole);
+        (above - kept).max(Length::ZERO)
+    }
+
     /// Finds the page of a line of `place` with the box `size`, as [`Self::find_page`] does,
     /// and gives whether the line paginates, which a line outside table cells does, and the
-    /// space before it.
+    /// space before it. The cursor moves up where `w:suppressTopSpacing` moves the line
+    /// ([`Self::suppressed_top_spacing`]).
     fn line_page(
         &mut self,
         line: &Line,
@@ -1299,6 +1369,10 @@ impl Layout<'_> {
             (place.index, moves, defer_first),
             self.own_space_before,
         );
+        let suppressed = self.suppressed_top_spacing(props, before);
+        if suppressed > Length::ZERO {
+            self.advance_space(-suppressed);
+        }
         (paginate, before)
     }
 
@@ -1418,8 +1492,7 @@ impl Layout<'_> {
             && super::bidi::holds_rtl_letter(line)
             && next.is_some_and(super::bidi::starts_with_rtl_letter);
         let wrapped_rtl_kept = if wraps_into_rtl_letter {
-            let units = decisions::mixed_run_units(&self.context.quirks);
-            super::bidi::wrapped_rtl_letter_end_spaces(line, units)
+            super::bidi::wrapped_rtl_letter_end_spaces(line)
         } else {
             0
         };
@@ -1451,14 +1524,22 @@ impl Layout<'_> {
         props: &ParaProps,
         last: bool,
     ) {
-        let top = self.y - before - self.held_borders.top;
+        let mut top = self.y - before - self.held_borders.top;
+        // Word cuts a picture off at the page's top where `w:suppressTopSpacing` moves its line up.
+        if self.settings.suppress_top_spacing == CompatFlag::On
+            && self.column.cell.is_none()
+            && self.story.is_none()
+        {
+            top = top.max(self.column_top);
+        }
         let bottom = self.y + height + self.kept_after(props, last) + self.held_space_after(last);
         self.items.extend_paragraph_band(entry_start, top, bottom);
         self.note_align_line_top(self.y);
     }
 
     /// Draws one placed `line` of a paragraph with `props`, setting the per-line centered-middle
-    /// and text-piece-length state for the duration of `emit_aligned`.
+    /// and text-piece-length state for the duration of `emit_aligned`. The line's items show
+    /// its paragraph's text, and its label where they show the label alone.
     fn emit_for_line(
         &mut self,
         line: &Line,
@@ -1467,6 +1548,9 @@ impl Layout<'_> {
         align: (Alignment, Length),
         place: &LinePlace,
     ) -> draw::DrawnSteps {
+        let shown =
+            ShownParagraph::text_of(place.paragraph, (props, place.language), self.cell_place);
+        let outside = self.items.set_source(ItemSource::Paragraph(shown));
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
         self.centered_middle = self.centered_line(line, props).map(|c| c.middle);
         self.text_piece_length = self.piece_length(props);
@@ -1478,21 +1562,26 @@ impl Layout<'_> {
         let drawn = self.emit_aligned(line, origin, align, (place.width, has_kashida, display));
         self.text_piece_length = None;
         self.centered_middle = None;
+        self.items.set_source(outside);
         drawn
     }
 
-    /// The line text of `line`, whose clusters start at `start` with the edges `edges` in the
-    /// order `order`, with the edges of the column that holds it, its line column.
+    /// The line text of `line`, whose clusters start at `start` with the edges, the link edges
+    /// and the order of `drawn`, with the edges of the column that holds it, its line column,
+    /// and the part inside that column of the space before `before` above it; `last` when it is
+    /// the last line of its paragraph.
     fn placed_text(
         &self,
         line: &Line,
-        (start, edges): (Length, &[(Length, Length)]),
-        order: &[usize],
-        last: bool,
+        (start, drawn): (Length, &draw::DrawnSteps),
+        (last, before): (bool, Length),
     ) -> LineText {
         LineText {
             column: (self.column.left, self.column.left + self.column.width),
-            ..line_text(line, (start, edges), order, last)
+            // A paragraph that a kept chain moves to the top of a new page places its space
+            // before above the column's top, where the page drops it.
+            kept_before: before.min((self.y - self.column_top).max(Length::ZERO)),
+            ..line_text(line, start, drawn, last)
         }
     }
 
@@ -1608,9 +1697,11 @@ impl Layout<'_> {
             highlight_band: Some(self.highlight_band(line, props, &size, place.last, base)),
             text_from: self.text_from(line),
             mark: place.last,
-            right_to_left: props.flags().bidi.then(|| self.right_to_left_shift(left)),
+            // an equation reads from the left also in a right-to-left paragraph.
+            right_to_left: (props.flags().bidi && !props.internal.display_equation())
+                .then(|| self.right_to_left_shift(left)),
             starts_at_indent: alignment.starts_at_indent(),
-            centered: alignment == Alignment::Center,
+            alignment: OriginAlignment::of(alignment),
             segment_rest: Length::ZERO,
             line_steps: LineSteps::for_paragraph(props, last, self.settings.mode_rules),
             rtl_far_edge: None,
@@ -1620,11 +1711,11 @@ impl Layout<'_> {
         };
         let (free_space, free_rounding_thousandths) =
             self.free_space_and_rounding(line, &shift, origin.space_extra);
-        let item = self.record_item();
-        let entry_start = self.items.len();
+        let (item, entry_start) = (self.record_item(), self.items.len());
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
+        let text = self.placed_text(line, (origin.x, &drawn), (place.last, before));
         self.output.placed.push(super::PlacedLine {
             paragraph: place.paragraph,
             page: self.output.pages.len(),
@@ -1663,11 +1754,27 @@ impl Layout<'_> {
             cell_frame: None,
             aligned: self.aligned_parts.take().map(Box::new),
             markup_scale: None,
-            text: self.placed_text(line, (origin.x, &drawn.edges), &drawn.order, place.last),
+            text,
         });
-        self.line_number(props, line, base);
-        self.line_change_bar(line, props, (mark, before), (&size, &place, paginate));
+        self.decorate_line(line, props, base, (mark, before), (&size, &place, paginate));
         self.move_past_line(line, &size, &place, paginate);
+    }
+
+    /// Draws the number of `line`, whose baseline is at `base`, and its change bar, as
+    /// [`Self::line_change_bar`] takes them; both decorate the page and show no text of the
+    /// document.
+    fn decorate_line(
+        &mut self,
+        line: &Line,
+        props: &ParaProps,
+        base: Length,
+        bar: (Option<FaceIndex>, Length),
+        at: (&LineBox, &LinePlace, bool),
+    ) {
+        let outside = self.items.set_source(ItemSource::Decoration);
+        self.line_number(props, line, base);
+        self.line_change_bar(line, props, bar, at);
+        self.items.set_source(outside);
     }
 
     /// Moves the cursor past the body line `line` of the box `size` at `place`: down by its
@@ -1712,7 +1819,6 @@ impl Layout<'_> {
     ) {
         // A comment's fill takes the text's box from the baseline that the line draws on.
         let fill = super::decisions::comment_fill(
-            &self.context.quirks,
             (self.y, self.y + size.height),
             rule,
             self.line_text_band(line, size, base),
@@ -1720,19 +1826,11 @@ impl Layout<'_> {
         // A comment's bracket takes the line's heights in whole pixels, where the line holds a
         // part of a comment's range.
         let bracket = self.comment_markup.holds_ranges(place.paragraph).then(|| {
-            super::decisions::comment_bracket(
-                &self.context.quirks,
-                (self.y, self.y + size.height),
-                base,
-                || self.line_pixel_heights(line),
-            )
+            super::decisions::comment_bracket((self.y, self.y + size.height), base, || {
+                self.line_pixel_heights(line)
+            })
         });
-        let edges = super::markup::LineEdges::new(
-            (self.y, size.height),
-            (fill, bracket),
-            &drawn.edges,
-            &drawn.order,
-        );
+        let edges = super::markup::LineEdges::new((fill, bracket), &drawn.edges, &drawn.order);
         self.note_comments(line, (place.paragraph, place.index, place.last), &edges);
     }
 
@@ -1892,7 +1990,7 @@ impl Layout<'_> {
             return;
         }
         if line.end != LineEnd::PageBreak {
-            self.next_column();
+            self.break_column();
         } else if !(last && self.holds_page_break(line)) {
             self.start_break_page();
         }
@@ -1930,7 +2028,10 @@ pub(super) fn needed_room(size: &height::LineBox, after: Length, notes: Length) 
 fn face_of(piece: &Piece) -> Option<FaceIndex> {
     match piece {
         Piece::Glyph(g) => (g.sizing != LineSizing::Nothing).then_some(g.face),
-        Piece::Rule { face, .. } | Piece::CheckBox { face, .. } | Piece::Strut(face) => Some(*face),
+        Piece::Rule { face, .. }
+        | Piece::CheckBox { face, .. }
+        | Piece::Strut(face)
+        | Piece::MathStrut(face) => Some(*face),
         Piece::Tab(face) | Piece::LabelTab(face) | Piece::PositionTab(face, _) => *face,
         Piece::LineBreak(_)
         | Piece::PageBreak
@@ -1947,6 +2048,7 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         | Piece::NoteMarkEnd(_)
         | Piece::EndnoteMarkEnd(_)
         | Piece::DropDownEnd(_)
+        | Piece::ScriptPart(_)
         | Piece::Comment(_)
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)

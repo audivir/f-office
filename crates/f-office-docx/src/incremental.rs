@@ -19,13 +19,13 @@ use crate::layout::{
 use crate::numbering::{Numbering, Suffix};
 use crate::pass_loop::{PassDecision, PassLoop};
 use crate::picture::Picture;
-use crate::props::{ListLevel, ListRef, RunProps};
+use crate::props::RunProps;
 use crate::quirks::Quirks;
 use crate::revisions::RevisionKind;
 use crate::sources::SourceIndex;
 use crate::styles::{Styles, TableStyle};
 use crate::table::Table;
-use crate::text::{ScannedNeed, Shaper, ShaperSettings};
+use crate::text::{ScannedNeed, Shaper};
 use crate::text_addresses::StoryParagraphs;
 use crate::text_blocks::{IncrementalTextBlocks, TextBlock};
 use crate::text_map::{TextMap, TextMapDelta};
@@ -158,9 +158,7 @@ pub(crate) fn scan_parsed_font_needs(
         .map(|embedded| fonts.with_embedded(embedded));
     let db = merged.as_ref().unwrap_or(fonts);
     let font_choice = FontChoice::of(db, profile);
-    let shaper_settings =
-        ShaperSettings::of(&parsed.settings, &parsed.quirks, parsed.device.dot_size())
-            .with_template_run_defaults(parsed.styles.template_run_defaults());
+    let shaper_settings = parsed.shaper_settings(profile);
     let shaper = Shaper::new(&font_choice, &parsed.theme, &parsed.table, &shaper_settings);
     let scan = Scan {
         styles: &parsed.styles,
@@ -233,7 +231,7 @@ fn collect_balloon_needs(parsed: &ParsedDocx, shaper: &Shaper<'_>, needs: &mut V
         formats: (parsed.revisions.iter())
             .any(|revision| revision.kind == RevisionKind::FormatChange),
     };
-    for props in balloon_text_props(&parsed.styles, &parsed.quirks, kinds) {
+    for props in balloon_text_props(&parsed.styles, kinds) {
         shaper.collect_run_needs(&props, BALLOON_LABEL, needs);
     }
 }
@@ -360,11 +358,7 @@ fn collect_list_label_needs(
     shaper: &Shaper<'_>,
     out: &mut CollectedNeeds,
 ) {
-    let ilvl = para_props
-        .numbering_level
-        .unwrap_or(ListLevel::FIRST)
-        .index();
-    let list = para_props.numbering.and_then(ListRef::id).zip(ilvl);
+    let list = para_props.list_place();
     let (new, original) = crate::cascade::counted_lists(styles, paragraph, table_style, list);
     let Some(label) = numbering.next_label(new, original) else {
         return;
@@ -521,6 +515,13 @@ fn scan_run_item(
 }
 
 /// Output of one [`IncrementalLayout::step`] slice.
+// Boxing either variant only moves the difference between them, and each slice returns one
+// step that moves once. The lint fires only where pointers are wide enough, so it is allowed,
+// not expected.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "both variants hold about a kilobyte, and their gap varies with the pointer width"
+)]
 pub enum LayoutStep {
     /// Incremental progress while pagination is still running.
     Progress {
@@ -600,7 +601,7 @@ impl IncrementalLayout {
         );
         let initial_text_map = TextMap::from_paragraphs(
             story_paragraphs.clone(),
-            crate::layout::break_texts(&parsed.quirks),
+            crate::layout::text_rules(&parsed.quirks),
         );
         let toc = parsed.body.table_of_contents.as_ref();
         let (initial_text_blocks, text_block_tracker) =
@@ -668,6 +669,7 @@ impl IncrementalLayout {
             file_name: parsed.file_name.as_deref(),
             properties: std::sync::Arc::clone(&parsed.properties),
             zone_minutes: parsed.zone_minutes,
+            decimal_mark: parsed.decimal_mark,
             screen: parsed.screen,
             earlier: std::mem::take(&mut self.earlier),
             balloon_label: parsed.balloon_label,
@@ -678,10 +680,7 @@ impl IncrementalLayout {
             hyphenation_patterns: &parsed.hyphenation_patterns,
         };
         let stories = context.for_stories();
-        let shaper_settings =
-            ShaperSettings::of(&parsed.settings, &parsed.quirks, parsed.device.dot_size())
-                .with_sea_line_break(self.prepared.profile.sea_line_break())
-                .with_template_run_defaults(parsed.styles.template_run_defaults());
+        let shaper_settings = parsed.shaper_settings(&self.prepared.profile);
         let mut layout = if let Some(state) = self.state.take() {
             Layout::from_state(
                 (&context, &stories),
@@ -837,11 +836,16 @@ impl IncrementalLayout {
             note_places: std::mem::take(&mut pass.note_places),
             later_anchors: std::mem::take(&mut pass.later_anchors),
             note_heights: std::mem::take(&mut pass.note_heights),
+            page_moves: std::mem::take(&mut pass.page_moves),
             notes_missed: pass.notes_missed,
             lines: std::mem::take(&mut pass.lines),
             tables: std::mem::take(&mut pass.tables),
+            table_cells: std::mem::take(&mut pass.table_cells),
             warnings: std::mem::take(&mut pass.warnings),
             font_notes: std::mem::take(&mut pass.font_notes),
+            item_sources: std::mem::take(&mut pass.item_sources),
+            languages: std::mem::take(&mut pass.languages),
+            figures: std::mem::take(&mut pass.figures),
         };
         self.pass_loop.merge_final_font_notes(&mut taken);
         let parsed = &mut self.prepared.parsed;
@@ -869,7 +873,7 @@ impl IncrementalLayout {
                 (
                     &parsed.body,
                     &parsed.styles,
-                    (paragraphs, crate::layout::break_texts(&parsed.quirks)),
+                    (paragraphs, crate::layout::text_rules(&parsed.quirks)),
                 ),
                 (html_divs, &font_choice, self.prepared.profile.writer()),
                 (raw_revisions, raw_comments, markup_mode),

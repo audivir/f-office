@@ -8,7 +8,8 @@ use crate::layout::testing::{
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
-    CompoundTableLines, PagePartJunctions, RowBelowHeaders, SplitPartBelowHeaders, TableLines,
+    CantSplitPageRows, CompoundTableLines, PagePartJunctions, RowBelowHeaders,
+    SplitPartBelowHeaders, TableLines,
 };
 
 #[test]
@@ -159,14 +160,16 @@ fn keeps_a_row_that_cannot_split_whole() {
     let rows: &[(&str, &[&str])] = &[("<w:cantSplit/>", &[&format!("{tall}{}", p("z"))])];
     let list = lay_out(&(filler(62) + &table("", &[2000], rows)), NORMAL, None);
     assert_eq!(find(&list, 'z'), (1, 1440 * 1270, base(1440 + 600)));
-    // A row at the top of a page that is taller than the page splits there.
+    // From mode 15, a row at the top of a page that is taller than the page splits there.
     let tall = filler(70);
     let rows: &[(&str, &[&str])] = &[("<w:cantSplit/>", &[&format!("{tall}{}", p("z"))])];
-    let list = lay_out(&table("", &[2000], rows), NORMAL, None);
-    assert_eq!(find(&list, 'z'), (1, 1440 * 1270, base(1440 + 6 * 200)));
+    let list = lay_out(&table("", &[2000], rows), NORMAL, Some(15));
+    let found = find(&list, 'z');
+    assert_eq!((found.0, found.2), (1, base(1440 + 6 * 200)));
     // Below other lines, such a row moves to the next page and splits there.
-    let list = lay_out(&(filler(62) + &table("", &[2000], rows)), NORMAL, None);
-    assert_eq!(find(&list, 'z'), (2, 1440 * 1270, base(1440 + 6 * 200)));
+    let list = lay_out(&(filler(62) + &table("", &[2000], rows)), NORMAL, Some(15));
+    let found = find(&list, 'z');
+    assert_eq!((found.0, found.2), (2, base(1440 + 6 * 200)));
 }
 
 #[test]
@@ -408,7 +411,7 @@ fn wide_header_cell(text: &str) -> String {
     )
 }
 
-/// Lays out a body in the compatibility mode `mode` on the base target with the variant
+/// Lays out a body in the compatibility mode `mode` on the test device with the variant
 /// `below` of the row below repeated header rows.
 fn lay_out_below_headers(body: &str, mode: Option<u32>, below: RowBelowHeaders) -> DisplayList {
     let target = on_base_with(|p| p.with_variant(below));
@@ -522,7 +525,7 @@ fn meets_the_bottom_line_of_the_repeated_header_with_the_part_of_a_split_row() {
     }
 }
 
-/// Lays out a body in the compatibility mode `mode` on the base target, where the row below
+/// Lays out a body in the compatibility mode `mode` on the test device, where the row below
 /// repeated header rows meets the last of them and the part of a split row there keeps the
 /// room of the variant `part`.
 fn lay_out_split_part(body: &str, mode: Option<u32>, part: SplitPartBelowHeaders) -> DisplayList {
@@ -781,9 +784,15 @@ fn fills_each_part_of_a_split_row_on_a_target_that_asks() {
             continue;
         }
         // Each part is filled from the body's top, where the row starts, down to its last line.
-        let twips = |twips: i64| twips * f_office_units::Length::UNITS_PER_TWIP;
-        assert_eq!(first, [(twips(1440), twips(1440 + 64 * 200))]);
-        assert_eq!(second, [(twips(1440), twips(1440 + 36 * 200))]);
+        // The fill's edges lie on the nearest dots.
+        let dot = |twips: i64| {
+            target
+                .0
+                .snap(f_office_units::Length::from_twips(twips).unwrap())
+                .units()
+        };
+        assert_eq!(first, [(dot(1440), dot(1440 + 64 * 200))]);
+        assert_eq!(second, [(dot(1440), dot(1440 + 36 * 200))]);
     }
 }
 
@@ -1054,8 +1063,8 @@ fn moves_the_lines_that_a_merged_cell_carries_to_a_dot_on_a_target_that_does() {
         ("", &[&p("i"), &p("j")]),
     ];
     let mut checked = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).expect("the profile reads");
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().expect("the profile reads");
         let device = profile.device();
         let quirks = profile.quirks();
         if quirks.carried_merge_move != CarriedMergeMove::ToDot {
@@ -1958,8 +1967,8 @@ fn recut_vmerge_keeps_first_line_when_row_is_shorter_than_line() {
 fn on_each_page_target(body: &str, check: impl Fn(&DisplayList, &DisplayList)) {
     use crate::quirks::MergedContentPages;
     let mut checked = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).expect("the profile reads");
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().expect("the profile reads");
         if profile.quirks().merged_content_pages != MergedContentPages::EachPage {
             continue;
         }
@@ -2078,4 +2087,427 @@ fn goes_on_with_a_merged_cell_of_a_table_in_a_cell_over_the_parts_of_its_row() {
         // of the table in the cell.
         assert_eq!(place(next, 'c').0, 0);
     });
+}
+
+#[test]
+fn splits_a_row_taller_than_the_page_that_moves_below_repeated_header_rows() {
+    // 64 lines of 200 twips fit on a page. The header row and the 63 lines of the first row
+    // leave 160 twips on the first page, too little for a line of the second row, which is
+    // taller than a page: it moves to the next page and splits there below the repeated header,
+    // and its last lines go on below the header on the page after it.
+    let first = filler(63);
+    let tall: String = (0..70).map(|_| p("z")).collect();
+    let rows: &[(&str, &[&str])] = &[
+        ("<w:tblHeader/>", &[&p("h")]),
+        ("", &[&first]),
+        ("", &[&tall]),
+    ];
+    let list = lay_out(&table("", &[4000], rows), NORMAL, None);
+    let pages: Vec<usize> = find_all(&list, 'h').iter().map(|h| h.0).collect();
+    assert_eq!(pages, [0, 1, 2]);
+    let tall_pages: Vec<usize> = find_all(&list, 'z').iter().map(|z| z.0).collect();
+    assert_eq!(tall_pages, [vec![1; 63], vec![2; 7]].concat());
+    // On each later page the row's part starts below the header row.
+    let z = find_all(&list, 'z');
+    assert_eq!((z[0].2, z[63].2), (base(1440 + 200), base(1440 + 200)));
+}
+
+/// The rows of a table with a header row of `header` lines `h`, a first row of `first` lines,
+/// a second row of `second` lines `z` with `w:cantSplit`, and a third row of the line `c` when
+/// `third` is set, and the line `n` after the table.
+fn kept_below_headers(header: usize, first: usize, second: usize, third: bool) -> String {
+    let head: String = (0..header).map(|_| p("h")).collect();
+    let first = filler(first);
+    let tall: String = (0..second).map(|_| p("z")).collect();
+    let c = p("c");
+    let head_cells = [head.as_str()];
+    let mut rows: Vec<(&str, &[&str])> = vec![("<w:tblHeader/>", &head_cells)];
+    let first_cells = [first.as_str()];
+    let tall_cells = [tall.as_str()];
+    let third_cells = [c.as_str()];
+    if !first_cells[0].is_empty() {
+        rows.push(("", &first_cells));
+    }
+    rows.push(("<w:cantSplit/>", &tall_cells));
+    if third {
+        rows.push(("", &third_cells));
+    }
+    table("", &[4000], &rows) + &p("n")
+}
+
+fn pages_of(list: &DisplayList, ch: char) -> Vec<usize> {
+    find_all(list, ch).iter().map(|glyph| glyph.0).collect()
+}
+
+/// Lays out `body` in compatibility mode `mode` on a target whose header rows give way to a row
+/// with `w:cantSplit` (`CantSplitPageRows::HeadersGiveWay`).
+fn lay_out_giving_way(body: &str, mode: Option<u32>) -> DisplayList {
+    let target = on_base_with(|p| p.with_variant(CantSplitPageRows::HeadersGiveWay));
+    pass_with(body, (NORMAL, mode), None, Numbering::default(), target).list
+}
+
+#[test]
+fn leaves_the_header_rows_out_above_a_kept_row_whose_rest_does_not_fit_below_them() {
+    // 64 lines of 200 twips fit on a page. The second row, of 70 lines with `w:cantSplit`,
+    // moves to page 2, where its rest does not fit below the header row: the header row stays
+    // out there, and the row starts at the page's top and splits at its foot. Its last 6 lines
+    // fit below the header row on page 3, which repeats above them.
+    let list = lay_out_giving_way(&kept_below_headers(1, 63, 70, false), Some(15));
+    assert_eq!(pages_of(&list, 'h'), [0, 2]);
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 64], vec![2; 6]].concat());
+    let z = find_all(&list, 'z');
+    assert_eq!((z[0].2, z[64].2), (base(1440), base(1440 + 200)));
+    assert_eq!(find(&list, 'n').0, 2);
+}
+
+#[test]
+fn repeats_the_header_rows_above_the_last_part_only_where_it_fits_below_them() {
+    // The row starts page 2 without the header row, and the header row repeats above its last
+    // part where that part fits below it, on page 3 or on page 4, and else stays out there too.
+    for (rows, last, headed) in [
+        (128, 2, false),
+        (130, 3, true),
+        (191, 3, true),
+        (192, 3, false),
+    ] {
+        check_last_part(rows, last, headed);
+    }
+}
+
+/// Checks the pages of a row of `rows` lines with `w:cantSplit` below a header row, whose last
+/// part stands on page `end_page`, below the header row where `headed`.
+fn check_last_part(rows: usize, end_page: usize, headed: bool) {
+    let list = lay_out_giving_way(&kept_below_headers(1, 63, rows, false), Some(15));
+    let headers: &[usize] = if headed { &[0, end_page] } else { &[0] };
+    assert_eq!(pages_of(&list, 'h'), headers, "{rows}");
+    let full = (end_page - 1) * 64;
+    let mut pages: Vec<usize> = (1..end_page).flat_map(|page| [page; 64]).collect();
+    pages.extend(std::iter::repeat_n(end_page, rows - full));
+    assert_eq!(pages_of(&list, 'z'), pages, "{rows}");
+    let top = if headed { 1440 + 200 } else { 1440 };
+    let z = find_all(&list, 'z');
+    assert_eq!(z.get(full).map(|glyph| glyph.2), Some(base(top)), "{rows}");
+    // The paragraph after the table starts the next page where the header rows stayed out or
+    // the page is full.
+    let room = rows - full + usize::from(headed) < 64;
+    assert_eq!(find(&list, 'n').0, end_page + usize::from(!room), "{rows}");
+}
+
+#[test]
+fn keeps_a_row_with_cant_split_whole_below_mode_15() {
+    // Below mode 15 the row with `w:cantSplit` stays whole where it starts and runs over the
+    // page's foot: below the header row that repeats on page 2, and at the top of an empty page.
+    for mode in [Some(14), None] {
+        let list = lay_out_giving_way(&kept_below_headers(1, 63, 70, false), mode);
+        assert_eq!(pages_of(&list, 'h'), [0, 1], "{mode:?}");
+        assert_eq!(pages_of(&list, 'z'), [1; 70], "{mode:?}");
+        assert_eq!(find(&list, 'z').2, base(1440 + 200), "{mode:?}");
+        assert_eq!(find(&list, 'n').0, 2, "{mode:?}");
+    }
+}
+
+#[test]
+fn keeps_a_row_with_cant_split_whole_at_the_top_of_an_empty_page_below_mode_15() {
+    let tall: String = (0..70).map(|_| p("z")).collect();
+    let body = filler(64) + &table("", &[4000], &[("<w:cantSplit/>", &[&tall])]) + &p("n");
+    for mode in [Some(14), None] {
+        let list = lay_out_giving_way(&body, mode);
+        assert_eq!(pages_of(&list, 'z'), [1; 70], "{mode:?}");
+        assert_eq!(find(&list, 'n').0, 2, "{mode:?}");
+    }
+    // In mode 15 the row splits there.
+    let list = lay_out_giving_way(&body, Some(15));
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 64], vec![2; 6]].concat());
+}
+
+#[test]
+fn keeps_a_header_row_alone_at_the_top_of_a_page_above_a_kept_row_that_does_not_fit() {
+    // The header row starts the table at the top of page 1. The row with `w:cantSplit` below
+    // it does not fit there and moves to page 2, where the header row stays out above it.
+    let list = lay_out_giving_way(&kept_below_headers(1, 0, 70, false), Some(15));
+    assert_eq!(pages_of(&list, 'h'), [0, 2]);
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 64], vec![2; 6]].concat());
+    assert_eq!(find(&list, 'z').2, base(1440));
+    assert_eq!(find(&list, 'n').0, 2);
+}
+
+#[test]
+fn starts_a_page_after_a_table_whose_header_rows_stay_out_on_its_last_page() {
+    // A header row of 3 lines leaves 61 lines on a page. The row of 62 lines with
+    // `w:cantSplit` fits on page 2 whole, but not below the header row, which stays out. The
+    // table's next row goes on on page 2 below it, and the line after the table starts page 3.
+    for third in [false, true] {
+        let list = lay_out_giving_way(&kept_below_headers(3, 61, 62, third), Some(15));
+        assert_eq!(pages_of(&list, 'h'), [0; 3], "{third}");
+        assert_eq!(pages_of(&list, 'z'), [1; 62], "{third}");
+        assert_eq!(find(&list, 'z').2, base(1440), "{third}");
+        if third {
+            assert_eq!(
+                find(&list, 'c'),
+                (1, find(&list, 'c').1, base(1440 + 62 * 200))
+            );
+        }
+        assert_eq!(
+            (find(&list, 'n').0, find(&list, 'n').2),
+            (2, base(1440)),
+            "{third}"
+        );
+    }
+}
+
+#[test]
+fn pre_carried_vmerge_aligns_page_part_with_bottom_margin() {
+    use crate::quirks::SplitMergeAlign;
+
+    // 61 filler lines (12,200 twips) leave 760 twips before body_end (12,960 twips).
+    // R0 has trHeight=600 + 120 bottom margin = 720 twips (<= 760); R1 moves whole to page 1.
+    // The vMerge cell has three 240-twip lines (720 + 120 = 840 > 760), so line 3 already
+    // carries during initial layout while lines 1-2 (480 twips) stay on page 0. Free room on
+    // page 0 is 720 - 120 (bottom margin once) - 480 = 120 twips (center: +60, bottom: +120).
+    let line = |ch: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let tbl_pr = r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="120" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#;
+    let r0 = r#"<w:cantSplit/><w:trHeight w:val="600" w:hRule="atLeast"/>"#;
+    let r1 = r#"<w:cantSplit/><w:trHeight w:val="720" w:hRule="atLeast"/>"#;
+    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+
+    for (valign, expected_shift) in [("center", 60), ("bottom", 120)] {
+        let merged = format!(
+            r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/></w:tcPr>{}{}{}"#,
+            line("a"),
+            line("b"),
+            line("c"),
+        );
+        let cont = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+        let body = filler(61)
+            + &table(
+                tbl_pr,
+                &[2000, 2000],
+                &[(r0, &[&merged, &line("x")]), (r1, &[cont, &line("y")])],
+            );
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let (p0_a, p0_b, p1_c, p0_x, p1_y) = (
+            find(&list, 'a'),
+            find(&list, 'b'),
+            find(&list, 'c'),
+            find(&list, 'x'),
+            find(&list, 'y'),
+        );
+        assert_eq!(
+            (p0_a.0, p0_b.0, p1_c.0, p0_x.0, p1_y.0),
+            (0, 0, 1, 0, 1),
+            "{valign}"
+        );
+        assert_eq!(
+            p0_a.2 - p0_x.2,
+            du(expected_shift),
+            "{valign}: a={p0_a:?} x={p0_x:?}"
+        );
+        assert_eq!(p1_c.2, p1_y.2, "{valign}: carried page-1 line stays at top");
+    }
+}
+
+#[test]
+fn continuation_page_of_carried_vmerge_stays_at_top_after_recut() {
+    use crate::quirks::{MergedContentPages, SplitMergeAlign};
+
+    // 3-page vMerge (vAlign=bottom): 62 filler lines (12,400 twips) leave 560 twips on page 0.
+    // Page 0 fits R0 (480 twips) with line 'a' (300 twips -> +180 twips bottom shift); 'b'
+    // carries onto page 1 (300 + 300 > 560). Page 1 fits R1 (12,400 twips) with 41 carried
+    // lines (12,300 twips) and re-cuts the rest ('z') onto page 2 (R2=1,200 twips). Even after
+    // page 1's slice is re-cut at R1's bottom, Word keeps the carried page-1 slice at the top.
+    let line = |ch: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="300" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let mut cell_body = line("a") + &line("b");
+    for _ in 0..45 {
+        cell_body.push_str(&line("m"));
+    }
+    cell_body.push_str(&line("z"));
+    let merged = format!(
+        r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="bottom"/></w:tcPr>{cell_body}"#
+    );
+    let cont = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+    let r0 = r#"<w:cantSplit/><w:trHeight w:val="480" w:hRule="atLeast"/>"#;
+    let r1 = r#"<w:cantSplit/><w:trHeight w:val="12400" w:hRule="atLeast"/>"#;
+    let r2 = r#"<w:cantSplit/><w:trHeight w:val="1200" w:hRule="atLeast"/>"#;
+    let body = filler(62)
+        + &table(
+            "",
+            &[2000, 2000],
+            &[
+                (r0, &[&merged, &line("x")]),
+                (r1, &[cont, &line("y")]),
+                (r2, &[cont, &line("w")]),
+            ],
+        );
+    let target = on_base_with(|p| {
+        p.with_variant(SplitMergeAlign::PagePart)
+            .with_variant(MergedContentPages::EachPage)
+    });
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    )
+    .list;
+    let (p0_a, p1_b, p2_z, p0_x, p1_y) = (
+        find(&list, 'a'),
+        find(&list, 'b'),
+        find(&list, 'z'),
+        find(&list, 'x'),
+        find(&list, 'y'),
+    );
+    assert_eq!((p0_a.0, p1_b.0, p2_z.0, p0_x.0, p1_y.0), (0, 1, 2, 0, 1));
+    assert_eq!(
+        p0_a.2 - p0_x.2,
+        du(180),
+        "page 0 aligns bottom: a={p0_a:?} x={p0_x:?}"
+    );
+    assert_eq!(
+        p1_b.2, p1_y.2,
+        "page 1 continuation stays at top: b={p1_b:?} y={p1_y:?}"
+    );
+}
+
+#[test]
+fn splitting_row_aligns_open_pre_carried_vmerge_with_bottom_margin() {
+    use crate::quirks::SplitMergeAlign;
+
+    // 58 filler lines (11,600 twips) leave 1,360 twips on page 0.
+    // tblCellMar bottom=120: R0 (400 + 120 = 520) fits; R1 splits (3x240=720 + 120 = 840 on
+    // page 0, total 1,360 twips). Col 0 vMerge has 3x480=1,440 > 1,360 so lines 1-2 (960 twips)
+    // stay on page 0 and line 3 carries. Comparing vAlign=bottom against vAlign=top measures the
+    // exact alignment shift: 1,360 - 120 (bottom margin once) - 960 = 280 twips.
+    let line = |ch: &str, h: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="{h}" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let tbl_pr = r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="120" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#;
+    let cont = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+    let r0 = r#"<w:cantSplit/><w:trHeight w:val="400" w:hRule="atLeast"/>"#;
+    let r1_col2 = (0..5).map(|_| line("s", 240)).collect::<String>();
+    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+
+    let run = |valign: &str| {
+        let merged = format!(
+            r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/></w:tcPr>{}{}{}"#,
+            line("a", 480),
+            line("b", 480),
+            line("c", 480),
+        );
+        let body = filler(58)
+            + &table(
+                tbl_pr,
+                &[2000, 2000],
+                &[(r0, &[&merged, &line("x", 240)]), ("", &[cont, &r1_col2])],
+            );
+        pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list
+    };
+    let top_list = run("top");
+    let bot_list = run("bottom");
+    assert_eq!(
+        (
+            find(&bot_list, 'a').0,
+            find(&bot_list, 'b').0,
+            find(&bot_list, 'c').0
+        ),
+        (0, 0, 1)
+    );
+    assert_eq!(
+        find(&bot_list, 'a').2 - find(&top_list, 'a').2,
+        du(280),
+        "bottom shift should equal 280 twips"
+    );
+}
+
+#[test]
+fn nested_table_rewinds_closing_row_alignment_and_aligns_carried_vmerge() {
+    use crate::quirks::SplitMergeAlign;
+
+    // A nested 2-column table inside a splitting outer row has a 2-row vMerge: R0 (640 twips)
+    // fits in 760 twips left on page 0 while closing row R1 (720 twips) moves to page 1.
+    // Rewinding R1's failed trial must undo R1's whole-region alignment (+960 twips), leaving
+    // page 0's kept line aligned within R0 alone (+240 twips vs vAlign=top) for both non-carried
+    // and pre-carried content.
+    let line = |ch: &str, h: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="{h}" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+    for carried in [false, true] {
+        let cell_body = if carried {
+            line("m", 400) + &line("n", 400)
+        } else {
+            line("m", 400)
+        };
+        let run = |valign: &str| {
+            let r0 = format!(
+                r#"<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="640" w:hRule="atLeast"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/><w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/></w:tcPr>{cell_body}</w:tc><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr>"#,
+                line("x", 240)
+            );
+            let r1 = format!(
+                r#"<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="720" w:hRule="atLeast"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr>{}</w:tc></w:tr>"#,
+                line("y", 240)
+            );
+            let inner = format!(
+                r#"<w:tbl><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>{r0}{r1}</w:tbl>"#
+            );
+            let outer = table("", &[3600], &[("", &[&(filler(61) + &inner + &p("z"))])]);
+            pass_with(
+                &outer,
+                (NORMAL, Some(15)),
+                None,
+                Numbering::default(),
+                target,
+            )
+            .list
+        };
+        let top_list = run("top");
+        let bot_list = run("bottom");
+        assert_eq!(
+            (
+                find(&bot_list, 'm').0,
+                find(&bot_list, 'x').0,
+                find(&bot_list, 'y').0
+            ),
+            (0, 0, 1),
+            "carried={carried}"
+        );
+        assert_eq!(
+            find(&bot_list, 'm').2 - find(&top_list, 'm').2,
+            du(240),
+            "carried={carried}: bottom shift inside R0 should equal 240 twips"
+        );
+        if carried {
+            assert_eq!(
+                find(&bot_list, 'n').0,
+                1,
+                "carried second line moves to page 1"
+            );
+        }
+    }
 }

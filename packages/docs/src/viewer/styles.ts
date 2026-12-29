@@ -29,19 +29,19 @@ const VIEWER_FONT =
 
 export const STYLES = `
 :host {
-  --f-office-viewer-back: light-dark(#f7f8fc, #141416);
-  --f-office-viewer-bar: light-dark(#f7f8fc, #141416);
-  --f-office-viewer-raised: light-dark(#ffffff, #232327);
-  --f-office-viewer-ink: light-dark(#1d1d1f, #ecebe8);
-  --f-office-viewer-muted: light-dark(#5a5d68, #b3b2ab);
-  --f-office-viewer-line: light-dark(#dcdfe8, #36363c);
-  --f-office-viewer-hover: light-dark(rgb(29 29 31 / 0.06), rgb(236 235 232 / 0.08));
-  --f-office-viewer-accent: light-dark(#4137c8, #d697ff);
-  --f-office-viewer-pill: light-dark(#ebe7fe, #33295a);
-  --f-office-viewer-pill-ink: light-dark(#2d2591, #ecdfff);
+  --f-office-viewer-back: light-dark(#fafaf9, #0f0e0d);
+  --f-office-viewer-bar: light-dark(#fafaf9, #0f0e0d);
+  --f-office-viewer-raised: light-dark(#ffffff, #1a1918);
+  --f-office-viewer-ink: light-dark(#0f0e0d, #fafaf9);
+  --f-office-viewer-muted: light-dark(#6a6967, #a3a2a0);
+  --f-office-viewer-line: light-dark(#dfdedc, #32312f);
+  --f-office-viewer-hover: light-dark(rgb(15 14 13 / 0.06), rgb(250 250 249 / 0.08));
+  --f-office-viewer-accent: light-dark(#0f0e0d, #fafaf9);
+  --f-office-viewer-pill: light-dark(#e7e6e4, #32312f);
+  --f-office-viewer-pill-ink: light-dark(#0f0e0d, #fafaf9);
   --f-office-viewer-paper: #ffffff;
-  --f-office-viewer-handle: #4137c8;
-  --f-office-viewer-page-line: light-dark(#d9dce5, #3c3c42);
+  --f-office-viewer-handle: #0f0e0d;
+  --f-office-viewer-page-line: light-dark(#dfdedc, #3c3b39);
   --f-office-viewer-selection: #a8c7fa;
   --f-office-viewer-match: #fde293;
   --f-office-viewer-current-match: #f9ab00;

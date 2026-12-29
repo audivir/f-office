@@ -3,7 +3,7 @@ slug: "rust"
 title: "Rust Library"
 description: "Embed F-Office in Rust services to lay out Word documents, inspect warnings, and export PDF or raster page images."
 section: "SDKs"
-order: 6
+order: 7
 ---
 
 `f-office` is the Rust library of F-Office. A Rust program uses it to lay out Word documents and write their pages as PDF or as page images, and it can edit documents too. Each result comes with a list of warnings, for example when the library used another font than the one that the document asks for. The library has no C dependencies and needs no other office program on the machine.

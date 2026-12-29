@@ -6,13 +6,12 @@ use f_office_units::Length;
 use f_office_units::scale::LINE;
 
 use crate::body::InlineDrawing;
-use crate::layout::{Layout, decisions};
+use crate::layout::Layout;
 use crate::lines::{DrawingIndex, Line, Piece};
 use crate::params;
 use crate::props::LineSpacing;
 
 use super::height::LineBox;
-use super::height::holds_glyph_besides_white_space;
 
 /// The room above and below the shape's bottom, and its twip-rounded painted height.
 pub(super) struct Room {
@@ -29,7 +28,7 @@ impl Layout<'_> {
         rule: LineSpacing,
         size: &LineBox,
     ) -> Option<Length> {
-        self.anchor_line(line, rule)
+        self.anchor_line(rule)
             .then(|| self.single_bottom(line, rule, size))
     }
 
@@ -82,16 +81,12 @@ impl Layout<'_> {
     }
 
     /// Whether an outlined VML shape is placed from the bottom of its outline's room on this
-    /// line: automatic spacing at least single, without a document grid, and without text
-    /// (`VmlObjectSize::TakesAnchorStrokeRoom`) or with or without it (`TakesStrokeRoom`). On
+    /// line: automatic spacing at least single, without a document grid, with or
+    /// without text (`VmlObjectSize::TakesStrokeRoom`). On
     /// other lines it stands on the line as other drawings do.
-    pub(super) fn anchor_line(&self, line: &Line, rule: LineSpacing) -> bool {
-        decisions::anchor_stroke_room(&self.context.quirks, line).is_some_and(|line| {
-            self.grid_pitch.is_none()
-                && matches!(rule, LineSpacing::Auto(n) if n >= LINE)
-                && (decisions::outline_stroke_room(&self.context.quirks, line).is_some()
-                    || !holds_glyph_besides_white_space(line))
-        })
+    pub(super) fn anchor_line(&self, rule: LineSpacing) -> bool {
+        // quirk: VmlObjectSize::TakesStrokeRoom (src/quirks.rs)
+        self.grid_pitch.is_none() && matches!(rule, LineSpacing::Auto(n) if n >= LINE)
     }
 
     /// The room down of the outlined VML shape at `index` ([`Self::stroke_weight`]). Other
@@ -109,7 +104,7 @@ impl Layout<'_> {
         &self,
         drawing: &InlineDrawing,
     ) -> Option<(Length, Length)> {
-        let drawing = decisions::outline_stroke_room(&self.context.quirks, drawing)?;
+        // quirk: VmlObjectSize::TakesStrokeRoom (src/quirks.rs)
         let weight = self.stroke_weight(drawing)?;
         Some((
             stroke_side(drawing.width, weight),
@@ -117,28 +112,19 @@ impl Layout<'_> {
         ))
     }
 
-    /// The weight of the outline of `drawing` where it takes the room of its outline: an
-    /// empty VML rectangle or custom path with an anchor lock (`VmlObjectSize::TakesAnchorStrokeRoom`),
-    /// or each VML rectangle, oval, rounded rectangle, and custom path, empty or with a text box
-    /// (`TakesStrokeRoom`), whose outline is wider than nothing.
+    /// The weight of the outline of `drawing` where it takes the room of its outline: each
+    /// VML rectangle, oval, rounded rectangle, and custom path, empty or with a text box
+    /// (`VmlObjectSize::TakesStrokeRoom`), whose outline is wider than nothing.
     fn stroke_weight(&self, drawing: &InlineDrawing) -> Option<Length> {
-        let quirks = &self.context.quirks;
-        let drawing = decisions::anchor_stroke_room(quirks, drawing)?;
         let look = drawing.shape.look.as_ref()?;
-        // Whether the shape takes the room, and whether it takes it with a text box too.
-        let (shape, with_text) = match decisions::outline_stroke_room(quirks, &look.geometry) {
-            // A VML shape other than a horizontal rule drops on its line.
-            Some(
-                Geometry::Rect | Geometry::Ellipse | Geometry::RoundRect(_) | Geometry::Custom(_),
-            ) => (drawing.drops, true),
-            Some(_) => (false, true),
-            None => (
-                drawing.anchor_locked
-                    && matches!(look.geometry, Geometry::Rect | Geometry::Custom(_)),
-                false,
-            ),
-        };
-        if !shape || !(with_text || drawing.shape.blocks.is_empty()) {
+        // A VML shape other than a horizontal rule drops on its line.
+        // quirk: VmlObjectSize::TakesStrokeRoom (src/quirks.rs)
+        if !drawing.drops
+            || !matches!(
+                look.geometry,
+                Geometry::Rect | Geometry::Ellipse | Geometry::RoundRect(_) | Geometry::Custom(_)
+            )
+        {
             return None;
         }
         let (_, _, weight) = look.line(&self.shaper.theme().shapes)?;
@@ -175,7 +161,7 @@ fn stroke_room(height: Length, weight: Length) -> Room {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::testing::{NORMAL, find, on_base, on_base_with, pass_with, shape_top};
+    use crate::layout::testing::{NORMAL, find, on_base_with, pass_with, shape_top};
     use crate::numbering::Numbering;
     use crate::quirks::{VmlObjectSize, VmlShapeTop};
 
@@ -204,63 +190,24 @@ mod tests {
     }
 
     #[test]
-    fn gives_an_anchor_locked_vml_rectangle_room_for_its_outline() {
-        let body = |lock: &str| {
-            format!(
-                r#"<w:p><w:pPr><w:spacing w:line="240" w:after="0"/></w:pPr><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word"><v:rect style="width:100pt;height:30pt" filled="f" strokeweight="2.4pt">{lock}</v:rect></w:pict></w:r></w:p><w:p><w:r><w:t>a</w:t></w:r></w:p>"#
-            )
-        };
-        let plain = on_base();
-        let with_room =
-            on_base_with(|p| p.with_variant(crate::quirks::VmlObjectSize::TakesAnchorStrokeRoom));
-        let pass = |lock: &str, target| {
-            pass_with(
-                &body(lock),
-                (NORMAL, Some(15)),
-                None,
-                Numbering::default(),
-                target,
-            )
-        };
-        let lock = "<w10:anchorlock/>";
-        let sized = pass(lock, plain);
-        let stroked = pass(lock, with_room);
-        // A 30 pt box with a 2.4 pt outline takes 1.5 + 31.5 pt, rather than 30 pt.
-        let three_pt = 3 * Length::UNITS_PER_POINT;
-        assert_eq!(
-            (stroked.lines[0].height - sized.lines[0].height).units(),
-            three_pt
-        );
-        assert_eq!(
-            (stroked.lines[1].top - sized.lines[1].top).units(),
-            three_pt
-        );
-        assert_eq!(
-            shape_top(&stroked.list) - shape_top(&sized.list),
-            three_pt / 2
-        );
-        // A rectangle without an anchor lock takes the same place and room on both targets.
-        assert_eq!(pass("", plain).list, pass("", with_room).list);
-    }
-
-    #[test]
     fn gives_each_outlined_vml_shape_room_for_its_outline_across_and_down() {
-        let body = |lock: &str| {
+        let body = |outline: &str, lock: &str| {
             format!(
-                r#"<w:p><w:pPr><w:spacing w:line="240" w:after="0"/></w:pPr><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word"><v:rect style="width:100pt;height:30pt" filled="f" strokeweight="2.4pt">{lock}</v:rect></w:pict></w:r><w:r><w:t>b</w:t></w:r></w:p><w:p><w:r><w:t>a</w:t></w:r></w:p>"#
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:after="0"/></w:pPr><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word"><v:rect style="width:100pt;height:30pt" fillcolor="F2F2F2" {outline}>{lock}</v:rect></w:pict></w:r><w:r><w:t>b</w:t></w:r></w:p><w:p><w:r><w:t>a</w:t></w:r></w:p>"#
             )
         };
-        let pass = |lock: &str, size| {
+        let pass = |outline: &str, lock: &str| {
             pass_with(
-                &body(lock),
+                &body(outline, lock),
                 (NORMAL, Some(15)),
                 None,
                 Numbering::default(),
-                on_base_with(|p| p.with_variant(size)),
+                on_base_with(|p| p.with_variant(VmlObjectSize::TakesStrokeRoom)),
             )
         };
-        let sized = pass("", VmlObjectSize::TakesAnchorStrokeRoom);
-        let stroked = pass("", VmlObjectSize::TakesStrokeRoom);
+        let outline = r#"strokeweight="2.4pt""#;
+        let sized = pass(r#"stroked="f""#, "");
+        let stroked = pass(outline, "");
         // A 100 by 30 pt box with a 2.4 pt outline takes 1.5 + 101.25 pt across and
         // 1.5 + 31.5 pt down, also without an anchor lock and with text on its line.
         let points = |hundredths: i64| hundredths * Length::UNITS_PER_POINT / 100;
@@ -272,12 +219,14 @@ mod tests {
             find(&stroked.list, 'b').1 - find(&sized.list, 'b').1,
             points(275)
         );
-        // It stands at the top left corner of its room, within the dot (0.12 pt) to which the
-        // taller line's baseline rounds.
+        // The box stands where the box without an outline stands, and its outline reaches half
+        // its weight above it, within the dot (0.12 pt) to which the taller line's baseline
+        // rounds.
         let dot = points(12);
-        assert!((shape_top(&stroked.list) - shape_top(&sized.list)).abs() <= dot);
+        let above = shape_top(&sized.list) - shape_top(&stroked.list);
+        assert!((above - points(120)).abs() <= dot, "{above}");
         // With an anchor lock it stands half its outline lower, placed from the room's bottom.
-        let locked = pass("<w10:anchorlock/>", VmlObjectSize::TakesStrokeRoom);
+        let locked = pass(outline, "<w10:anchorlock/>");
         assert_eq!(locked.lines[0].height, stroked.lines[0].height);
         let lower = shape_top(&locked.list) - shape_top(&stroked.list);
         assert!((lower - points(150)).abs() <= dot, "{lower}");
@@ -298,18 +247,22 @@ mod tests {
     #[test]
     fn gives_an_outlined_vml_text_box_room_for_its_outline() {
         // A text box shape 200 by 30.3 pt with the default outline of 0.75 pt.
-        let body = r##"<w:p><w:pPr><w:spacing w:line="240" w:after="0"/></w:pPr><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape type="#_x0000_t202" style="width:200pt;height:30.3pt" fillcolor="#F2F2F2" strokecolor="#404040"><v:textbox><w:txbxContent><w:p><w:r><w:t>b</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p><w:p><w:r><w:t>a</w:t></w:r></w:p>"##;
-        let pass = |size| {
+        let body = |outline: &str| {
+            format!(
+                r##"<w:p><w:pPr><w:spacing w:line="240" w:after="0"/></w:pPr><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape type="#_x0000_t202" style="width:200pt;height:30.3pt" fillcolor="#F2F2F2" {outline}><v:textbox><w:txbxContent><w:p><w:r><w:t>b</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p><w:p><w:r><w:t>a</w:t></w:r></w:p>"##
+            )
+        };
+        let pass = |outline: &str| {
             pass_with(
-                body,
+                &body(outline),
                 (NORMAL, Some(15)),
                 None,
                 Numbering::default(),
-                on_base_with(|p| p.with_variant(size)),
+                on_base_with(|p| p.with_variant(VmlObjectSize::TakesStrokeRoom)),
             )
         };
-        let sized = pass(VmlObjectSize::TakesAnchorStrokeRoom);
-        let stroked = pass(VmlObjectSize::TakesStrokeRoom);
+        let sized = pass(r#"stroked="f""#);
+        let stroked = pass(r##"strokecolor="#404040""##);
         // It takes 0.75 + 30.75 pt down, rather than 30.3 pt, and the line after it moves down
         // by the difference.
         let dots = 120 * Length::UNITS_PER_POINT / 100 / Length::UNITS_PER_DOT;
@@ -333,14 +286,7 @@ mod tests {
                 .list,
             )
         };
-        let exact = top(VmlShapeTop::Exact);
         let rounded = top(VmlShapeTop::NearestTwip);
-        assert_ne!(exact % Length::UNITS_PER_TWIP, 0, "{exact}");
-        assert_eq!(
-            rounded,
-            Length::from_units(exact)
-                .nearest_whole(Length::UNITS_PER_TWIP)
-                .units()
-        );
+        assert_eq!(rounded % Length::UNITS_PER_TWIP, 0, "{rounded}");
     }
 }

@@ -275,7 +275,7 @@ fn reads_vml_picture_color_effects_in_word_pipeline_order() {
     let floating = read_floating(&mut PartReader::new(&washed), washed.root().unwrap()).unwrap();
     assert_eq!(
         floating.picture.unwrap().color,
-        ImageColor::from_effects(vec![ColorEffect::Luminance {
+        ImageColor::from_vml_effects(vec![ColorEffect::Luminance {
             bright: 70_002,
             contrast: -70_000,
         }])
@@ -289,7 +289,7 @@ fn reads_vml_picture_color_effects_in_word_pipeline_order() {
         read_floating(&mut PartReader::new(&combined), combined.root().unwrap()).unwrap();
     assert_eq!(
         floating.picture.unwrap().color,
-        ImageColor::from_effects(vec![
+        ImageColor::from_vml_effects(vec![
             ColorEffect::Gray709,
             ColorEffect::Luminance {
                 bright: 40_000,
@@ -1373,6 +1373,32 @@ fn reads_unitless_and_emu_vml_stroke_weights_in_emus() {
 }
 
 #[test]
+fn reads_vml_stroke_dashstyle_and_endcap_and_inherits_from_shapetype() {
+    let has_dash = |xml: &str| {
+        let doc = parse(xml);
+        let shape = read_floating(&mut PartReader::new(&doc), doc.root().unwrap()).unwrap();
+        shape.look.unwrap().has_line_dash(&ShapeTheme::default())
+    };
+    assert!(has_dash(
+        r#"<v:oval style="position:absolute;width:40pt;height:20pt"><v:stroke dashstyle="1 1" endcap="round"/></v:oval>"#
+    ));
+    assert!(has_dash(
+        r#"<v:line from="0pt,0pt" to="100pt,0pt" style="position:absolute"><v:stroke dashstyle="dash"/></v:line>"#
+    ));
+    assert!(!has_dash(
+        r#"<v:line from="0pt,0pt" to="100pt,0pt" style="position:absolute"><v:stroke dashstyle="solid"/></v:line>"#
+    ));
+
+    // Inherit dashstyle from v:shapetype, and override back to solid on the shape's own v:stroke.
+    assert!(has_dash(
+        r##"<v:shapetype id="_x0000_t_d" path="m,l,100r100,l100,xe"><v:stroke dashstyle="3 1"/></v:shapetype><v:shape type="#_x0000_t_d" style="position:absolute;width:50pt;height:20pt"/>"##
+    ));
+    assert!(!has_dash(
+        r##"<v:shapetype id="_x0000_t_d" path="m,l,100r100,l100,xe"><v:stroke dashstyle="3 1"/></v:shapetype><v:shape type="#_x0000_t_d" style="position:absolute;width:50pt;height:20pt"><v:stroke dashstyle="solid"/></v:shape>"##
+    ));
+}
+
+#[test]
 fn reads_the_corners_of_a_rounded_rectangle() {
     let doc = parse(
         r#"<v:roundrect arcsize="10923f" style="position:absolute;width:10pt;height:10pt"/>"#,
@@ -2449,5 +2475,7 @@ fn inline_vml_rotation_swaps_placement_box_in_45_to_135_quadrants() {
         assert_eq!((inline.left, inline.top), (pt(-35), pt(35)));
     }
     let r90 = read_rot(90);
-    assert_eq!((r90.width, r90.height), (pt(50), pt(120)));
+    // The room is the nearest whole pixels of 0.75 pt, 50.25 pt across.
+    let across = pt(201).div_round(4);
+    assert_eq!((r90.width, r90.height), (across, pt(120)));
 }

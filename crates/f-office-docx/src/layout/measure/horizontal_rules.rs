@@ -21,6 +21,9 @@ pub(super) enum RuleRoom {
     /// No room yet: a table measures the content of the rule's cell to choose the cell's width.
     #[default]
     Open,
+    /// As [`Self::Open`], in a cell whose grid columns give its content this width, which an
+    /// equation array that fills its column takes.
+    Cell(Length),
     /// The width between the paragraph's indents in its column, which the rule takes on its
     /// line, and in the column of its page, whose share (`o:hrpct`) the rule's shape takes. In a
     /// table cell the two differ.
@@ -55,14 +58,14 @@ impl Layout<'_> {
         rule: HorizontalRule,
     ) -> Option<Rc<InlineDrawing>> {
         let (width, line) = match (rule.width, self.measured.rule_room) {
-            (RuleWidth::Share(_), RuleRoom::Open) => return None,
+            (RuleWidth::Share(_), RuleRoom::Open | RuleRoom::Cell(_)) => return None,
             (RuleWidth::Share(share), RuleRoom::Line { line, page }) => {
                 let part = page.checked_mul(share).map_or(page, |part| {
                     part.div_round(params::HORIZONTAL_RULE_WHOLE_SHARE)
                 });
                 (part, Some(line))
             }
-            (RuleWidth::Written(width), RuleRoom::Open) => (width, None),
+            (RuleWidth::Written(width), RuleRoom::Open | RuleRoom::Cell(_)) => (width, None),
             (RuleWidth::Written(width), RuleRoom::Line { line, .. }) => (width, Some(line)),
         };
         // The rule is at least one dot wide.
@@ -99,7 +102,6 @@ mod tests {
     };
     use crate::numbering::Numbering;
     use crate::params;
-    use crate::profile::Profile;
     use crate::quirks::{CellClip, HorizontalRuleRoom, ObjectLineMultiple};
 
     /// Lays out `body` without a compatibility mode, on a target that lays out a horizontal rule
@@ -214,8 +216,8 @@ mod tests {
 
     #[test]
     fn a_rule_on_a_line_of_at_least_spacing_stands_at_the_bottom_of_its_line() {
-        let own_line = crate::Target::all()
-            .map(|target| Profile::of(target).unwrap())
+        let own_line = crate::profile::testing::Machine::all()
+            .map(|target| target.profile().unwrap())
             .filter(|profile| profile.quirks().horizontal_rule_room == HorizontalRuleRoom::OwnLine)
             .collect::<Vec<_>>();
         assert_ne!(

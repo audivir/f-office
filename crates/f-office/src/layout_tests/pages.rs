@@ -303,6 +303,15 @@ fn balanced(top: &str, items: &str) -> Vec<(f64, f64, String)> {
 
 /// The same with the columns that `columns` writes.
 fn balanced_in(columns: &str, top: &str, items: &str) -> Vec<(f64, f64, String)> {
+    balanced_with("", (columns, top), items)
+}
+
+/// The same in a document of the settings `settings`.
+fn balanced_with(
+    settings: &str,
+    (columns, top): (&str, &str),
+    items: &str,
+) -> Vec<(f64, f64, String)> {
     let continuous = r#"<w:type w:val="continuous"/>"#;
     let end = |cols: &str| format!("<w:sectPr>{continuous}{SECTION}{cols}</w:sectPr>");
     let first = para("Top").replacen("<w:p>", &format!("<w:p><w:pPr>{top}{}</w:pPr>", end("")), 1);
@@ -311,7 +320,7 @@ fn balanced_in(columns: &str, top: &str, items: &str) -> Vec<(f64, f64, String)>
         end(columns),
         para("Bottom")
     );
-    let mut pages = placed(&render(&docx(&body, &[], "")));
+    let mut pages = placed(&render(&docx(&body, &[], settings)));
     assert_eq!(pages.len(), 1, "{pages:?}");
     pages.remove(0)
 }
@@ -408,7 +417,7 @@ fn keeps_the_space_before_of_a_paragraph_at_the_top_of_a_column() {
 #[test]
 fn ends_balanced_columns_at_a_limit_that_grows_by_the_smallest_line() {
     // Five lines of 12 pt and two of 8 pt. At the mean height, the last small line fits in
-    // no column. The limit grows by a small line, rounded up to whole points: the first
+    // no column. From mode 15, the limit grows by a small line, rounded up to whole points: the first
     // column still cannot take the fourth line, and the second column holds four lines and
     // ends below the first.
     let mut items: String = (1..6)
@@ -416,7 +425,8 @@ fn ends_balanced_columns_at_a_limit_that_grows_by_the_smallest_line() {
         .collect();
     items.push_str(&sized("Item 6", 16, ""));
     items.push_str(&sized("Item 7", 16, ""));
-    let page = balanced("", &items);
+    let mode = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+    let page = balanced_with(mode, (TWO_COLUMNS, ""), &items);
     let at = |text: &str| page.iter().find(|r| r.2 == text).unwrap().clone();
     assert!((at("Item 3").0 - 36.0).abs() < 0.25, "{page:?}");
     assert!((at("Item 4").0 - 159.0).abs() < 0.25, "{page:?}");
@@ -989,7 +999,8 @@ fn starts_sections_on_new_pages_with_their_own_settings() {
         .iter()
         .map(|p| (points(p.width().units()), points(p.height().units())))
         .collect();
-    assert_eq!(sizes, [(300.0, 199.92), (199.92, 300.0)]);
+    // 200 pt is 1,666.67 dots of 1/600 inch, which the writer rounds to 1,667.
+    assert_eq!(sizes, [(300.0, 200.04), (200.04, 300.0)]);
     // The second section keeps the first one's footer, and its pages count on.
     assert_eq!(page_texts(&list), [["A", "5"], ["B", "6"]]);
     // An odd-page section after page 5 leaves page 6 blank, without its footer.
@@ -1142,17 +1153,14 @@ fn draws_page_borders_from_the_page_edge_or_around_the_text() {
         );
         fills(&render(&docx(&body, &[], "")))
     };
-    // From the page edge: the top line's outer edge lies 10 pt down, and it is 2 pt thick, each
-    // on the nearest device dot of 0.24 pt: 10.08 pt and 1.92 pt.
+    // From the page edge: the top line's outer edge lies 10 pt down, and it is 2 pt thick. The
+    // space goes down to whole device dots of 0.24 pt, 9.84 pt, and the line to the nearest,
+    // 1.92 pt.
     let rects = page(r#"w:offsetFrom="page""#);
     let red = rects.iter().find(|r| r.4 == [255, 0, 0]).unwrap();
-    assert_eq!((red.0, red.1, red.3), (4.08, 10.08, 1.92), "{rects:?}");
+    assert_eq!((red.0, red.1, red.3), (3.84, 9.84, 1.92), "{rects:?}");
     let black = rects.iter().find(|r| r.4 == [0, 0, 0]).unwrap();
-    assert_eq!(
-        (black.0, black.1, black.2),
-        (4.08, 10.08, 0.96),
-        "{rects:?}"
-    );
+    assert_eq!((black.0, black.1, black.2), (3.84, 9.84, 0.96), "{rects:?}");
     // From the text: the lines lie outside the margins of 36 pt by their space and width. The
     // double left border is two lines of 1 pt with a gap of 1 pt, 3 pt in all (3.12 pt on the
     // device), and its outer edge 28.88 pt goes to 28.8 pt.
@@ -1352,16 +1360,13 @@ fn fills_every_page_with_the_page_color_under_its_text() {
         let Some(Item::Rect(first)) = page.items().first() else {
             panic!("{:?}", page.items().first());
         };
-        assert_eq!(
-            (first.x, first.y, first.color),
-            (
-                f_office_units::Length::ZERO,
-                f_office_units::Length::ZERO,
-                navy
-            )
-        );
+        assert_eq!((first.x, first.color), (f_office_units::Length::ZERO, navy));
+        // The color covers the page, but for the part of a dot by which the writer rounds a side
+        // of the page up.
+        let dot = f_office_units::Length::from_units(f_office_units::Length::UNITS_PER_INCH / 600);
+        assert_eq!(first.y, f_office_units::Length::ZERO);
         assert!(
-            first.width >= page.width() && first.height >= page.height(),
+            first.width + dot > page.width() && first.height + dot > page.height(),
             "{first:?}"
         );
     }

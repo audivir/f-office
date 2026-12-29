@@ -172,6 +172,13 @@ pub(crate) fn ordinary(ch: char) -> bool {
         || delimiter(ch))
 }
 
+/// Whether a slanted glyph before `ch` drops its `MATH` italic correction inside an equation:
+/// ordinary characters except ASCII `^`, `_`, and `~`, which keep the correction in Word for
+/// Windows even though they remain ordinary for PDF text-object grouping (`EquationKind::of`).
+pub(crate) fn drops_italic_correction(ch: char) -> bool {
+    ordinary(ch) && !matches!(ch, '^' | '_' | '~')
+}
+
 /// Whether the character `ch` is of the math classes open, close, fence or punctuation, such as
 /// `(`, `]`, `|` and `,`.
 fn delimiter(ch: char) -> bool {

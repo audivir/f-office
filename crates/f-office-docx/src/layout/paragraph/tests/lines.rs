@@ -245,7 +245,7 @@ fn skips_east_asian_auto_space_around_header_and_footer_page_fields() {
 }
 
 /// How far `b` lies from `a` in a filled justified line that starts with `a`, a no-break space
-/// and `b`, laid out with `styles` in compatibility `mode` on the base target with the variant
+/// and `b`, laid out with `styles` in compatibility `mode` on the test device with the variant
 /// `share`.
 fn no_break_gap(styles: &str, mode: u32, share: NoBreakSpaceShare) -> i64 {
     no_break_gap_after(r#"<w:r><w:t xml:space="preserve">a"#, styles, mode, share)
@@ -270,41 +270,38 @@ fn no_break_gap_after(start: &str, styles: &str, mode: u32, share: NoBreakSpaceS
 
 #[test]
 fn stretches_a_no_break_space_below_mode_15_with_east_asian_run_defaults() {
-    use NoBreakSpaceShare::{EastAsianDefaults, None as Kept};
+    use NoBreakSpaceShare::EastAsianDefaults;
     let east_asian = run_defaults(&format!(r#"<w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/>"#));
     let latin = run_defaults(r#"<w:rFonts w:eastAsia="Fake Sans"/>"#);
     let template = format!("<w:docDefaults><w:pPrDefault/></w:docDefaults>{NORMAL}");
     for styles in [east_asian.as_str(), &template] {
-        let kept = no_break_gap(styles, 12, Kept);
+        // From mode 15 the no-break space keeps its width.
+        let kept = no_break_gap(styles, 15, EastAsianDefaults);
         assert!(no_break_gap(styles, 12, EastAsianDefaults) > kept);
         assert!(no_break_gap(styles, 14, EastAsianDefaults) > kept);
-        // From mode 15 the no-break space keeps its width.
-        assert_eq!(
-            no_break_gap(styles, 15, EastAsianDefaults),
-            no_break_gap(styles, 15, Kept)
-        );
     }
     // A Latin face in the East Asian slot, and run defaults without one, keep its width too.
     for styles in [latin.as_str(), NORMAL] {
         assert_eq!(
             no_break_gap(styles, 12, EastAsianDefaults),
-            no_break_gap(styles, 12, Kept)
+            no_break_gap(styles, 15, EastAsianDefaults)
         );
     }
 }
 
 #[test]
 fn keeps_the_width_of_a_no_break_space_that_starts_a_text_object() {
-    use NoBreakSpaceShare::{EastAsianDefaults, None as Kept};
+    use NoBreakSpaceShare::EastAsianDefaults;
     let template = format!("<w:docDefaults><w:pPrDefault/></w:docDefaults>{NORMAL}");
-    let gap = |start: &str, share| no_break_gap_after(start, &template, 12, share);
-    let kept = gap(r#"<w:r><w:t xml:space="preserve">a"#, Kept);
+    let gap = |start: &str, mode| no_break_gap_after(start, &template, mode, EastAsianDefaults);
+    // From mode 15 no no-break space stretches.
+    let kept = gap(r#"<w:r><w:t xml:space="preserve">a"#, 15);
     // A run with another revision ID starts a text object at the no-break space.
     let apart = r#"<w:r><w:t>a</w:t></w:r><w:r w:rsidR="00100001"><w:t xml:space="preserve">"#;
-    assert_eq!(gap(apart, EastAsianDefaults), kept);
+    assert_eq!(gap(apart, 12), kept);
     // A run written as the one before continues its text object.
     let alike = r#"<w:r><w:t>a</w:t></w:r><w:r><w:t xml:space="preserve">"#;
-    assert!(gap(alike, EastAsianDefaults) > kept);
+    assert!(gap(alike, 12) > kept);
 }
 
 #[test]
@@ -808,7 +805,7 @@ fn grid_section(pitch: u32) -> String {
     )
 }
 
-/// The base target with the quirks that place grid lines of multiple spacing below a space
+/// The test device with the quirks that place grid lines of multiple spacing below a space
 /// before: lengths of whole twips at the nearest 1/4096 pt, single lines and lines of multiple
 /// spacing in rounded parts, the tops of steps by the cursor's sum, and the pitch entered as
 /// `unit`.
@@ -1003,12 +1000,13 @@ fn adds_the_heights_of_lines_of_faces_of_2048_units_per_em_in_the_targets_unit()
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let unit = profile.quirks().line_height_unit;
         let dot = profile.device_dot().units();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1064,8 +1062,8 @@ fn adds_a_list_labels_rise_in_whole_4096ths_where_the_target_holds_heights_in_th
     let whole = 63_488 * 3_175;
     let exact = 126_975 * 3_175 / 2;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let unit = profile.quirks().line_height_unit;
         seen.push(unit);
         if unit != LineHeightUnit::Whole4096ths {
@@ -1093,15 +1091,23 @@ fn adds_a_list_labels_rise_in_whole_4096ths_where_the_target_holds_heights_in_th
 
 /// The baseline of the first glyph of each glyph run on the first page of `package`, laid out
 /// for `target` with the faces of 2,048 units per em.
-fn first_page_baselines(package: &f_office_opc::Package, target: crate::Target) -> Vec<i64> {
+fn first_page_baselines(
+    package: &f_office_opc::Package,
+    target: crate::profile::testing::Machine,
+) -> Vec<i64> {
     page_baselines(package, target, 0)
 }
 
 /// The baseline of the first glyph of each glyph run on the page `page` of `package`, laid out
 /// for `target` with the faces of 2,048 units per em.
-fn page_baselines(package: &f_office_opc::Package, target: crate::Target, page: usize) -> Vec<i64> {
+fn page_baselines(
+    package: &f_office_opc::Package,
+    target: crate::profile::testing::Machine,
+    page: usize,
+) -> Vec<i64> {
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
+        overrides: target.overrides(),
         ..crate::Options::default()
     };
     let list = crate::layout(package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1132,13 +1138,11 @@ fn spaced_exact_lines_centre_between_rounded_before_and_after_in_body_and_cells(
     );
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let target = crate::Target::default();
-    let dot = crate::profile::Profile::of(target)
-        .unwrap()
-        .device_dot()
-        .units();
+    let target = crate::profile::testing::Machine::Word;
+    let dot = target.profile().unwrap().device_dot().units();
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration: target.configuration(),
+        overrides: target.overrides(),
         ..crate::Options::default()
     };
     let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1200,8 +1204,8 @@ fn adds_lengths_of_whole_twips_down_the_page_in_the_targets_unit() {
                 (line * twip, after * twip)
             }
         };
-        for target in crate::Target::all() {
-            let profile = crate::profile::Profile::of(target).unwrap();
+        for target in crate::profile::testing::Machine::all() {
+            let profile = target.profile().unwrap();
             let unit = profile.quirks().twip_length_unit;
             let dot = profile.device_dot().units();
             // A spaced exact line rounds its top and its height on their own where the target
@@ -1254,11 +1258,11 @@ fn stack_moves(top: i64, (first, line): (i64, i64), dot: i64, count: i64) -> Vec
 /// target's unit, in which a line is `parts` parts of 1/4096 pt, and returns the unit.
 fn check_long_stack(
     package: &f_office_opc::Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
     (twips, parts, count): (i64, i64, i64),
 ) -> crate::quirks::TwipLengthUnit {
     use crate::quirks::{ExactBaseline, TwipLengthUnit};
-    let profile = crate::profile::Profile::of(target).unwrap();
+    let profile = target.profile().unwrap();
     let quirks = profile.quirks();
     let dot = profile.device_dot().units();
     let height = twips * Length::UNITS_PER_TWIP;
@@ -1314,7 +1318,7 @@ fn carries_a_long_sum_of_lengths_of_whole_twips_across_half_a_dot() {
         let bytes = crate::tests::package(&body, "", page);
         let package =
             f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-        for target in crate::Target::all() {
+        for target in crate::profile::testing::Machine::all() {
             seen.push(check_long_stack(&package, target, case));
         }
     }
@@ -1340,8 +1344,8 @@ fn starts_the_twips_rest_again_on_the_page_of_a_new_section() {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP * 512;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let unit = profile.quirks().twip_length_unit;
         let dot = profile.device_dot().units();
         let line = match unit {
@@ -1378,8 +1382,8 @@ fn carries_the_twips_rest_past_a_line_of_whole_4096ths() {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP * 512 + 5_000 * 3_175;
     let mut tested = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.twip_length_unit != TwipLengthUnit::Nearest4096ths
             || quirks.line_height_unit != LineHeightUnit::Whole4096ths
@@ -1446,8 +1450,8 @@ fn carries_the_height_rest_from_row_to_row_of_a_table() {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let top = 1440 * Length::UNITS_PER_TWIP * 512;
     let mut tested = 0;
-    for target in crate::Target::all() {
-        let profile = crate::profile::Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let quirks = profile.quirks();
         if quirks.twip_length_unit != TwipLengthUnit::Nearest4096ths
             || quirks.line_height_unit != LineHeightUnit::Whole4096ths
@@ -1462,7 +1466,8 @@ fn carries_the_height_rest_from_row_to_row_of_a_table() {
         let carried = moves(55_000 * 3_175);
         assert_ne!(carried, moves(341_064 * 512), "{target}");
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1490,7 +1495,7 @@ fn adds_the_heights_of_lines_of_a_minimum_below_their_single_line_as_lines_of_si
     // other dots at the bottom of the 44th line, so the at-least lines lie as the lines of
     // single spacing only when they add their heights in the same unit.
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>"#;
-    let baselines = |spacing: &str, target| {
+    let baselines = |spacing: &str, target: crate::profile::testing::Machine| {
         let paragraph = format!(
             r#"<w:p><w:pPr><w:spacing w:after="0" {spacing}/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>q</w:t></w:r></w:p>"#
         );
@@ -1498,7 +1503,8 @@ fn adds_the_heights_of_lines_of_a_minimum_below_their_single_line_as_lines_of_si
         let package =
             f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
@@ -1513,7 +1519,7 @@ fn adds_the_heights_of_lines_of_a_minimum_below_their_single_line_as_lines_of_si
             })
             .collect::<Vec<i64>>()
     };
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let single = baselines(r#"w:line="240" w:lineRule="auto""#, target);
         assert_eq!(single.len(), 48, "{target}");
         assert_eq!(
@@ -1550,13 +1556,11 @@ fn rounds_a_line_in_a_table_cell_with_its_space_after_where_the_target_holds_it(
         })
         .collect();
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let held = crate::profile::Profile::of(target)
-            .unwrap()
-            .quirks()
-            .cell_space_after;
+    for target in crate::profile::testing::Machine::all() {
+        let held = target.profile().unwrap().quirks().cell_space_after;
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let baselines: BTreeSet<i64> = packages
@@ -1600,14 +1604,15 @@ fn rounds_an_at_least_line_with_its_space_after_where_the_target_holds_it() {
     // 5 + 57 = 62, and the descent part is 125 - 50 - 14 = 61, so the baseline lies a dot
     // lower. The exact baseline, 61.25 dots, as one length would round to 61. The top lies
     // on 600 dots, so the move from 661 to 662 also crosses a whole `DOT` of the test.
-    let baseline = |after: i64, target| {
+    let baseline = |after: i64, target: crate::profile::testing::Machine| {
         let body = format!(
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="{after}" w:line="181" w:lineRule="atLeast"/></w:pPr><w:r><w:rPr><w:sz w:val="17"/></w:rPr><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p>"#
         );
         let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>"#;
         let bytes = crate::tests::package(&body, "", page);
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..crate::Options::default()
         };
         let limits = f_office_opc::Limits::default();
@@ -1618,11 +1623,8 @@ fn rounds_an_at_least_line_with_its_space_after_where_the_target_holds_it() {
         find(&list, 'a').2
     };
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
-        let held = crate::profile::Profile::of(target)
-            .unwrap()
-            .quirks()
-            .at_least_space_after;
+    for target in crate::profile::testing::Machine::all() {
+        let held = target.profile().unwrap().quirks().at_least_space_after;
         let lower = baseline(120, target) - baseline(0, target);
         match held {
             AtLeastSpaceAfter::Outside => assert_eq!(lower, 0, "{target}"),
@@ -3002,6 +3004,31 @@ fn fit_text_preserves_negative_tail_spacing_and_mismatched_scale_fallback() {
     );
 }
 
+#[test]
+fn a_fitted_span_keeps_the_blank_halves_of_its_marks() {
+    // 25 pt of glyphs fitted to 30 pt, on lines of 60 pt and of 28 pt under
+    // `compressPunctuation`: the marks don't shrink to bring the span onto the narrower line.
+    let xs = |indent: u32, mode: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:ind w:right="{indent}"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:fitText w:val="600" w:id="40"/></w:rPr><w:t>字、字、字</w:t></w:r></w:p>"#
+        );
+        let list = crate::layout::testing::pass_with_settings(
+            &body,
+            Some(mode),
+            &|settings| {
+                settings.character_spacing = crate::styles::Punctuation::Compressed;
+                settings.punctuation = crate::styles::Punctuation::Compressed;
+            },
+            crate::layout::testing::on_base(),
+        )
+        .list;
+        glyph_xs_by_line(&list)
+    };
+    for mode in [14, 15] {
+        assert_eq!(xs(9360 - 1200, mode), xs(9360 - 560, mode), "mode {mode}");
+    }
+}
+
 fn glyph_xs_by_line(list: &f_office_paint::DisplayList) -> Vec<Vec<i64>> {
     let mut xs_by_line: Vec<Vec<i64>> = Vec::new();
     let mut last_y: Option<i64> = None;
@@ -3020,35 +3047,37 @@ fn glyph_xs_by_line(list: &f_office_paint::DisplayList) -> Vec<Vec<i64>> {
     xs_by_line
 }
 
-#[test]
-fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
-    use f_office_fonts::{FamilyName, FontId};
+struct FullEmEastAsian;
 
-    struct FullEmEastAsian;
-    impl crate::Fonts for FullEmEastAsian {
-        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
-            crate::layout::testing::Fake.face(family, bold, italic)
-        }
-        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
-            crate::layout::testing::Fake.glyph(font, ch)
-        }
-        fn advance(&self, _font: FontId, glyph: u32) -> Option<u16> {
-            Some(if glyph > 0xFF { 1000 } else { 500 })
-        }
+impl crate::Fonts for FullEmEastAsian {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        crate::layout::testing::Fake.face(family, bold, italic)
     }
 
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        crate::layout::testing::Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph > 0xFF { 1000 } else { 500 })
+    }
+}
+
+/// The places of the glyphs of each line of `body`, in an East Asian face with full-em and half-em
+/// glyphs, under `w:balanceSingleByteDoubleByteWidth` and `w:useFELayout`.
+fn balanced_full_em_lines(body: &str) -> Vec<Vec<i64>> {
     let styles = format!(
         r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
-    );
-    // Both `●` (with hint="eastAsia") and Cyrillic `А` (without hint="eastAsia") are full-em
-    // glyphs in the East Asian face and must share expansion gaps equally (1:1) with CJK `漢`/`Ｆ`.
-    let body = concat!(
-        r#"<w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:fitText w:val="1440" w:id="1"/></w:rPr><w:t>漢●字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
-        "<w:p><w:r><w:rPr><w:fitText w:val=\"1440\" w:id=\"2\"/></w:rPr><w:t>Ｆ\u{0410}Ｘ</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>",
     );
     let (device, quirks) = crate::layout::testing::on_base();
     let mut shaper = crate::text::ShaperSettings::base();
     shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
     let list = crate::layout::testing::pass_on(
         body,
         (&styles, None),
@@ -3058,12 +3087,153 @@ fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
         &(&FullEmEastAsian as &dyn crate::Fonts, shaper),
     )
     .list;
-    let xs_by_line = glyph_xs_by_line(&list);
+    glyph_xs_by_line(&list)
+}
+
+#[test]
+fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
+    // Both `●` (with hint="eastAsia") and Cyrillic `А` (without hint="eastAsia") are full-em
+    // glyphs in the East Asian face and must share expansion gaps equally (1:1) with CJK `漢`/`Ｆ`.
+    let body = concat!(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:fitText w:val="1440" w:id="1"/></w:rPr><w:t>漢●字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+        "<w:p><w:r><w:rPr><w:fitText w:val=\"1440\" w:id=\"2\"/></w:rPr><w:t>Ｆ\u{0410}Ｘ</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>",
+    );
+    let xs_by_line = balanced_full_em_lines(body);
     assert_eq!(xs_by_line.len(), 2);
     for line in &xs_by_line {
         assert_eq!(line[1] - line[0], line[2] - line[1]);
         assert_eq!(line[3] - line[0], 72 * 25_400);
     }
+}
+
+#[test]
+fn fit_text_counts_the_saved_spacing_of_a_balanced_space_twice() {
+    let fitted = |target: i64| {
+        let run = |spacing: i64, text: &str| {
+            format!(
+                r#"<w:r><w:rPr><w:spacing w:val="{spacing}"/><w:fitText w:val="{target}" w:id="1"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+            )
+        };
+        let runs = [run(60, "漢"), run(10, " 字"), run(0, "漢")].concat();
+        let lines = balanced_full_em_lines(&format!("<w:p>{runs}<w:r><w:t>|</w:t></w:r></w:p>"));
+        lines[0]
+            .iter()
+            .map(|x| (x - lines[0][0]) / 1_270)
+            .collect::<Vec<_>>()
+    };
+
+    // In twips: 240 + 2 * 60, 120 + 2 * 10, 240 + 2 * 10 and 240 are the 1,000 of w:fitText.
+    assert_eq!(fitted(1_000), [0, 360, 500, 760, 1_000]);
+    // The fit misses 920 twips: the 80 twips that the unspaced glyphs leave spread by 13 for each
+    // half cell.
+    assert_eq!(fitted(920), [0, 266, 412, 678, 920]);
+}
+
+#[test]
+fn fit_text_rounds_doubled_cell_spacing_per_half_cell_and_respects_residual_floor() {
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let (_, mut quirks) = crate::layout::testing::on_base();
+    quirks.device_advance = crate::quirks::DeviceAdvance::ExtrasOnTheirOwn;
+    let device = crate::grid::Device::per_inch_with(600, |p| {
+        p.with_variant(crate::quirks::DeviceAdvance::ExtrasOnTheirOwn)
+    });
+    let mut shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
+
+    // 6 full-em 12 pt chars = 1440 twips; 5 inner gaps * 2 * 15 twips = 150 twips -> 1590 twips.
+    // On a 600-dpi device (1 dot = 0.12 pt = 3048 units), 15 twips = 6.25 dots -> 2 * round(6.25)
+    // = 12 dots (not round(12.5) = 13 dots), so the first step is 100 + 12 = 112 dots for plain,
+    // pre-fitted, and freshly expanded spans alike. And a 10-twip (0.50 pt) fresh deficit does
+    // not expand.
+    let body = concat!(
+        r#"<w:p><w:r><w:rPr><w:spacing w:val="15"/><w:fitText w:val="1590" w:id="1"/></w:rPr><w:t>漢漢漢漢漢</w:t></w:r><w:r><w:rPr><w:fitText w:val="1590" w:id="1"/></w:rPr><w:t>字</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:fitText w:val="1590" w:id="2"/></w:rPr><w:t>漢漢漢漢漢字</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:spacing w:val="15"/></w:rPr><w:t>漢漢漢漢漢</w:t></w:r><w:r><w:t>字</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:fitText w:val="1450" w:id="3"/></w:rPr><w:t>漢漢漢漢漢字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    let list = crate::layout::testing::pass_on(
+        body,
+        (&styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&FullEmEastAsian as &dyn crate::Fonts, shaper),
+    )
+    .list;
+    let lines = glyph_xs_by_line(&list);
+    let dot = device.dots(1).units();
+    assert_eq!(lines.len(), 4);
+    assert_eq!((lines[0][1] - lines[0][0]) / dot, 112);
+    assert_eq!((lines[1][1] - lines[1][0]) / dot, 112);
+    assert_eq!((lines[2][1] - lines[2][0]) / dot, 112);
+    // Fresh deficit == 0.50 pt (FIT_TEXT_RESIDUAL_FLOOR): stays unexpanded (6 * 100 = 600 dots).
+    assert_eq!((lines[3][6] - lines[3][0]) / dot, 600);
+}
+
+#[test]
+fn fit_text_counts_synthetic_bold_font_unit_in_prefit_width() {
+    use f_office_fonts::{FamilyName, FontId};
+
+    struct SyntheticBold256;
+    impl crate::Fonts for SyntheticBold256 {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
+            face.metrics.units_per_em = 256;
+            face.synthetic_bold = bold;
+            Some(face)
+        }
+        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, _font: FontId, glyph: u32) -> Option<u16> {
+            Some(if glyph > 0xFF { 256 } else { 128 })
+        }
+    }
+
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let (device, mut quirks) = crate::layout::testing::on_base();
+    quirks.synthetic_bold_width = crate::quirks::SyntheticBoldWidth::CountsAFontUnit;
+    let mut shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
+
+    // 9 full-em 20 pt chars in a 256-UPM synthetic bold face:
+    //   9 * 400 twips + 9 * (400 / 256) twips (14.0625 twips) + 8 * 2 * 151 twips = 6030.0625 twips.
+    // Without counting the 9 bold font units (0.703 pt > 0.50 pt floor), prefit misses target=6030,
+    // refits, and dumps a +0.70 pt remainder onto the final glyph's advance.
+    let body = r#"<w:p><w:r><w:rPr><w:b/><w:spacing w:val="151"/><w:fitText w:val="6030" w:id="1"/></w:rPr><w:t>漢漢漢漢漢漢漢漢</w:t></w:r><w:r><w:rPr><w:b/><w:fitText w:val="6030" w:id="1"/></w:rPr><w:t>字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#;
+    let list = crate::layout::testing::pass_on(
+        body,
+        (&styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&SyntheticBold256 as &dyn crate::Fonts, shaper),
+    )
+    .list;
+    let lines = glyph_xs_by_line(&list);
+    assert_eq!(lines.len(), 1);
+    let xs = &lines[0];
+    // Final glyph advance (`|` - `字`) stays 20 pt (not 20.70 pt from a dumped expansion remainder).
+    let last_step = xs[9] - xs[8];
+    let em = 20 * 25_400;
+    assert!(
+        (last_step - em).abs() <= 25_400 / 10,
+        "expected unexpanded 20 pt final glyph advance, got {last_step} (em={em})"
+    );
 }
 
 /// The run of an inline rectangle filled black, 1 inch wide and `high` twips high.
@@ -3075,8 +3245,8 @@ pub(super) fn black_box_run(high: i64) -> String {
 }
 
 /// The page of a line of an exact height of `above` twips that holds `a`, above a paragraph of
-/// single spacing whose line holds `text` and [`black_box_run`] of `high` twips, on the base
-/// target with the profile's `change`.
+/// single spacing whose line holds `text` and [`black_box_run`] of `high` twips, on the
+/// test device with the profile's `change`.
 fn box_after_exact_line(
     (above, high): (i64, i64),
     text: &str,
@@ -3274,7 +3444,7 @@ fn starts_a_run_s_underline_after_the_lead_of_a_line_start_mark_where_its_lines_
 }
 
 /// The left and right ends, in dots, of the rectangles on the first page of `body` laid out in
-/// mode 15 on the base target with the variant `variant`, under the document setting
+/// mode 15 on the test device with the variant `variant`, under the document setting
 /// `w:ulTrailSpace` as `flag`.
 fn trailing_marks(
     body: &str,
@@ -3307,18 +3477,17 @@ fn trailing_spaces(ppr: &str, rpr: &str, count: usize) -> String {
 }
 
 #[test]
-fn underlines_the_spaces_at_a_line_s_end_only_where_the_target_and_the_document_say_so() {
-    use crate::quirks::TrailingSpaceUnderline::{BySetting, Never};
+fn underlines_the_spaces_at_a_line_s_end_only_where_the_document_says_so() {
+    use crate::quirks::TrailingSpaceUnderline::BySetting;
     use crate::styles::CompatFlag::{Off, On};
     let body = trailing_spaces("", r#"<w:u w:val="single"/>"#, 4);
     let x = |ch: char| find(&lay_out(&body, NORMAL, Some(15)), ch).1 / DOT;
     // The underline runs from the end of the letter over the four spaces' advances, only where
-    // the target follows the setting and the document sets it.
+    // the document sets it.
     let spans = trailing_marks(&body, BySetting, On);
     assert_eq!(spans.len(), 1);
     assert!(spans[0].0 > x('a') && spans[0].1 > spans[0].0);
     assert_eq!(trailing_marks(&body, BySetting, Off), []);
-    assert_eq!(trailing_marks(&body, Never, On), []);
 }
 
 #[test]

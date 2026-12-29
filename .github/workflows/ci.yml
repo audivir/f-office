@@ -75,7 +75,7 @@ jobs:
             . -> target
             editor -> target
       - name: Run CLI updater integration tests
-        run: cargo test -p f-office-cli --test updater_integration
+        run: cargo test -p f-office-cli --test integration updater_integration
       - name: Run desktop updater interaction & cross-platform E2E tests
         run: |
           cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --test desktop_updater_interaction --test desktop_updater_e2e
@@ -107,24 +107,10 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar -xz -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-version_133/bin" >> "${GITHUB_PATH}"
-      - name: Build, test, and verify @f-office/locales, @f-office/core, @f-office/convert, @f-office/docs, @f-office/docs-react, and @f-office/docs-editor
-        run: |
-          pnpm --dir packages install
-          pnpm --dir packages/locales check
-          npx --yes publint packages/locales
-          node packages/core/scripts/build.mjs
-          node packages/core/scripts/smoke.mjs
-          npx --yes publint packages/core
-          pnpm --dir packages/convert check
-          npx --yes publint packages/convert
-          node packages/docs/scripts/build.mjs
-          node packages/docs/scripts/smoke.mjs
-          npx --yes publint packages/docs
-          pnpm --dir packages/docs-react check
-          npx --yes publint packages/docs-react
-          pnpm --dir packages/docs-editor build
-          pnpm --dir packages/docs-editor typecheck
-          pnpm --dir packages/docs-editor test
-          npx --yes publint packages/docs-editor
-          node packages/scripts/vite-smoke.mjs
-          node packages/scripts/check-doc-snippets.mjs
+      - name: Verify render-only f-office-wasm build without collab feature
+        run: cargo check --target wasm32-unknown-unknown -p f-office-wasm --no-default-features --features woff2
+      # The release workflow runs the same check before it publishes anything.
+      - name: Build, test, and lint every @f-office package, then run the Vite consumer smoke test and its size limits
+        run: node packages/scripts/check-packages.mjs
+      - name: Check the code snippets of the documentation
+        run: node packages/scripts/check-doc-snippets.mjs

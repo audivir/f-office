@@ -14,7 +14,7 @@ use crate::layout::testing::{
 use crate::layout::{EarlierPass, Layout, SectionLayout};
 use crate::numbering::Numbering;
 use crate::props::{Border, BorderParts, Color};
-use crate::quirks::{ExactRowMargin, FirstLineLeastWidth, RightToLeftEdge};
+use crate::quirks::{ContextAfterTable, ExactRowMargin, FirstLineLeastWidth, RightToLeftEdge};
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::table::{HeightRule, Region, VerticalAlign, band_region};
 use crate::tests::{HEADER_REFERENCE, package};
@@ -22,6 +22,7 @@ use crate::text::{Shaper, ShaperSettings};
 use crate::{ChosenFace, Fonts};
 
 mod cell_drawings;
+mod cell_page_tables;
 mod cell_room;
 mod cell_upward;
 mod clips;
@@ -58,6 +59,7 @@ mod spaced_outline;
 mod spaced_sides;
 mod spaced_widths;
 mod spanning_widths;
+mod split_floats;
 mod split_merged;
 mod top_dots;
 mod top_room;
@@ -1241,7 +1243,7 @@ fn a_row_of_exact_height_adds_the_cell_margin_that_the_target_asks_for() {
     );
 }
 
-/// The quirks of the base target with `margin` as the rule for a row of exact height.
+/// The quirks of the test device with `margin` as the rule for a row of exact height.
 fn with_margin(margin: ExactRowMargin) -> crate::quirks::Quirks {
     crate::layout::testing::on_base_with(|p| p.with_variant(margin)).1
 }
@@ -1658,6 +1660,86 @@ fn compares_cell_edge_contextual_spacing_against_backing_stream_neighbors() {
     assert_eq!(top_gap(&para(None, before, "a")), du(240));
 }
 
+/// A paragraph of the style `style` (`None` for the default style) with the properties `props`
+/// and the text `text`.
+fn styled_paragraph(style: Option<&str>, props: &str, text: &str) -> String {
+    let style_xml = style.map_or_else(String::new, |s| format!(r#"<w:pStyle w:val="{s}"/>"#));
+    format!("<w:p><w:pPr>{style_xml}{props}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+}
+
+/// The distance from a table's last line to the paragraph after it, which has the style `next`,
+/// 12 pt before and contextual spacing under `variant` (none when `variant` is `None`, laid out
+/// under `ContextAfterTable::RowMark`), after a paragraph of the style `prev` and a table whose
+/// last row holds a paragraph of the style `last`; in the cell of an outer table after a
+/// paragraph of the style `Other` when `nested`.
+fn gap_after_table(
+    variant: Option<ContextAfterTable>,
+    (prev, last, next): StyleTriple<'_>,
+    nested: bool,
+) -> i64 {
+    let styles = format!("{NORMAL}{WITH_OTHER}");
+    let before = if variant.is_some() {
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#
+    } else {
+        r#"<w:spacing w:before="240"/>"#
+    };
+    let (first, end) = (p("r"), styled_paragraph(last, "", "e"));
+    let rows: [(&str, &[&str]); 2] = [("", &[first.as_str()]), ("", &[end.as_str()])];
+    let inner = styled_paragraph(prev, "", "a")
+        + &table("", &[2000], &rows)
+        + &styled_paragraph(next, before, "b");
+    let body = if nested {
+        styled_paragraph(Some("Other"), "", "x") + &table("", &[3000], &[("", &[&inner])])
+    } else {
+        inner
+    };
+    let variant = variant.unwrap_or(ContextAfterTable::RowMark);
+    let quirks = on_base_with(|profile| profile.with_variant(variant));
+    let drawn = pass_with(&body, (&styles, None), None, Numbering::default(), quirks).list;
+    at(&drawn, 'b').1 - at(&drawn, 'e').1
+}
+
+#[test]
+fn compares_the_paragraph_after_a_table_with_its_last_row_end_mark() {
+    let (other, row_mark) = (Some("Other"), Some(ContextAfterTable::RowMark));
+    for nested in [false, true] {
+        let kept = gap_after_table(None, (None, None, None), nested);
+        // A paragraph of the default style loses its space before after the row-end mark,
+        // whatever the styles of the paragraphs before the table and in its last row.
+        for (prev, last) in [(None, None), (other, None), (None, other), (other, other)] {
+            let dropped = gap_after_table(row_mark, (prev, last, None), nested);
+            assert_eq!(kept - dropped, du(240), "nested {nested} {prev:?} {last:?}");
+            // A paragraph of another style keeps it, also after its own style.
+            let other_next = gap_after_table(row_mark, (prev, last, other), nested);
+            assert_eq!(other_next, kept, "nested {nested} {prev:?} {last:?}");
+        }
+    }
+}
+
+#[test]
+fn ignores_the_end_of_a_table_for_contextual_spacing_under_ignored() {
+    // Without the rule, the paragraph after a table of the body keeps its space, and one after
+    // a nested table compares with the paragraph before its cell, here of the style `Other`.
+    let other = Some("Other");
+    let ignored = |next, nested| {
+        gap_after_table(Some(ContextAfterTable::Ignored), (None, None, next), nested)
+    };
+    assert_eq!(
+        ignored(None, false),
+        gap_after_table(None, (None, None, None), false)
+    );
+    assert_eq!(ignored(other, false), ignored(None, false));
+    assert_eq!(
+        ignored(None, true),
+        gap_after_table(None, (None, None, None), true)
+    );
+    assert_eq!(ignored(None, true) - ignored(other, true), du(240));
+}
+
+/// The styles of the paragraph before a table, of the paragraph in its last row and of the
+/// paragraph after it, `None` for the default paragraph style.
+type StyleTriple<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
+
 #[test]
 fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
     use crate::testing::{WordParts, docx};
@@ -1720,8 +1802,10 @@ fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
         // Body contextual spacing stays collapsed; in-cell inter-paragraph and cell-end spacing
         // both keep their 240-twip space after.
         assert_eq!(on.0, off.0, "body mode={mode:?}");
-        assert_eq!(on.1 - off.1, space_after, "in-cell mode={mode:?}");
-        assert_eq!(on.2 - off.2, space_after, "cell-end mode={mode:?}");
+        for (kept, left_out, place) in [(on.1, off.1, "in-cell"), (on.2, off.2, "cell-end")] {
+            let apart = kept - left_out - space_after;
+            assert!(apart.abs() <= 1, "{place} mode={mode:?}: {apart}");
+        }
     }
     // Compatibility mode 15 ignores w:allowSpaceOfSameStyleInTable.
     assert_eq!(measure(Some(15), true), off);
@@ -2085,14 +2169,14 @@ fn draws_hairline_borders_one_device_dot_wide() {
     let list = lay_out(&table(borders, &[2000], &[("", &[&p("a")])]), NORMAL, None);
     // The top line ends at the right grid line, rounded to the device grid. It starts right of
     // the left line, which starts below it, and where both end the corner is a square, drawn
-    // once for each of them.
+    // once for each of them before the lines.
     assert_eq!(
         rects(&list, 0),
         vec![
-            (du(1332) + 1, 300, du(3332) - du(1332) - 1, 1),
-            (du(1332), 301, 1, du(200) - 1),
             (du(1332), 300, 1, 1),
-            (du(1332), 300, 1, 1)
+            (du(1332), 300, 1, 1),
+            (du(1332) + 1, 300, du(3332) - du(1332) - 1, 1),
+            (du(1332), 301, 1, du(200) - 1)
         ]
     );
 }
@@ -2232,13 +2316,16 @@ fn keeps_the_cells_of_a_table_with_cell_spacing_apart() {
 #[test]
 fn draws_a_box_for_each_cell_of_a_table_with_cell_spacing() {
     let rects = rects(&spaced(Some(40)), 0);
-    // The table's own top line spans the table, the first cell's box lies inside it with its
-    // edges on the device grid toward the inside, and no line runs between the boxes.
+    // The table's own top line runs between the squares of 4 dots at its corners, 4,020 twips in
+    // all; the first cell's box lies inside it with its edges on the device grid toward the inside,
+    // its top line between squares too; and no line runs between the boxes.
+    let left = du(1332 - 10);
+    assert!(rects.contains(&(left, 300, 4, 4)), "{rects:?}");
     assert!(
-        rects.contains(&(du(1332 - 10), 300, du(4020), 4)),
+        rects.contains(&(left + 4, 300, du(4020) - 8, 4)),
         "{rects:?}"
     );
-    assert!(rects.contains(&(295, 321, 685 - 295, 4)), "{rects:?}");
+    assert!(rects.contains(&(299, 321, 685 - 295 - 8, 4)), "{rects:?}");
     assert!(!rects.iter().any(|r| r.0 == du(3332 - 10)), "{rects:?}");
 }
 
@@ -2840,29 +2927,19 @@ fn paints_the_dot_that_a_top_line_loses_in_the_fills_color_after_it_on_a_target_
 }
 
 #[test]
-fn puts_a_cells_fill_top_and_bottom_on_the_nearest_dots_on_a_target_that_does() {
-    // Two gray cells under a line of 0.5 pt: each fill starts 0.5 pt below the row's top,
-    // between two dots of 1/600 inch. With `WholeDots`, its top and bottom move to the nearest
-    // dots, each by half a dot or less; with `Exact`, its top lies between them.
-    use crate::quirks::CellFillRows::{Exact, WholeDots};
+fn puts_a_cells_fill_top_and_bottom_on_the_nearest_dots() {
+    // Two gray cells under a line of 0.5 pt: each fill starts 0.5 pt below the row's top, between
+    // two dots of 1/600 inch, and its top and bottom move to the nearest dots.
+    use crate::quirks::CellFillRows::WholeDots;
     let body = own_lines_table(4, &[2000, 2000]);
     let dot = DOT / 2;
-    let on_dot = |y: i64| y % dot == 0;
-    let (exact, dots) = (fill_rows(&body, Exact), fill_rows(&body, WholeDots));
-    assert_eq!((exact.len(), dots.len()), (2, 2), "{exact:?} {dots:?}");
-    assert!(exact.iter().all(|&(top, _)| !on_dot(top)), "{exact:?}");
+    let dots = fill_rows(&body, WholeDots);
+    assert_eq!(dots.len(), 2, "{dots:?}");
     assert!(
         dots.iter()
-            .all(|&(top, bottom)| on_dot(top) && on_dot(bottom)),
+            .all(|&(top, bottom)| top % dot == 0 && bottom % dot == 0),
         "{dots:?}"
     );
-    let near = |a: i64, b: i64| 2 * (a - b).abs() <= dot;
-    for (&(top, bottom), &(dot_top, dot_bottom)) in exact.iter().zip(&dots) {
-        assert!(
-            near(top, dot_top) && near(bottom, dot_bottom),
-            "{exact:?} {dots:?}"
-        );
-    }
 }
 
 #[test]

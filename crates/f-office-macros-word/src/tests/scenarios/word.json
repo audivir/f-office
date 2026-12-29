@@ -1,0 +1,1051 @@
+{
+  "schema": 1,
+  "scenarios": {
+    "macro": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "Done\r",
+        "bold": "bbbb-",
+        "selection": [
+          0,
+          0
+        ]
+      },
+      "reopened": {
+        "text": "Done\r",
+        "bold": "bbbb-"
+      }
+    },
+    "replace-and-read": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "draft;Done;",
+      "after": {
+        "text": "Done\r",
+        "bold": "-----",
+        "selection": [
+          0,
+          0
+        ]
+      },
+      "range": [
+        0,
+        4
+      ],
+      "reopened": {
+        "text": "Done\r",
+        "bold": "-----"
+      }
+    },
+    "selection-inside": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          3,
+          3
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "draft;Done;",
+      "after": {
+        "text": "Done\r",
+        "bold": "-----",
+        "selection": [
+          0,
+          0
+        ]
+      },
+      "range": [
+        0,
+        4
+      ],
+      "reopened": {
+        "text": "Done\r",
+        "bold": "-----"
+      }
+    },
+    "insert": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "[];--;",
+      "after": {
+        "text": "dr--aft\r",
+        "bold": "--------",
+        "selection": [
+          7,
+          7
+        ]
+      },
+      "range": [
+        2,
+        4
+      ],
+      "reopened": {
+        "text": "dr--aft\r",
+        "bold": "--------"
+      }
+    },
+    "insert-at-start": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "xydraft\r",
+        "bold": "bbbb----",
+        "selection": [
+          7,
+          7
+        ]
+      },
+      "range": [
+        0,
+        2
+      ],
+      "reopened": {
+        "text": "xydraft\r",
+        "bold": "bbbb----"
+      }
+    },
+    "insert-after-bold": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drxyaft\r",
+        "bold": "bbbb----",
+        "selection": [
+          7,
+          7
+        ]
+      },
+      "range": [
+        2,
+        4
+      ],
+      "reopened": {
+        "text": "drxyaft\r",
+        "bold": "bbbb----"
+      }
+    },
+    "insert-before-bold": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drxyaft\r",
+        "bold": "----bbb-",
+        "selection": [
+          7,
+          7
+        ]
+      },
+      "range": [
+        2,
+        4
+      ],
+      "reopened": {
+        "text": "drxyaft\r",
+        "bold": "----bbb-"
+      }
+    },
+    "replace-out-of-bold": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drXY\r",
+        "bold": "bbbb-",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "range": [
+        2,
+        4
+      ],
+      "reopened": {
+        "text": "drXY\r",
+        "bold": "bbbb-"
+      }
+    },
+    "replace-into-bold": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "dXY\r",
+        "bold": "----",
+        "selection": [
+          1,
+          1
+        ]
+      },
+      "range": [
+        1,
+        3
+      ],
+      "reopened": {
+        "text": "dXY\r",
+        "bold": "----"
+      }
+    },
+    "insert-at-paragraph-start": {
+      "before": {
+        "text": "draft\rsecond\r",
+        "bold": "-------------",
+        "selection": [
+          3,
+          3
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "-1;",
+      "after": {
+        "text": "draft\rxysecond\r",
+        "bold": "------bbbbbbbb-",
+        "selection": [
+          3,
+          3
+        ]
+      },
+      "range": [
+        6,
+        8
+      ],
+      "reopened": {
+        "text": "draft\rxysecond\r",
+        "bold": "------bbbbbbbb-"
+      }
+    },
+    "replace-with-nothing": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "[];",
+      "after": {
+        "text": "dt\r",
+        "bold": "b--",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "range": [
+        1,
+        1
+      ],
+      "reopened": {
+        "text": "dt\r",
+        "bold": "b--"
+      }
+    },
+    "astral": {
+      "before": {
+        "text": "a\ud83d\ude00b\r",
+        "bold": "-----",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "2;b;z;",
+      "after": {
+        "text": "azb\r",
+        "bold": "--b-",
+        "selection": [
+          3,
+          3
+        ]
+      },
+      "range": [
+        1,
+        2
+      ],
+      "reopened": {
+        "text": "azb\r",
+        "bold": "--b-"
+      }
+    },
+    "half-of-astral": {
+      "before": {
+        "text": "a\ud83d\ude00b\r",
+        "bold": "-----",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "1;",
+      "after": {
+        "text": "a\ud83d\ude00b\r",
+        "bold": "-----",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "range": [
+        1,
+        2
+      ],
+      "reopened": {
+        "text": "a\ud83d\ude00b\r",
+        "bold": "-----"
+      }
+    },
+    "separate-paragraph": {
+      "before": {
+        "text": "draft\rsecond\r",
+        "bold": "-------------",
+        "selection": [
+          12,
+          12
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "Done\rsecond\r",
+        "bold": "bbbb--------",
+        "selection": [
+          11,
+          11
+        ]
+      },
+      "reopened": {
+        "text": "Done\rsecond\r",
+        "bold": "bbbb--------"
+      }
+    },
+    "second-paragraph": {
+      "before": {
+        "text": "draft\rsecond\r",
+        "bold": "-------------",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "second;",
+      "after": {
+        "text": "draft\r2nd\r",
+        "bold": "------bbb-",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "range": [
+        6,
+        9
+      ],
+      "reopened": {
+        "text": "draft\r2nd\r",
+        "bold": "------bbb-"
+      }
+    },
+    "insert-paragraph": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "3;",
+      "after": {
+        "text": "dr1\r2ft\r",
+        "bold": "--------",
+        "selection": [
+          7,
+          7
+        ]
+      },
+      "range": [
+        2,
+        5
+      ],
+      "reopened": {
+        "text": "dr1\r2ft\r",
+        "bold": "--------"
+      }
+    },
+    "replace-final-mark": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "6;5;",
+      "after": {
+        "text": "Done\r",
+        "bold": "-----",
+        "selection": [
+          0,
+          0
+        ]
+      },
+      "range": [
+        0,
+        5
+      ],
+      "reopened": {
+        "text": "Done\r",
+        "bold": "-----"
+      }
+    },
+    "insert-after-final-mark": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "range=4608 Value out of range;text=91 Object variable or With block variable not set;",
+      "after": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "reopened": {
+        "text": "draft\r",
+        "bold": "------"
+      }
+    },
+    "other-range-moves": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "ft;",
+      "after": {
+        "text": "Ddddraft\r",
+        "bold": "---------",
+        "selection": [
+          8,
+          8
+        ]
+      },
+      "range": [
+        6,
+        8
+      ],
+      "reopened": {
+        "text": "Ddddraft\r",
+        "bold": "---------"
+      }
+    },
+    "bold-values": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "3:-1;3:0;3:9999999;-1,0;",
+      "after": {
+        "text": "draft\r",
+        "bold": "-b-bb-",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "reopened": {
+        "text": "draft\r",
+        "bold": "-b-bb-"
+      }
+    },
+    "invalid-range": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "past the end=4608 Value out of range;one past the end=4608 Value out of range;backwards=4608 Value out of range;negative=4608 Value out of range;after=0 ;",
+      "after": {
+        "text": "Draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "range": [
+        0,
+        1
+      ],
+      "reopened": {
+        "text": "Draft\r",
+        "bold": "------"
+      }
+    },
+    "read-only": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "text=0 ;bold=0 ;x;",
+      "after": {
+        "text": "x\r",
+        "bold": "b-",
+        "selection": [
+          0,
+          0
+        ]
+      },
+      "range": [
+        0,
+        1
+      ]
+    },
+    "protected": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "text=6124 You are not allowed to edit this selection because it is protected.;bold=0 ;draft;",
+      "after": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "range": [
+        0,
+        5
+      ]
+    },
+    "closed-document": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "text=5825 Object has been deleted.;bold=5825 Object has been deleted.;",
+      "closed": true
+    },
+    "held-insert-at-start": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drXYaft\r",
+        "bold": "--------",
+        "selection": [
+          6,
+          6
+        ]
+      },
+      "range": [
+        2,
+        6
+      ],
+      "reopened": {
+        "text": "drXYaft\r",
+        "bold": "--------"
+      }
+    },
+    "held-insert-at-end": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drafXYt\r",
+        "bold": "--------",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "range": [
+        2,
+        4
+      ],
+      "reopened": {
+        "text": "drafXYt\r",
+        "bold": "--------"
+      }
+    },
+    "held-insert-inside": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drXYaft\r",
+        "bold": "--------",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "range": [
+        1,
+        6
+      ],
+      "reopened": {
+        "text": "drXYaft\r",
+        "bold": "--------"
+      }
+    },
+    "held-empty-insert": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          3,
+          3
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drXYaft\r",
+        "bold": "--------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "range": [
+        2,
+        2
+      ],
+      "reopened": {
+        "text": "drXYaft\r",
+        "bold": "--------"
+      }
+    },
+    "held-replace-before": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "dXYZaft\r",
+        "bold": "--------",
+        "selection": [
+          1,
+          1
+        ]
+      },
+      "range": [
+        1,
+        6
+      ],
+      "reopened": {
+        "text": "dXYZaft\r",
+        "bold": "--------"
+      }
+    },
+    "held-replace-after": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drafXYZ\r",
+        "bold": "--------",
+        "selection": [
+          4,
+          4
+        ]
+      },
+      "range": [
+        2,
+        4
+      ],
+      "reopened": {
+        "text": "drafXYZ\r",
+        "bold": "--------"
+      }
+    },
+    "held-replace-over-start": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          1,
+          1
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "dXYZft\r",
+        "bold": "-------",
+        "selection": [
+          1,
+          1
+        ]
+      },
+      "range": [
+        1,
+        5
+      ],
+      "reopened": {
+        "text": "dXYZft\r",
+        "bold": "-------"
+      }
+    },
+    "held-replace-over-end": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          0,
+          0
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "draXYZ\r",
+        "bold": "-------",
+        "selection": [
+          0,
+          0
+        ]
+      },
+      "range": [
+        2,
+        3
+      ],
+      "reopened": {
+        "text": "draXYZ\r",
+        "bold": "-------"
+      }
+    },
+    "held-replace-around": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          5,
+          5
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "dXYZ\r",
+        "bold": "-----",
+        "selection": [
+          1,
+          1
+        ]
+      },
+      "range": [
+        1,
+        1
+      ],
+      "reopened": {
+        "text": "dXYZ\r",
+        "bold": "-----"
+      }
+    },
+    "held-replace-same": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          3,
+          3
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drXYZt\r",
+        "bold": "-------",
+        "selection": [
+          2,
+          2
+        ]
+      },
+      "range": [
+        2,
+        2
+      ],
+      "reopened": {
+        "text": "drXYZt\r",
+        "bold": "-------"
+      }
+    },
+    "held-replace-inside": {
+      "before": {
+        "text": "draft\r",
+        "bold": "------",
+        "selection": [
+          1,
+          1
+        ]
+      },
+      "error": {
+        "number": 0,
+        "description": ""
+      },
+      "answer": "",
+      "after": {
+        "text": "drXYZt\r",
+        "bold": "-------",
+        "selection": [
+          1,
+          1
+        ]
+      },
+      "range": [
+        1,
+        6
+      ],
+      "reopened": {
+        "text": "drXYZt\r",
+        "bold": "-------"
+      }
+    }
+  }
+}

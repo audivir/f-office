@@ -164,7 +164,7 @@ fn keeps_the_last_line_of_other_frames_and_of_other_spacing_at_its_place() {
 
 #[test]
 fn moves_a_last_line_down_only_with_a_dot_of_room_below_it_on_the_dots() {
-    // Frames from a fifth of a dot to five dots taller than their line, on the base target's
+    // Frames from a fifth of a dot to five dots taller than their line, on the test device's
     // dots of 4.8 twips; frames 2003 to 2007 twips down the page put the line's top at five parts
     // of a dot.
     let moves_at = |y: i64, lines: FrameLines, line_twips: i64| -> Vec<i64> {

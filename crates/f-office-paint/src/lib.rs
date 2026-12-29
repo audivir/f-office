@@ -63,7 +63,7 @@ pub use image_store::{
 pub use decode::{converts_inks, decode, decode_file, decode_file_with_inks, without_profile};
 pub use page_sides::PageSides;
 pub use page_sizes::{GivenSize, PageSizes};
-pub use sink::{PageSink, Painted};
+pub use sink::{Layer, PageSink, Painted};
 pub use text_runs::{RunGlyph, TextRun, text_runs};
 
 /// The pages of one rendered document.
@@ -203,7 +203,7 @@ pub enum Item {
 }
 
 /// The items of an [`Item::Group`], in painting order, the outline outside which they
-/// show nothing, and the opacity at which they lie over what is under them.
+/// show nothing, and the opacity and the soft mask with which they lie over what is under them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     /// The items, in painting order.
@@ -218,6 +218,51 @@ pub struct Group {
     /// group of a constant alpha does. [`Opacity::FULL`] paints the items over what is under
     /// them as they are, and an opacity of none shows nothing.
     pub opacity: Opacity,
+    /// The soft mask of the group, or `None` when the group shows everywhere: its items paint
+    /// one over another as one picture of their own, which then shows at each point at the
+    /// share that the mask gives there, as a PDF's soft mask does ([`SoftMask`]). A target's
+    /// PDF writer leaves the mask's items where the layout puts them, as a picture's own.
+    pub mask: Option<Box<SoftMask>>,
+}
+
+/// A soft mask of a group ([`Group::mask`]), as the soft mask of a PDF's graphics state
+/// (ISO 32000-2, 11.6.5.2): its items paint one over another, over its backdrop, as one picture
+/// of their own, and each point of the group shows at the share of a whole that the picture
+/// gives there, by the picture's luminosity or its opacity ([`MaskKind`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SoftMask {
+    /// What of the mask's picture gives the share at each point.
+    pub kind: MaskKind,
+    /// The color of the picture where the mask's items paint nothing, under them: the backdrop
+    /// of a luminosity mask. The picture of an opacity mask starts clear, so its backdrop counts
+    /// for nothing.
+    pub backdrop: Rgb,
+    /// The items of the mask, in painting order, on the page as the group's items are.
+    pub items: Vec<Item>,
+}
+
+impl SoftMask {
+    /// A soft mask of `kind` whose `items` paint over `backdrop`.
+    #[must_use]
+    pub fn new(kind: MaskKind, backdrop: Rgb, items: Vec<Item>) -> Self {
+        Self {
+            kind,
+            backdrop,
+            items,
+        }
+    }
+}
+
+/// What of a soft mask's picture gives the share at each point ([`SoftMask::kind`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MaskKind {
+    /// The luminosity of the picture over the mask's backdrop, as a PDF's luminosity mask: 0.30
+    /// of its red, 0.59 of its green and 0.11 of its blue.
+    Luminosity,
+    /// The opacity of the picture, as a PDF's alpha mask.
+    Alpha,
 }
 
 /// Whose items a group holds, which says whether a target's PDF writer places them
@@ -293,6 +338,16 @@ impl Group {
             clip: None,
             places: GroupPlaces::Own,
             opacity,
+            mask: None,
+        }
+    }
+
+    /// The group, showing through `mask` ([`Group::mask`]).
+    #[must_use]
+    pub fn masked(self, mask: SoftMask) -> Self {
+        Self {
+            mask: Some(Box::new(mask)),
+            ..self
         }
     }
 
@@ -304,6 +359,7 @@ impl Group {
             clip: Some(clip),
             places: GroupPlaces::Page,
             opacity: Opacity::FULL,
+            mask: None,
         }
     }
 
@@ -316,6 +372,7 @@ impl Group {
             clip: Some(clip),
             places: GroupPlaces::Cell,
             opacity: Opacity::FULL,
+            mask: None,
         }
     }
 
@@ -329,6 +386,7 @@ impl Group {
             clip: Some(GroupClip::rect(x, y, width, height)),
             places: GroupPlaces::Dashes { across },
             opacity: Opacity::FULL,
+            mask: None,
         }
     }
 
@@ -377,6 +435,20 @@ impl Group {
     #[must_use]
     pub fn shows_nothing(&self) -> bool {
         self.opacity.share() == 0 || self.clip.as_ref().is_some_and(|clip| !clip.has_area())
+    }
+
+    /// Whether the group's items paint into a layer of their own, which then lies over what is
+    /// under the group: a group below full opacity or with a soft mask.
+    pub(crate) fn is_layer(&self) -> bool {
+        self.opacity < Opacity::FULL || self.mask.is_some()
+    }
+
+    /// Whether the group paints its items on the page itself, inside its clip if it has one:
+    /// it shows something, at full opacity and without a soft mask, so that no layer of its own
+    /// holds its items.
+    #[must_use]
+    pub fn paints_on_page(&self) -> bool {
+        !self.is_layer() && !self.shows_nothing()
     }
 }
 
@@ -618,14 +690,25 @@ impl Item {
                     clip.map_places_with(place, length);
                 }
             }
-            Self::Group(group) => {
-                for item in &mut group.items {
-                    item.map_places_with(place, length);
-                }
-                if let Some(clip) = &mut group.clip {
-                    map_points(&mut clip.commands, place);
-                }
-            }
+            Self::Group(group) => group.map_places_with(place, length),
+        }
+    }
+}
+
+impl Group {
+    /// Maps the places of the group's items, of its soft mask's items and of
+    /// its clip.
+    fn map_places_with(
+        &mut self,
+        place: &mut dyn FnMut(Point) -> Point,
+        length: &mut dyn FnMut(Length) -> Length,
+    ) {
+        let mask_items = self.mask.iter_mut().flat_map(|mask| mask.items.iter_mut());
+        for item in self.items.iter_mut().chain(mask_items) {
+            item.map_places_with(place, length);
+        }
+        if let Some(clip) = &mut self.clip {
+            map_points(&mut clip.commands, place);
         }
     }
 }
@@ -3934,6 +4017,7 @@ mod tests {
                 }),
                 places: GroupPlaces::Own,
                 opacity: Opacity::clamped(60_000),
+                mask: None,
             }),
             Item::Image(image),
         ]))
@@ -5032,6 +5116,7 @@ mod tests {
                 clip: Some(GroupClip::rect(x, y, width, height)),
                 places,
                 opacity: Opacity::FULL,
+                mask: None,
             })],
             ..sample_page()
         };
@@ -5094,6 +5179,7 @@ mod tests {
                 clip: None,
                 places,
                 opacity: Opacity::FULL,
+                mask: None,
             })
         };
         let mut list = DisplayList {
@@ -5264,6 +5350,7 @@ mod tests {
                     clip: None,
                     places,
                     opacity: Opacity::FULL,
+                    mask: None,
                 })],
                 ..sample_page()
             }],
@@ -5397,6 +5484,7 @@ mod tests {
                 clip: None,
                 places,
                 opacity: Opacity::FULL,
+                mask: None,
             })
         };
         let mut list = DisplayList {
@@ -5456,6 +5544,7 @@ mod tests {
                 clip: None,
                 places: GroupPlaces::Points,
                 opacity: Opacity::FULL,
+                mask: None,
             })],
             ..sample_page()
         };

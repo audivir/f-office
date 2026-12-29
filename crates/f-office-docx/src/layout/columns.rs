@@ -21,6 +21,7 @@ use super::{Layout, decisions};
 pub(super) struct Balance {
     pub(super) limit: Length,
     pub(super) overflowed: bool,
+    pub(super) column_break: bool,
     pub(super) rule: decisions::ColumnBalance,
     pub(super) first_line: usize,
 }
@@ -225,7 +226,9 @@ impl OutputMark {
             // layout ends.
             page_infos: _,
             page_body_places: _,
+            page_sources: _,
             page_vertical_shifts: _,
+            page_moves: _,
             page_numbers: _,
             body_areas: _,
             // A record that the end of the pass compares with the footnotes of each page; an
@@ -235,9 +238,13 @@ impl OutputMark {
             style_pages: _,
             // Open gap: a trial's numbered lines stay counted.
             line_count: _,
-            // A record for tools, in which a later entry of a table that a trial starts again
-            // wins.
+            // Records for tools and the tagged PDF, in which a later entry of a table that a
+            // trial starts again wins.
             table_columns: _,
+            table_cells: _,
+            // A record for the tagged PDF, which the items name by place, so that a figure
+            // that a trial drew stays, named by no item when the trial is rewound.
+            figures: _,
             // A count that only numbers story parts, so a number that a trial took stays taken,
             // and the current part, set around the endnotes as `endnote` is.
             story_parts: _,
@@ -267,14 +274,14 @@ impl Layout<'_> {
     }
 
     /// Paints the lines between the text columns of the section on the page being filled, as
-    /// its columns end there, where the section asks for them (`w:sep`) and the target draws
-    /// them ([`decisions::column_separators`]).
+    /// its columns end there, where the section asks for them (`w:sep`).
     pub(super) fn paint_column_separators(&mut self) {
         if !self.section.columns.separator || self.columns.len() < 2 || self.story.is_some() {
             return;
         }
-        let lines = decisions::column_separators(&self.context.quirks, || self.separator_lines());
-        self.items.extend(lines.into_iter().flatten());
+        // quirk: ColumnSeparator::SpaceMiddle (src/quirks.rs)
+        let lines = self.separator_lines();
+        self.items.extend(lines);
     }
 
     /// The lines between the text columns of the page being filled: one in each space between
@@ -455,6 +462,14 @@ impl Layout<'_> {
         }
     }
 
+    /// Moves to the next column for an explicit column break (`w:br w:type="column"`).
+    pub(super) fn break_column(&mut self) {
+        if let Some(balance) = self.balance.as_mut() {
+            balance.column_break = true;
+        }
+        self.next_column();
+    }
+
     /// Continues at the top of the next column, or on the next page after the last column.
     pub(super) fn next_column(&mut self) {
         self.flush_paragraph_pictures();
@@ -524,9 +539,8 @@ impl Layout<'_> {
     /// takes its first line in any case; the last column need not hold the space after of its
     /// last paragraph below the limit, and that space takes the next section no lower than the
     /// limit.
-    /// Where the target balances the last page of a section that starts on an earlier page
-    /// (`decisions::balanced_last_page`), the columns of that page share the text from its
-    /// first paragraph that starts on it in the same way, with the page's top as their top;
+    /// On the last page of a section that starts on an earlier page, the columns share the text
+    /// from its first paragraph that starts on it in the same way, with the page's top as their top;
     /// the lines before that paragraph stay in the first column, and the pages before stay as
     /// they fill.
     /// Whether the current section's multi-column blocks balance before a continuous section break
@@ -548,14 +562,19 @@ impl Layout<'_> {
         }
     }
 
-    pub(super) fn balanced_blocks(&mut self, blocks: &[Block], kind: BalanceKind) {
+    pub(super) fn balanced_blocks(
+        &mut self,
+        blocks: &[Block],
+        next: Option<&Block>,
+        kind: BalanceKind,
+    ) {
         let section_mark = self.mark();
         let count = i64::try_from(self.columns.len()).unwrap_or(1);
         if count >= 2 {
-            self.page_marks =
-                decisions::balanced_last_page(&self.context.quirks, PageMarks::default());
+            // quirk: LastPageBalance::LastPage (src/quirks.rs)
+            self.page_marks = Some(PageMarks::default());
         }
-        let below_text = self.plain_blocks(blocks, BlockStart::default(), kind);
+        let below_text = self.plain_blocks(blocks, next, BlockStart::default(), kind);
         let marks = self.page_marks.take();
         if count < 2 || (kind == BalanceKind::BeforeEndnotes && !self.has_pending_endnotes()) {
             return;
@@ -563,26 +582,25 @@ impl Layout<'_> {
         let page = self.output.pages.len();
         let (mark, start) = if page == section_mark.output.pages {
             (section_mark, BlockStart::default())
+        } else if let Some((_, _, start, mark)) = marks
+            .and_then(|marks| marks.first)
+            .filter(|(on, ..)| *on == page)
+        {
+            (mark, start)
         } else {
-            match marks
-                .and_then(|marks| marks.first)
-                .filter(|(on, ..)| *on == page)
-            {
-                Some((_, _, start, mark)) => (mark, start),
-                None => return,
-            }
+            self.finish_balanced_blocks(blocks, kind);
+            return;
         };
         let (after, end_line) = if kind == BalanceKind::Continuous {
             (
-                self.hidden_end(blocks)
-                    .map_or(Length::ZERO, |(after, _)| after),
+                self.continuous_end_after(blocks, next).0,
                 self.end_line_height(blocks),
             )
         } else {
             (Length::ZERO, None)
         };
         self.balance(&mark, (after, end_line, below_text), |layout| {
-            layout.plain_blocks(blocks, start, kind);
+            layout.plain_blocks(blocks, next, start, kind);
         });
         self.finish_balanced_blocks(blocks, kind);
     }
@@ -592,13 +610,15 @@ impl Layout<'_> {
     fn finish_balanced_blocks(&mut self, blocks: &[Block], kind: BalanceKind) {
         match kind {
             BalanceKind::Continuous => {
-                // The section ends below its longest column, with the space after of that
-                // column's last paragraph. The empty paragraph that ends the section and shows
-                // nothing is the paragraph before the next one, and its space after lies within
-                // the section: the next paragraph has only the part of its space before beyond
-                // it.
+                // The section ends below its longest column, whose last paragraph's space after is
+                // part of it. The paragraph that ends the section (whether a hidden empty
+                // paragraph or the last visible paragraph) is the paragraph before the next one,
+                // and its space after lies within the section: the next paragraph has only the
+                // part of its space before beyond it.
                 if let Some((_, props)) = self.hidden_end(blocks) {
                     self.section_previous = Some(super::Previous::of(&props));
+                } else if let Some(previous) = self.previous.take() {
+                    self.section_previous = Some(previous);
                 }
             }
             BalanceKind::BeforeEndnotes => {
@@ -620,8 +640,8 @@ impl Layout<'_> {
         let start_mark = self.mark();
         let count = i64::try_from(self.columns.len()).unwrap_or(1);
         if count >= 2 {
-            self.page_marks =
-                decisions::balanced_last_page(&self.context.quirks, PageMarks::default());
+            // quirk: LastPageBalance::LastPage (src/quirks.rs)
+            self.page_marks = Some(PageMarks::default());
         }
         self.flow_endnotes_from(notes, (0, BlockStart::default()));
         let marks = self.page_marks.take();
@@ -676,17 +696,8 @@ impl Layout<'_> {
         let mut limit = top + self.mean_height(top);
         let mut trials = Trials::Limit;
         for _ in 0..MAX_BALANCE_TRIALS {
-            self.rewind(mark);
-            self.balance = Some(Balance {
-                limit,
-                overflowed: false,
-                rule,
-                first_line: self.output.placed.len(),
-            });
-            flow(self);
-            let overflowed = self.balance.take().is_some_and(|b| b.overflowed);
-            if !overflowed && self.output.pages.len() == mark.output.pages {
-                trials = Trials::Fit;
+            if let Some(done) = self.balance_trial(mark, limit, rule, &mut flow) {
+                trials = done;
                 break;
             }
             // A column break leaves no column for the rest, or the page has no room.
@@ -707,6 +718,34 @@ impl Layout<'_> {
                 part: (*self.body_part).clone(),
                 limit: Limit::BalanceTrials,
             });
+        }
+    }
+
+    /// Runs one column-balancing trial at `limit` under `rule` and returns `Some` when balancing
+    /// finishes (either fitting or giving up on a mode-14 explicit column break).
+    fn balance_trial(
+        &mut self,
+        mark: &Mark,
+        limit: Length,
+        rule: decisions::ColumnBalance,
+        flow: &mut impl FnMut(&mut Self),
+    ) -> Option<Trials> {
+        self.rewind(mark);
+        self.balance = Some(Balance {
+            limit,
+            overflowed: false,
+            column_break: false,
+            rule,
+            first_line: self.output.placed.len(),
+        });
+        flow(self);
+        let ended = self.balance.take()?;
+        if ended.column_break && ended.rule == decisions::ColumnBalance::MeanLine {
+            Some(Trials::NoFit)
+        } else if !ended.overflowed && self.output.pages.len() == mark.output.pages {
+            Some(Trials::Fit)
+        } else {
+            None
         }
     }
 
@@ -814,37 +853,80 @@ impl Layout<'_> {
         })
     }
 
+    /// The space after of the last paragraph of a continuous multi-column section, and whether
+    /// that paragraph is followed by a hidden empty section-end paragraph. When the last
+    /// paragraph itself carries the section break, contextual spacing with the next section's
+    /// first block can still remove its space after.
+    fn continuous_end_after(&mut self, blocks: &[Block], next: Option<&Block>) -> (Length, bool) {
+        if let Some((after, _)) = self.hidden_end(blocks) {
+            return (after, true);
+        }
+        if self.previous.is_none() {
+            return (Length::ZERO, false);
+        }
+        let after = match next {
+            Some(Block::Paragraph(paragraph)) => {
+                let numbering = self.numbering.clone();
+                let resolved = self.resolve(paragraph);
+                self.numbering = numbering;
+                super::paragraph::gap_parts(self.previous.as_ref(), &resolved.props).after
+            }
+            Some(Block::Table(table)) => {
+                let Some(previous) = self.previous.as_ref() else {
+                    return (Length::ZERO, false);
+                };
+                if self.table_drops_after(previous, table) {
+                    Length::ZERO
+                } else {
+                    previous.after
+                }
+            }
+            None => self.previous.as_ref().map_or(Length::ZERO, |p| p.after),
+        };
+        (after, false)
+    }
+
     /// Lays out the blocks from `start` with their columns down to the foot of the page. The
-    /// last column holds the space after of its last paragraph, above the empty paragraph that
-    /// ends the section: with that space the column must end at the limit, and the mean counts
-    /// it. A layout from a later paragraph than the section's first finds the columns' top
-    /// placed.
+    /// last column holds the space after of its last paragraph: with that space the column must
+    /// end at the limit, and the mean counts it. A layout from a later paragraph than the
+    /// section's first finds the columns' top placed.
     /// Gives the part of the last column below the text of its last line, which the limit
     /// does not count ([`Self::below_last_text`]).
-    fn plain_blocks(&mut self, blocks: &[Block], start: BlockStart, kind: BalanceKind) -> Length {
+    fn plain_blocks(
+        &mut self,
+        blocks: &[Block],
+        next: Option<&Block>,
+        start: BlockStart,
+        kind: BalanceKind,
+    ) -> Length {
         if start == BlockStart::default() {
             self.section_top = SectionTop::Pending;
         }
         self.blocks_from(blocks, start);
         self.section_top = SectionTop::Placed;
-        if kind == BalanceKind::Continuous
-            && let Some((after, _)) = self.hidden_end(blocks)
-        {
-            if let Some(balance) = self.balance
-                && balance.rule == decisions::ColumnBalance::MeanLine
-            {
-                // The space after reaches no lower than the limit.
-                self.y = self.y.max((self.y + after).min(balance.limit));
-                return Length::ZERO;
+        if kind == BalanceKind::Continuous {
+            let (after, hidden) = self.continuous_end_after(blocks, next);
+            if hidden || after > Length::ZERO {
+                if let Some(balance) = self.balance
+                    && balance.rule == decisions::ColumnBalance::MeanLine
+                {
+                    // The space after reaches no lower than the limit.
+                    self.y = self.y.max((self.y + after).min(balance.limit));
+                    return Length::ZERO;
+                }
+                let below_text = if hidden {
+                    self.below_last_text(blocks)
+                } else {
+                    Length::ZERO
+                };
+                self.y += after;
+                if let Some(balance) = self.balance.as_mut()
+                    && self.y - below_text > balance.limit
+                {
+                    balance.overflowed = true;
+                }
+                return below_text;
             }
-            let below_text = self.below_last_text(blocks);
-            self.y += after;
-            if let Some(balance) = self.balance.as_mut()
-                && self.y - below_text > balance.limit
-            {
-                balance.overflowed = true;
-            }
-            return below_text;
         }
         Length::ZERO
     }
@@ -881,7 +963,8 @@ impl Layout<'_> {
         if self.new_page_space == super::NewPageSpace::Goes {
             let new_page = self.output.pages.len() != page;
             let at_page_top = self.column_top <= self.page_top(page);
-            if new_page || decisions::column_top_space_goes(&self.context.quirks, at_page_top) {
+            // quirk: ColumnTopSpace::GoesAtPageTop (src/quirks.rs)
+            if new_page || at_page_top {
                 return Length::ZERO;
             }
         }
@@ -1093,6 +1176,7 @@ impl Layout<'_> {
             section_title_page: _,
             number_start: _,
             section_origin: _,
+            resumed_origin: _,
             pending: _,
             // Set and given back around their own use, so a trial ends with the value that it
             // found: around the measure of a paragraph (`number_context`, `hyphen_runs`), a table
@@ -1116,7 +1200,7 @@ impl Layout<'_> {
             row_flow: _,
             cell_sides: _,
             cell_prev_style: _,
-            cell_start: _,
+            follows: _,
             cell_floatings: _,
             cell_upward_earlier: _,
             cell_upward_found: _,
@@ -1396,8 +1480,7 @@ impl Layout<'_> {
 
 /// The columns of `section`, as the left edge and the width of each in the order of the text,
 /// equal columns with the width that the target's `quirks` give
-/// ([`decisions::equal_column_width`]). Where the target mirrors them
-/// ([`decisions::mirrored_columns`]), the columns of a right-to-left section lie at the mirrors
+/// ([`decisions::equal_column_width`]). The columns of a right-to-left section lie at the mirrors
 /// of their places across the text area.
 pub(super) fn areas(section: &Section, quirks: &Quirks) -> Vec<(Length, Length)> {
     let width = section.width - section.left - section.right;
@@ -1408,11 +1491,9 @@ pub(super) fn areas(section: &Section, quirks: &Quirks) -> Vec<(Length, Length)>
         return areas;
     }
     let right = section.left + width;
-    decisions::mirrored_columns(quirks, || {
-        areas
-            .iter()
-            .map(|&(left, column)| (section.left + right - left - column, column))
-            .collect()
-    })
-    .unwrap_or(areas)
+    // quirk: RightToLeftSectionColumns::FromRight (src/quirks.rs)
+    areas
+        .iter()
+        .map(|&(left, column)| (section.left + right - left - column, column))
+        .collect()
 }

@@ -80,7 +80,7 @@ fn box_in_second_cell(across: i64, down: i64, wrap: &str) -> String {
     second_cell_table(&shape.drawing())
 }
 
-/// Where "d" lies in `body` on the base target with `bounds`: its x in units and its baseline
+/// Where "d" lies in `body` on the test device with `bounds`: its x in units and its baseline
 /// in device dots.
 fn box_place(bounds: CellDrawingBounds, body: &str) -> (usize, i64, i64) {
     let target = on_base_with(|p| p.with_variant(bounds));

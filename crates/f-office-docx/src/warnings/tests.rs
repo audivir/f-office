@@ -375,6 +375,7 @@ impl Fonts for Named {
                 hhea_ascender: 800,
                 hhea_descender: -200,
                 hhea_line_gap: 0,
+                typo_line_gap: 0,
                 descent: 200,
                 underline_position: -100,
                 underline_thickness: 50,
@@ -389,6 +390,7 @@ impl Fonts for Named {
                 east_asian: false,
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: false,
             synthetic_italic: false,
@@ -784,10 +786,7 @@ fn warns_once_of_each_family_whose_text_no_face_draws_with_the_families_tried() 
                 "Times New Roman",
             ],
         ),
-        not_drawn(
-            "Lost Naskh",
-            &["Lost Naskh", "Arial", "Cambria", "Times New Roman"],
-        ),
+        not_drawn("Lost Naskh", &["Lost Naskh", "Times New Roman", "Cambria"]),
     ];
     let warnings: Vec<_> = laid_out.warnings.into_iter().collect();
     assert_warnings_hold_no_text(&warnings, &want);
@@ -1413,14 +1412,10 @@ fn warns_of_each_whole_drawing_that_it_does_not_draw_with_its_part_and_holds_no_
 fn warns_of_each_feature_that_it_does_not_draw_with_its_part_and_holds_no_text_of_the_document() {
     use f_office_drawingml::Feature;
     const RECT: &str = r#"<a:prstGeom prst="rect"/>"#;
-    let pattern =
-        r#"<a:pattFill prst="pct5"><a:fgClr><a:srgbClr val="000000"/></a:fgClr></a:pattFill>"#;
     let gradient = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="00FF00"/></a:gs></a:gsLst></a:gradFill>"#;
     let body = [
-        shape_with(&format!("{RECT}{pattern}")),
         shape_with(&format!("{RECT}<a:grpFill/>")),
         shape_with(&format!("{RECT}{gradient}")),
-        shape_with(&format!("{RECT}<a:ln>{pattern}</a:ln>")),
         drawing(
             r#"<pic:pic><pic:blipFill><a:blip r:embed="lost"/></pic:blipFill><pic:spPr><a:xfrm rot="1800000"/></pic:spPr></pic:pic>"#,
         ),
@@ -1437,15 +1432,17 @@ fn warns_of_each_feature_that_it_does_not_draw_with_its_part_and_holds_no_text_o
         part: Name::new(part),
         warning: DrawingMlWarning::FeatureNotSupported { feature },
     };
+    let unlinked = |part: &str| Warning::DrawingSkipped {
+        drawing: Drawing::Picture,
+        part: Name::new(part),
+        reason: Reason::Unlinked,
+    };
     let want = vec![
-        (feature(DOCUMENT, Feature::PatternFill), 1),
-        (feature(DOCUMENT, Feature::GroupFill), 1),
+        // The two pictures of one part are one warning that came twice.
+        (unlinked(DOCUMENT), 2),
+        (unlinked("word/h1.xml"), 1),
         (feature(DOCUMENT, Feature::GradientFill), 1),
-        (feature(DOCUMENT, Feature::LineFill), 1),
-        // The turned shape and the turned picture of one part are one warning that came
-        // twice.
-        (feature(DOCUMENT, Feature::Turn), 2),
-        (feature("word/h1.xml", Feature::Turn), 1),
+        (feature(DOCUMENT, Feature::GroupFill), 1),
     ];
     assert_warnings_hold_no_text(&warnings, &want);
     assert_eq!(
@@ -1500,7 +1497,7 @@ fn warns_of_the_outlines_colors_and_effects_that_it_does_not_draw_and_holds_no_t
         (feature(DOCUMENT, Feature::ShapedPicture), 2),
         (feature(DOCUMENT, Feature::PictureLine), 1),
         (feature(DOCUMENT, Feature::PictureEffect), 2),
-        // The picture's shadow, which the base target does not draw.
+        // The picture's shadow, which the test device does not draw.
         (feature(DOCUMENT, Feature::Shadow), 1),
         (feature(DOCUMENT, Feature::ColorModifier), 1),
         (feature(DOCUMENT, Feature::ColorModel), 1),
@@ -1514,6 +1511,76 @@ fn warns_of_the_outlines_colors_and_effects_that_it_does_not_draw_and_holds_no_t
         (skipped(Drawing::Picture, DOCUMENT, Reason::Unlinked), 2),
     ];
     assert_warnings_hold_no_text(&warnings, &want);
+}
+
+#[test]
+fn isometric_three_d_projects_solid_with_text_decos_and_keeps_unsupported_shapes_flat() {
+    use f_office_drawingml::Feature;
+    use f_office_paint::Item;
+
+    const RECT: &str = r#"<a:prstGeom prst="rect"/>"#;
+    const ISO: &str = r#"<a:scene3d><a:camera prst="isometricTopUp"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d extrusionH="127000"/>"#;
+    let solid = r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>"#;
+    let line = r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#;
+    let grad = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="4472C4"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFE699"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="1"/></a:gradFill>"#;
+    let count_three_d = |warnings: &[(Warning, u32)]| -> u32 {
+        warnings
+            .iter()
+            .filter_map(|(w, n)| match w {
+                Warning::DrawingMl {
+                    warning:
+                        DrawingMlWarning::FeatureNotSupported {
+                            feature: Feature::ThreeD,
+                        },
+                    ..
+                } => Some(*n),
+                _ => None,
+            })
+            .sum()
+    };
+
+    // Solid fill with underline/strike/highlight projects body (Image) and text (Path, no flat
+    // Glyphs) with zero Feature::ThreeD warnings.
+    let deco_box = anchored(&format!(
+        r#"<wps:wsp xmlns:wps="{WPS}"><wps:spPr>{RECT}{solid}{ISO}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:rPr><w:u w:val="single"/><w:strike/><w:highlight w:val="yellow"/></w:rPr><w:t>OK</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#
+    ));
+    let (list, warnings) = laid_out(&deco_box, "");
+    assert_eq!(count_three_d(&warnings), 0, "warnings={warnings:?}");
+    let page = list.pages()[0].items();
+    assert!(page.iter().any(|i| matches!(i, Item::Image(_))));
+    assert!(
+        page.iter().any(|i| matches!(i, Item::Path(_)))
+            || page.iter().any(|i| matches!(i, Item::Group(_)))
+    );
+
+    // Unsupported shapes (outline, no-fill+outline, gradient, rotation) stay flat as a whole
+    // (no 3-D Image item) and emit exactly one Feature::ThreeD warning each.
+    let rot_box = anchored(&format!(
+        r#"<wps:wsp xmlns:wps="{WPS}"><wps:spPr><a:xfrm rot="1800000"><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm>{RECT}{solid}{ISO}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>ROT</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#
+    ));
+    for (label, xml) in [
+        (
+            "fill+outline",
+            shape_with(&format!("{RECT}{solid}{line}{ISO}")),
+        ),
+        ("nofill+outline", shape_with(&format!("{RECT}{line}{ISO}"))),
+        ("gradient", shape_with(&format!("{RECT}{grad}{ISO}"))),
+        ("rotated", rot_box),
+    ] {
+        let (list, warnings) = laid_out(&xml, "");
+        assert_eq!(
+            count_three_d(&warnings),
+            1,
+            "{label}: warnings={warnings:?}"
+        );
+        assert!(
+            !list.pages()[0]
+                .items()
+                .iter()
+                .any(|i| matches!(i, Item::Image(_))),
+            "{label}: unexpected 3-D image item"
+        );
+    }
 }
 
 /// The warnings of laying out a document with `body` and a theme whose format scheme holds
@@ -1652,7 +1719,7 @@ fn the_scan_names_the_face_of_a_watermark_in_a_group_that_the_layout_does_not_dr
     let package = package("", &header, &[], &[]);
     let package = Package::open(&package, &f_office_opc::Limits::default()).unwrap();
     let options = Options {
-        overrides: crate::profile::Overrides::default().with_quirk("VmlTextPath", "InkAligned"),
+        overrides: crate::profile::testing::overrides().with_quirk("VmlTextPath", "InkAligned"),
         ..Options::base()
     };
     let prepared = crate::PreparedDocx::open(package, &options).unwrap();
@@ -1696,11 +1763,12 @@ fn the_scan_names_the_face_of_the_text_of_a_metafile_picture() {
     let needs = crate::PreparedDocx::open(package, &Options::base())
         .unwrap()
         .font_needs();
-    let lost = needs
+    // The font mapper of Word's machine gives Arial for the missing font.
+    let drawn = needs
         .iter()
-        .find(|(asked, _, _)| asked.as_deref() == Some("Lost Sans"));
+        .find(|(asked, _, _)| asked.as_deref() == Some("Arial"));
     assert_eq!(
-        lost.map(|(_, _, faces)| faces.clone()),
+        drawn.map(|(_, _, faces)| faces.clone()),
         Some(vec![FaceStyle::Bold]),
         "{needs:?}"
     );
@@ -1733,7 +1801,7 @@ fn the_scan_names_the_faces_of_the_text_of_a_chart() {
         .unwrap();
     let package = Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let mut titles = 0;
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let (asked, scanned) = asked_and_scanned(&package, target);
         let faces = |family: &str| {
             (scanned.iter())
@@ -1766,11 +1834,12 @@ fn the_scan_names_the_faces_of_the_text_of_a_chart() {
 /// needs names, each with its faces.
 fn asked_and_scanned(
     package: &Package,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
 ) -> (Vec<String>, Vec<(String, Vec<FaceStyle>)>) {
     let options = Options {
-        configuration: crate::Configuration::of(target),
-        ..Options::base()
+        configuration: target.configuration(),
+        overrides: target.overrides(),
+        ..Options::with_markup()
     };
     let fonts = Named(&["Times New Roman"]);
     let laid_out = crate::layout(package, (&fonts, &crate::ArtPictures::new()), &options)
@@ -1804,7 +1873,7 @@ fn draws_a_watermark_without_a_warning_of_its_geometry_or_rotation() {
     let package = package("", &header, &[], &[]);
     let package = Package::open(&package, &f_office_opc::Limits::default()).unwrap();
     let options = Options {
-        overrides: crate::profile::Overrides::default().with_quirk("VmlTextPath", "InkAligned"),
+        overrides: crate::profile::testing::overrides().with_quirk("VmlTextPath", "InkAligned"),
         ..Options::base()
     };
     let laid_out = crate::layout(
@@ -1961,7 +2030,6 @@ fn warns_of_the_run_and_cell_properties_that_it_does_not_draw_with_their_part_an
         |props: &str| format!("<w:p><w:r><w:rPr>{props}</w:rPr><w:t>{TEXT}</w:t></w:r></w:p>");
     let body = [
         run("<w:shadow/>"),
-        run("<w:dstrike/>"),
         run(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#),
         // Strike, emphasis marks, inline character borders, and fitText (supported) give no warning.
         run(r#"<w:em w:val="dot"/>"#),
@@ -1980,7 +2048,6 @@ fn warns_of_the_run_and_cell_properties_that_it_does_not_draw_with_their_part_an
     };
     let want = vec![
         (feature(DOCUMENT, Feature::TextEffect), 1),
-        (feature(DOCUMENT, Feature::DoubleStrike), 1),
         (feature(DOCUMENT, Feature::EastAsianLayout), 1),
     ];
     assert_warnings_hold_no_text(&warnings, &want);
@@ -2134,8 +2201,12 @@ fn warns_of_the_run_features_of_a_list_label_as_of_a_run_of_its_paragraph() {
     );
     // The paragraph mark's properties, which the label takes, with the main document.
     assert_eq!(
-        run_feature_warnings(&listed("<w:dstrike/>"), "", &list_with("", "%1.")),
-        vec![warned_once(DOCUMENT, Feature::DoubleStrike)]
+        run_feature_warnings(
+            &listed(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#),
+            "",
+            &list_with("", "%1.")
+        ),
+        vec![warned_once(DOCUMENT, Feature::EastAsianLayout)]
     );
 }
 
@@ -2151,7 +2222,6 @@ fn warns_of_each_unsupported_run_property_with_its_feature() {
         UnsupportedProperty::Shadow => "<w:shadow/>".to_owned(),
         UnsupportedProperty::Emboss => "<w:emboss/>".to_owned(),
         UnsupportedProperty::Imprint => "<w:imprint/>".to_owned(),
-        UnsupportedProperty::DoubleStrike => "<w:dstrike/>".to_owned(),
         UnsupportedProperty::EastAsianLayout => {
             r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#.to_owned()
         }
@@ -2255,14 +2325,15 @@ fn warns_of_each_language_that_the_target_hyphenates_without_its_patterns() {
         Ok(true)
     );
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let options = |proofing: Option<&str>, patterns: &HyphenationPatterns| {
-            let mut configuration = crate::Configuration::of(target);
+            let mut configuration = target.configuration();
             configuration.proofing_languages = proofing.map(|tag| [tag.to_owned()].into());
             Options {
                 configuration,
+                overrides: target.overrides(),
                 hyphenation_patterns: patterns.clone(),
-                ..Options::base()
+                ..Options::with_markup()
             }
         };
         let empty = HyphenationPatterns::empty();
@@ -2325,7 +2396,10 @@ fn warns_of_each_language_that_the_target_hyphenates_without_its_patterns() {
 
 /// The warnings of features that F-Office does not draw, of a document with the settings
 /// `settings` laid out for `target`.
-fn feature_warnings_with_settings(target: crate::Target, settings: &str) -> Vec<(Warning, u32)> {
+fn feature_warnings_with_settings(
+    target: crate::profile::testing::Machine,
+    settings: &str,
+) -> Vec<(Warning, u32)> {
     let body = format!("<w:p><w:r><w:t>{TEXT}</w:t></w:r></w:p>");
     let bytes = testing::docx(&body)
         .plain_styles()
@@ -2334,8 +2408,9 @@ fn feature_warnings_with_settings(target: crate::Target, settings: &str) -> Vec<
         .unwrap();
     let package = Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = Options {
-        configuration: crate::Configuration::of(target),
-        ..Options::base()
+        configuration: target.configuration(),
+        overrides: target.overrides(),
+        ..Options::with_markup()
     };
     crate::layout(
         &package,
@@ -2354,10 +2429,11 @@ fn warns_of_automatic_hyphenation_with_the_settings_part_where_the_target_hyphen
     use crate::quirks::AutomaticHyphenation;
     use crate::warnings::Feature;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let options = crate::Options {
-            configuration: crate::Configuration::of(target),
-            ..crate::Options::base()
+            configuration: target.configuration(),
+            overrides: target.overrides(),
+            ..crate::Options::with_markup()
         };
         let (quirks, _, _, _) = crate::quirks_and_device(&options.profile().unwrap()).unwrap();
         let warned = match quirks.automatic_hyphenation {
@@ -2971,37 +3047,6 @@ fn warns_once_for_each_paragraph_with_mirrored_indents_that_differ() {
 }
 
 #[test]
-fn warns_once_for_each_paragraph_on_a_grid_of_characters_whose_right_indent_moves_to_it() {
-    use crate::warnings::Feature;
-    let section = |grid: &str| format!("<w:sectPr>{grid}</w:sectPr>");
-    let chars = r#"<w:docGrid w:type="linesAndChars" w:linePitch="360" w:charSpace="0"/>"#;
-    let warnings = |body: &str| feature_and_value_warnings(body, "");
-    let two = [paragraph_with(""), paragraph_with("<w:adjustRightInd/>")].concat();
-    assert_eq!(
-        warnings(&format!("{two}{}", section(chars))),
-        vec![(warned_once(DOCUMENT, Feature::GridRightIndent).0, 2)]
-    );
-    // None where the right indent stays, off the grid, on a grid of lines, or without a grid.
-    let lines = r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#;
-    for body in [
-        format!(
-            "{}{}",
-            paragraph_with(r#"<w:adjustRightInd w:val="0"/>"#),
-            section(chars)
-        ),
-        format!(
-            "{}{}",
-            paragraph_with(r#"<w:snapToGrid w:val="0"/>"#),
-            section(chars)
-        ),
-        format!("{two}{}", section(lines)),
-        format!("{two}{}", section("")),
-    ] {
-        assert_eq!(warnings(&body), vec![], "{body}");
-    }
-}
-
-#[test]
 fn warns_once_for_each_frame_that_overlaps_an_earlier_one_where_one_must_not() {
     use crate::warnings::Feature;
     let frame = |x: u32, more: &str| {
@@ -3201,39 +3246,37 @@ const fn feature_place_in_all(feature: crate::warnings::Feature) -> usize {
         Feature::TextEffect => 5,
         Feature::TextOutlineFill => 6,
         Feature::MathStructure => 7,
-        Feature::DoubleStrike => 8,
-        Feature::EastAsianLayout => 9,
-        Feature::AutoHyphenation => 10,
-        Feature::SectionTextDirection => 11,
-        Feature::FootnotePosition => 12,
-        Feature::EndnotePosition => 13,
-        Feature::TextAlignment => 14,
-        Feature::ParagraphTextDirection => 15,
-        Feature::TurnedTextBox => 16,
-        Feature::MirrorIndents => 17,
-        Feature::GridRightIndent => 18,
-        Feature::FrameOverlap => 19,
-        Feature::TextBoxTightWrap => 20,
-        Feature::RowAlignment => 21,
-        Feature::RowCellSpacing => 22,
-        Feature::HtmlDiv => 23,
-        Feature::GroupTransform(_) => 24,
-        Feature::SymbolExtension => 25,
-        Feature::AlternateChoice => 26,
-        Feature::BidirectionalEmbedding => 27,
-        Feature::PageNumberElement => 28,
-        Feature::DateBlock => 29,
-        Feature::BetweenBorder => 30,
-        Feature::BarBorder => 31,
-        Feature::MathElement => 32,
-        Feature::ChartLabels => 33,
-        Feature::PictureBullet => 34,
-        Feature::NoteMarkInBox => 35,
-        Feature::DataLabels => 36,
-        Feature::SliceOutline => 37,
-        Feature::DisplayUnits => 38,
-        Feature::DisplayUnitLabel => 39,
-        Feature::ContinuationNotice => 40,
+        Feature::EastAsianLayout => 8,
+        Feature::AutoHyphenation => 9,
+        Feature::SectionTextDirection => 10,
+        Feature::FootnotePosition => 11,
+        Feature::EndnotePosition => 12,
+        Feature::TextAlignment => 13,
+        Feature::ParagraphTextDirection => 14,
+        Feature::TurnedTextBox => 15,
+        Feature::MirrorIndents => 16,
+        Feature::FrameOverlap => 17,
+        Feature::TextBoxTightWrap => 18,
+        Feature::RowAlignment => 19,
+        Feature::RowCellSpacing => 20,
+        Feature::HtmlDiv => 21,
+        Feature::GroupTransform(_) => 22,
+        Feature::SymbolExtension => 23,
+        Feature::AlternateChoice => 24,
+        Feature::BidirectionalEmbedding => 25,
+        Feature::PageNumberElement => 26,
+        Feature::DateBlock => 27,
+        Feature::BetweenBorder => 28,
+        Feature::BarBorder => 29,
+        Feature::MathElement => 30,
+        Feature::ChartLabels => 31,
+        Feature::PictureBullet => 32,
+        Feature::NoteMarkInBox => 33,
+        Feature::DataLabels => 34,
+        Feature::SliceOutline => 35,
+        Feature::DisplayUnits => 36,
+        Feature::DisplayUnitLabel => 37,
+        Feature::ContinuationNotice => 38,
     }
 }
 

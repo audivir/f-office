@@ -131,7 +131,7 @@ impl Layout<'_> {
         });
         let prev_style = self.cell_prev_style(slot);
         let outer_prev_style = std::mem::replace(&mut self.cell_prev_style, prev_style);
-        let outer_start = std::mem::replace(&mut self.cell_start, crate::layout::CellStart::Top);
+        let outer_start = std::mem::replace(&mut self.follows, crate::layout::Follows::Other);
         let outer_squares = std::mem::take(&mut self.squares);
         let outer_bands = std::mem::take(&mut self.bands);
         // A cell that hides its end-of-cell mark leaves out an empty unnumbered last paragraph.
@@ -141,12 +141,12 @@ impl Layout<'_> {
         self.cell_floor = outer_floor;
         self.cell_place = outer_place;
         self.cell_prev_style = outer_prev_style;
-        self.cell_start = outer_start;
+        self.follows = outer_start;
         self.column = outer_column;
         let previous = self.previous.take();
         let next_style = self.cell_next_style(slot);
         let after = previous
-            .filter(|p| p.keeps_after_at_cell_end(&self.context.quirks))
+            .filter(super::super::paragraph::Previous::keeps_after_at_cell_end)
             .filter(|p| !p.drops_after_before(next_style))
             .map_or(Length::ZERO, |p| p.after);
         let used = self.y - frame_top + after;

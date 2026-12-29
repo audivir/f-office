@@ -202,7 +202,7 @@ pub trait FormulaContext {
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct BookmarkContext {
-    bookmarks: HashMap<String, FormulaDecimal>,
+    bookmarks: HashMap<crate::bookmark::BookmarkKey, FormulaDecimal>,
 }
 
 impl BookmarkContext {
@@ -215,7 +215,7 @@ impl BookmarkContext {
     /// Inserts a bookmark value (stored case-insensitively).
     pub fn insert(&mut self, name: impl AsRef<str>, value: FormulaDecimal) {
         self.bookmarks
-            .insert(name.as_ref().to_ascii_uppercase(), value);
+            .insert(crate::bookmark::BookmarkKey::new(name.as_ref()), value);
     }
 
     /// Inserts a bookmark parsed from visible text using `separators`.
@@ -228,7 +228,9 @@ impl BookmarkContext {
 
 impl FormulaContext for BookmarkContext {
     fn bookmark(&self, name: &str) -> Option<FormulaDecimal> {
-        self.bookmarks.get(&name.to_ascii_uppercase()).copied()
+        self.bookmarks
+            .get(&crate::bookmark::BookmarkKey::new(name))
+            .copied()
     }
 }
 
@@ -450,7 +452,7 @@ fn tokenize(src: &str, separators: NumberSeparators) -> Result<Vec<LexToken>, Fo
             chars.next();
         } else if ch.is_ascii_digit() || (ch == dec && peek_next_digit(src, idx + ch.len_utf8())) {
             tokens.push(scan_number(src, idx, dec, &mut chars)?);
-        } else if ch.is_ascii_alphabetic() || ch == '_' {
+        } else if ch.is_alphabetic() || ch == '_' {
             tokens.push(scan_ident(src, idx, &mut chars)?);
         } else {
             chars.next();
@@ -492,7 +494,7 @@ fn scan_ident(
 ) -> Result<LexToken, FormulaError> {
     let mut end = start;
     while let Some(&(j, c)) = chars.peek() {
-        if c.is_ascii_alphanumeric() || c == '_' {
+        if c.is_alphanumeric() || c == '_' {
             end = j + c.len_utf8();
             chars.next();
         } else {

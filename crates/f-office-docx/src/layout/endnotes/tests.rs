@@ -253,9 +253,9 @@ fn omits_unlisted_or_final_page_endnote_continuation_notice() {
 
 /// Lays out `lines` body paragraphs, the first of which references endnote 1, with a separator
 /// and a continuation separator of one exact line of 240 twips each and endnote 1 of one exact
-/// line of 240 twips, in mode 15, with the quirk `EndnoteSeparatorKeep` at `variant`. Gives
+/// line of 240 twips, in mode 15. Gives
 /// the widths of the rules on the first two pages, in dots.
-fn separator_rules(lines: usize, variant: &str) -> (Vec<i64>, Vec<i64>) {
+fn separator_rules(lines: usize) -> (Vec<i64>, Vec<i64>) {
     let exact =
         r#"<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>"#;
     let notes = format!(
@@ -277,7 +277,6 @@ fn separator_rules(lines: usize, variant: &str) -> (Vec<i64>, Vec<i64>) {
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default().with_quirk("EndnoteSeparatorKeep", variant),
         ..crate::Options::base()
     };
     let list = crate::layout_with_fonts(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -295,24 +294,14 @@ fn separator_rules(lines: usize, variant: &str) -> (Vec<i64>, Vec<i64>) {
 }
 
 #[test]
-fn moves_the_separator_with_the_first_endnote_on_a_target_that_keeps_them_together() {
+fn moves_the_separator_with_the_first_endnote() {
     // 63 body lines of 200 twips leave 360 twips: the separator of 240 twips fits and the
-    // endnote's line of 240 twips below it does not. A rule of 2 inches is 600 dots.
+    // endnote's line of 240 twips below it does not, so the separator goes to the next page with
+    // the endnote, under its own short rule. A rule of 2 inches is 600 dots.
     let short = vec![600];
-    let (first, second) = separator_rules(63, "Alone");
-    assert_eq!(first, short);
-    assert_eq!(second.len(), 1);
-    assert!(second[0] > 600, "{second:?}");
-    // The separator goes to the next page with the endnote, under its own short rule.
-    assert_eq!(
-        separator_rules(63, "WithFirstLines"),
-        (Vec::new(), short.clone())
-    );
-    // 62 lines leave 560 twips, room for the separator and the line, and both targets keep
-    // the separator on the first page.
-    for variant in ["Alone", "WithFirstLines"] {
-        assert_eq!(separator_rules(62, variant), (short.clone(), Vec::new()));
-    }
+    assert_eq!(separator_rules(63), (Vec::new(), short.clone()));
+    // 62 lines leave 560 twips, room for the separator and the line on the first page.
+    assert_eq!(separator_rules(62), (short, Vec::new()));
 }
 
 /// Lays out a two-paragraph body with `Auto(360)` (1.5x) line spacing where paragraph 1 carries

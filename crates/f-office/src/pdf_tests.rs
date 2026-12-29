@@ -28,7 +28,7 @@ fn docx(body: &str) -> Vec<u8> {
 }
 
 /// Draws each page of a PDF with hayro at [`DPI`] on white.
-fn draw_pdf(pdf: &[u8], render_settings: RenderSettings) -> Vec<Pixmap> {
+pub(crate) fn draw_pdf(pdf: &[u8], render_settings: RenderSettings) -> Vec<Pixmap> {
     let pdf = Pdf::new(pdf.to_vec()).unwrap();
     let cache = RenderCache::new();
     let scale = 2.0;
@@ -73,8 +73,8 @@ fn channel_inks(pixmap: &Pixmap) -> impl Iterator<Item = u32> + '_ {
     pixels.flat_map(|pixel| pixel[..3].iter().map(|&value| u32::from(255 - value)))
 }
 
-/// The one-page sample is 9,344 bytes, most of which is the subset of Carlito. The whole font
-/// has 628,032 bytes.
+/// The one-page sample is about 10,000 bytes, most of which is the subset of Carlito. The
+/// whole font has 628,032 bytes.
 #[test]
 fn writes_the_pages_of_a_docx_file_with_a_font_subset() {
     let fonts = carlito();
@@ -83,10 +83,31 @@ fn writes_the_pages_of_a_docx_file_with_a_font_subset() {
         .unwrap()
         .value;
     let pdf = document.write_pdf().unwrap().value;
-    let written = f_office_pdf::write_pdf(document.display_list(), document.fonts());
-    assert_eq!(pdf, written.unwrap().value);
     assert!(pdf.len() < 12_000, "{}", pdf.len());
     assert_eq!(Pdf::new(pdf).unwrap().pages().len(), document.page_count());
+}
+
+/// The tags of the logical structure that the document's PDF carries change no pixel of its
+/// pages: the PDF draws as the PDF of the same pages without a structure does.
+#[test]
+fn draws_its_tagged_pages_as_the_same_pages_without_tags() {
+    let fonts = carlito();
+    let file = docx(&body());
+    let document = Document::open(&file, &fonts, &Options::base())
+        .unwrap()
+        .value;
+    let tagged = document.write_pdf().unwrap().value;
+    let untagged = f_office_pdf::write_pdf(document.display_list(), document.fonts());
+    let untagged = untagged.unwrap().value;
+    assert_ne!(tagged, untagged);
+    let drawn = draw_pdf(&tagged, RenderSettings::default());
+    assert_eq!(drawn.len(), document.page_count());
+    for (tagged, untagged) in drawn
+        .iter()
+        .zip(draw_pdf(&untagged, RenderSettings::default()))
+    {
+        assert_eq!(tagged.data(), untagged.data());
+    }
 }
 
 /// Returns the page similarity of each page as hayro draws the PDF with `settings` and as

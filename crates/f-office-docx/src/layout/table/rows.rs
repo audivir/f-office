@@ -8,7 +8,8 @@ use f_office_units::{Edges, Length};
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::cell_slots::{RowCell, RowPlace};
 use super::merges::{
-    Carried, FirstCut, Merges, Open, OpenDiagonal, RegionCut, RegionStart, Regions, StartState,
+    Carried, FirstCut, Merges, Open, OpenDiagonal, RegionCut, RegionStart, Regions,
+    RepeatedHeaders, StartState,
 };
 use super::shape::{Above, HeaderRoom, PageEdges};
 use super::split::NO_LIMIT;
@@ -19,7 +20,7 @@ use super::{
 use crate::body::{Block, Paragraph};
 use crate::layout::columns::BlockStart;
 use crate::layout::cursor::BodyObserver;
-use crate::layout::decisions::{self, ClipOpening};
+use crate::layout::decisions::{self, CantSplitPage, ClipOpening};
 use crate::layout::floating::Square;
 use crate::layout::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use crate::layout::page_items::FillsEntry;
@@ -171,7 +172,7 @@ struct CellState {
     sides: Option<(Length, Length)>,
     place: Option<crate::layout::CellPlace>,
     prev_style: Option<String>,
-    start: crate::layout::CellStart,
+    follows: crate::layout::Follows,
     floatings: usize,
     upward_earlier: Vec<crate::layout::UpwardWrap>,
     upward_found: Vec<crate::layout::UpwardWrap>,
@@ -218,25 +219,27 @@ impl Layout<'_> {
     ) {
         // The row's drawings that lie outside their cells count from where it first lies.
         let outer = self.start_row_top();
-        self.row_in_place(shape, index, paginate, merges);
+        let first = self.row_starts_page(index, merges);
+        self.row_in_place(shape, index, paginate, merges, first);
         self.end_row_top(outer);
     }
 
     /// Lays out a row at the current place, as [`Self::row`] says. A row that the wrap of a
     /// drawing anchored in the table outside its cell meets moves beside or below the wrap,
-    /// and is laid out there again.
+    /// and is laid out there again. `first` records whether the row started the page with
+    /// nothing placed above it, and stays true across intra-page wrap moves so a row that
+    /// already started an empty page never loops onto another empty page.
     fn row_in_place(
         &mut self,
         shape: &mut Shape,
         index: usize,
         paginate: bool,
         merges: &mut Merges,
+        first: bool,
     ) {
         let mark = self.row_mark();
         let top = self.y;
         let rest = self.twips_here();
-        // Whether the row is the first thing on its page, before its own lines stand there.
-        let first = self.page_has_no_line();
         let open = merges.open.clone();
         // The vertical lines of the row above, which the trial replaces with the row's own.
         let lines_above = merges.lines.clone();
@@ -258,7 +261,10 @@ impl Layout<'_> {
         // A row that ends the page needs room for the line of its outer edge below it.
         let below = shape.foot_border(index);
         // A row ends above the footnotes of its page, as a line does.
-        let moved = self.row_move(shape, (top, height));
+        let (moved, held) = self.row_move(shape, index, (top, height), first);
+        if let Some(end) = held {
+            self.hold_row_end(end);
+        }
         let fits = moved.is_none()
             && (!paginate || self.row_fits(merges, index, (top, height, below), carries));
         let added_notes = self.notes_height() > notes_before;
@@ -281,6 +287,7 @@ impl Layout<'_> {
             && self.try_whole_row_with_note_split(
                 shape,
                 index,
+                first,
                 (
                     top,
                     rest,
@@ -295,33 +302,18 @@ impl Layout<'_> {
         if let Some(moved) = moved {
             let below_row = index > 0 && self.page_edges(index, merges).above == Above::Row;
             self.move_row(shape, (index, top, below_row), &moved);
-            return self.row_in_place(shape, index, paginate, merges);
+            return self.row_in_place(shape, index, paginate, merges, first);
+        }
+        // The header rows that repeat above a row with `w:cantSplit` whose rest does not fit
+        // below them give way to it, where the target says so: the row starts at the page's top.
+        let page = self.cant_split_page(shape, index);
+        if page == Some(CantSplitPage::HeadersGiveWay) && self.leave_out_headers(index, merges) {
+            return self.row_in_place(shape, index, paginate, merges, true);
         }
         // A region of turned text does not stay open over the page break: its text turns over
         // its part on this page, and its part on the next page holds none.
         merges.cut_turned();
-        // From mode 15, `w:cantSplit` does not keep a row whole in a table with `w:tblpPr`,
-        // while a kept inline body row stays whole rather than splitting on a non-empty page.
-        // A row that is the first thing on its page splits with `w:cantSplit` or keep-next too:
-        // it is taller than the page.
-        let placed = shape.grid.table.props.placement.is_some()
-            && self.settings.mode_rules.splits_placed_rows();
-        let (kept_whole, modern) = self.kept_row_stays_whole(shape, index);
-        let cant_split = shape
-            .grid
-            .table
-            .rows
-            .get(index)
-            .is_some_and(|row| row.cant_split);
-        let splits = shape
-            .grid
-            .table
-            .rows
-            .get(index)
-            .is_some_and(|_| placed || first || (!cant_split && !kept_whole))
-            && (first || self.minimum_fits(shape, (index, top), merges));
-        let defer_first_notes =
-            !placed && first && (cant_split || kept_whole) && modern && self.page_notes.is_empty();
+        let (splits, defer_first_notes) = self.row_split_policy(shape, index, merges, first, page);
         if splits
             && self.split_row(
                 shape,
@@ -346,6 +338,87 @@ impl Layout<'_> {
         self.row_here(shape, index, merges);
     }
 
+    /// Returns `(splits, defer_first_notes)` for row `index` at `self.y`: whether the row may
+    /// split across the page break and whether part 0 defers footnotes onto part 1.
+    fn row_split_policy(
+        &self,
+        shape: &Shape,
+        index: usize,
+        merges: &Merges,
+        first: bool,
+        page: Option<CantSplitPage>,
+    ) -> (bool, bool) {
+        let placed = self.placed_row_splits(shape);
+        let (kept_whole, modern) = self.kept_row_stays_whole(shape, index);
+        let cant_split = shape
+            .grid
+            .table
+            .rows
+            .get(index)
+            .is_some_and(|row| row.cant_split);
+        let first_splits = first && page != Some(CantSplitPage::StaysWhole);
+        let splits = shape
+            .grid
+            .table
+            .rows
+            .get(index)
+            .is_some_and(|_| placed || first_splits || (!cant_split && !kept_whole))
+            && (first || self.minimum_fits(shape, (index, self.y), merges));
+        let defer_first_notes =
+            !placed && first && (cant_split || kept_whole) && modern && self.page_notes.is_empty();
+        (splits, defer_first_notes)
+    }
+
+    /// Whether `w:cantSplit` leaves a row whole on a non-empty page in `shape`'s table: it does
+    /// not from mode 15 in a table with `w:tblpPr`, where the row splits as any other.
+    fn placed_row_splits(&self, shape: &Shape) -> bool {
+        shape.grid.table.props.placement.is_some() && self.settings.mode_rules.splits_placed_rows()
+    }
+
+    /// How row `index` lays out on a page that it starts and does not fit on, where it has
+    /// `w:cantSplit` and its table keeps such a row whole on a non-empty page; None for another
+    /// row.
+    pub(super) fn cant_split_page(&self, shape: &Shape, index: usize) -> Option<CantSplitPage> {
+        let cant_split = (shape.grid.table.rows.get(index)).is_some_and(|row| row.cant_split);
+        let splits = self.settings.mode_rules.splits_cant_split_page_rows();
+        (cant_split && !self.placed_row_splits(shape))
+            .then(|| decisions::cant_split_page(&self.context.quirks, splits))
+    }
+
+    /// Takes back the header rows that repeat above row `index` at the top of its page, which
+    /// give way to it there, and keeps the room that they leave for the content after the
+    /// table. False where none repeat there, or where the row does not start the page below
+    /// them at the current place.
+    fn leave_out_headers(&mut self, index: usize, merges: &mut Merges) -> bool {
+        let area = (self.output.pages.len(), self.column_index);
+        if merges.page_top_row != Some((index, area.0, self.y)) {
+            return false;
+        }
+        let Some(repeated) = merges.repeated.take() else {
+            return false;
+        };
+        self.back_to_row_mark(&repeated.mark);
+        let (top, y_rest, twips) = repeated.top;
+        self.move_to(top);
+        self.y_rest = y_rest;
+        self.set_twips(twips);
+        merges.page_start = Some((index, Above::Nothing));
+        merges.page_top_row = Some((index, area.0, top));
+        merges.headers_left_out = Some((area, repeated.height));
+        true
+    }
+
+    /// Undoes vertical-alignment shifts applied to open merged regions during a row trial that
+    /// is being rewound.
+    pub(super) fn undo_aligned_merges(&mut self, merges: &mut Merges) {
+        let aligned = std::mem::take(&mut merges.aligned);
+        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
+            for (items, shift) in aligned {
+                self.shift(items, -shift);
+            }
+        }
+    }
+
     /// Rewinds a failed row layout trial back to `mark`, restoring cursor position, twips rest,
     /// and open merge state.
     fn restore_row_trial(
@@ -358,12 +431,7 @@ impl Layout<'_> {
             &[f_office_paint::Point],
         ),
     ) {
-        let aligned = std::mem::take(&mut merges.aligned);
-        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
-            for (items, shift) in aligned {
-                self.shift(items, -shift);
-            }
-        }
+        self.undo_aligned_merges(merges);
         self.back_to_row_mark(mark);
         self.move_to(top);
         self.set_twips(rest);
@@ -381,6 +449,7 @@ impl Layout<'_> {
         &mut self,
         shape: &mut Shape,
         index: usize,
+        first: bool,
         (top, rest, row_bottom, base_limit): (Length, Option<i64>, Length, Length),
         (mark, merges, open, lines_above): (
             &crate::layout::columns::RowMark,
@@ -394,7 +463,7 @@ impl Layout<'_> {
         let height = self.row_at(shape, index, top, merges, false);
         let state = self.whole_row_notes.take();
         let below = shape.foot_border(index);
-        let moved = self.row_move(shape, (top, height));
+        let (moved, _) = self.row_move(shape, index, (top, height), first);
         let slack = self.page_notes.part.map_or(Length::ZERO, |p| p.slack);
         let ok = moved.is_none()
             && state.is_some_and(|s| !s.invalid)
@@ -425,12 +494,20 @@ impl Layout<'_> {
             merges.moved_whole = Some(((self.output.pages.len(), self.column_index), shifted));
         }
         // A row that is taller than the page splits at the top of the new page, also
-        // with `w:cantSplit`, and so does a row that ends a merged region whose content goes
-        // on from this page to the next.
-        if self.page_has_no_line() || merges.ends_carried(shape.slots(index)) {
+        // with `w:cantSplit` and below the header rows that repeat there, and so does a row
+        // that ends a merged region whose content goes on from this page to the next.
+        if self.row_starts_page(index, merges) || merges.ends_carried(shape.slots(index)) {
             return self.row(shape, index, paginate, merges);
         }
         self.row_here(shape, index, merges);
+    }
+
+    /// Whether row `index`, at the current place, is the first thing on its page: no line
+    /// stands on the page yet, or the row starts a page that its table goes on to, below
+    /// nothing but the header rows that repeat there. Such a row has no other page to go to.
+    fn row_starts_page(&self, index: usize, merges: &Merges) -> bool {
+        self.page_has_no_line()
+            || merges.page_top_row == Some((index, self.output.pages.len(), self.y))
     }
 
     /// Lays out row `index` at the current place, where it stays whole and first lies.
@@ -664,23 +741,10 @@ impl Layout<'_> {
         // this page's last row is re-cut at `top` so lines belonging to later rows move onto the
         // next page.
         let recut = self.recut_open_merges(shape, merges, top);
-        // On a target that aligns a merged cell in its part on the page, the content of a
-        // region that stays on this page takes its alignment in the region's rows here, above
-        // the last row's bottom cell margin.
-        if let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) {
-            let pad = index
-                .checked_sub(1)
-                .and_then(|above| shape.slots(above).first())
-                .map_or(Length::ZERO, |slot| slot.margins.bottom);
-            for (idx, open) in open.iter().enumerate() {
-                let is_recut = recut.contains(&idx);
-                if open.items.is_empty() || (open.carried.is_some() && !is_recut) {
-                    continue;
-                }
-                let bottom_limit = if is_recut { top } else { top - pad };
-                let shift = align(open.align, bottom_limit - open.bottom);
-                self.shift(open.items.clone(), self.device.snap(shift));
-            }
+        self.align_page_part_merges(shape, index, top, merges, &recut);
+        // Each open region cuts what its part on this page draws, on a target that does.
+        if let Some(above) = index.checked_sub(1) {
+            self.clip_region_parts(shape, (above, top), &merges.open);
         }
         self.close_page_part(shape, index, top);
         self.end_turned_regions(shape, merges, top);
@@ -700,7 +764,11 @@ impl Layout<'_> {
         let dx = self
             .device
             .snap(self.realign_and_clear_continuation(shape, (index, cont_height)));
-        self.headers(shape, index);
+        // Where the header rows may give way to the row, the layout keeps the place before them.
+        let mark = (shape.grid.has_headers_above(index) && merges.open.is_empty())
+            .then(|| (self.row_mark(), (self.y, self.y_rest, self.twips_here())));
+        let height = self.headers(shape, index);
+        merges.repeated = mark.map(|(mark, top)| RepeatedHeaders { mark, top, height });
         // The content that the open regions carry goes on at the top of the row's part on the
         // new page.
         // The row and that content take the same top border, also when the content stands
@@ -711,6 +779,7 @@ impl Layout<'_> {
             None => (index > 0 && at_page_top && self.page_is_empty())
                 .then_some((index, Above::Nothing)),
         };
+        merges.page_top_row = at_page_top.then_some((index, self.output.pages.len(), self.y));
         let base = self.y + Shape::top_part(&shape.slots_at(index, self.page_edges(index, merges)));
         self.place_carried((&*shape, index), merges, base, dx);
     }
@@ -906,6 +975,9 @@ impl Layout<'_> {
             at: top,
             rest: top_rests.map(|rests| rests.twips),
         };
+        // A region that goes on into the row from an earlier page or column starts its part
+        // here, and the part takes a clip of its own.
+        self.renew_region_clips(&slots, (row_top, inner), &mut merges.open);
         let mark = self.row_mark();
         let row_rests = self.table_twips.row;
         let carry = self.region_cut(shape, index, merges);
@@ -1026,10 +1098,8 @@ impl Layout<'_> {
         let opening = shape.grid.opening_line(index, place.edges.above);
         let outline = (top, bottom + bottoms);
         let closing = (opening, OutlineEnd::of_row(shape, index));
-        let (head, rest) = OutlinePart::around_cells(&self.context.quirks);
-        if let Some(head) = head {
-            self.table_outline(shape, (index, slots), outline, closing, head);
-        }
+        // quirk: SpacedOutlineOrder::RowTopFirst (src/quirks.rs)
+        self.table_outline(shape, (index, slots), outline, closing, OutlinePart::Head);
         let lines_from = self.items.len();
         // The bottom lines below the row round a half dot by the rests at its end.
         self.table_twips.row_end = end.filter(|_| slots.iter().all(|slot| slot.gaps.is_none()));
@@ -1052,7 +1122,7 @@ impl Layout<'_> {
             (place.top, place.inner, bottom),
             closed,
         );
-        self.table_outline(shape, (index, slots), outline, closing, rest);
+        self.table_outline(shape, (index, slots), outline, closing, OutlinePart::Rest);
         bottoms
     }
 
@@ -1090,6 +1160,43 @@ impl Layout<'_> {
                 numbering,
             };
             self.note_cell_slot(shape, place, cell);
+        }
+    }
+
+    /// Aligns open vertically merged regions started on the current page within their rows on
+    /// this page (up to `top`), whether or not content carries onto the next page. Regions
+    /// carried in from an earlier page keep their content at the top of this page's part.
+    pub(super) fn align_page_part_merges(
+        &mut self,
+        shape: &Shape,
+        index: usize,
+        top: Length,
+        merges: &Merges,
+        recut: &[usize],
+    ) {
+        let page = self.area_index(merges);
+        let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) else {
+            return;
+        };
+        let pad = index
+            .checked_sub(1)
+            .and_then(|above| shape.slots(above).first())
+            .map_or(Length::ZERO, |slot| slot.margins.bottom);
+        for (idx, open) in open.iter().enumerate() {
+            let started_here = open.start.as_ref().is_some_and(|s| s.pages == page);
+            if open.items.is_empty() || !started_here {
+                continue;
+            }
+            // Non-carried regions exclude bottom cell margin from `open.bottom`; pre-carried
+            // regions (`open.carried.is_some()` without recut) already include it; re-cut
+            // regions align directly against `top`.
+            let bottom_limit = if recut.contains(&idx) || open.carried.is_some() {
+                top
+            } else {
+                top - pad
+            };
+            let shift = align(open.align, bottom_limit - open.bottom);
+            self.shift(open.items.clone(), self.device.snap(shift));
         }
     }
 
@@ -1182,16 +1289,11 @@ impl Layout<'_> {
         let old_end = old_records.end.min(count);
         let new_records = old_start..old_start + new_placed.len();
         self.output.placed.splice(old_start..old_end, new_placed);
+        // The records of the content laid out again all stand from `new_records_start` on.
         if let Some(carried) = new_carried.as_mut() {
-            let remap = |range: &mut Range<usize>| {
-                if range.start >= new_records_start && range.end >= range.start {
-                    range.start = range.start - new_records_start + old_start;
-                    range.end = range.end - new_records_start + old_start;
-                }
-            };
-            remap(&mut carried.records);
+            carried.records.shift(new_records_start, old_start);
             for part in &mut carried.later {
-                remap(&mut part.records);
+                part.records.shift(new_records_start, old_start);
             }
         }
         if new_records.end != old_end {
@@ -1634,7 +1736,7 @@ impl Layout<'_> {
         let previous = self.previous.take();
         let next_style = self.cell_next_style(slot);
         let after = previous
-            .filter(|p| p.keeps_after_at_cell_end(&self.context.quirks))
+            .filter(super::super::paragraph::Previous::keeps_after_at_cell_end)
             .filter(|p| !p.drops_after_before(next_style))
             .map_or(Length::ZERO, |p| p.after);
         self.end_cell_lines(slot, lines, after);
@@ -1731,12 +1833,8 @@ impl Layout<'_> {
             self.column.cell.as_deref(),
         );
         props.apply(&paragraph.props);
-        let list = props.numbering.and_then(crate::props::ListRef::id);
-        let ilvl = props
-            .numbering_level
-            .unwrap_or(crate::props::ListLevel::FIRST)
-            .index();
-        list.zip(ilvl)
+        props
+            .list_place()
             .and_then(|(num_id, ilvl)| self.numbering.level(num_id, ilvl))
             .is_some()
     }
@@ -1787,7 +1885,7 @@ impl Layout<'_> {
             sides: Some(inner_sides(slot)),
             place: Some(self.cell_place(slot)),
             prev_style: self.cell_prev_style(slot),
-            start: crate::layout::CellStart::Top,
+            follows: crate::layout::Follows::Other,
             floatings: 0,
             upward_earlier: Vec::new(),
             upward_found: Vec::new(),
@@ -1889,7 +1987,7 @@ impl Layout<'_> {
             sides: std::mem::replace(&mut self.cell_sides, state.sides),
             place: std::mem::replace(&mut self.cell_place, state.place),
             prev_style: std::mem::replace(&mut self.cell_prev_style, state.prev_style),
-            start: std::mem::replace(&mut self.cell_start, state.start),
+            follows: std::mem::replace(&mut self.follows, state.follows),
             floatings: std::mem::replace(&mut self.cell_floatings, state.floatings),
             upward_earlier: std::mem::replace(&mut self.cell_upward_earlier, state.upward_earlier),
             upward_found: std::mem::replace(&mut self.cell_upward_found, state.upward_found),
@@ -1989,7 +2087,7 @@ pub(super) fn cell_fills(
 ) -> (Vec<Vec<Item>>, Vec<(usize, Item)>) {
     let mut fills = Vec::with_capacity(slots.len());
     let mut under = Vec::new();
-    let edge = |place| decisions::fill_row_edge(quirks, place, &snap);
+    let edge = |place| decisions::fill_row_edge(place, &snap);
     for (index, slot) in slots.iter().enumerate() {
         let mut own = Vec::new();
         let Some(shading) = cell_fill(slot) else {
@@ -2002,7 +2100,7 @@ pub(super) fn cell_fills(
             (top, inner),
         ));
         let (left, right) = slot.fill(quirks);
-        let to = edge(fill_bottom(slot, quirks, (bottom, end)));
+        let to = edge(fill_bottom(slot, (bottom, end)));
         let fill = shading_fill_item((left, from, right - left, to - from), shading);
         if slot.merged_above() {
             under.push((slot.first, fill));
@@ -2017,16 +2115,12 @@ pub(super) fn cell_fills(
 
 /// Where the fill of the cell `slot` ends, in a row whose content ends at `bottom` and which
 /// ends at `end`, the next row's top, below its cells' bottom lines and the spacing below them:
-/// at `end` for a cell that a merged region goes on from into the next row, where the target
-/// draws such a region in a table with cell spacing as one box
-/// ([`decisions::spaced_merge_one_box`]), and at `bottom` for every other cell. Without cell
+/// at `end` for a cell that a merged region goes on from into the next row, since
+/// such a region in a table with cell spacing is one box, and at `bottom` for every other cell. Without cell
 /// spacing, `end` is `bottom`.
-fn fill_bottom(slot: &Slot, quirks: &Quirks, (bottom, end): (Length, Length)) -> Length {
-    if slot.merged_below && decisions::spaced_merge_one_box(quirks) {
-        end
-    } else {
-        bottom
-    }
+fn fill_bottom(slot: &Slot, (bottom, end): (Length, Length)) -> Length {
+    // quirk: SpacedMergeBox::OneBox (src/quirks.rs)
+    if slot.merged_below { end } else { bottom }
 }
 
 /// The drawn fill of a cell, or `None` for no fill. A white fill is drawn too: it covers
@@ -2113,8 +2207,9 @@ fn last_paragraph_style<'s>(blocks: &'s [Block], styles: &'s Styles) -> Option<&
 
 /// Whether any paragraph or floating nested table directly in `blocks` can place a wrap above its
 /// text anchor, so the cell may need a second pass for earlier lines to wrap around it: a
-/// drawing that wraps text and takes the cell's second pass on the target (`quirks`), or a
-/// floating table that hangs on the text above its anchor.
+/// drawing that wraps text and takes the cell's second pass on the target (`quirks`), a
+/// floating table that hangs on the text above its anchor, or one placed down from the page or
+/// the margin where the target floats it from the top of the cell's text.
 fn blocks_have_floating(blocks: &[Block], quirks: &Quirks) -> bool {
     blocks.iter().any(|block| match block {
         Block::Paragraph(p) => p.runs.iter().any(|r| {
@@ -2127,10 +2222,13 @@ fn blocks_have_floating(blocks: &[Block], quirks: &Quirks) -> bool {
                 )
             })
         }),
-        Block::Table(t) => t
-            .props
-            .placement
-            .is_some_and(|p| p.vertical == crate::props::Anchor::Text && p.y < Length::ZERO),
+        Block::Table(t) => t.props.placement.is_some_and(|p| {
+            if p.vertical == crate::props::Anchor::Text {
+                p.y < Length::ZERO
+            } else {
+                decisions::cell_table_from_top(quirks)
+            }
+        }),
     })
 }
 

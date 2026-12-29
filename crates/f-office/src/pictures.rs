@@ -8,7 +8,8 @@ use f_office_paint::{
     AlphaMix, ColorEffectsOrder, DEFAULT_IMAGE_BYTES_CACHE, DisplayList, GroupPlaces, ImageColor,
     ImageData, ImageFormat, ImageId, ImageItem, ImageLoader, ImageRef, InkConversion, Item,
     JpegQuality, JpegSample, JpegShare, LruBytesCache, MAX_DECODED_BYTES,
-    MAX_DECODED_BYTES_TO_WRITE_AGAIN, PaletteClass, PictureCrop, Resampler, Turn, next_store_id,
+    MAX_DECODED_BYTES_TO_WRITE_AGAIN, Opacity, PaletteClass, PictureCrop, Resampler, Turn,
+    next_store_id,
 };
 use f_office_units::{Length, div_round_i128};
 
@@ -53,6 +54,7 @@ type Key = (
     InkConversion,
     bool,
     ImageColor,
+    Option<u8>,
 );
 
 /// The picture files of a display list. Each file gets a number for its bytes, so that two
@@ -298,6 +300,8 @@ struct LazyRewriteSpec {
     /// The color effects that the rewrite applies to the file's own pixels before it
     /// resamples them, or [`ImageColor::Original`] for none.
     color: ImageColor,
+    /// Word for Windows's baked `a:alphaModFix` byte factor, or `None` when not baked.
+    alpha_mod: Option<u8>,
 }
 
 /// Deduplication key for lazy image rewrites.
@@ -309,6 +313,7 @@ type LazyKey = (
     InkConversion,
     bool,
     ImageColor,
+    Option<u8>,
 );
 
 /// Lazily performs target picture rewriting (`jpeg_again`, `png_or_jpeg`, `png_again`) on demand
@@ -407,6 +412,7 @@ impl ImageLoader for LazyRewritingLoader {
                     (spec.part, spec.size),
                     (quality, share),
                     rewriting,
+                    spec.alpha_mod,
                 )
             }
             LazyRewriteKind::Png => lossless_png_again(
@@ -416,6 +422,7 @@ impl ImageLoader for LazyRewritingLoader {
                 spec.alpha_mix,
                 spec.crop,
                 (InkConversion::default(), &ImageColor::Original),
+                spec.alpha_mod,
             )
             .map(|bytes| (bytes, ImageFormat::Png)),
             LazyRewriteKind::LosslessPng => lossless_png_again(
@@ -425,6 +432,7 @@ impl ImageLoader for LazyRewritingLoader {
                 spec.alpha_mix,
                 spec.crop,
                 (spec.inks, &spec.color),
+                spec.alpha_mod,
             )
             .map(|bytes| (bytes, ImageFormat::Png)),
         };
@@ -590,6 +598,7 @@ fn fractional_crop(
 ) -> Option<FractionalBounds> {
     if rewriting.crop != PictureCrop::VisiblePartAtScale
         || image.image.color == ImageColor::Original
+        || image.image.color.is_vml()
         || size.is_some()
     {
         return None;
@@ -620,6 +629,7 @@ fn lazy_rewrite_kind(
     rewriting: Rewriting,
     (part, size): (Option<Part>, Option<Resampled>),
     has_color_effect: bool,
+    alpha_mod: Option<u8>,
 ) -> Option<LazyRewriteKind> {
     if has_color_effect {
         return matches!(
@@ -631,7 +641,7 @@ fn lazy_rewrite_kind(
                 | ImageFormat::Tiff
         )
         .then_some(())
-        .filter(|()| part.is_some() || size.is_some())
+        .filter(|()| part.is_some() || size.is_some() || alpha_mod.is_some())
         .map(|()| LazyRewriteKind::LosslessPng);
     }
     match (format, rewriting.quality, rewriting.jpeg_share) {
@@ -648,6 +658,7 @@ fn lazy_rewrite_kind(
         (ImageFormat::Png | ImageFormat::Bmp | ImageFormat::Gif | ImageFormat::Tiff, _, _)
             if part.is_some()
                 || size.is_some()
+                || alpha_mod.is_some()
                 || (rewriting.alpha_mix == AlphaMix::Weighted && header.png_clear) =>
         {
             Some(LazyRewriteKind::Png)
@@ -701,6 +712,7 @@ fn rewrite_lazy_image(
         .entry((handle.id(), format))
         .or_insert_with(|| Header::of_lazy(&handle, format));
     let has_color_effect = image.image.color != ImageColor::Original;
+    let alpha_mod = alpha_mod_factor(format, rewriting.alpha_mix, image.image.opacity);
     let geom = rewrite_geometry(image, header, rewriting);
     let Some(kind) = lazy_rewrite_kind(
         format,
@@ -708,6 +720,7 @@ fn rewrite_lazy_image(
         rewriting,
         (geom.part, geom.size),
         has_color_effect,
+        alpha_mod,
     ) else {
         return;
     };
@@ -736,6 +749,7 @@ fn rewrite_lazy_image(
             inks,
             has_color_effect,
             color.clone(),
+            alpha_mod,
         ),
         LazyRewriteSpec {
             source: handle,
@@ -748,10 +762,14 @@ fn rewrite_lazy_image(
             alpha_mix: rewriting.alpha_mix,
             inks,
             color: color.clone(),
+            alpha_mod,
         },
     );
     if color != ImageColor::Original {
         image.image.color = ImageColor::Original;
+    }
+    if alpha_mod.is_some() {
+        image.image.opacity = Opacity::FULL;
     }
     image.image.data = ImageData::Lazy(new_handle);
     if matches!(kind, LazyRewriteKind::LosslessPng | LazyRewriteKind::Png) {
@@ -771,6 +789,7 @@ fn rewrite_inline_image(
     let file = files.number(data);
     let header = files.header(file, data, format);
     let has_color_effect = image.image.color != ImageColor::Original;
+    let alpha_mod = alpha_mod_factor(format, rewriting.alpha_mix, image.image.opacity);
     let geom = rewrite_geometry(image, header, rewriting);
     let inks = image.image.inks;
     let color = effects_before_resampling(image, geom.size, rewriting);
@@ -782,6 +801,7 @@ fn rewrite_inline_image(
         inks,
         has_color_effect,
         color.clone(),
+        alpha_mod,
     );
     let again = if has_color_effect {
         if !matches!(
@@ -791,7 +811,7 @@ fn rewrite_inline_image(
                 | ImageFormat::Bmp
                 | ImageFormat::Gif
                 | ImageFormat::Tiff
-        ) || (geom.part.is_none() && geom.size.is_none())
+        ) || (geom.part.is_none() && geom.size.is_none() && alpha_mod.is_none())
         {
             return;
         }
@@ -803,6 +823,7 @@ fn rewrite_inline_image(
                 rewriting.alpha_mix,
                 rewriting.crop,
                 (inks, &color),
+                alpha_mod,
             )
             .map(|file| (file, ImageFormat::Png))
         })
@@ -823,11 +844,13 @@ fn rewrite_inline_image(
                     (geom.part, geom.size),
                     (quality, share),
                     rewriting,
+                    alpha_mod,
                 )
             }),
             (ImageFormat::Png | ImageFormat::Bmp | ImageFormat::Gif | ImageFormat::Tiff, _, _)
                 if geom.part.is_some()
                     || geom.size.is_some()
+                    || alpha_mod.is_some()
                     || (rewriting.alpha_mix == AlphaMix::Weighted && header.png_clear) =>
             {
                 written.entry(key).or_insert_with(|| {
@@ -838,6 +861,7 @@ fn rewrite_inline_image(
                         rewriting.alpha_mix,
                         rewriting.crop,
                         (InkConversion::default(), &ImageColor::Original),
+                        alpha_mod,
                     )
                     .map(|file| (file, ImageFormat::Png))
                 })
@@ -850,14 +874,27 @@ fn rewrite_inline_image(
         return;
     };
     let (rewritten, out_format) = (Arc::clone(rewritten), *out_format);
+    apply_rewritten_meta(image, geom, &color, alpha_mod);
+    image.image.data = ImageData::Inline(rewritten);
+    image.image.format = out_format;
+}
+
+/// Applies rewritten crop geometry and clears baked color/opacity fields on `image`.
+fn apply_rewritten_meta(
+    image: &mut ImageItem,
+    geom: RewriteGeometry,
+    color: &ImageColor,
+    alpha_mod: Option<u8>,
+) {
     if geom.part.is_some() {
         *image = geom.drawn;
     }
-    if color != ImageColor::Original {
+    if *color != ImageColor::Original {
         image.image.color = ImageColor::Original;
     }
-    image.image.data = ImageData::Inline(rewritten);
-    image.image.format = out_format;
+    if alpha_mod.is_some() {
+        image.image.opacity = Opacity::FULL;
+    }
 }
 
 /// The pictures that the writer writes as the page's own among `items`: each picture item,
@@ -1272,9 +1309,10 @@ fn png_or_jpeg(
     (part, size): (Option<Part>, Option<Resampled>),
     (quality, share): (JpegQuality, JpegShare),
     rewriting: Rewriting,
+    alpha_mod: Option<u8>,
 ) -> Option<Written> {
     let lossless = || {
-        if part.is_none() && size.is_none() {
+        if part.is_none() && size.is_none() && alpha_mod.is_none() {
             return Some((Arc::clone(data), format));
         }
         lossless_png_again(
@@ -1284,6 +1322,7 @@ fn png_or_jpeg(
             rewriting.alpha_mix,
             rewriting.crop,
             (InkConversion::default(), &ImageColor::Original),
+            alpha_mod,
         )
         .map(|file| (file, ImageFormat::Png))
     };
@@ -1297,6 +1336,17 @@ fn png_or_jpeg(
     ) else {
         return lossless();
     };
+    if let Some(factor) = alpha_mod {
+        let rgba = apply_alpha_mod(picture.to_rgba8().into_raw(), factor);
+        return png_or_jpeg_with_alpha(
+            rgba,
+            (width, height),
+            (part, size),
+            (quality, share),
+            rewriting,
+        )
+        .or_else(lossless);
+    }
     if picture.color().has_alpha() {
         return png_or_jpeg_with_alpha(
             picture.to_rgba8().into_raw(),
@@ -1359,6 +1409,7 @@ fn png_again(
         alpha_mix,
         crop,
         (InkConversion::default(), &ImageColor::Original),
+        None,
     )
 }
 
@@ -1372,6 +1423,7 @@ fn lossless_png_again(
     alpha_mix: AlphaMix,
     crop: PictureCrop,
     (inks, effects): (InkConversion, &ImageColor),
+    alpha_mod: Option<u8>,
 ) -> Option<Arc<[u8]>> {
     let picture =
         f_office_paint::decode_file_with_inks(data, format, MAX_DECODED_BYTES_TO_WRITE_AGAIN, inks)
@@ -1380,7 +1432,19 @@ fn lossless_png_again(
         usize::try_from(picture.width()).ok()?,
         usize::try_from(picture.height()).ok()?,
     );
-    let (pixels, channels, color) = own_samples(picture, effects);
+    let (pixels, channels, color) = if let Some(factor) = alpha_mod {
+        let mut rgba = picture.into_rgba8().into_raw();
+        if *effects != ImageColor::Original {
+            effects.apply(&mut rgba);
+        }
+        (
+            apply_alpha_mod(rgba, factor),
+            4,
+            image::ExtendedColorType::Rgba8,
+        )
+    } else {
+        own_samples(picture, effects)
+    };
     let (out_size, small) = if let (Some(part), Some(bounds)) = (part, fractional) {
         let out_size = (
             part[2].saturating_sub(part[0]),
@@ -1526,6 +1590,43 @@ fn unpremultiply_fixed_point(mut samples: Vec<u8>) -> Vec<u8> {
         }
     }
     samples
+}
+
+/// Word for Windows's 8-bit `a:alphaModFix` scale factor via 16-bit fixed-point conversion
+/// `(((share << 16) / 100_000) * 255 + 32_768) >> 16`, or `None` when `alpha_mix` is not
+/// `Weighted`, `format` is outside the PNG/BMP/GIF/TIFF rewrite set, or the image is fully
+/// opaque.
+fn alpha_mod_factor(format: ImageFormat, alpha_mix: AlphaMix, opacity: Opacity) -> Option<u8> {
+    if alpha_mix != AlphaMix::Weighted
+        || !matches!(
+            format,
+            ImageFormat::Png | ImageFormat::Bmp | ImageFormat::Gif | ImageFormat::Tiff
+        )
+    {
+        return None;
+    }
+    let share = opacity.share();
+    if share >= f_office_units::scale::DRAWING_WHOLE {
+        return None;
+    }
+    let fixed = (share.max(0) << 16) / f_office_units::scale::DRAWING_WHOLE;
+    let factor = (fixed * 255 + 32_768) >> 16;
+    u8::try_from(factor.min(255)).ok()
+}
+
+/// Bakes an `a:alphaModFix` byte factor into straight RGBA samples using a two-step GDI+
+/// premultiply/unpremultiply sequence.
+fn apply_alpha_mod(samples: Vec<u8>, factor: u8) -> Vec<u8> {
+    let factor = u32::from(factor);
+    let mut out = unpremultiply_fixed_point(premultiplied(samples));
+    for [red, green, blue, alpha] in out.as_chunks_mut::<4>().0 {
+        let a_out = weighted_level(u32::from(*alpha) * factor);
+        *alpha = a_out;
+        for color in [red, green, blue] {
+            *color = weighted_level(u32::from(*color) * u32::from(a_out));
+        }
+    }
+    unpremultiply_fixed_point(out)
 }
 
 /// Applies Word for Windows's PDF `/Matte [ 0 0 0 ]` black-matte premultiplication (`floor(c * a

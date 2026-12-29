@@ -13,7 +13,9 @@ use f_office_units::scale::{DEGREE, FULL_TURN, PERCENT, TENTHS};
 use f_office_units::{Edges, Length};
 
 use super::best_fit::best_fit;
-use super::labels::{LabelPoint, category_name_at, format_label_parts, resolve_point_label};
+use super::labels::{
+    LabelPoint, LineDots, category_name_at, format_label_parts, resolve_point_label,
+};
 use super::pie::{SlicePaint, inside_labels_radius, pie_slices, slice_percents};
 use super::{DrawnParts, UnitParts, path, push_box_border, push_box_fill};
 use crate::chart::{
@@ -842,13 +844,7 @@ impl Layout<'_> {
         let width = shaped.width();
         let left = center.x - width.div_toward_zero(2);
         let baseline = center.y + lines.top - lines.line.div_toward_zero(2);
-        let color = own_color.unwrap_or_else(|| {
-            labels
-                .fill
-                .as_ref()
-                .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-                .map_or(f_office_paint::Rgb::BLACK, |(rgb, _)| rgb)
-        });
+        let color = own_color.unwrap_or_else(|| self.label_color(labels.fill.as_ref()));
         if let Some(box_look) = &labels.box_look {
             let (in_x, in_y) = CHART_DATA_LABEL_INSETS;
             let rect = Edges {
@@ -861,6 +857,9 @@ impl Layout<'_> {
             push_box_fill(&box_look.look, rect, looks, items);
             push_box_border(&box_look.look, rect, looks, items);
         }
+        let mut reached = LineDots::default();
+        let shaped = self.boxed_steps(shaped, &mut reached);
+        let left = center.x - self.boxed_half(shaped.width(), &reached);
         shaped.push_items(left, baseline, color, items)?;
         Some(())
     }

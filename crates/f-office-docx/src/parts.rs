@@ -361,8 +361,6 @@ pub(crate) fn read_with<T>(
         .with_text_children(reading.settings.text_children())
         .with_border_styles(reading.settings.border_styles())
         .with_own_shadings(reading.settings.own_shadings())
-        .with_line_kinds(reading.settings.line_kinds())
-        .with_turned_pictures(reading.settings.turned_pictures())
         .with_nary_limits(reading.settings.nary_limits())
         .with_text_store(reading.settings.text_store())
         .with_saved_date_picture(reading.settings.saved_date_picture())

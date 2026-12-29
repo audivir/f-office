@@ -3,7 +3,7 @@ slug: "browser"
 title: "Browser & React"
 description: "Render Microsoft Word (.docx) documents directly in the browser with WebAssembly using @f-office/docs-react, @f-office/docs, and @f-office/core."
 section: "SDKs"
-order: 7
+order: 8
 ---
 
 F-Office's browser packages run its engine as WebAssembly in the user's browser. A web app can use them to open Word (`.docx`) files, draw their pages, search them and export them to PDF, and the file is never uploaded to a server. The [Word to PDF converter](https://f-office.org/word-to-pdf) on this site works this way.

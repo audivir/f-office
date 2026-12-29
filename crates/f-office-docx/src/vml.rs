@@ -148,7 +148,6 @@ fn read_inline(
         return None;
     }
     let embed = embedded_image(reader, data, VML_IMAGE)?;
-    // quirk: VmlObjectSize::TakesStyleSize (src/quirks.rs)
     let (Some(width), Some(height)) = (size(style, "width"), size(style, "height")) else {
         reader.drawing_skipped(Drawing::Picture, Reason::Unsupported);
         return None;
@@ -299,7 +298,7 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     let InlineVml {
         drawn: (drawn_width, drawn_height),
         room: (width, height),
-    } = reader.vml_sizes().inline((width, height), size_kind);
+    } = VmlSizes::inline((width, height), size_kind);
     let (look, text_path) = inline_drawn(reader, shape, style, rule, (drawn_width, drawn_height));
     let mut floating = Floating {
         width: drawn_width,
@@ -339,7 +338,6 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         floating.vml_shadow = vml_shadow(reader, shape, kind);
     }
     let (width, height, left, top) = inline_rotated_shadow_room(
-        reader.vml_sizes(),
         size_kind,
         (width, height),
         (drawn_width, drawn_height),
@@ -365,7 +363,6 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
 /// swap the placement box axes in `[45°, 135°) ∪ [225°, 315°)` so the shape rotates around the
 /// swapped box center.
 fn inline_rotated_shadow_room(
-    vml_sizes: VmlSizes,
     size_kind: InlineVmlKind,
     (room_w, room_h): (Length, Length),
     (drawn_w, drawn_h): (Length, Length),
@@ -383,7 +380,7 @@ fn inline_rotated_shadow_room(
             Length::from_units(i64::try_from(rw).unwrap_or(room_w.units())),
             Length::from_units(i64::try_from(rh).unwrap_or(room_h.units())),
         );
-        let (width, height) = vml_sizes.inline(rotated, size_kind).room;
+        let (width, height) = VmlSizes::inline(rotated, size_kind).room;
         let swapped = ((rotation + QUARTER_TURN / 2) / QUARTER_TURN) % 2 == 1;
         let (left, top) = if swapped {
             let half = div_round((drawn_h - drawn_w).units(), 2);
@@ -1131,7 +1128,7 @@ fn image_color(reader: &mut PartReader, data: NodeId) -> ImageColor {
     if unsupported {
         reader.feature_not_supported(Feature::VmlPictureColors);
     }
-    ImageColor::from_effects(effects)
+    ImageColor::from_vml_effects(effects)
 }
 
 /// The CSS properties of one axis of a VML shape's place, with the tables of their keywords.
@@ -1819,7 +1816,11 @@ pub(super) fn look_with_geometry(
     // attributes (ECMA-376 Part 4, 14.1.2.21). A color that does not read counts as missing,
     // with a warning.
     let stroke = doc.child(shape, V, "stroke");
+    let kind_stroke = kind.and_then(|k| doc.child(k, V, "stroke"));
     let stroke_attribute = |name: &str| stroke.and_then(|s| doc.attribute(s, None, name));
+    let inherited_stroke_attribute = |name: &str| {
+        stroke_attribute(name).or_else(|| kind_stroke.and_then(|s| doc.attribute(s, None, name)))
+    };
     let is_stroked = outlined(doc, shape)
         && on_unless_off(path_attribute(doc, nodes, "strokeok"))
         && (attribute("stroked").is_some()
@@ -1836,7 +1837,11 @@ pub(super) fn look_with_geometry(
             .unwrap_or(VML_STROKE_WEIGHT);
         (color, width)
     });
-    let look = ShapeLook::plain(geometry, fill, line).with_fill_opacity(fill_opacity);
+    let dashstyle = inherited_stroke_attribute("dashstyle");
+    let endcap = inherited_stroke_attribute("endcap");
+    let look = ShapeLook::plain(geometry, fill, line)
+        .with_fill_opacity(fill_opacity)
+        .with_vml_dash(dashstyle, endcap);
     match (gradient_kind, fill_child) {
         (Some(radial), Some(fill_node)) => {
             gradient::apply_vml_gradient(reader, shape, fill_node, radial, look)

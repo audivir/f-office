@@ -77,43 +77,57 @@ impl ShownMap {
     /// two capitals, the place before it, and at its end on the side before, the place after
     /// it; in text that the layout leaves out, the place where
     /// the shown text goes on; where a shown character without source text stands, before it
-    /// for [`Affinity::Before`] and after it for [`Affinity::After`]. None for a position of
-    /// another paragraph.
+    /// for [`Affinity::Before`] and after it for [`Affinity::After`], or before it on the side
+    /// after too when text that the layout leaves out follows that place, as the guide text of
+    /// a phonetic guide follows its base while the next guide's text waits in the source: the
+    /// place after the shown character then lies past that text, and the place before it is the
+    /// one that the side after of its start gives ([`Self::edit_position`]). None for a position
+    /// of another paragraph.
     #[must_use]
     pub fn shown_offset(&self, at: EditPosition) -> Option<u32> {
         if at.paragraph != self.paragraph {
             return None;
         }
-        let source = at.offset;
         let shown = match at.affinity {
-            Affinity::After => {
-                let index = self
-                    .stretches
-                    .partition_point(|stretch| stretch.source.0 <= source);
-                match index
-                    .checked_sub(1)
-                    .and_then(|index| self.stretches.get(index))
-                {
-                    None => self.stretches.first().map_or(self.label, |s| s.shown.0),
-                    Some(stretch) if source < stretch.source.1 => stretch.shown_at(source),
-                    Some(stretch) => stretch.shown.1,
-                }
-            }
-            Affinity::Before => {
-                let index = self
-                    .stretches
-                    .partition_point(|stretch| stretch.source.1 < source);
-                match self.stretches.get(index) {
-                    None => self.stretches.last().map_or(self.label, |s| s.shown.1),
-                    Some(stretch) if source > stretch.source.0 && source == stretch.source.1 => {
-                        stretch.shown.1
-                    }
-                    Some(stretch) if source > stretch.source.0 => stretch.shown_at(source),
-                    Some(stretch) => stretch.shown.0,
-                }
-            }
+            Affinity::After => self.shown_after(at.offset),
+            Affinity::Before => self.shown_before(at.offset),
         };
         Some(shown.max(self.label))
+    }
+
+    /// The byte of the shown text at the byte `source` of the paragraph's text on the side after
+    /// it, as [`Self::shown_offset`] gives it, before the list label is counted.
+    fn shown_after(&self, source: usize) -> u32 {
+        let index = self
+            .stretches
+            .partition_point(|stretch| stretch.source.0 <= source);
+        match index
+            .checked_sub(1)
+            .and_then(|index| self.stretches.get(index))
+        {
+            None => self.stretches.first().map_or(self.label, |s| s.shown.0),
+            Some(stretch) if source < stretch.source.1 => stretch.shown_at(source),
+            Some(stretch) if stretch.source == (source, source) && index < self.stretches.len() => {
+                stretch.shown.0
+            }
+            Some(stretch) => stretch.shown.1,
+        }
+    }
+
+    /// The byte of the shown text at the byte `source` of the paragraph's text on the side before
+    /// it, as [`Self::shown_offset`] gives it, before the list label is counted.
+    fn shown_before(&self, source: usize) -> u32 {
+        let index = self
+            .stretches
+            .partition_point(|stretch| stretch.source.1 < source);
+        match self.stretches.get(index) {
+            None => self.stretches.last().map_or(self.label, |s| s.shown.1),
+            Some(stretch) if source > stretch.source.0 && source == stretch.source.1 => {
+                stretch.shown.1
+            }
+            Some(stretch) if source > stretch.source.0 => stretch.shown_at(source),
+            Some(stretch) => stretch.shown.0,
+        }
     }
 
     /// The byte of the paragraph's text at the byte `shown` of the shown text, on the side

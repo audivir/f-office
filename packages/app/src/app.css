@@ -13,7 +13,7 @@ body,
 }
 
 body {
-  background: light-dark(#f7f8fc, #141416);
+  background: light-dark(#fafaf9, #0f0e0d);
   color-scheme: light dark;
 }
 

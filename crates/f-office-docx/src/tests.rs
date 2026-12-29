@@ -75,9 +75,10 @@ fn a_picture_takes_the_conversion_of_inks_that_the_target_names() {
     let main = package.main_document().unwrap();
     let relationships = &package.relationships(&main).unwrap().relationships;
     let mut seen = Vec::new();
-    for target in crate::Target::all() {
+    for target in crate::profile::testing::Machine::all() {
         let options = Options {
-            configuration: crate::Configuration::of(target),
+            configuration: target.configuration(),
+            overrides: target.overrides(),
             ..Options::default()
         };
         let (quirks, _, reader, _) = quirks_and_device(&options.profile().unwrap()).unwrap();

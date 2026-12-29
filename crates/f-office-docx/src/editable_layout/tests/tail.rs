@@ -2,6 +2,7 @@
 //! paragraphs that wait, edits between them, and the pages that the engine reports as changed.
 
 use super::*;
+use crate::testing::{WordParts as _, docx};
 use crate::text_blocks::{Address, AddressStep};
 use crate::text_map::{ParagraphHead, StoryParagraph, TextMap, TextStory};
 
@@ -1159,4 +1160,53 @@ fn a_reflow_that_finds_a_wrap_lays_out_the_whole_document() {
     );
     assert!(session.engine.kept_earlier.is_some());
     session.assert_cold();
+}
+
+/// A document of the body `body` that takes away the space above the first line of a page.
+fn docx_with_suppressed_top_spacing(body: &str) -> Vec<u8> {
+    docx(body)
+        .plain_styles()
+        .word_part(
+            "rSettings",
+            "settings",
+            "settings.xml",
+            "settings",
+            "<w:compat><w:suppressTopSpacing/></w:compat>",
+        )
+        .zip()
+        .unwrap()
+}
+
+/// Typing in any paragraph of a document with `w:suppressTopSpacing`, also in one that starts a
+/// page or goes on to the next, gives the pages of a layout from scratch, and only a paragraph
+/// at a page's top leaves the fast path for it.
+#[test]
+fn typing_under_suppressed_top_spacing_gives_the_layout_from_scratch() {
+    let spacing = r#"<w:pPr><w:spacing w:line="600" w:lineRule="atLeast"/></w:pPr>"#;
+    let body: Vec<Paragraph> = (0..50)
+        .map(|n| {
+            let text = if n % 7 == 3 {
+                MANY_LINES.repeat(8)
+            } else {
+                format!("Paragraph {n}. ")
+            };
+            Paragraph::new(spacing, &[&text])
+        })
+        .collect();
+    let count = body.len();
+    let mut session = Session::open(body, docx_with_suppressed_top_spacing, None);
+    assert!(session.engine.pages().len() > 2);
+    let first = session.type_at(0, "x");
+    assert_eq!(
+        first.fast_path_bailout,
+        Some(FastPathBailout::TopSpacing),
+        "{first:?}"
+    );
+    let second = session.type_at(1, "x");
+    assert_eq!(second.fast_path_bailout, None, "{second:?}");
+    for block in 0..count {
+        session.type_at(block, "y");
+        session.flush();
+        session.assert_cold();
+    }
 }

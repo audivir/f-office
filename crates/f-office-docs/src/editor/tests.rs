@@ -12,9 +12,12 @@ use super::*;
 mod clipboard_and_find;
 mod format;
 mod insert;
+mod macro_package;
 mod review;
 mod selection_boundaries;
 mod text;
+mod tracked_ranges;
+mod word_ranges;
 
 /// A DOCX file of the blank document with the body `body`, one section of US Letter, and each
 /// part of `parts` added or put in place of the blank document's part of its name.

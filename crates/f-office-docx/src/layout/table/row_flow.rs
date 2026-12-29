@@ -114,6 +114,19 @@ impl Layout<'_> {
         }
     }
 
+    /// Ends the rows' room on the current page no lower than `end`, when a wrap inside a
+    /// page-starting row leaves no room below it on this page.
+    pub(super) fn hold_row_end(&mut self, end: Length) {
+        let page = self.output.pages.len();
+        if let Some(flow) = self.row_flow.as_mut() {
+            let tighter = match flow.end {
+                Some((on, old)) if on == page => old.min(end),
+                _ => end,
+            };
+            flow.end = Some((page, tighter));
+        }
+    }
+
     /// Ends the row flow of a table after its rows and puts `outer`, the row flow of the flow
     /// that holds the table, back. The wraps on the page where the table ends keep the lines
     /// after the table out, as the wraps of drawings of that flow do.
@@ -198,49 +211,60 @@ impl Layout<'_> {
         (bands, squares)
     }
 
-    /// Where the wraps on the page move a row of `shape`'s table that lies from `top` down by
-    /// `height`, as far as the page's body reaches: where it meets them, across into the first
-    /// gap beside them in the column that is as wide as the table, or else down below them;
-    /// where it meets none and the row before lay in a gap, back to the table's own column.
-    /// `None` where the row stays.
+    /// Where the wraps on the page move row `index` of `shape`'s table that lies from `top`
+    /// down by `height`, as far as the page's body reaches: where it meets them, across into
+    /// the first gap beside them in the column that is as wide as the table, or else down below
+    /// them; where it meets none and the row before lay in a gap, back to the table's own
+    /// column. When `first` holds (the row starts its page with nothing placed above it), wraps
+    /// that leave no room below them on the page hold the row where it lies and return the top
+    /// of those wraps as the second element so the row's room on the page ends there.
     pub(super) fn row_move(
         &self,
         shape: &Shape,
+        index: usize,
         (top, height): (Length, Length),
-    ) -> Option<RowMove> {
-        let (bands, squares) = self.row_wraps(self.row_flow.as_ref()?);
-        let height = height.min(self.page_bottom() - top);
+        first: bool,
+    ) -> (Option<RowMove>, Option<Length>) {
+        let Some(flow) = self.row_flow.as_ref() else {
+            return (None, None);
+        };
+        let (bands, squares) = self.row_wraps(flow);
+        let height = height.min((self.page_bottom() - top).max(Length::ZERO));
         let home = self
             .row_home()
             .filter(|&(left, _)| left != shape.column_left());
         let at_home = RowMove { y: top, gap: home };
         if bands.is_empty() && squares.is_empty() {
-            return home.map(|_| at_home);
+            return (home.map(|_| at_home), None);
         }
-        let (&start, &end) = shape.grid.lines.first().zip(shape.grid.lines.last())?;
+        let Some((&start, &end)) = shape.grid.lines.first().zip(shape.grid.lines.last()) else {
+            return (None, None);
+        };
         let (left, width) = self.page_column();
         let cleared = resolve_table_wraps(
             TableWrapQuery {
                 start_y: top,
-                body_end: None,
+                body_end: first.then(|| self.body_end()),
                 col: (left, left + width),
                 table_span: (start.min(end), start.max(end)),
                 table_height: height,
                 allow_side_shift: true,
                 whole_height: true,
-                inside_limit: None,
+                inside_limit: first.then(|| self.row_limit(shape, index)),
             },
             &bands,
             &squares,
         );
         let Some(gap) = cleared.narrowed else {
-            return (cleared.y != top || home.is_some()).then_some(RowMove {
+            let moved = (cleared.y != top || home.is_some()).then_some(RowMove {
                 y: cleared.y,
                 gap: home,
             });
+            return (moved, cleared.held);
         };
         let gap = Some(gap).filter(|&(gap_left, _)| gap_left != shape.column_left());
-        (cleared.y != top || gap.is_some()).then_some(RowMove { y: cleared.y, gap })
+        let moved = (cleared.y != top || gap.is_some()).then_some(RowMove { y: cleared.y, gap });
+        (moved, cleared.held)
     }
 
     /// Moves row `index`, which lay at `top` below the row before it on this page where

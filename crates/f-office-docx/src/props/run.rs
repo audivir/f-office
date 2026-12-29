@@ -12,7 +12,7 @@ use super::color::{HIGHLIGHT, Highlight, parse_color, read_text_color, read_unde
 use super::{Color, SetIn, ShadingPattern, overlay, read_own_shading_full};
 use crate::ns::{W, W14};
 use crate::on_off::{self, off_also_for_none};
-use crate::reader::{PartReader, attribute};
+use crate::reader::PartReader;
 use crate::warnings::Feature;
 
 /// A font named directly or through the theme.
@@ -215,9 +215,10 @@ pub struct RunProps {
     /// The underline color (`w:u w:color`, `w:themeColor`, `w:themeTint`, `w:themeShade`).
     /// Cascades independently of [`Self::underline`]; [`Color::Auto`] uses the run's text color.
     pub underline_color: Option<Color>,
-    /// The line through the text: a single one (`w:strike`), a double one (`w:dstrike`), or
-    /// none.
-    pub strike: Option<Strike>,
+    /// Single strikethrough (`w:strike`, ECMA-376 Part 1, 17.3.2.37; toggle property).
+    pub strike: Option<bool>,
+    /// Double strikethrough (`w:dstrike`, ECMA-376 Part 1, 17.3.2.9; non-toggle boolean).
+    pub double_strike: Option<bool>,
     /// Whether the run belongs to a tracked change, which marks its lines in the margin: it
     /// lies in `w:ins` or `w:del`, or its `w:rPr` holds `w:rPrChange`.
     pub changed: Option<bool>,
@@ -327,9 +328,15 @@ pub struct RunProps {
     /// that script and governs per-run kinsoku and hanging punctuation. An explicit non-East-Asian
     /// language (such as `en-US`) clears an inherited East Asian script.
     pub east_asian_language: Option<EastAsianLanguage>,
+    /// The language tag of the run's East Asian text as the markup writes it
+    /// (`w:lang w:eastAsia`), which the PDF's structure names for that text.
+    pub east_asian_lang: Option<Box<str>>,
     /// The language of the run's Latin text (`w:lang w:val`). Runs of different languages are
     /// different text objects in Word's PDFs.
     pub lang: Option<Box<str>>,
+    /// The language tag of the run's complex script text as the markup writes it
+    /// (`w:lang w:bidi`), which the PDF's structure names for that text.
+    pub bidi_lang: Option<Box<str>>,
     /// The script of the language of the run's complex script text (`w:lang w:bidi`), which
     /// decides the face of the digits of a run with `w:rtl`.
     pub bidi_script: Option<BidiScript>,
@@ -1108,10 +1115,21 @@ pub enum MathDelimiter {
     None,
     /// Opening character (`m:begChr`) of a base-height delimiter object (`m:d`).
     Open,
+    /// Opening character (`m:begChr`) of a base-height delimiter object (`m:d`) that begins the
+    /// argument of a function (`m:func/m:e`).
+    FuncOpen,
     /// Closing character (`m:endChr`) of a base-height delimiter object (`m:d`).
     Close,
     /// Separator character (`m:sepChr`) of a base-height delimiter object (`m:d`).
     Separator,
+}
+
+impl MathDelimiter {
+    /// Whether this role is an opening delimiter character (`m:begChr`).
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        matches!(self, Self::Open | Self::FuncOpen)
+    }
 }
 
 /// Whether a part of an equation lies in a structure, and the size in half-points that the
@@ -1451,20 +1469,14 @@ impl MathScript {
         self.depth() > 0 || self.arg_sz_drop > 0
     }
 
-    /// The style one step in for this equation: in a display without `m:smallFrac`, stacked
-    /// fractions step `Display` to `Text` and keep `Text`, `Script` and `ScriptScript` at their
+    /// The style one step in for this equation: in a display without `m:smallFrac`, fractions
+    /// with a bar step `Display` to `Text` and keep `Text`, `Script` and `ScriptScript` at their
     /// own size; inline or under `m:smallFrac`, every step follows [`MathStyle::inside`].
     #[must_use]
     pub(crate) fn step_style(self, style: MathStyle, step: MathStep) -> MathStyle {
         if self.is_display()
             && self.small_frac == SmallFractions::Off
-            && matches!(
-                step,
-                MathStep::Numerator
-                    | MathStep::Denominator
-                    | MathStep::StackTop
-                    | MathStep::StackBottom
-            )
+            && matches!(step, MathStep::Numerator | MathStep::Denominator)
         {
             match style {
                 MathStyle::Display => MathStyle::Text,
@@ -1758,6 +1770,7 @@ impl RunProps {
             underline,
             underline_color,
             strike,
+            double_strike,
             changed,
             highlight,
             caps,
@@ -1798,9 +1811,11 @@ impl RunProps {
             font_east_asia,
             east_asian_hint,
             east_asian_language,
+            east_asian_lang,
             lang,
             bidi_script,
             bidi_class,
+            bidi_lang,
             snap_to_grid,
             border,
             emphasis,
@@ -1826,10 +1841,24 @@ impl RunProps {
         self.east_asian_language.and_then(EastAsianLanguage::script)
     }
 
+    /// The resolved line through the text (`w:strike` and `w:dstrike`): double when `w:dstrike`
+    /// is on, else single when `w:strike` is on, else none (or `None` when neither is set).
+    #[must_use]
+    pub const fn resolved_strike(&self) -> Option<Strike> {
+        match (self.double_strike, self.strike) {
+            (Some(true), _) => Some(Strike::Double),
+            (_, Some(true)) => Some(Strike::Single),
+            (Some(false), _) | (_, Some(false)) => Some(Strike::None),
+            (None, None) => None,
+        }
+    }
+
     /// Overlays the resolved run properties of a style layer (`other`: table style, paragraph
     /// style, or character style) onto `self`, combining ECMA-376 Part 1, 17.7.3 toggle
-    /// properties with XOR when `defaults` does not turn the toggle on, and with normal overlay
-    /// otherwise.
+    /// properties (`w:b`, `w:bCs`, `w:i`, `w:iCs`, `w:caps`, `w:smallCaps`, `w:vanish`,
+    /// `w:shadow`, `w:outline`, `w:emboss`, `w:imprint`, `w:strike`) by flipping the running
+    /// state whenever `other` differs from `defaults`. `w:dstrike` is a non-toggle boolean and
+    /// overlays normally.
     pub(crate) fn apply_style_layer(&mut self, other: &Self, defaults: &Self) {
         let prev = (
             self.bold,
@@ -1843,6 +1872,7 @@ impl RunProps {
             self.legacy_outline,
             self.emboss,
             self.imprint,
+            self.strike,
         );
         self.apply(other);
         self.bold = combine_toggle(prev.0, other.bold, defaults.bold);
@@ -1856,16 +1886,17 @@ impl RunProps {
         self.legacy_outline = combine_toggle(prev.8, other.legacy_outline, defaults.legacy_outline);
         self.emboss = combine_toggle(prev.9, other.emboss, defaults.emboss);
         self.imprint = combine_toggle(prev.10, other.imprint, defaults.imprint);
+        self.strike = combine_toggle(prev.11, other.strike, defaults.strike);
     }
 }
 
-/// Combines one ECMA-376 Part 1, 17.7.3 toggle property across style layers: XOR when `default`
-/// does not turn the toggle on, normal overlay otherwise.
+/// Combines one ECMA-376 Part 1, 17.7.3 toggle property across style layers: flips `prev`
+/// whenever `layer` is explicitly set to the opposite of `default` (defaulting to `false`), and
+/// leaves `prev` unchanged otherwise.
 fn combine_toggle(prev: Option<bool>, layer: Option<bool>, default: Option<bool>) -> Option<bool> {
-    if default == Some(true) {
-        layer.or(prev)
-    } else if layer == Some(true) {
-        Some(!prev.unwrap_or(false))
+    let base = default.unwrap_or(false);
+    if layer.is_some_and(|value| value != base) {
+        Some(!prev.unwrap_or(base))
     } else {
         prev
     }
@@ -1967,22 +1998,31 @@ impl RunProps {
         } else {
             other.emphasis
         };
+        let same_strike = self.resolved_strike().unwrap_or(Strike::None)
+            == other.resolved_strike().unwrap_or(Strike::None);
+        let strike = pick(same_strike, self.strike, other.strike);
+        let double_strike = pick(same_strike, self.double_strike, other.double_strike);
         Self {
             bidi_class: self.bidi_class,
+            east_asian_lang: self.east_asian_lang.clone(),
+            bidi_lang: self.bidi_lang.clone(),
             unsupported: self.unsupported.clone(),
             math,
             east_asian_hint,
             snap_to_grid,
             east_asian_layout,
             emphasis,
+            strike,
+            double_strike,
             ..other.clone()
         }
     }
 
     /// Whether the text of a run with the properties `other` is measured as one text with
     /// the text of a run with these, so that their letters join: the properties are the
-    /// same, but for the class of the bidi language and the unsupported properties, which change
-    /// no glyph that F-Office draws, for normal text (`Some(false)`) that follows a math run
+    /// same, but for the class of the bidi language, the East Asian and complex script language
+    /// tags and the unsupported properties, which change no glyph that F-Office draws (each
+    /// joined run keeps its own languages), for normal text (`Some(false)`) that follows a math run
     /// (`Some(true)`) inside an equation when neither asks for italic, and for a missing hint
     /// against the default hint, which every face choice reads alike.
     #[must_use]
@@ -2016,6 +2056,7 @@ impl RunProps {
             underline: theirs.underline,
             underline_color: theirs.underline_color,
             strike: theirs.strike,
+            double_strike: theirs.double_strike,
             shading: theirs.shading,
             shading_pattern: theirs.shading_pattern,
             highlight: theirs.highlight,
@@ -2116,12 +2157,8 @@ impl RunProps {
             "sz" => self.size = reader.font_size(child, "val"),
             "color" => self.color = read_text_color(reader, child),
             "u" => self.read_underline(reader, child),
-            "strike" => {
-                self.strike = Some(Strike::of(Strike::Single, off_also_for_none(doc, child)));
-            }
-            "dstrike" => {
-                self.strike = Strike::with_double(self.strike, off_also_for_none(doc, child));
-            }
+            "strike" => self.strike = Some(off_also_for_none(doc, child)),
+            "dstrike" => self.double_strike = Some(off_also_for_none(doc, child)),
             // A tracked change of the formatting, and in a paragraph mark's properties an
             // inserted mark, mark the line in the margin.
             "rPrChange" | "ins" | "moveTo" => self.changed = Some(true),
@@ -2153,6 +2190,7 @@ impl RunProps {
     fn read_language(&mut self, doc: &f_office_xml::Document, child: NodeId) {
         if let Some(lang) = doc.attribute(child, Some(W), "eastAsia") {
             self.east_asian_language = Some(EastAsianLanguage::of(lang));
+            self.east_asian_lang = Some(lang.into());
         }
         if let Some(lang) = doc.attribute(child, Some(W), "val") {
             self.lang = Some(lang.into());
@@ -2160,6 +2198,7 @@ impl RunProps {
         if let Some(lang) = doc.attribute(child, Some(W), "bidi") {
             self.bidi_script = Some(BidiScript::of(lang));
             self.bidi_class = Some(BidiLanguageClass::of(lang));
+            self.bidi_lang = Some(lang.into());
         }
     }
 
@@ -2176,6 +2215,16 @@ impl RunProps {
     /// Run fit-to-width (`w:rPr/w:fitText`), if set.
     pub(crate) fn fit_text(&self) -> Option<FitText> {
         self.east_asian_layout.as_deref().and_then(|l| l.fit_text)
+    }
+
+    /// Turns off the character spacing (`w:spacing`) and the fit to a width (`w:fitText`) of the
+    /// run and of its styles, as Word does for the guide text of a phonetic guide.
+    pub(crate) fn ignore_spacing_and_fit(&mut self) {
+        self.spacing = Some(Length::ZERO);
+        self.east_asian_layout.get_or_insert_default().fit_text = Some(FitText {
+            width: Length::ZERO,
+            id: 0,
+        });
     }
 
     fn read_east_asian_layout(&mut self, reader: &mut PartReader, node: NodeId) {
@@ -2217,7 +2266,6 @@ impl RunProps {
 
     fn read_underline(&mut self, reader: &mut PartReader, child: NodeId) {
         if let Some(under) = reader.enumeration(child, "val", UNDERLINE) {
-            warn_of_underline_form(reader, child, under);
             self.underline = Some(under);
         }
         if let Some(color) = read_underline_color(reader, child) {
@@ -2387,24 +2435,7 @@ fn font_ref(reader: &mut PartReader, node: NodeId, slot: &str) -> Option<FontRef
         })
 }
 
-/// Warns that the underline `kind` of the `w:u` element `node` is drawn as another value where
-/// the part's target draws it in another form, such as a single underline.
-fn warn_of_underline_form(reader: &mut PartReader, node: NodeId, kind: Underline) {
-    if reader.line_kinds().drawn_underline(kind) == kind {
-        return;
-    }
-    if let Some((_, spelling, _)) = reader
-        .doc
-        .attribute(node, Some(W), "val")
-        .and_then(|name| UNDERLINE.find(name))
-    {
-        reader.not_supported(node, attribute("val"), spelling);
-    }
-}
-
-/// A kind of underline (`ST_Underline`, ECMA-376 Part 1, 17.18.99). A target whose quirk
-/// `UnderlineForms` is `ByKind` draws each kind in its own form; the others draw every kind
-/// but `None` as a single underline.
+/// A kind of underline (`ST_Underline`, ECMA-376 Part 1, 17.18.99), each drawn in its own form.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Underline {
@@ -2505,22 +2536,6 @@ impl Strike {
         }
     }
 
-    /// `kind` when the property is on, else no line.
-    const fn of(kind: Self, on: bool) -> Self {
-        if on { kind } else { Self::None }
-    }
-
-    /// The line through a run's text read so far, `read`, after a double strike that is `on`
-    /// or off: on, two lines; off, it takes back only a double strike of the same run, so that
-    /// it leaves a single strike, of the run or of its styles, as it is.
-    fn with_double(read: Option<Self>, on: bool) -> Option<Self> {
-        match read {
-            _ if on => Some(Self::Double),
-            Some(Self::Double) => Some(Self::None),
-            other => other,
-        }
-    }
-
     /// Whether the run has a line through its text.
     #[must_use]
     pub const fn is_on(self) -> bool {
@@ -2538,8 +2553,7 @@ pub(super) const RUN_V_ALIGN: &Values<VerticalAlign> = &Values::new(&[
 
 /// The unsupported property of the run property `node`, a WordprocessingML element of the name
 /// `local`, if it is one, and whether it shows its feature: an outline, a shadow, an emboss or
-/// an imprint that is on (ECMA-376 Part 1, 17.3.2.23, 17.3.2.31, 17.3.2.13, 17.3.2.18), a
-/// double strike that is on where the part's target draws it as a single strike (17.3.2.9), and
+/// an imprint that is on (ECMA-376 Part 1, 17.3.2.23, 17.3.2.31, 17.3.2.13, 17.3.2.18), and
 /// two lines in one (17.3.2.10).
 fn unsupported_property(
     reader: &mut PartReader,
@@ -2553,10 +2567,6 @@ fn unsupported_property(
         "shadow" => (UnsupportedProperty::Shadow, on()),
         "emboss" => (UnsupportedProperty::Emboss, on()),
         "imprint" => (UnsupportedProperty::Imprint, on()),
-        "dstrike" => (
-            UnsupportedProperty::DoubleStrike,
-            on() && reader.line_kinds().drawn_strike(Strike::Double) != Strike::Double,
-        ),
         "eastAsianLayout" => (
             UnsupportedProperty::EastAsianLayout,
             doc.attribute(node, Some(W), "combine")
@@ -2754,9 +2764,6 @@ pub enum UnsupportedProperty {
     Emboss,
     /// An imprint (`w:imprint`).
     Imprint,
-    /// A double strike (`w:dstrike`), which F-Office draws as a single strike on a target
-    /// whose quirk `UnderlineForms` is `AllSingle`.
-    DoubleStrike,
     /// Two lines in one (`w:eastAsianLayout` with `w:combine` on).
     EastAsianLayout,
     /// A horizontal run (`w:eastAsianLayout` with `w:vert` on), which F-Office draws only in a
@@ -2773,12 +2780,11 @@ pub enum UnsupportedProperty {
 impl UnsupportedProperty {
     /// Every unsupported property, which the tests read each of.
     #[cfg(test)]
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::Outline,
         Self::Shadow,
         Self::Emboss,
         Self::Imprint,
-        Self::DoubleStrike,
         Self::EastAsianLayout,
         Self::HorizontalRun,
         Self::Effect(TextEffect::Glow),
@@ -2797,7 +2803,6 @@ impl UnsupportedProperty {
             Self::Outline | Self::Shadow | Self::Emboss | Self::Imprint | Self::Effect(_) => {
                 Feature::TextEffect
             }
-            Self::DoubleStrike => Feature::DoubleStrike,
             Self::EastAsianLayout | Self::HorizontalRun => Feature::EastAsianLayout,
             Self::TextFill => Feature::TextFill,
             Self::TextOutlineFill => Feature::TextOutlineFill,
@@ -2822,6 +2827,14 @@ impl UnsupportedProperties {
             }
             Err(at) => self.0.insert(at, (property, shows)),
         }
+    }
+
+    /// Whether the run has a 3-D format that shows (`w14:props3d`).
+    pub(crate) fn shows_depth(&self) -> bool {
+        let depth = UnsupportedProperty::Effect(TextEffect::Depth);
+        self.0
+            .iter()
+            .any(|(set, shows)| *set == depth && shows.value)
     }
 
     /// Leaves the shadow of the run's text (`w14:shadow`) out, as one that F-Office draws.

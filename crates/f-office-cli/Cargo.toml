@@ -25,7 +25,9 @@ pkg-fmt = "zip"
 workspace = true
 
 [features]
-default = ["open-fonts", "mcp", "serve", "extended-hyphenation", "sea-line-break"]
+default = ["open-fonts", "mcp", "serve", "macros", "extended-hyphenation", "sea-line-break"]
+# `foffice macros`: the macros of a Word or Excel file, read and run by the macro engine.
+macros = ["dep:f-office-docs", "dep:f-office-macros", "dep:f-office-macros-word"]
 # The MCP server, `foffice mcp`.
 mcp = ["dep:rmcp", "dep:tokio", "dep:schemars", "dep:base64"]
 # The local live server, `foffice serve` and `foffice open`.
@@ -43,8 +45,6 @@ serve = [
 # What only F-Office's own tools use, with no promise: the instructions and the tool list of the
 # MCP server as JSON.
 development = ["mcp"]
-# Preview non-Windows targets (`word-mac`, `word-web`); off by default.
-preview-targets = ["f-office/preview-targets"]
 # The engine's extended hyphenation patterns, compiled in. A host that loads the patterns of a
 # document's languages itself, such as a page in a browser, leaves them out.
 extended-hyphenation = ["f-office/extended-hyphenation"]
@@ -61,9 +61,12 @@ anstyle = "1.0"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
 base64 = { version = "0.23.1", optional = true }
 clap = { version = "4.6.7", default-features = false, features = ["color", "derive", "error-context", "help", "std", "string", "suggestions", "usage"] }
-f-office = { version = "0.15.0", path = "../f-office", default-features = false, features = ["json"] }
-f-office-fonts = { version = "0.15.0", path = "../f-office-fonts" }
-f-office-raster = { version = "0.15.0", path = "../f-office-raster" }
+f-office = { version = "0.16.0", path = "../f-office", default-features = false, features = ["json"] }
+f-office-docs = { version = "0.16.0", path = "../f-office-docs", default-features = false, optional = true }
+f-office-fonts = { version = "0.16.0", path = "../f-office-fonts" }
+f-office-macros = { version = "0.16.0", path = "../f-office-macros", optional = true }
+f-office-macros-word = { version = "0.16.0", path = "../f-office-macros-word", optional = true }
+f-office-raster = { version = "0.16.0", path = "../f-office-raster" }
 flate2 = "1.1.10"
 getrandom = { version = "0.4", optional = true }
 png = "0.18.1"

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use f_office_editor::chrome::EditorShell;
 use f_office_editor::contract::{DocHost, HostAction, HostCapabilities, SyncStatus};
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
 use f_office_editor::presence::{
     ActorKind, FLAG_HEIGHT, FLAG_RISE, LocalPresence, Presence, Role, SharedSelection,
@@ -257,7 +257,7 @@ fn open_hosted<'a>(
     &'a mut VisualTestContext,
 ) {
     cx.update(gpui_component::init);
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     assert!(face_count > 0, "the tests need fonts");
     let families = font_families(&fonts);
     let (doc, viewport) = open_document(docx, fonts, face_count).expect("the document opens");
@@ -328,7 +328,7 @@ fn a_new_version_keeps_the_readers_caret_on_its_text(cx: &mut TestAppContext) {
         .collect();
     paragraphs.insert(1, "A paragraph that another writer added.".to_owned());
     let texts: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let doc = DocSession::open_docx_bytes(fonts, face_count, &plain(&texts), None)
         .expect("the new version opens");
     hosted.update(cx, |hosted, cx| hosted.replace_document(doc, 0.0, cx));

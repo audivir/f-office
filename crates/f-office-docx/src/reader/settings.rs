@@ -7,7 +7,7 @@ use std::collections::hash_map::Entry;
 use std::num::NonZeroU16;
 use std::rc::Rc;
 
-use f_office_drawingml::shape::{CompoundLine, quarter_turns};
+use f_office_drawingml::shape::quarter_turns;
 use f_office_paint::InkConversion;
 use f_office_units::Length;
 use f_office_units::scale::{FULL_TURN, QUARTER_TURN};
@@ -28,47 +28,37 @@ use crate::params::{
     A4_PAGE_SIZE, AUTHOR_COLORS, BALLOON_FILL, BALLOON_LINE, BUILT_IN_LIST_INDENT,
     CHART_EARLY_WORD_VIEW, CHART_STYLED_TITLE_SIZE, FIRST_LEVEL_OCTET, FNV_32, LIST_LEVELS,
     MOVE_COLOR, ORDERED_AUTHOR_COLORS, ORDERED_AUTHOR_FILLS, SMALLEST_PAGE_SIDE,
-    TEXT_BUFFER_MARK_LENGTH, UNNUMBERED_LEVEL_OCTETS, VML_PICTURE_SCALE_STEPS,
-    VML_ROOM_PIXELS_PER_INCH,
+    UNNUMBERED_LEVEL_OCTETS, VML_PICTURE_SCALE_STEPS, VML_ROOM_PIXELS_PER_INCH,
 };
 use crate::picture::Shape;
 use crate::properties::SavingApplication;
 use crate::props::{
-    Color, Gap, LimitDefaults, LimitPlace, LineSpacing, LineStyle, ListLevel, ParaProps, Strike,
-    Underline, WHITE,
+    Color, Gap, LimitDefaults, LimitPlace, LineSpacing, LineStyle, ListLevel, ParaProps, WHITE,
 };
 use crate::quirks::{
     ArtPageBorders, AuthorColors, AutomaticHyphenation, BodyFieldResults, BuiltInList,
-    ChartAutomaticTitle, ChartAxisCrossings, ChartAxisTitles, ChartBarVaryColors, ChartBlankPoints,
-    ChartColumns3D, ChartComboCharts, ChartCompoundLines, ChartDeletedAxis, ChartDoughnuts,
-    ChartHorizontalBars, ChartLabelFormats, ChartLabelKeys, ChartLineStrokes, ChartLowLabels,
-    ChartMarkerLooks, ChartMissingFlags, ChartPieExplosion, ChartPies, ChartPies3D, ChartPlotArea,
-    ChartPointLabels, ChartScatter, ChartSmoothLines, ChartStackedBars, ChartStyleLook,
-    ChartTitlePlaceholder, ChartTitleText, ChartViewAngles, CommentBuffer, ContinuousSectionEnd,
-    ElementsInText, FieldBuffer, FourComponentInks, HeaderFieldResults, HiddenLimits,
-    InlineVmlSize, InsertionRevision, LargeGapBorders, LinkedStyles, ListLevelReading, Markup,
-    MoveMarks, NaryLimitDefaults, NumberForms, OwnSeparatorSpacing, PageWithoutSection,
-    ParagraphStyleReference, ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns,
-    Quirks, RepeatedNoteId, RunStyleReference, SavedDateWithoutPicture, SectionEndFoot,
-    ShadingOverride, SmallPageSides, SnapToCharsGrid, TemplateTheme, TocLinkStyle, UnderlineForms,
-    VerticalSection, VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
+    ChartAutomaticTitle, ChartBarVaryColors, ChartBlankPoints, ChartColumns3D, ChartDeletedAxis,
+    ChartHorizontalBars, ChartLabelKeys, ChartLowLabels, ChartMarkerLooks, ChartMissingFlags,
+    ChartPieExplosion, ChartPies, ChartPies3D, ChartPlotArea, ChartPointLabels, ChartScatter,
+    ChartStyleLook, ChartTitlePlaceholder, ChartTitleText, ChartViewAngles, ContinuousSectionEnd,
+    ElementsInText, FourComponentInks, HeaderFieldResults, HiddenLimits, InsertionRevision,
+    LargeGapBorders, ListLevelReading, Markup, MoveMarks, NaryLimitDefaults, NumberForms,
+    OwnSeparatorSpacing, PageWithoutSection, ParagraphsInText, Quirks, RepeatedNoteId,
+    SavedDateWithoutPicture, ShadingOverride, SmallPageSides, SnapToCharsGrid, TemplateTheme,
+    TocLinkStyle, UnlistedEndnoteSeparator, VerticalSection, VmlPictureRoom, VmlPreviewRoom,
+    VmlTextPath, ZeroFontSize,
 };
 use crate::reader::PartReader;
-use crate::styles::{Styles, TemplateStyles, Theme};
+use crate::styles::{NoteSeparators, Styles, TemplateStyles, Theme};
 use crate::warnings::{ChartReason, Feature};
 
 /// The reader's settings of a target, made from its resolved quirks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReaderSettings {
     built_in_list: BuiltInList,
-    comment_buffer: CommentBuffer,
-    field_buffer: FieldBuffer,
     insertion_revision: InsertionRevision,
     toc_link_style: TocLinkStyle,
     four_component_inks: FourComponentInks,
-    linked_styles: LinkedStyles,
-    paragraph_style_reference: ParagraphStyleReference,
-    run_style_reference: RunStyleReference,
     template_theme: TemplateTheme,
     number_formats: NumberFormats,
     vml_sizes: VmlSizes,
@@ -76,7 +66,6 @@ pub(crate) struct ReaderSettings {
     text_children: TextChildren,
     border_styles: BorderStyles,
     own_shadings: OwnShadings,
-    line_kinds: LineKinds,
     page_without_section: PageWithoutSection,
     small_page_sides: SmallPageSides,
     snap_to_chars_grid: SnapToCharsGrid,
@@ -86,15 +75,14 @@ pub(crate) struct ReaderSettings {
     header_field_results: HeaderFieldResults,
     automatic_hyphenation: AutomaticHyphenation,
     continuous_section_end: ContinuousSectionEnd,
-    section_end_foot: SectionEndFoot,
     markup: Markup,
     markup_mode: Option<crate::revisions::MarkupMode>,
     text_store: crate::TextStore,
     list_levels: ListLevels,
     plot_rules: PlotRules,
     own_separator_spacing: OwnSeparatorSpacing,
+    unlisted_endnote_separator: UnlistedEndnoteSeparator,
     saved_date_without_picture: SavedDateWithoutPicture,
-    turned_pictures: TurnedPictures,
     nary_limits: NaryLimits,
     author_colors: AuthorColors,
     move_marks: MoveMarks,
@@ -118,14 +106,9 @@ impl ReaderSettings {
     pub(crate) const fn of(quirks: &Quirks) -> Self {
         Self {
             built_in_list: quirks.built_in_list,
-            comment_buffer: quirks.comment_buffer,
-            field_buffer: quirks.field_buffer,
             insertion_revision: quirks.insertion_revision,
             toc_link_style: quirks.toc_link_style,
             four_component_inks: quirks.four_component_inks,
-            linked_styles: quirks.linked_styles,
-            paragraph_style_reference: quirks.paragraph_style_reference,
-            run_style_reference: quirks.run_style_reference,
             template_theme: quirks.template_theme,
             number_formats: NumberFormats::of(quirks),
             vml_sizes: VmlSizes::of(quirks),
@@ -133,7 +116,6 @@ impl ReaderSettings {
             text_children: TextChildren::of(quirks),
             border_styles: BorderStyles::of(quirks),
             own_shadings: OwnShadings::of(quirks),
-            line_kinds: LineKinds::of(quirks),
             page_without_section: quirks.page_without_section,
             small_page_sides: quirks.small_page_sides,
             snap_to_chars_grid: quirks.snap_to_chars_grid,
@@ -143,22 +125,21 @@ impl ReaderSettings {
             header_field_results: quirks.header_field_results,
             automatic_hyphenation: quirks.automatic_hyphenation,
             continuous_section_end: quirks.continuous_section_end,
-            section_end_foot: quirks.section_end_foot,
             markup: quirks.markup,
             markup_mode: None,
             text_store: crate::TextStore::PackageMarkup,
             list_levels: ListLevels::of(quirks),
             plot_rules: PlotRules::of(quirks),
             own_separator_spacing: quirks.own_separator_spacing,
+            unlisted_endnote_separator: quirks.unlisted_endnote_separator,
             saved_date_without_picture: quirks.saved_date_without_picture,
-            turned_pictures: TurnedPictures::of(quirks),
             nary_limits: NaryLimits::of(quirks),
             author_colors: quirks.author_colors,
             move_marks: quirks.move_marks,
         }
     }
 
-    /// The reader's settings of the base target, with its quirk `BuiltInList` as
+    /// The reader's settings of the test device, with its quirk `BuiltInList` as
     /// `built_in_list`, as the tests choose it.
     #[cfg(test)]
     pub(crate) fn with_built_in_list(built_in_list: BuiltInList) -> Self {
@@ -168,7 +149,7 @@ impl ReaderSettings {
         }
     }
 
-    /// The reader's settings of the base target, as the tests start from them.
+    /// The reader's settings of the test device, as the tests start from them.
     #[cfg(test)]
     pub(crate) fn base() -> Self {
         Self::of(&crate::grid::base_quirks())
@@ -181,24 +162,6 @@ impl ReaderSettings {
         Self {
             author_colors: colors,
             move_marks: moves,
-            ..self
-        }
-    }
-
-    /// The settings with the quirk `FieldBuffer` as `fields`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_fields(self, fields: FieldBuffer) -> Self {
-        Self {
-            field_buffer: fields,
-            ..self
-        }
-    }
-
-    /// The settings with the quirk `CommentBuffer` as `comments`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_comments(self, comments: CommentBuffer) -> Self {
-        Self {
-            comment_buffer: comments,
             ..self
         }
     }
@@ -245,15 +208,6 @@ impl ReaderSettings {
     pub(crate) const fn with_section_ends(self, value: ContinuousSectionEnd) -> Self {
         Self {
             continuous_section_end: value,
-            ..self
-        }
-    }
-
-    /// The settings with the quirk `SectionEndFoot` as `value`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_section_end_foot(self, value: SectionEndFoot) -> Self {
-        Self {
-            section_end_foot: value,
             ..self
         }
     }
@@ -350,16 +304,6 @@ impl ReaderSettings {
     /// How the reader reads a shading that can replace an inherited fill.
     pub(crate) const fn own_shadings(self) -> OwnShadings {
         self.own_shadings
-    }
-
-    /// How the target draws the kinds of underline and the double line through the text.
-    pub(crate) const fn line_kinds(self) -> LineKinds {
-        self.line_kinds
-    }
-
-    /// How the target draws a picture whose shape is rotated, and the box that it takes.
-    pub(crate) const fn turned_pictures(self) -> TurnedPictures {
-        self.turned_pictures
     }
 
     /// Where the target places the limits of an n-ary operator.
@@ -472,7 +416,7 @@ impl ReaderSettings {
         }
     }
 
-    /// The paragraph properties of the footnote separator that Word draws itself when the
+    /// The paragraph properties of the note separator that Word draws itself when the
     /// settings list no separators. Under `OwnSeparatorSpacing::Inherited` it has none of its
     /// own, so it takes all of `Normal` and the defaults; under `Plain` it has no space before
     /// or after and single lines, and takes the rest from them.
@@ -486,6 +430,18 @@ impl ReaderSettings {
                 line: Some(LineSpacing::SINGLE),
                 ..ParaProps::default()
             },
+        }
+    }
+
+    /// Which separators stand above the endnotes, where the settings list the special endnotes
+    /// or not (`listed`): the endnotes part's own where they list them; where they list none,
+    /// still the endnotes part's under `UnlistedEndnoteSeparator::Written`, and Word's own under
+    /// `Own`.
+    pub(crate) const fn endnote_separators(self, listed: NoteSeparators) -> NoteSeparators {
+        match self.unlisted_endnote_separator {
+            UnlistedEndnoteSeparator::Written => NoteSeparators::Listed,
+            // quirk: UnlistedEndnoteSeparator::Own (src/quirks.rs)
+            UnlistedEndnoteSeparator::Own => listed,
         }
     }
 
@@ -568,13 +524,10 @@ impl ReaderSettings {
 
     /// Marks `props`, of an empty paragraph that ends a section before a continuous section on
     /// the same page and keeps its line, to stay on its page also where its line has no room at
-    /// the page's foot, on a target where it does (`SectionEndFoot::Stays`); elsewhere it moves
-    /// to the next page with its line.
-    pub(crate) fn keep_end_on_page(self, props: &mut Rc<ParaProps>) {
+    /// the page's foot (`SectionEndFoot::Stays`).
+    pub(crate) fn keep_end_on_page(props: &mut Rc<ParaProps>) {
         // quirk: SectionEndFoot::Stays (src/quirks.rs)
-        if self.section_end_foot == SectionEndFoot::Stays {
-            Rc::make_mut(props).internal.set_section_end_stays();
-        }
+        Rc::make_mut(props).internal.set_section_end_stays();
     }
 
     /// Overrides the effective markup display mode for this layout pass.
@@ -724,51 +677,12 @@ impl ReaderSettings {
         )
     }
 
-    /// The characters of a comment's anchor (its reference) in Word's text buffers: a mark of
-    /// `TEXT_BUFFER_MARK_LENGTH` under `CommentBuffer::ReferenceMark`, and nothing under
-    /// `Nothing`. A live and a deleted reference count alike.
-    pub(crate) const fn comment_anchor_length(self) -> usize {
-        match self.comment_buffer {
-            CommentBuffer::Nothing => 0,
-            // quirk: CommentBuffer (src/quirks.rs)
-            CommentBuffer::ReferenceMark => TEXT_BUFFER_MARK_LENGTH,
-        }
-    }
-
     /// The buffer-only characters of a run, `only`, that the text buffers count: under
     /// `FieldBuffer::MarksAndCode`, the marks and the code of the fields that the run held, and
     /// those of the field that Word makes of a hyperlink with the characters of its address, as
-    /// `target` counts the target of a relationship; nothing under `ResultOnly`.
-    pub(crate) fn buffer_only(self, only: &BufferOnly, target: &dyn Fn(&str) -> usize) -> usize {
-        match self.field_buffer {
-            // quirk: FieldBuffer (src/quirks.rs)
-            FieldBuffer::ResultOnly => 0,
-            FieldBuffer::MarksAndCode => {
-                only.characters + only.relationship.as_deref().map_or(0, target)
-            }
-        }
-    }
-
-    /// The marks of open fields that a run whose buffer-only characters are `only` leaves out
-    /// of a buffer's length, and that a buffer it starts holds again, under
-    /// `FieldBuffer::MarksAndCode`; none under `ResultOnly`.
-    pub(crate) const fn open_marks(self, only: &BufferOnly) -> (usize, usize) {
-        match self.field_buffer {
-            // quirk: FieldBuffer (src/quirks.rs)
-            FieldBuffer::ResultOnly => (0, 0),
-            FieldBuffer::MarksAndCode => (only.open, only.held),
-        }
-    }
-
-    /// The characters in Word's text buffers of a value that Word computes, such as a page
-    /// number: a mark of `TEXT_BUFFER_MARK_LENGTH` under `FieldBuffer::ResultOnly`, and nothing
-    /// under `MarksAndCode`, where the field's stored result stays as buffer-only characters.
-    pub(crate) const fn computed_value_length(self) -> usize {
-        match self.field_buffer {
-            // quirk: FieldBuffer (src/quirks.rs)
-            FieldBuffer::ResultOnly => TEXT_BUFFER_MARK_LENGTH,
-            FieldBuffer::MarksAndCode => 0,
-        }
+    /// `target` counts the target of a relationship.
+    pub(crate) fn buffer_only(only: &BufferOnly, target: &dyn Fn(&str) -> usize) -> usize {
+        only.characters + only.relationship.as_deref().map_or(0, target)
     }
 
     /// What makes the insertion of `author` at `date` one revision with another, as the quirk
@@ -812,33 +726,11 @@ impl ReaderSettings {
     }
 
     /// Gives `styles` the styles of the default template where the settings link them,
-    /// `template` being the settings' `w:linkStyles`, on a target whose quirk `LinkedStyles` is
-    /// `Template`.
-    pub(crate) fn link_template_styles(self, template: TemplateStyles, styles: &mut Styles) {
-        if template == TemplateStyles::Linked && self.linked_styles == LinkedStyles::Template {
+    /// `template` being the settings' `w:linkStyles`, as `LinkedStyles::Template` says.
+    pub(crate) fn link_template_styles(template: TemplateStyles, styles: &mut Styles) {
+        // quirk: LinkedStyles::Template (src/quirks.rs)
+        if template == TemplateStyles::Linked {
             styles.take_template();
-        }
-    }
-
-    /// Sets which style a paragraph of `styles` takes whose `w:pStyle` names no paragraph style
-    /// of the part: under `ParagraphStyleReference::ParagraphStyle`, the default paragraph
-    /// style; under `AnyStyle`, the style that it names.
-    pub(crate) fn refer_paragraphs(self, styles: &mut Styles) {
-        match self.paragraph_style_reference {
-            ParagraphStyleReference::AnyStyle => {}
-            // quirk: ParagraphStyleReference::ParagraphStyle (src/quirks.rs)
-            ParagraphStyleReference::ParagraphStyle => styles.refer_only_paragraph_styles(),
-        }
-    }
-
-    /// Sets what a run or a paragraph mark of `styles` takes from a `w:rStyle` that names no
-    /// character style of the part: under `RunStyleReference::CharacterStyle`, nothing; under
-    /// `AnyStyle`, the run properties of the chain of the style that it names.
-    pub(crate) fn refer_runs(self, styles: &mut Styles) {
-        match self.run_style_reference {
-            RunStyleReference::AnyStyle => {}
-            // quirk: RunStyleReference::CharacterStyle (src/quirks.rs)
-            RunStyleReference::CharacterStyle => styles.refer_runs_only_to_character_styles(),
         }
     }
 
@@ -912,15 +804,10 @@ pub(crate) struct PlotRules {
     pies: ChartPies,
     pies_3d: ChartPies3D,
     columns_3d: ChartColumns3D,
-    smooth_lines: ChartSmoothLines,
-    line_strokes: ChartLineStrokes,
-    compound_lines: ChartCompoundLines,
     marker_looks: ChartMarkerLooks,
     deleted_axis: ChartDeletedAxis,
     low_labels: ChartLowLabels,
-    axis_titles: ChartAxisTitles,
     blank_points: ChartBlankPoints,
-    stacked_bars: ChartStackedBars,
     pie_explosion: ChartPieExplosion,
     point_labels: ChartPointLabels,
     label_keys: ChartLabelKeys,
@@ -931,10 +818,6 @@ pub(crate) struct PlotRules {
     /// document's.
     saving_application: SavingApplication,
     bar_vary_colors: ChartBarVaryColors,
-    doughnuts: ChartDoughnuts,
-    combo_charts: ChartComboCharts,
-    axis_crossings: ChartAxisCrossings,
-    label_formats: ChartLabelFormats,
     /// The decimal and group separators of the machine's numbers, or `None` when the profile
     /// gives none.
     separators: Option<NumberSeparators>,
@@ -956,15 +839,10 @@ impl PlotRules {
             pies: quirks.chart_pies,
             pies_3d: quirks.chart_pies_3d,
             columns_3d: quirks.chart_columns_3d,
-            smooth_lines: quirks.chart_smooth_lines,
-            line_strokes: quirks.chart_line_strokes,
-            compound_lines: quirks.chart_compound_lines,
             marker_looks: quirks.chart_marker_looks,
             deleted_axis: quirks.chart_deleted_axis,
             low_labels: quirks.chart_low_labels,
-            axis_titles: quirks.chart_axis_titles,
             blank_points: quirks.chart_blank_points,
-            stacked_bars: quirks.chart_stacked_bars,
             pie_explosion: quirks.chart_pie_explosion,
             point_labels: quirks.chart_point_labels,
             label_keys: quirks.chart_label_keys,
@@ -972,10 +850,6 @@ impl PlotRules {
             view_angles: quirks.chart_view_angles,
             saving_application: SavingApplication::Other,
             bar_vary_colors: quirks.chart_bar_vary_colors,
-            doughnuts: quirks.chart_doughnuts,
-            combo_charts: quirks.chart_combo_charts,
-            axis_crossings: quirks.chart_axis_crossings,
-            label_formats: quirks.chart_label_formats,
             separators: None,
             region: Region::EnUs,
         }
@@ -984,7 +858,7 @@ impl PlotRules {
     /// The plot rules of a target whose quirk `ChartPlotArea` is `area`, and whose automatic
     /// titles are not known, as the tests choose it.
     #[cfg(test)]
-    pub(crate) const fn with_area(area: ChartPlotArea) -> Self {
+    pub(crate) fn with_area(area: ChartPlotArea) -> Self {
         Self {
             area,
             automatic_title: ChartAutomaticTitle::Unknown,
@@ -996,15 +870,10 @@ impl PlotRules {
             pies: ChartPies::Unknown,
             pies_3d: ChartPies3D::Unknown,
             columns_3d: ChartColumns3D::Unknown,
-            smooth_lines: ChartSmoothLines::Unknown,
-            line_strokes: ChartLineStrokes::Unknown,
-            compound_lines: ChartCompoundLines::Unknown,
             marker_looks: ChartMarkerLooks::Unknown,
             deleted_axis: ChartDeletedAxis::Unknown,
             low_labels: ChartLowLabels::Unknown,
-            axis_titles: ChartAxisTitles::Unknown,
             blank_points: ChartBlankPoints::Unknown,
-            stacked_bars: ChartStackedBars::Unknown,
             pie_explosion: ChartPieExplosion::Unknown,
             point_labels: ChartPointLabels::Unknown,
             label_keys: ChartLabelKeys::Unknown,
@@ -1012,11 +881,7 @@ impl PlotRules {
             view_angles: ChartViewAngles::Unknown,
             saving_application: SavingApplication::Other,
             bar_vary_colors: ChartBarVaryColors::Unknown,
-            doughnuts: ChartDoughnuts::Unknown,
-            combo_charts: ChartComboCharts::Unknown,
-            axis_crossings: ChartAxisCrossings::Unknown,
-            label_formats: ChartLabelFormats::Unknown,
-            separators: None,
+            separators: Some(NumberSeparators::default()),
             region: Region::EnUs,
         }
     }
@@ -1095,34 +960,6 @@ impl PlotRules {
         Self { columns_3d, ..self }
     }
 
-    /// These rules with the quirk `ChartSmoothLines` at `smooth_lines`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_smooth_lines(self, smooth_lines: ChartSmoothLines) -> Self {
-        Self {
-            smooth_lines,
-            ..self
-        }
-    }
-
-    /// These rules with the quirk `ChartLineStrokes` at `line_strokes`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_line_strokes(self, line_strokes: ChartLineStrokes) -> Self {
-        Self {
-            line_strokes,
-            ..self
-        }
-    }
-
-    /// These rules with the quirk `ChartCompoundLines` at `compound_lines`, as the tests choose
-    /// it.
-    #[cfg(test)]
-    pub(crate) const fn with_compound_lines(self, compound_lines: ChartCompoundLines) -> Self {
-        Self {
-            compound_lines,
-            ..self
-        }
-    }
-
     /// These rules with the quirk `ChartMarkerLooks` at `marker_looks`, as the tests choose it.
     #[cfg(test)]
     pub(crate) const fn with_marker_looks(self, marker_looks: ChartMarkerLooks) -> Self {
@@ -1147,15 +984,6 @@ impl PlotRules {
         Self { low_labels, ..self }
     }
 
-    /// These rules with the quirk `ChartAxisTitles` at `axis_titles`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_axis_titles(self, axis_titles: ChartAxisTitles) -> Self {
-        Self {
-            axis_titles,
-            ..self
-        }
-    }
-
     /// These rules with the quirk `ChartBlankPoints` at `blank_points`, as the tests choose it.
     #[cfg(test)]
     pub(crate) const fn with_blank_points(self, blank_points: ChartBlankPoints) -> Self {
@@ -1173,36 +1001,6 @@ impl PlotRules {
             ChartBlankPoints::Unknown => false,
             // quirk: ChartBlankPoints::AsDisplayed (src/quirks.rs)
             ChartBlankPoints::AsDisplayed => true,
-        }
-    }
-
-    /// These rules with the quirk `ChartStackedBars` at `stacked_bars`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_stacked_bars(self, stacked_bars: ChartStackedBars) -> Self {
-        Self {
-            stacked_bars,
-            ..self
-        }
-    }
-
-    /// The stacking a target draws for a bar or column chart whose `c:grouping` reads as
-    /// `stacking` (`None` for 3-D `standard`), or `ChartReason::NotClustered` when the target
-    /// does not draw it: `Clustered` always, `Stacked` and `PercentStacked` under
-    /// `ChartStackedBars::Stacked` only.
-    pub(crate) const fn bar_stacking(
-        self,
-        stacking: Option<BarStacking>,
-    ) -> Result<BarStacking, ChartReason> {
-        if matches!(stacking, Some(BarStacking::Clustered)) {
-            return Ok(BarStacking::Clustered);
-        }
-        match self.stacked_bars {
-            ChartStackedBars::Unknown => Err(ChartReason::NotClustered),
-            // quirk: ChartStackedBars::Stacked (src/quirks.rs)
-            ChartStackedBars::Stacked => match stacking {
-                Some(stacking) => Ok(stacking),
-                None => Err(ChartReason::NotClustered),
-            },
         }
     }
 
@@ -1385,109 +1183,66 @@ impl PlotRules {
         }
     }
 
-    /// These rules with the quirk `ChartDoughnuts` at `doughnuts`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_doughnuts(self, doughnuts: ChartDoughnuts) -> Self {
-        Self { doughnuts, ..self }
-    }
-
     /// The drawn chart group for a doughnut (`c:doughnutChart`) starting at `first_angle` degrees
     /// with `hole_size` percent inner hole (`0` when `c:holeSize` is omitted) and per-ring slice
-    /// outlines `ring_outlines`, or `ChartReason::OtherGroup` when the target does not draw
-    /// doughnuts.
+    /// outlines `ring_outlines`.
     pub(crate) fn doughnut_group(
-        self,
         first_angle: i64,
         hole_size: u32,
         ring_outlines: Vec<Vec<Option<f_office_drawingml::shape::ShapeLook>>>,
-    ) -> Result<ChartGroup, ChartReason> {
-        match self.doughnuts {
-            ChartDoughnuts::Unknown => Err(ChartReason::OtherGroup),
-            // quirk: ChartDoughnuts::Annulus (src/quirks.rs)
-            ChartDoughnuts::Annulus => Ok(ChartGroup::Doughnut {
-                first_angle,
-                hole_size,
-                ring_outlines,
-            }),
+    ) -> ChartGroup {
+        // quirk: ChartDoughnuts::Annulus (src/quirks.rs)
+        ChartGroup::Doughnut {
+            first_angle,
+            hole_size,
+            ring_outlines,
         }
     }
 
-    /// These rules with the quirk `ChartComboCharts` at `combo_charts`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_combo_charts(self, combo_charts: ChartComboCharts) -> Self {
-        Self {
-            combo_charts,
-            ..self
-        }
-    }
-
-    /// The drawn chart group for a shared-axis column + line/area combination chart, or
-    /// `ChartReason::NotOneGroup` when the target does not draw combination charts.
+    /// The drawn chart group for a shared-axis column + line/area combination chart.
     pub(crate) fn combo_group(
-        self,
         (gap, overlap, stacking): (i64, i64, BarStacking),
-        bar_count: usize,
+        (bar_count, bars_on_secondary): (usize, bool),
         second: ComboSecond,
-    ) -> Result<ChartGroup, ChartReason> {
-        match self.combo_charts {
-            ChartComboCharts::Unknown => Err(ChartReason::NotOneGroup),
-            // quirk: ChartComboCharts::SharedAxes (src/quirks.rs)
-            ChartComboCharts::SharedAxes => Ok(ChartGroup::Combo {
-                gap,
-                overlap,
-                stacking,
-                bar_count,
-                second,
-            }),
-        }
-    }
-
-    /// These rules with the quirk `ChartAxisCrossings` at `axis_crossings`, as the tests choose
-    /// it.
-    #[cfg(test)]
-    pub(crate) const fn with_axis_crossings(self, axis_crossings: ChartAxisCrossings) -> Self {
-        Self {
-            axis_crossings,
-            ..self
+    ) -> ChartGroup {
+        // quirk: ChartComboCharts::SharedAxes (src/quirks.rs)
+        ChartGroup::Combo {
+            gap,
+            overlap,
+            stacking,
+            bar_count,
+            second,
+            bars_on_secondary,
         }
     }
 
     /// Resolves where the category and value axes cross from the written `(category, value)`
     /// axis crossings, or `None` when the target does not draw them (`ChartReason::SetCrossing`).
     pub(crate) fn axis_crossings(
-        self,
         category: Crossing,
         value: Crossing,
         allow_extended: bool,
     ) -> Option<(CategoryCrossing, ValueCrossing)> {
-        match self.axis_crossings {
-            ChartAxisCrossings::Unknown => {
-                matches!((category, value), (Crossing::AutoZero, Crossing::AutoZero))
-                    .then_some((CategoryCrossing::AutoZero, ValueCrossing::Start))
-            }
-            // quirk: ChartAxisCrossings::Set (src/quirks.rs)
-            ChartAxisCrossings::Set => {
-                let one = Decimal {
-                    digits: 1,
-                    exponent: 0,
-                };
-                let val_cross = match value {
-                    Crossing::AutoZero | Crossing::Min => ValueCrossing::Start,
-                    Crossing::At(Some(at)) if at <= one => ValueCrossing::Start,
-                    Crossing::At(Some(at)) if allow_extended => ValueCrossing::At(at),
-                    Crossing::Max if allow_extended => ValueCrossing::Max,
-                    Crossing::Max | Crossing::At(_) => return None,
-                };
-                let cat_cross = match category {
-                    Crossing::AutoZero => CategoryCrossing::AutoZero,
-                    Crossing::Min => CategoryCrossing::Min,
-                    Crossing::Max if allow_extended => CategoryCrossing::Max,
-                    Crossing::At(Some(at)) => CategoryCrossing::At(at),
-                    Crossing::Max | Crossing::At(None) => return None,
-                };
-                Some((cat_cross, val_cross))
-            }
-        }
+        // quirk: ChartAxisCrossings::Set (src/quirks.rs)
+        let one = Decimal {
+            digits: 1,
+            exponent: 0,
+        };
+        let val_cross = match value {
+            Crossing::AutoZero | Crossing::Min => ValueCrossing::Start,
+            Crossing::At(Some(at)) if at <= one => ValueCrossing::Start,
+            Crossing::At(Some(at)) if allow_extended => ValueCrossing::At(at),
+            Crossing::Max if allow_extended => ValueCrossing::Max,
+            Crossing::Max | Crossing::At(_) => return None,
+        };
+        let cat_cross = match category {
+            Crossing::AutoZero => CategoryCrossing::AutoZero,
+            Crossing::Min => CategoryCrossing::Min,
+            Crossing::Max if allow_extended => CategoryCrossing::Max,
+            Crossing::At(Some(at)) => CategoryCrossing::At(at),
+            Crossing::Max | Crossing::At(None) => return None,
+        };
+        Some((cat_cross, val_cross))
     }
 
     /// Whether the target draws a chart of columns, horizontal bars or lines whose value axis
@@ -1512,57 +1267,33 @@ impl PlotRules {
         }
     }
 
-    /// Whether the target draws the axis titles of a chart of columns or lines, each beside
-    /// its side of the plot area: never under `ChartAxisTitles::Unknown`, always under
-    /// `BesidePlot`.
-    pub(crate) const fn draws_axis_titles(self) -> bool {
-        match self.axis_titles {
-            ChartAxisTitles::Unknown => false,
-            // quirk: ChartAxisTitles::BesidePlot (src/quirks.rs)
-            ChartAxisTitles::BesidePlot => true,
-        }
-    }
-
     /// The label format in which the target writes chart labels of the format code `code`
     /// (`General` where the part writes none), or `None` for a format that it does not write.
     /// Under `ChartLabelFormats::Codes`, with the machine's separators, General writes a value
     /// in the few characters of the label's place `place` ([`LabelFormat::general`]) and each
     /// other code that [`LabelFormat::code`] reads writes it as the code says, both in the digits
-    /// of the language that the code names ([`without_languages`]). Under `Unknown`,
-    /// and without separators, only General is written, with every digit of the value.
+    /// of the language that the code names ([`without_languages`]). A code of the machine's own
+    /// time gives the time of its region ([`LabelFormat::region_time`]). Without separators, none is written.
     pub(crate) fn label_format(self, code: &str, place: LabelPlace) -> Option<LabelFormat> {
         let general = |code: &str| code.eq_ignore_ascii_case("General");
-        match self.label_formats {
-            // quirk: ChartLabelFormats::Codes (src/quirks.rs)
-            ChartLabelFormats::Codes => {
-                let separators = self.separators?;
-                let (code, digits) = without_languages(code);
-                let format = if general(&code) {
-                    LabelFormat::general(separators, place)
-                } else {
-                    LabelFormat::code(&code, separators)?
-                };
-                format.in_digits(digits)
-            }
-            ChartLabelFormats::Unknown => {
-                (general(code) && place != LabelPlace::CategoryAxis).then(LabelFormat::all_digits)
-            }
+        // quirk: ChartLabelFormats::Codes (src/quirks.rs)
+        let separators = self.separators?;
+        if let Some(time) = LabelFormat::region_time(code, self.region) {
+            return Some(time);
         }
+        let (code, digits) = without_languages(code);
+        let format = if general(&code) {
+            LabelFormat::general(separators, place)
+        } else {
+            LabelFormat::code(&code, separators)?
+        };
+        format.in_digits(digits)
     }
 
-    /// These rules with the quirk `ChartLabelFormats` at `label_formats` and the machine's
-    /// separators `separators`, as the tests choose them.
+    /// These rules with the machine's separators `separators`, as the tests choose them.
     #[cfg(test)]
-    pub(crate) const fn with_label_formats(
-        self,
-        label_formats: ChartLabelFormats,
-        separators: Option<NumberSeparators>,
-    ) -> Self {
-        Self {
-            label_formats,
-            separators,
-            ..self
-        }
+    pub(crate) const fn with_separators(self, separators: Option<NumberSeparators>) -> Self {
+        Self { separators, ..self }
     }
 
     /// Whether the target draws a marker that leaves out its symbol or a part of its look with
@@ -1573,39 +1304,6 @@ impl PlotRules {
             ChartMarkerLooks::Unknown => false,
             // quirk: ChartMarkerLooks::StyleParts (src/quirks.rs)
             ChartMarkerLooks::StyleParts => true,
-        }
-    }
-
-    /// Whether the target draws a series line that leaves out its cap, its join or its width
-    /// with the chart style's, and a series line of a preset dash as its dashes: never under
-    /// `ChartLineStrokes::Unknown`, always under `StyleRound`.
-    pub(crate) const fn fills_line_strokes(self) -> bool {
-        match self.line_strokes {
-            ChartLineStrokes::Unknown => false,
-            // quirk: ChartLineStrokes::StyleRound (src/quirks.rs)
-            ChartLineStrokes::StyleRound => true,
-        }
-    }
-
-    /// The compound type with which the target draws a series line whose line has the compound
-    /// type `compound`: one line under `ChartCompoundLines::Unknown`, its own under `Bands`.
-    pub(crate) const fn compound_line(self, compound: CompoundLine) -> CompoundLine {
-        match self.compound_lines {
-            ChartCompoundLines::Unknown => CompoundLine::Single,
-            // quirk: ChartCompoundLines::Bands (src/quirks.rs)
-            ChartCompoundLines::Bands => compound,
-        }
-    }
-
-    /// Whether the target draws a smoothed series of a line chart or a scatter chart by the
-    /// curves of `ChartSmoothLines::Curves`, and a scatter group of smooth lines and markers as
-    /// one of straight lines and markers: never under `ChartSmoothLines::Unknown`, always under
-    /// `Curves`.
-    pub(crate) const fn draws_smooth_lines(self) -> bool {
-        match self.smooth_lines {
-            ChartSmoothLines::Unknown => false,
-            // quirk: ChartSmoothLines::Curves (src/quirks.rs)
-            ChartSmoothLines::Curves => true,
         }
     }
 
@@ -1814,50 +1512,12 @@ fn scale_steps() -> Option<NonZeroU16> {
         .and_then(NonZeroU16::new)
 }
 
-/// How a target draws the kinds of underline (`w:u`) and the double line through the text
-/// (`w:dstrike`), made from its resolved quirks, so that the reader warns of a kind that the
-/// target draws in another form. Other readers than that of a document's part draw every line
-/// as a single one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LineKinds(UnderlineForms);
-
-impl Default for LineKinds {
-    fn default() -> Self {
-        Self(UnderlineForms::AllSingle)
-    }
-}
-
-impl LineKinds {
-    /// The line kinds of a target under the resolved quirks `quirks`.
-    pub(crate) const fn of(quirks: &Quirks) -> Self {
-        Self(quirks.underline_forms)
-    }
-
-    /// The line kinds of a target whose quirk `UnderlineForms` is `forms`, as the tests choose
-    /// it.
-    #[cfg(test)]
-    pub(crate) const fn with_forms(forms: UnderlineForms) -> Self {
-        Self(forms)
-    }
-
-    /// The underline that the target draws for a run's underline `kind`.
-    pub(crate) const fn drawn_underline(self, kind: Underline) -> Underline {
-        self.0.under(kind)
-    }
-
-    /// The line through the text that the target draws for a run's line `kind`.
-    pub(crate) const fn drawn_strike(self, kind: Strike) -> Strike {
-        self.0.through(kind)
-    }
-}
-
 /// How the reader reads the line style of a border side on a target, made from its resolved
 /// quirks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BorderStyles {
     large_gaps: LargeGapBorders,
     art: ArtPageBorders,
-    pieces: PicturePageBorders,
 }
 
 impl BorderStyles {
@@ -1866,7 +1526,6 @@ impl BorderStyles {
         Self {
             large_gaps: quirks.large_gap_borders,
             art: quirks.art_page_borders,
-            pieces: quirks.picture_page_borders,
         }
     }
 
@@ -1877,7 +1536,6 @@ impl BorderStyles {
         Self {
             large_gaps,
             art: ArtPageBorders::NotDrawn,
-            pieces: PicturePageBorders::OneLine,
         }
     }
 
@@ -1891,19 +1549,6 @@ impl BorderStyles {
             ArtPageBorders::NotDrawn => false,
             // quirk: ArtPageBorders::Pictures (src/quirks.rs)
             ArtPageBorders::Pictures => true,
-        }
-    }
-
-    /// Whether the target draws a page border's side of `wave`, `doubleWave` or `dashDotStroked`
-    /// as its pieces (`PicturePageBorders::Pieces`), so that the reader keeps the side's style,
-    /// size, space and color; under `OneLine` the side is one line of its width, with a warning
-    /// that its style is not supported.
-    pub(crate) const fn draws_pieces(self) -> bool {
-        match self.pieces {
-            // quirk: PicturePageBorders::OneLine (src/quirks.rs)
-            PicturePageBorders::OneLine => false,
-            // quirk: PicturePageBorders::Pieces (src/quirks.rs)
-            PicturePageBorders::Pieces => true,
         }
     }
 
@@ -2071,7 +1716,6 @@ impl TextChildren {
 /// made from its resolved quirks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VmlSizes {
-    size: InlineVmlSize,
     picture: VmlPictureRoom,
     preview: VmlPreviewRoom,
     text_path: VmlTextPath,
@@ -2118,21 +1762,9 @@ impl VmlSizes {
     /// The sizes of a target under the resolved quirks `quirks`.
     pub(crate) const fn of(quirks: &Quirks) -> Self {
         Self {
-            size: quirks.inline_vml_size,
             picture: quirks.vml_picture_room,
             preview: quirks.vml_preview_room,
             text_path: quirks.vml_text_path,
-        }
-    }
-
-    /// The sizes of a target whose quirk `InlineVmlSize` is `size`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_size(size: InlineVmlSize) -> Self {
-        Self {
-            size,
-            picture: VmlPictureRoom::AsWritten,
-            preview: VmlPreviewRoom::AsWritten,
-            text_path: VmlTextPath::ShapeLook,
         }
     }
 
@@ -2140,7 +1772,6 @@ impl VmlSizes {
     #[cfg(test)]
     pub(crate) const fn with_picture(picture: VmlPictureRoom) -> Self {
         Self {
-            size: InlineVmlSize::AsWritten,
             picture,
             preview: VmlPreviewRoom::AsWritten,
             text_path: VmlTextPath::ShapeLook,
@@ -2151,7 +1782,6 @@ impl VmlSizes {
     #[cfg(test)]
     pub(crate) const fn with_preview(preview: VmlPreviewRoom) -> Self {
         Self {
-            size: InlineVmlSize::AsWritten,
             picture: VmlPictureRoom::AsWritten,
             preview,
             text_path: VmlTextPath::ShapeLook,
@@ -2162,7 +1792,6 @@ impl VmlSizes {
     #[cfg(test)]
     pub(crate) const fn with_text_path(text_path: VmlTextPath) -> Self {
         Self {
-            size: InlineVmlSize::AsWritten,
             picture: VmlPictureRoom::AsWritten,
             preview: VmlPreviewRoom::AsWritten,
             text_path,
@@ -2208,29 +1837,22 @@ impl VmlSizes {
     /// shape is drawn at each size in the nearest twip, a half up, and takes as its room the
     /// larger of that and the size in the nearest whole pixel of `VML_ROOM_PIXELS_PER_INCH`, a
     /// half up. Other inline VML kinds keep their declared CSS size.
-    pub(crate) fn inline(
-        self,
-        (width, height): (Length, Length),
-        kind: InlineVmlKind,
-    ) -> InlineVml {
+    pub(crate) fn inline((width, height): (Length, Length), kind: InlineVmlKind) -> InlineVml {
         let as_written = InlineVml {
             drawn: (width, height),
             room: (width, height),
         };
-        match self.size {
-            InlineVmlSize::AsWritten => as_written,
-            _ if kind != InlineVmlKind::Plain => as_written,
-            // quirk: InlineVmlSize::PixelRoom (src/quirks.rs)
-            InlineVmlSize::PixelRoom => {
-                let nearest = |value: Length, step: i64| value.div_round(step) * step;
-                let pixel = Length::UNITS_PER_INCH / VML_ROOM_PIXELS_PER_INCH;
-                let drawn = |value: Length| nearest(value, Length::UNITS_PER_TWIP);
-                let room = |value: Length| drawn(value).max(nearest(value, pixel));
-                InlineVml {
-                    drawn: (drawn(width), drawn(height)),
-                    room: (room(width), room(height)),
-                }
-            }
+        if kind != InlineVmlKind::Plain {
+            return as_written;
+        }
+        // quirk: InlineVmlSize::PixelRoom (src/quirks.rs)
+        let nearest = |value: Length, step: i64| value.div_round(step) * step;
+        let pixel = Length::UNITS_PER_INCH / VML_ROOM_PIXELS_PER_INCH;
+        let drawn = |value: Length| nearest(value, Length::UNITS_PER_TWIP);
+        let room = |value: Length| drawn(value).max(nearest(value, pixel));
+        InlineVml {
+            drawn: (drawn(width), drawn(height)),
+            room: (room(width), room(height)),
         }
     }
 }
@@ -2327,88 +1949,44 @@ pub(crate) enum NaryPart {
     Element,
 }
 
-/// How the reader draws a picture whose shape is rotated (`a:xfrm rot`), and the box that the
-/// picture takes on its line and in the text around it, on a target, made from its resolved
-/// quirks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TurnedPictures {
-    turns: PictureTurns,
-    aspect: PictureAspect,
+/// The drawn size of a picture whose frame (`wp:extent`) is `frame` and whose shape's drawn
+/// extent (`pic:spPr/a:xfrm/a:ext`) is `drawn`, fitted inside `frame` cut to whole twips.
+pub(crate) fn fitted_picture_size(
+    frame: (Length, Length),
+    drawn: Option<(Length, Length)>,
+) -> (Length, Length) {
+    // quirk: PictureAspect::DrawnExtent (src/quirks.rs)
+    drawn.map_or_else(
+        || crate::picture::fit_to_twips(frame.0, frame.1),
+        |drawn| crate::picture::fit_aspect_to_twips(frame, drawn),
+    )
 }
 
-impl TurnedPictures {
-    /// The settings of a target under the resolved quirks `quirks`.
-    pub(crate) const fn of(quirks: &Quirks) -> Self {
-        Self {
-            turns: quirks.picture_turns,
-            aspect: quirks.picture_aspect,
-        }
+/// How a picture whose shape is mirrored across and down (`flips`) and then rotated
+/// clockwise by `rotation`, in 60,000ths of a degree, stands about the centre of its frame:
+/// upright, turned, or rotated by an angle that has no turn in range.
+pub(crate) fn turned_shape(rotation: i64, flips: [bool; 2]) -> Shape {
+    if let Some(quarters) = quarter_turns(rotation) {
+        return crate::picture::turn(quarters, flips).map_or(Shape::Upright, Shape::Turned);
     }
+    // quirk: PictureTurns::SwappedBox (src/quirks.rs)
+    crate::picture::any_turn(rotation, flips).map_or(Shape::OtherAngle, Shape::Turned)
+}
 
-    /// The settings of a target whose quirk `PictureTurns` is `turns`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with(turns: PictureTurns) -> Self {
-        Self {
-            turns,
-            aspect: PictureAspect::FrameExtent,
-        }
-    }
-
-    /// The drawn size of a picture whose frame (`wp:extent`) is `frame` and whose shape's drawn
-    /// extent (`pic:spPr/a:xfrm/a:ext`) is `drawn`, fitted inside `frame` cut to whole twips.
-    pub(crate) fn fit_size(
-        self,
-        frame: (Length, Length),
-        drawn: Option<(Length, Length)>,
-    ) -> (Length, Length) {
-        match (self.aspect, drawn) {
-            // quirk: PictureAspect::DrawnExtent (src/quirks.rs)
-            (PictureAspect::DrawnExtent, Some(drawn)) => {
-                crate::picture::fit_aspect_to_twips(frame, drawn)
-            }
-            _ => crate::picture::fit_to_twips(frame.0, frame.1),
-        }
-    }
-
-    /// How a picture whose shape is mirrored across and down (`flips`) and then rotated
-    /// clockwise by `rotation`, in 60,000ths of a degree, stands about the centre of its frame:
-    /// upright, turned, or rotated by an angle that the target leaves out, as a target that
-    /// draws only whole quarter turns (`PictureTurns::Unknown`) leaves out a picture rotated by
-    /// another angle.
-    pub(crate) fn turn(self, rotation: i64, flips: [bool; 2]) -> Shape {
-        if let Some(quarters) = quarter_turns(rotation) {
-            return crate::picture::turn(quarters, flips).map_or(Shape::Upright, Shape::Turned);
-        }
-        match self.turns {
-            PictureTurns::Unknown => Shape::OtherAngle,
-            // quirk: PictureTurns::SwappedBox (src/quirks.rs)
-            PictureTurns::SwappedBox => {
-                crate::picture::any_turn(rotation, flips).map_or(Shape::OtherAngle, Shape::Turned)
-            }
-        }
-    }
-
-    /// The box, across and down, of a picture whose frame is `size` and whose shape is rotated
-    /// by `rotation`: the frame, or, on a target that turns the box with the picture
-    /// (`PictureTurns::SwappedBox`), the frame with its width and height swapped where the
-    /// nearest whole quarter turn of the rotation, a half to the next one, is odd.
-    pub(crate) const fn turned_box(
-        self,
-        (width, height): (Length, Length),
-        rotation: i64,
-    ) -> (Length, Length) {
-        match self.turns {
-            PictureTurns::Unknown => (width, height),
-            // quirk: PictureTurns::SwappedBox (src/quirks.rs)
-            PictureTurns::SwappedBox => {
-                let nearest = (rotation.rem_euclid(FULL_TURN) + QUARTER_TURN / 2) / QUARTER_TURN;
-                if nearest % 2 == 1 {
-                    (height, width)
-                } else {
-                    (width, height)
-                }
-            }
-        }
+/// The box, across and down, of a picture whose frame is `size` and whose shape is rotated
+/// by `rotation`: the frame, or, on a target that turns the box with the picture
+/// (`PictureTurns::SwappedBox`), the frame with its width and height swapped where the
+/// nearest whole quarter turn of the rotation, a half to the next one, is odd.
+pub(crate) const fn turned_box(
+    (width, height): (Length, Length),
+    rotation: i64,
+) -> (Length, Length) {
+    // quirk: PictureTurns::SwappedBox (src/quirks.rs)
+    let nearest = (rotation.rem_euclid(FULL_TURN) + QUARTER_TURN / 2) / QUARTER_TURN;
+    if nearest % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
     }
 }
 
@@ -2438,7 +2016,6 @@ mod tests {
 
     #[test]
     fn rooms_an_inline_vml_shape_in_the_nearest_pixel_when_that_is_larger() {
-        let pixels = VmlSizes::with_size(InlineVmlSize::PixelRoom);
         // (CSS size, drawn, room), as Word for Windows drew the designs' rectangles.
         for (size, drawn, room) in [
             (20_000, 20_000, 20_250),
@@ -2453,25 +2030,22 @@ mod tests {
             (80_125, 80_150, 80_250),
             (80_650, 80_650, 81_000),
         ] {
-            let sized = pixels.inline((points(size), points(size)), InlineVmlKind::Plain);
+            let sized = VmlSizes::inline((points(size), points(size)), InlineVmlKind::Plain);
             assert_eq!(sized.drawn, (points(drawn), points(drawn)), "{size}");
             assert_eq!(sized.room, (points(room), points(room)), "{size}");
         }
     }
 
     #[test]
-    fn keeps_the_size_of_the_other_kinds_or_as_written() {
+    fn keeps_the_size_of_the_other_kinds() {
         let size = (points(20_625), points(20_270));
         let kept = InlineVml {
             drawn: size,
             room: size,
         };
-        let pixels = VmlSizes::with_size(InlineVmlSize::PixelRoom);
         for kind in [InlineVmlKind::HorizontalRule, InlineVmlKind::Outlined] {
-            assert_eq!(pixels.inline(size, kind), kept);
+            assert_eq!(VmlSizes::inline(size, kind), kept);
         }
-        let as_written = VmlSizes::with_size(InlineVmlSize::AsWritten);
-        assert_eq!(as_written.inline(size, InlineVmlKind::Plain), kept);
     }
 
     #[test]
@@ -2479,7 +2053,6 @@ mod tests {
         const DEGREE: i64 = 60_000;
         let frame = (points(108_000), points(54_000));
         let swapped = (frame.1, frame.0);
-        let turns = TurnedPictures::with(PictureTurns::SwappedBox);
         for (rotation, expected) in [
             (0, frame),
             (45 * DEGREE - 1, frame),
@@ -2491,27 +2064,19 @@ mod tests {
             (315 * DEGREE, frame),
             (-90 * DEGREE, swapped),
         ] {
-            assert_eq!(turns.turned_box(frame, rotation), expected, "{rotation}");
+            assert_eq!(turned_box(frame, rotation), expected, "{rotation}");
         }
-        let kept = TurnedPictures::with(PictureTurns::Unknown);
-        assert_eq!(kept.turned_box(frame, 90 * DEGREE), frame);
     }
 
     #[test]
-    fn other_angles_turn_only_where_the_box_swaps() {
+    fn turns_a_picture_by_any_angle() {
         const DEGREE: i64 = 60_000;
-        let turns = TurnedPictures::with(PictureTurns::SwappedBox);
-        let kept = TurnedPictures::with(PictureTurns::Unknown);
-        assert!(matches!(turns.turn(0, [false; 2]), Shape::Upright));
+        assert!(matches!(turned_shape(0, [false; 2]), Shape::Upright));
         assert!(matches!(
-            kept.turn(90 * DEGREE, [false; 2]),
+            turned_shape(90 * DEGREE, [false; 2]),
             Shape::Turned(_)
         ));
-        assert!(matches!(
-            kept.turn(30 * DEGREE, [false; 2]),
-            Shape::OtherAngle
-        ));
-        let Shape::Turned(turn) = turns.turn(30 * DEGREE, [true, false]) else {
+        let Shape::Turned(turn) = turned_shape(30 * DEGREE, [true, false]) else {
             panic!("a picture turned by 30 degrees stays upright or is left out");
         };
         // Mirrored across, then turned clockwise by 30 degrees: the millionths next to the

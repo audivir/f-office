@@ -406,7 +406,7 @@ impl Layout<'_> {
             .and_then(|(pages, page)| pages.text(self.styles, field, *page));
         found.map_or_else(
             || field.stored.clone(),
-            |text| decisions::style_ref_text(&self.context.quirks, text),
+            |text| decisions::style_ref_text(&text),
         )
     }
 
@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn shows_a_no_break_space_of_the_page_s_text_as_a_plain_space_where_the_quirk_says_so() {
         // The header shows the paragraph of the style "Ref", whose two words a no-break space
-        // joins. The body keeps its no-break space; the header keeps it only on `Kept`.
+        // joins. The body keeps its no-break space; the header shows a plain space.
         let style =
             r#"<w:style w:type="paragraph" w:styleId="Ref"><w:name w:val="Ref"/></w:style>"#;
         let header = r#"<w:p><w:fldSimple w:instr=" STYLEREF Ref "><w:r><w:t>Z</w:t></w:r></w:fldSimple></w:p>"#;
@@ -857,14 +857,13 @@ mod tests {
                 find_all(&pass.list, 'b').len(),
             )
         };
-        assert_eq!(spaces(StyleRefNoBreakSpace::Kept), (2, 2));
         assert_eq!(spaces(StyleRefNoBreakSpace::Plain), (1, 2));
     }
 
     #[test]
     fn leaves_out_the_spaces_at_the_end_of_the_page_s_paragraph_where_the_quirk_says_so() {
         // The header shows the paragraph of the style "Ref", whose text ends in two spaces. The
-        // body keeps them; the header keeps them only on `Kept`.
+        // body keeps them; the header leaves them out.
         let style =
             r#"<w:style w:type="paragraph" w:styleId="Ref"><w:name w:val="Ref"/></w:style>"#;
         let header = r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:fldSimple w:instr=" STYLEREF Ref "><w:r><w:t>Z</w:t></w:r></w:fldSimple></w:p>"#;
@@ -883,12 +882,7 @@ mod tests {
                 find_all(&pass.list, 'b').len(),
             )
         };
-        let (kept, dropped) = (
-            glyphs(StyleRefTrailingSpaces::Kept),
-            glyphs(StyleRefTrailingSpaces::Dropped),
-        );
-        assert_eq!((kept.1, dropped.1), (2, 2));
-        assert_eq!(kept.0, dropped.0 + 2);
+        assert_eq!(glyphs(StyleRefTrailingSpaces::Dropped), (2, 2));
     }
 
     #[test]

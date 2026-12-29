@@ -81,6 +81,15 @@ impl WrapRules {
         overwide: Overwide::Fail,
     };
 
+    /// Data labels in their own room: break at spaces and after internal hyphens (`'-'`), and
+    /// split over-wide tokens between characters.
+    pub(super) const DATA_LABEL: Self = Self {
+        breaks: BreakMode::SpacesAndHyphens,
+        empty_tokens: EmptyTokens::Keep,
+        whole_fit: WholeFit::KeepIfFits,
+        overwide: Overwide::SplitChars,
+    };
+
     /// Horizontal bar left-edge category labels: fast-fit whole text, break at spaces and after
     /// internal hyphens (`'-'`), return no lines for empty text, and keep over-wide tokens intact.
     pub(super) const LEFT_CATEGORY: Self = Self {
@@ -872,6 +881,20 @@ mod tests {
             wrap_text("Longword ok", pt(4), WrapRules::CATEGORY_OR_DATA, chars_pt),
             Some(WrapOutcome::Wider)
         );
+    }
+
+    #[test]
+    fn breaks_data_labels_after_hyphens_and_inside_wide_words() {
+        let lines = |text| match wrap_text(text, pt(8), WrapRules::DATA_LABEL, chars_pt) {
+            Some(WrapOutcome::Lines(wrapped)) => wrapped.lines,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(lines("60 units"), ["60 units"]);
+        assert_eq!(lines("60 units sold"), ["60 units", "sold"]);
+        assert_eq!(lines("60-metric-tons"), ["60-", "metric-", "tons"]);
+        assert_eq!(lines("60,000.00"), ["60,000.0", "0"]);
+        assert_eq!(lines("-8 of all"), ["-8 of", "all"]);
+        assert_eq!(lines(" 60,000.00"), ["", "60,000.0", "0"]);
     }
 
     #[test]

@@ -4,10 +4,7 @@
 use f_office_units::Length;
 
 use super::{Device, FixedPlace, LineRounding, fixed_points};
-use crate::quirks::{
-    CenteredTableLines, CenteredTableLinesBefore15, CenteredTablePlace, CenteredTableTextBefore15,
-    CompoundTableLines, EdgeTableText, TableEdgeHalves, TableLines,
-};
+use crate::quirks::{LeftTableHalves, TableEdgeHalves, TableLines};
 
 impl Device {
     /// The outer edge of a centered table in fixed-point points, under
@@ -15,7 +12,7 @@ impl Device {
     /// the page column's edge `origin` and that is `width` wide, with a grid `total` wide and a
     /// left border whose half is `half_border`: the column's edge as those two parts, plus half
     /// of the column's width less the grid's width less the border, each in fixed-point points,
-    /// the half taken toward zero. `None` under the other variant, and on a device that does not
+    /// the half taken toward zero. `None` on a device that does not
     /// take the start of a line through fixed-point points.
     #[must_use]
     pub fn centered_outer_edge(
@@ -25,9 +22,7 @@ impl Device {
         half_border: Length,
     ) -> Option<FixedPlace> {
         // quirk: CenteredTablePlace::FixedPointHalf (src/quirks.rs)
-        if self.quirks.centered_table_place != CenteredTablePlace::FixedPointHalf
-            || !self.starts_in_fixed_point()
-        {
+        if !self.starts_in_fixed_point() {
             return None;
         }
         let free = fixed_points(width) - fixed_points(total) - 2 * fixed_points(half_border);
@@ -42,12 +37,9 @@ impl Device {
     /// under `CenteredTableLines::FromOuterEdge`: its outer edge `outer` rounded to the nearest
     /// dot, and for an outer edge on exactly half a dot the dot of its fixed-point place
     /// `place` ([`Self::centered_outer_edge`]). `None` for an outer edge on half a dot without
-    /// a place, which keeps the exact grid lines, and under the other variant.
+    /// a place, which keeps the exact grid lines.
     #[must_use]
     pub fn outer_edge_dot(self, outer: Length, place: Option<FixedPlace>) -> Option<Length> {
-        if self.quirks.centered_table_lines != CenteredTableLines::FromOuterEdge {
-            return None;
-        }
         // quirk: CenteredTableLines::FromOuterEdge (src/quirks.rs)
         match (self.snap(outer), place) {
             (rounded, _) if rounded == self.snap_half_down(outer) => Some(rounded),
@@ -61,14 +53,9 @@ impl Device {
     /// `CenteredTableLinesBefore15::FromColumnEdge`: the left edge `left` of its text column
     /// rounded to the nearest dot, and on exactly half a dot the dot of
     /// [`Self::column_edge_half`], for an edge that takes it (`halves`). `None`
-    /// for an edge on exactly half a dot without that dot, which keeps the exact grid lines,
-    /// and under the other variant.
+    /// for an edge on exactly half a dot without that dot, which keeps the exact grid lines.
     #[must_use]
     pub fn column_edge_dot(self, left: Length, halves: bool) -> Option<Length> {
-        if self.quirks.centered_table_lines_before_15 != CenteredTableLinesBefore15::FromColumnEdge
-        {
-            return None;
-        }
         // quirk: CenteredTableLinesBefore15::FromColumnEdge (src/quirks.rs)
         let rounded = self.snap(left);
         if rounded == self.snap_half_down(left) {
@@ -95,30 +82,14 @@ impl Device {
         }
     }
 
-    /// What the text of a centered table's cells before mode 15 loses when the table's first
-    /// grid line is put on a whole twip past the left edge of its text column, whose half twip
-    /// is `rest`: all of it under `CenteredTableTextBefore15::WholeTwip`, and nothing under the
-    /// other variant.
-    #[must_use]
-    pub fn centered_text_loss(self, rest: Length) -> Length {
-        match self.quirks.centered_table_text_before_15 {
-            // quirk: CenteredTableTextBefore15::WholeTwip (src/quirks.rs)
-            CenteredTableTextBefore15::WholeTwip => rest,
-            CenteredTableTextBefore15::Exact => Length::ZERO,
-        }
-    }
-
     /// What the upright text of the cells of a table whose outer edge sits at its place gains
     /// when half its left border, `shift`, by which its first grid line lies right of its outer
     /// edge, is rounded up to whole twips: that rest under `EdgeTableText::WholeTwipBorder`, and
     /// nothing under the other variant.
     #[must_use]
-    pub fn edge_text_gain(self, shift: Length) -> Length {
-        match self.quirks.edge_table_text {
-            // quirk: EdgeTableText::WholeTwipBorder (src/quirks.rs)
-            EdgeTableText::WholeTwipBorder => shift.up_to_whole(Length::UNITS_PER_TWIP) - shift,
-            EdgeTableText::Exact => Length::ZERO,
-        }
+    pub fn edge_text_gain(shift: Length) -> Length {
+        // quirk: EdgeTableText::WholeTwipBorder (src/quirks.rs)
+        shift.up_to_whole(Length::UNITS_PER_TWIP) - shift
     }
 }
 
@@ -140,6 +111,19 @@ impl Device {
                     self.column_edge_half(left, halves).unwrap_or(below)
                 }
             }
+        }
+    }
+
+    /// The dot `edge` from which a left-aligned table draws its lines, as the dot left of which a
+    /// line whose center lies on exactly half a dot takes the dot below, away from it, under
+    /// `LeftTableHalves::AwayFromEdge`. `None` under `LeftTableHalves::Up`, where such a center
+    /// takes the dot above.
+    #[must_use]
+    pub fn left_table_halves_edge(self, edge: Length) -> Option<Length> {
+        match self.quirks.left_table_halves {
+            LeftTableHalves::Up => None,
+            // quirk: LeftTableHalves::AwayFromEdge (src/quirks.rs)
+            LeftTableHalves::AwayFromEdge => Some(edge),
         }
     }
 
@@ -166,27 +150,22 @@ impl Device {
         if let Some((style, size)) = border.piece {
             return Some(vec![self.dots(style.band_and_tile(size).0)]);
         }
-        match self.quirks.compound_table_lines {
-            CompoundTableLines::EachLine => None,
-            // quirk: CompoundTableLines::WholeBorder (src/quirks.rs)
-            CompoundTableLines::WholeBorder => {
-                let sizes = border.parts.sizes();
-                (sizes.len() > 1).then(|| {
-                    let touches = border.touches();
-                    sizes
-                        .iter()
-                        .enumerate()
-                        .map(|(index, size)| {
-                            if touches && index % 2 == 1 {
-                                Length::ZERO
-                            } else {
-                                self.table_line_thickness(*size)
-                            }
-                        })
-                        .collect()
+        // quirk: CompoundTableLines::WholeBorder (src/quirks.rs)
+        let sizes = border.parts.sizes();
+        (sizes.len() > 1).then(|| {
+            let touches = border.touches();
+            sizes
+                .iter()
+                .enumerate()
+                .map(|(index, size)| {
+                    if touches && index % 2 == 1 {
+                        Length::ZERO
+                    } else {
+                        self.table_line_thickness(*size)
+                    }
                 })
-            }
-        }
+                .collect()
+        })
     }
 
     /// The place of a table's line that `centered` gives from the rounded center of the line,

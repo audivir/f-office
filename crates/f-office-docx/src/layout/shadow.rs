@@ -6,18 +6,19 @@
 #[cfg(doc)]
 use f_office_drawingml::effect::OuterShadow;
 use f_office_drawingml::effect::{
-    BevelPreset as DrawingMlBevelPreset, LightRigKind as DrawingMlLightRig,
+    BevelPreset as DrawingMlBevelPreset, CameraPreset, LightRigKind as DrawingMlLightRig,
     Reflection as DrawingMlReflection, ShadowColor, ShadowOffset, ShadowScale, ShapeBevel,
+    ShapeThreeD,
 };
 use f_office_drawingml::gradient::{ResolvedEffectGradient, ResolvedEffectGradientKind};
 use f_office_effects::{
     Angle as EffectAngle, Bevel as EffectBevel, BevelFill as EffectBevelFill,
     BevelPreset as EffectBevelPreset, ColoredLayer, FillRule as ShadowRule,
     Gradient as EffectGradient, GradientKind as EffectGradientKind,
-    GradientStop as EffectGradientStop, InnerShadow as EffectInnerShadow,
-    LightRig as EffectLightRig, MaskFormat, MaskSource, Outline, Picture, PictureMask, PixelLength,
-    Place, Reflection as EffectReflection, ReflectionContent, Scene, SceneKind, Segment, Shadow,
-    Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
+    GradientStop as EffectGradientStop, InnerShadow as EffectInnerShadow, Iso3D as EffectIso3D,
+    IsoCamera as EffectIsoCamera, LightRig as EffectLightRig, MaskFormat, MaskSource, Outline,
+    Picture, PictureMask, PixelLength, Place, Reflection as EffectReflection, ReflectionContent,
+    Scene, SceneKind, Segment, Shadow, Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
 };
 use f_office_paint::{
     FillRule, GradientItem, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem, InkConversion,
@@ -656,6 +657,299 @@ pub(super) fn bevel_item(
     }))
 }
 
+/// Maps a DrawingML camera preset to its effect-picture counterpart.
+fn effect_iso_camera(camera: CameraPreset) -> EffectIsoCamera {
+    match camera {
+        CameraPreset::IsometricTopUp => EffectIsoCamera::TopUp,
+        CameraPreset::IsometricTopDown => EffectIsoCamera::TopDown,
+    }
+}
+
+/// Orthographic affine projection mapping a shape's flat 2-D page coordinates onto the top face
+/// of an isometric 3-D shape centered at `center`, using pure `i128` fixed-point arithmetic.
+#[derive(Clone, Copy)]
+pub(super) struct IsoProjection {
+    camera: CameraPreset,
+    center: (i128, i128),
+}
+
+impl IsoProjection {
+    /// Builds the top-face projection for `three_d` placed inside `frame`.
+    pub(super) fn of(three_d: &ShapeThreeD, frame: Edges<Length>) -> Self {
+        let cx = i128::midpoint(
+            i128::from(frame.left.units()),
+            i128::from(frame.right.units()),
+        );
+        let cy = i128::midpoint(
+            i128::from(frame.top.units()),
+            i128::from(frame.bottom.units()),
+        );
+        // The flat top face (z = 0) stays anchored at the frame center; bevel and extrusion drop
+        // downward along -Z.
+        Self {
+            camera: three_d.camera,
+            center: (cx, cy),
+        }
+    }
+
+    /// Maps a flat page point (in y-down `Length`) onto the projected isometric top face.
+    pub(super) fn map(&self, p: Point) -> Point {
+        let ux = i128::from(p.x.units()) - self.center.0;
+        let uy = self.center.1 - i128::from(p.y.units());
+        let (cam_x, cam_y) = effect_iso_camera(self.camera).project_plane(ux, uy);
+        let px = i64::try_from(self.center.0 + cam_x).unwrap_or(i64::MAX);
+        let py = i64::try_from(self.center.1 - cam_y).unwrap_or(i64::MAX);
+        Point {
+            x: Length::from_units(px),
+            y: Length::from_units(py),
+        }
+    }
+
+    /// Projects laid-out text-box items (`Glyphs`, `Rect`, `Path`, and `Group` with optional
+    /// clip/opacity) onto the isometric top face. Returns `None` if any item cannot be projected
+    /// (such as `Image`, `Gradient`, or `Tiling`) so the caller can keep the whole shape flat.
+    pub(super) fn project_items(
+        &self,
+        fonts: &dyn crate::Fonts,
+        items: &[Item],
+    ) -> Option<Vec<Item>> {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            match item {
+                Item::Group(group) => {
+                    if group.mask.is_some() {
+                        return None;
+                    }
+                    let projected = self.project_items(fonts, &group.items)?;
+                    let clip = group.clip.as_ref().map(|c| f_office_paint::GroupClip {
+                        commands: self.map_commands(&c.commands),
+                        fill_rule: c.fill_rule,
+                    });
+                    out.push(Item::Group(f_office_paint::Group {
+                        items: projected,
+                        clip,
+                        places: group.places,
+                        opacity: group.opacity,
+                        mask: None,
+                    }));
+                }
+                Item::Glyphs(run) => {
+                    if let Some(path) = self.project_run(fonts, run) {
+                        out.push(path);
+                    }
+                }
+                Item::Rect(rect) => {
+                    let (x0, y0) = (rect.x, rect.y);
+                    let (x1, y1) = (rect.x + rect.width, rect.y + rect.height);
+                    let pt = |x, y| self.map(Point { x, y });
+                    out.push(Item::Path(PathItem {
+                        commands: vec![
+                            PathCommand::MoveTo(pt(x0, y0)),
+                            PathCommand::LineTo(pt(x1, y0)),
+                            PathCommand::LineTo(pt(x1, y1)),
+                            PathCommand::LineTo(pt(x0, y1)),
+                            PathCommand::Close,
+                        ],
+                        color: rect.color,
+                        fill_rule: FillRule::NonZero,
+                    }));
+                }
+                Item::Path(path) => {
+                    out.push(Item::Path(PathItem {
+                        commands: self.map_commands(&path.commands),
+                        color: path.color,
+                        fill_rule: path.fill_rule,
+                    }));
+                }
+                Item::Image(_) | Item::Gradient(_) | Item::Tiling(_) => return None,
+            }
+        }
+        Some(out)
+    }
+
+    fn map_commands(&self, commands: &[PathCommand]) -> Vec<PathCommand> {
+        commands
+            .iter()
+            .map(|cmd| match *cmd {
+                PathCommand::MoveTo(p) => PathCommand::MoveTo(self.map(p)),
+                PathCommand::LineTo(p) => PathCommand::LineTo(self.map(p)),
+                PathCommand::QuadTo(c, p) => PathCommand::QuadTo(self.map(c), self.map(p)),
+                PathCommand::CubicTo(a, b, p) => {
+                    PathCommand::CubicTo(self.map(a), self.map(b), self.map(p))
+                }
+                PathCommand::Close => PathCommand::Close,
+            })
+            .collect()
+    }
+
+    fn project_run(
+        &self,
+        fonts: &dyn crate::Fonts,
+        run: &f_office_paint::GlyphRun,
+    ) -> Option<Item> {
+        let family = fonts.family_name(run.font)?;
+        let family = crate::FamilyName::new(&family);
+        let upm = [(false, false), (true, false), (false, true), (true, true)]
+            .into_iter()
+            .find_map(|(b, i)| fonts.face(&family, b, i))
+            .map(|face| i128::from(face.metrics.units_per_em))?;
+        if upm <= 0 {
+            return None;
+        }
+        let size = i128::from(run.size.units());
+        let mut commands = Vec::new();
+        for glyph in &run.glyphs {
+            let Ok(outline) = fonts.outline(run.font, glyph.id) else {
+                continue;
+            };
+            let gx = i128::from(glyph.x.units());
+            let gy = i128::from(glyph.y.units());
+            let pt = |[px, py]: [i32; 2]| {
+                let x = i64::try_from(gx + div_round_i128(i128::from(px) * size, upm)).unwrap_or(0);
+                let y = i64::try_from(gy - div_round_i128(i128::from(py) * size, upm)).unwrap_or(0);
+                self.map(Point {
+                    x: Length::from_units(x),
+                    y: Length::from_units(y),
+                })
+            };
+            for cmd in outline {
+                commands.push(match cmd {
+                    crate::OutlineCommand::MoveTo(p) => PathCommand::MoveTo(pt(p)),
+                    crate::OutlineCommand::LineTo(p) => PathCommand::LineTo(pt(p)),
+                    crate::OutlineCommand::QuadTo(c, p) => PathCommand::QuadTo(pt(c), pt(p)),
+                    crate::OutlineCommand::CubicTo(a, b, p) => {
+                        PathCommand::CubicTo(pt(a), pt(b), pt(p))
+                    }
+                    crate::OutlineCommand::Close => PathCommand::Close,
+                });
+            }
+        }
+        (!commands.is_empty()).then_some(Item::Path(PathItem {
+            commands,
+            color: run.color,
+            fill_rule: FillRule::NonZero,
+        }))
+    }
+}
+
+fn iso3d_picture_size(proj_w: i128, proj_h: i128) -> Option<(i128, i128, i128, i128)> {
+    if proj_w <= 0 || proj_h <= 0 {
+        return None;
+    }
+    let dpi = i128::from(SHADOW_PIXELS_PER_INCH);
+    let units_per_in = i128::from(Length::UNITS_PER_INCH);
+    let pad_px = 2_i128;
+    let raw_w = (proj_w * dpi + units_per_in - 1) / units_per_in + pad_px * 2;
+    let raw_h = (proj_h * dpi + units_per_in - 1) / units_per_in + pad_px * 2;
+    let max_side = GRADIENT_MAX_SIDE;
+    let largest = raw_w.max(raw_h);
+    Some(if largest > max_side {
+        let w = ((raw_w * max_side + largest - 1) / largest).clamp(1, max_side);
+        let h = ((raw_h * max_side + largest - 1) / largest).clamp(1, max_side);
+        (w, h, dpi * max_side, units_per_in * largest)
+    } else {
+        (
+            raw_w.clamp(1, max_side),
+            raw_h.clamp(1, max_side),
+            dpi,
+            units_per_in,
+        )
+    })
+}
+
+/// Renders an orthographic isometric 3-D shape (`Scene::Iso3D`) centered on `fill`'s frame.
+pub(super) fn iso3d_item(
+    three_d: &ShapeThreeD,
+    fill: Rgb,
+    commands: &[PathCommand],
+    fill_rule: FillRule,
+) -> Option<Item> {
+    let frame = bounds(&[(commands.to_vec(), fill_rule)])?;
+    let fw = i128::from(frame.width().units());
+    let fh = i128::from(frame.height().units());
+    let ext = i128::from(three_d.extrusion_height.units());
+    let bh = three_d
+        .bevel
+        .map_or(0_i128, |b| i128::from(b.height.units()));
+    let total_ext = ext + bh;
+    let (proj_w, proj_h) = EffectIsoCamera::projected_size(fw, fh, total_ext);
+    let (width_i, height_i, scale_num, scale_den) = iso3d_picture_size(proj_w, proj_h)?;
+    let width = u32::try_from(width_i).ok()?;
+    let height = u32::try_from(height_i).ok()?;
+    let fcx = i128::midpoint(
+        i128::from(frame.left.units()),
+        i128::from(frame.right.units()),
+    );
+    let fcy = i128::midpoint(
+        i128::from(frame.top.units()),
+        i128::from(frame.bottom.units()),
+    );
+    let den = i64::try_from(2 * scale_den).ok()?;
+    let to_center_px = |mid: i128, delta: i128| -> Option<PixelLength> {
+        let num = i64::try_from(mid * scale_den + 2 * delta * scale_num).ok()?;
+        PixelLength::ratio(num, den)
+    };
+    let place = |p: Point| {
+        Some(Place {
+            x: to_center_px(width_i, i128::from(p.x.units()) - fcx)?,
+            y: to_center_px(height_i, i128::from(p.y.units()) - fcy)?,
+        })
+    };
+    let outline = Outline {
+        segments: segments(commands, &place)?,
+        rule: match fill_rule {
+            FillRule::NonZero => ShadowRule::NonZero,
+            FillRule::EvenOdd => ShadowRule::EvenOdd,
+        },
+        stroke: PixelLength::ZERO,
+    };
+    let scale_den_i64 = i64::try_from(scale_den).ok()?;
+    let to_px_len = |val: i128| -> Option<PixelLength> {
+        PixelLength::ratio(i64::try_from(val * scale_num).ok()?, scale_den_i64)
+    };
+    let ext_px = to_px_len(ext)?;
+    let bevel = three_d.bevel.and_then(|b| {
+        Some((
+            to_px_len(i128::from(b.width.units()))?,
+            to_px_len(i128::from(b.height.units()))?,
+            map_bevel_preset(b.preset),
+        ))
+    });
+    let camera = effect_iso_camera(three_d.camera);
+    let picture = Picture {
+        width,
+        height,
+        scene: Scene::Iso3D(EffectIso3D::new(
+            outline,
+            [fill.r, fill.g, fill.b, u8::MAX],
+            camera,
+            ext_px,
+            bevel,
+            map_light_rig(three_d.light_rig),
+            EffectAngle::from_sixty_thousandths(three_d.light_angle.sixty_thousandths()),
+        )),
+    };
+    let placed_w = div_round_i128(width_i * scale_den, scale_num);
+    let placed_h = div_round_i128(height_i * scale_den, scale_num);
+    // Anchor the flat top face (z = 0) on the frame center so bevel and extrusion drop downward.
+    let ext_shift_y = EffectIsoCamera::vertical_drop(total_ext) / 2;
+    Some(Item::Image(ImageItem {
+        x: Length::from_units(i64::try_from(fcx - placed_w / 2).ok()?),
+        y: Length::from_units(i64::try_from(fcy + ext_shift_y - placed_h / 2).ok()?),
+        width: Length::from_units(i64::try_from(placed_w).ok()?),
+        height: Length::from_units(i64::try_from(placed_h).ok()?),
+        clip: None,
+        turn: None,
+        image: Image {
+            format: ImageFormat::EffectPicture,
+            data: picture.encode().into(),
+            opacity: Opacity::FULL,
+            color: ImageColor::Original,
+            inks: InkConversion::EmbeddedProfile,
+        },
+    }))
+}
+
 /// Replaces a vector filled shape `item` (`Path`, `Rect`, `Gradient`, or a single-item opacity
 /// `Group`) with its 2-D beveled `EffectPicture` ([`bevel_item`]).
 pub(super) fn bevel_item_for(item: &Item, bevel: ShapeBevel) -> Option<Item> {
@@ -702,13 +996,16 @@ pub(super) fn bevel_item_for(item: &Item, bevel: ShapeBevel) -> Option<Item> {
             &grad.commands,
             grad.fill_rule,
         ),
-        Item::Group(group) if group.clip.is_none() && group.items.len() == 1 => {
+        Item::Group(group)
+            if group.clip.is_none() && group.mask.is_none() && group.items.len() == 1 =>
+        {
             let inner = bevel_item_for(group.items.first()?, bevel)?;
             Some(Item::Group(f_office_paint::Group {
                 clip: None,
                 items: vec![inner],
                 places: group.places,
                 opacity: group.opacity,
+                mask: None,
             }))
         }
         _ => None,

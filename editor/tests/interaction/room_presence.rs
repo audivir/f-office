@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use f_office_docs_collab::CollabDoc;
 use f_office_editor::contract::{Affinity, EditPosition, EditRange, EditorCommand, Selection};
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::presence::{
     ActorKind, FLAG_FADE_OUT_MS, FLAG_HOLD_MS, Presence, Role, SharedPosition, SharedSelection,
 };
@@ -36,7 +36,7 @@ fn room_state() -> Vec<u8> {
 
 /// A copy of the room's document `state`, as another person's editor holds it.
 fn join(state: &[u8]) -> DocSession {
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     DocSession::open_room(fonts, face_count, state, None).expect("the copy joins the room")
 }
 

@@ -8,7 +8,7 @@ use super::from_line_start::FromLineStart;
 use super::from_restart::FromRestart;
 use super::{Advances, Device, Rounding};
 use crate::params;
-use crate::quirks::{AlignedTabEnd, GlyphEdgeCheck, NoteMarkPlace, NoteStartSteps};
+use crate::quirks::{AlignedTabEnd, GlyphEdgeCheck};
 
 /// The segment of a line that the next glyph lies in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,6 +300,27 @@ struct EquationPrevGlyph {
     extra_dots: Length,
 }
 
+/// How a boundary transition inside an equation's run places the next glyph relative to
+/// `snap(x + shift)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EquationBoundary {
+    /// Keep the checked step from the previous glyph's advance and italic correction.
+    #[default]
+    None,
+    /// Clamp forward to `snap(x + shift)` without moving backward (delimiter boundaries and
+    /// leaving a typed breakable math space).
+    ClampForward,
+    /// Clamp forward, or snap directly to `snap(x + shift)` when the previous glyph carried a
+    /// `MATH` italic correction (entering a typed breakable math space).
+    ClampOrSnapItalic,
+    /// Snap directly to `snap(x + shift)` even with zero italic correction (entering a
+    /// base-height delimiter that begins `m:func/m:e` or entering `m:phant`).
+    SnapExact,
+    /// Step the previous glyph's italic correction as usual, then clamp forward to at least
+    /// `snap(x + shift)` (leaving `m:phant`).
+    ClampAfterItalic,
+}
+
 /// Parameters for stepping a glyph inside an equation's run ([`EdgeSteps::at_equation_run_step`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EquationRunStep {
@@ -311,9 +332,12 @@ pub struct EquationRunStep {
     /// The `MATH` italic correction carried in the previous glyph's advance, stepped separately
     /// from its own advance.
     pub prev_italic: Length,
-    /// Whether this transition crosses a delimiter object boundary (entering an opening
-    /// delimiter or leaving a closing delimiter), clamping forward to `snap(x + shift)`.
-    pub clamp_forward: bool,
+    /// Boundary rule relative to `snap(x + shift)`.
+    pub boundary: EquationBoundary,
+    /// When entering a stacked script part (`m:sub` or `m:sup`) across a lead shift `lead` with
+    /// base `MATH` italic correction `italic`, step `base.advance`, then `italic`, then
+    /// `lead - italic` separately through the run's edge check.
+    pub script_lead: Option<(Length, Length)>,
 }
 
 /// What the edge check of the right-edge steps found at a glyph that the steps placed from the
@@ -572,7 +596,8 @@ impl EdgeSteps {
             shift,
             prev_delimiter: false,
             prev_italic: Length::ZERO,
-            clamp_forward: false,
+            boundary: EquationBoundary::None,
+            script_lead: None,
         });
     }
 
@@ -611,24 +636,18 @@ impl EdgeSteps {
     /// Says that the next glyph is the first glyph of an auto-numbered footnote or endnote
     /// reference: under `NoteMarkPlace::NearestExact`, it goes to the dot nearest to its exact
     /// place and its device width advances the edge-check anchor without adding drift.
-    pub const fn at_note_ref_start(&mut self, device: &Device) {
-        self.at_note_mark_place(device, NextPlace::NoteRefStart);
+    pub const fn at_note_ref_start(&mut self) {
+        // quirk: NoteMarkPlace::NearestExact (src/quirks.rs)
+        self.next_place = NextPlace::NoteRefStart;
     }
 
     /// Says that the next glyph is a later glyph of an auto-numbered footnote or endnote
     /// reference or a glyph of a note's own mark: under `NoteMarkPlace::NearestExact`, it steps
     /// by its device width without an edge-check move and advances the edge-check anchor by its
     /// device width.
-    pub const fn at_note_mark_step(&mut self, device: &Device) {
-        self.at_note_mark_place(device, NextPlace::NoteMarkStep);
-    }
-
-    const fn at_note_mark_place(&mut self, device: &Device, place: NextPlace) {
+    pub const fn at_note_mark_step(&mut self) {
         // quirk: NoteMarkPlace::NearestExact (src/quirks.rs)
-        match device.quirks.note_mark_place {
-            NoteMarkPlace::Stepped => {}
-            NoteMarkPlace::NearestExact => self.next_place = place,
-        }
+        self.next_place = NextPlace::NoteMarkStep;
     }
 
     /// Says that the next glyph is the first glyph of a `FORMDROPDOWN` form field's entry: where
@@ -672,14 +691,10 @@ impl EdgeSteps {
     }
 
     /// Says that a note's own mark ended: under `NoteStartSteps::SteppedAfterMark`, the steps
-    /// start again at the next glyph's step ([`Self::restart_at_step`]); under `Continued`, they
-    /// go on.
-    pub const fn after_note_mark(&mut self, device: &Device) {
+    /// start again at the next glyph's step ([`Self::restart_at_step`]).
+    pub const fn after_note_mark(&mut self) {
         // quirk: NoteStartSteps::SteppedAfterMark (src/quirks.rs)
-        match device.quirks.note_start_steps {
-            NoteStartSteps::Continued => {}
-            NoteStartSteps::SteppedAfterMark => self.restart_at_step(),
-        }
+        self.restart_at_step();
     }
 
     /// Starts again after a tab (a tab character, a positional tab) or the gap after a list
@@ -844,7 +859,7 @@ impl EdgeSteps {
         // character spacing), and what the glyphs of the segment before it added, which the
         // segment rule counts in the glyph's exact place.
         // quirk: CharacterSpacingCount (src/quirks.rs)
-        let own_excess = spacing_excess(device, std::mem::take(&mut self.spacing))
+        let own_excess = spacing_excess(std::mem::take(&mut self.spacing))
             .plus(std::mem::take(&mut self.counted_extra));
         let excess_before = self.counted_excess.rounded();
         let excess_after = self.counted_excess.plus(own_excess).rounded();
@@ -861,16 +876,14 @@ impl EdgeSteps {
             .map(|mut restart| {
                 // The next segment counts from the glyph's own exact place.
                 restart.segment.first -= excess_before;
-                // quirk: RestartCount (src/quirks.rs)
-                if device.quirks.restart_count == crate::quirks::RestartCount::EdgeCheckPlaces {
-                    let added = self.segment_rounding.plus(self.segment_share);
-                    let (place, rounded_up) =
-                        exact_restart_place(device, current, x + excess_before, added)
-                            .unwrap_or((restart.place, false));
-                    restart.place = place;
-                    restart.rounded_up = rounded_up;
-                    restart.segment.counted = place;
-                }
+                // quirk: RestartCount::EdgeCheckPlaces (src/quirks.rs)
+                let added = self.segment_rounding.plus(self.segment_share);
+                let (place, rounded_up) =
+                    exact_restart_place(device, current, x + excess_before, added)
+                        .unwrap_or((restart.place, false));
+                restart.place = place;
+                restart.rounded_up = rounded_up;
+                restart.segment.counted = place;
                 restart
             });
         let first = restarted.map_or(current.first, |restart| restart.segment.first);
@@ -884,6 +897,20 @@ impl EdgeSteps {
             self.counted_excess = self.counted_excess.plus(own_excess);
         }
         (restarted, first, own_excess)
+    }
+
+    /// Where the exact right edge of a glyph lies as the edge check counts it, for the glyph
+    /// whose exact place is `x` and whose advance is `advance`, on `device`: from the current
+    /// segment's anchor at `device.exact_scale()`, with `self.drift` (what advance rounding lost
+    /// since the anchor). Call after [`Self::place`] so `self.anchor` and `self.drift` reflect
+    /// the placed glyph. Returns `(numerator, denominator)` in half-EMUs.
+    #[must_use]
+    pub fn counted_right_edge(&self, device: &Device, x: Length, advance: Length) -> (i128, i128) {
+        let (anchor, from) = self.anchor;
+        let (counted, per) = self
+            .drift
+            .counted(x - anchor + advance, device.exact_scale());
+        (i128::from(from.units()) * per + counted, per)
     }
 
     /// The place of the next glyph, whose exact place is `x` and whose advance is `advance`, on
@@ -1276,6 +1303,16 @@ impl EdgeSteps {
         step: EquationRunStep,
     ) -> Length {
         let dist = x_box - prev.exact - extra_len;
+        if let Some((lead, italic)) = step.script_lead
+            && (lead != Length::ZERO || italic != Length::ZERO)
+        {
+            return self.place_script_lead_step(
+                device,
+                prev,
+                (x_box, dist, limit),
+                (step.shift, lead, italic),
+            );
+        }
         let ic = step.prev_italic.clamp(Length::ZERO, dist.max(Length::ZERO));
         let dist_no_ic = dist - ic;
         let own_step = if step.prev_delimiter {
@@ -1290,26 +1327,101 @@ impl EdgeSteps {
             (x_box - ic) + step.shift,
             limit,
         );
-        if step.clamp_forward {
-            let snapped = device.snap(x_box + step.shift);
-            let at = prev_end.max(snapped);
-            if at != prev_end {
-                let edge = prev_end - (x_box + step.shift);
-                let delta = device.count(at - prev_end, Rounding::HalfUp);
-                self.checked = Some(EdgeCheck {
-                    edge,
-                    edge_thousandths: edge.units().saturating_mul(THOUSANDTHS),
-                    rounding_thousandths: 0,
-                    moves: delta,
-                });
+        let boundary_at = match step.boundary {
+            EquationBoundary::None | EquationBoundary::ClampAfterItalic => None,
+            EquationBoundary::SnapExact => Some(device.snap(x_box + step.shift)),
+            EquationBoundary::ClampOrSnapItalic if ic != Length::ZERO => {
+                Some(device.snap(x_box + step.shift))
             }
+            EquationBoundary::ClampForward | EquationBoundary::ClampOrSnapItalic => {
+                Some(prev_end.max(device.snap(x_box + step.shift)))
+            }
+        };
+        if let Some(at) = boundary_at {
+            self.record_boundary_check(device, prev_end, at, x_box + step.shift);
             at
-        } else if ic != Length::ZERO {
-            let ic_step = device.snap(drawn_distance(prev.out_scale, ic));
-            self.run_checked_place(device, prev_end + ic_step, x_box + step.shift, limit)
         } else {
-            prev_end
+            self.step_after_equation_italic(
+                device,
+                (prev_end, prev.out_scale, ic),
+                (x_box + step.shift, limit),
+                step.boundary == EquationBoundary::ClampAfterItalic,
+            )
         }
+    }
+
+    /// Records the edge check move when a boundary rule shifts `prev_end` to `at`.
+    fn record_boundary_check(
+        &mut self,
+        device: &Device,
+        prev_end: Length,
+        at: Length,
+        target: Length,
+    ) {
+        if at != prev_end {
+            let edge = prev_end - target;
+            let delta = device.count(at - prev_end, Rounding::HalfUp);
+            self.checked = Some(EdgeCheck {
+                edge,
+                edge_thousandths: edge.units().saturating_mul(THOUSANDTHS),
+                rounding_thousandths: 0,
+                moves: delta,
+            });
+        }
+    }
+
+    /// Steps across the previous glyph's `MATH` italic correction (when nonzero) and optionally
+    /// clamps forward to `device.snap(target)`.
+    fn step_after_equation_italic(
+        &mut self,
+        device: &Device,
+        (prev_end, out_scale, ic): (Length, Option<(Length, Length)>, Length),
+        (target, limit): (Length, Length),
+        clamp_after: bool,
+    ) -> Length {
+        let stepped = if ic == Length::ZERO {
+            prev_end
+        } else {
+            let ic_step = device.snap(drawn_distance(out_scale, ic));
+            self.run_checked_place(device, prev_end + ic_step, target, limit)
+        };
+        if clamp_after {
+            stepped.max(device.snap(target))
+        } else {
+            stepped
+        }
+    }
+
+    /// Steps from a stacked script's base glyph to its script's first glyph in three separate
+    /// checked steps: the base's own advance (`dist - lead`), its `MATH` italic correction
+    /// (`italic`, zero for `m:sub`), and the remaining corner kern (`lead - italic`).
+    fn place_script_lead_step(
+        &mut self,
+        device: &Device,
+        prev: EquationPrevGlyph,
+        (x_box, dist, limit): (Length, Length, Length),
+        (shift, lead, italic): (Length, Length, Length),
+    ) -> Length {
+        let adv = dist - lead;
+        let adv_step = device.snap(drawn_distance(prev.out_scale, adv));
+        let mut exact = prev.exact + adv;
+        let mut at = self.run_checked_place(
+            device,
+            prev.drawn + adv_step + prev.extra_dots,
+            exact + shift,
+            limit,
+        );
+        if italic != Length::ZERO {
+            exact += italic;
+            let ic_step = device.snap(drawn_distance(prev.out_scale, italic));
+            at = self.run_checked_place(device, at + ic_step, exact + shift, limit);
+        }
+        let kern = lead - italic;
+        if kern != Length::ZERO {
+            let kern_step = device.snap(drawn_distance(prev.out_scale, kern));
+            at = self.run_checked_place(device, at + kern_step, x_box + shift, limit);
+        }
+        at
     }
 
     /// The place of a glyph of an equation's run that the steps placed at `at`, moved one dot
@@ -1645,29 +1757,23 @@ impl GlyphExtra {
 }
 
 /// What a glyph's character spacing `spacing` adds to its exact advance in the edge check and the
-/// restarts of `device`, as the quirk `CharacterSpacingCount` says: nothing under `Exact`, and
-/// under `NearestUnit` the nearest whole number of units of
+/// restarts of the device under `CharacterSpacingCount::NearestUnit`: the nearest whole number of units of
 /// `params::CHARACTER_SPACING_UNITS_PER_POINT`, half away from zero, less the spacing.
-fn spacing_excess(device: &Device, spacing: Length) -> Exact {
-    match device.quirks.character_spacing_count {
-        crate::quirks::CharacterSpacingCount::Exact => Exact::ZERO,
-        crate::quirks::CharacterSpacingCount::NearestUnit => {
-            let per_point = i128::from(Length::UNITS_PER_POINT);
-            let units = i128::from(params::CHARACTER_SPACING_UNITS_PER_POINT);
-            let scaled = i128::from(spacing.units()) * units;
-            let whole = (scaled.abs() * 2 + per_point).div_euclid(per_point * 2);
-            let whole = if scaled < 0 { -whole } else { whole };
-            Exact::reduced(whole * per_point - scaled, units)
-        }
-    }
+fn spacing_excess(spacing: Length) -> Exact {
+    let per_point = i128::from(Length::UNITS_PER_POINT);
+    let units = i128::from(params::CHARACTER_SPACING_UNITS_PER_POINT);
+    let scaled = i128::from(spacing.units()) * units;
+    let whole = (scaled.abs() * 2 + per_point).div_euclid(per_point * 2);
+    let whole = if scaled < 0 { -whole } else { whole };
+    Exact::reduced(whole * per_point - scaled, units)
 }
 
-/// What the edge check of `device` counts in a glyph's exact advance beside its character
+/// What the edge check counts in a glyph's exact advance beside its character
 /// spacing `spacing` ([`spacing_excess`]), as a numerator over a positive denominator in
 /// half-EMUs.
 #[must_use]
-pub fn counted_spacing_excess(device: &Device, spacing: Length) -> (i64, i64) {
-    let excess = spacing_excess(device, spacing);
+pub fn counted_spacing_excess(spacing: Length) -> (i64, i64) {
+    let excess = spacing_excess(spacing);
     match (i64::try_from(excess.lost), i64::try_from(excess.per)) {
         (Ok(lost), Ok(per)) => (lost, per),
         _ => (0, 1),
@@ -1782,7 +1888,7 @@ impl Exact {
 #[cfg(test)]
 pub(in crate::grid) mod tests {
     use crate::grid::{Device, EdgeSteps, GlyphExtra};
-    use crate::quirks::{CharacterSpacingCount, DeviceAdvance, GlyphEdgeCheck};
+    use crate::quirks::{DeviceAdvance, GlyphEdgeCheck};
     use f_office_units::Length;
 
     #[test]
@@ -2230,7 +2336,7 @@ pub(in crate::grid) mod tests {
 
     #[test]
     fn steps_delimiter_edges_by_device_width_separate_italic_and_forward_clamp() {
-        use super::EquationRunStep;
+        use super::{EquationBoundary, EquationRunStep};
         let device = Device::per_inch(600).unwrap();
         let dot = device.dots(1).units();
         let u = Length::from_units;
@@ -2247,7 +2353,8 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: true,
             prev_italic: Length::ZERO,
-            clamp_forward: false,
+            boundary: EquationBoundary::None,
+            script_lead: None,
         });
         let at1 = edge.place(&device, numbers, x0 + brace_adv, brace_adv);
         assert_eq!((at1 - at0).units() / dot, 52);
@@ -2263,7 +2370,8 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: false,
             prev_italic: j_ic,
-            clamp_forward: false,
+            boundary: EquationBoundary::None,
+            script_lead: None,
         });
         let at_close = edge.place(&device, numbers, x0 + j_adv + j_ic, brace_adv);
         assert_eq!((at_close - at_j).units() / dot, 37);
@@ -2281,7 +2389,8 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: true,
             prev_italic: Length::ZERO,
-            clamp_forward: true,
+            boundary: EquationBoundary::ClampForward,
+            script_lead: None,
         });
         let at_next = edge.place(&device, numbers, x0 + u(132_893), u(30_480));
         assert_eq!((at_next - at_c).units() / dot, 44);
@@ -2295,10 +2404,142 @@ pub(in crate::grid) mod tests {
             shift: Length::ZERO,
             prev_delimiter: true,
             prev_italic: Length::ZERO,
-            clamp_forward: true,
+            boundary: EquationBoundary::ClampForward,
+            script_lead: None,
         });
         let at_next2 = edge.place(&device, numbers, x0 + u(147_523), u(30_480));
         assert_eq!((at_next2 - at_c2).units() / dot, 49);
+
+        // 4. Entering a typed breakable math space after a glyph with MATH italic correction
+        // (clamp_forward + snap_prev_italic): snaps directly to the nearest exact dot instead of
+        // keeping an ahead carry (+0.80 dots snaps back to 0 rather than staying at +1).
+        let mut edge = EdgeSteps::default();
+        let x_ic = x0 + u(2_438); // +0.80 dots ahead of grid
+        let z_adv = u(155_448); // 51.00 dots
+        let z_ic = u(8_534); // 2.80 dots -> total exact 54.60 dots (nearest 55, prev_end 55 -> +0.40)
+        let at_z = edge.place(&device, numbers, x_ic, z_adv + z_ic);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: z_ic,
+            boundary: EquationBoundary::ClampOrSnapItalic,
+            script_lead: None,
+        });
+        let at_sp = edge.place(&device, numbers, x_ic + z_adv + z_ic, u(61_570));
+        assert_eq!((at_sp - at_z).units() / dot, 54);
+        assert_eq!(at_sp, device.snap(x_ic + z_adv + z_ic));
+    }
+
+    #[test]
+    fn snaps_func_argument_open_delimiter_to_exact_dot() {
+        use super::{EquationBoundary, EquationRunStep};
+        let dot = 3_048; // 0.12 pt at 600 dpi
+        let u = Length::from_units;
+        let device = Device::per_inch(600).unwrap();
+        let numbers = NUMBERS_AT_600_DPI;
+        let x0 = u(dot * 2_470);
+        // Entering a function argument's opening delimiter (EquationBoundary::SnapExact):
+        // snaps directly to `snap(x + shift)` even with zero italic correction.
+        let mut edge = EdgeSteps::default();
+        let x_fn = x0 + u(2_971); // +0.97 dots ahead of grid -> snaps to +1 dot
+        let s_adv = u(120_055); // 39.388 dots -> rounds to 39, total exact 40.36 dots
+        let _at_s = edge.place(&device, numbers, x_fn, s_adv);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: Length::ZERO,
+            boundary: EquationBoundary::SnapExact,
+            script_lead: None,
+        });
+        let at_open = edge.place(&device, numbers, x_fn + s_adv, u(115_000));
+        assert_eq!(at_open, device.snap(x_fn + s_adv));
+    }
+
+    #[test]
+    fn clamps_forward_after_italic_on_phantom_exit() {
+        use super::{EquationBoundary, EquationRunStep};
+        let dot = 3_048; // 0.12 pt at 600 dpi
+        let u = Length::from_units;
+        let device = Device::per_inch(600).unwrap();
+        let numbers = NUMBERS_AT_600_DPI;
+        // Behind case (10 pt n -> R): exact end exceeds prev_end + ic_step by +1.14 dots,
+        // so ClampAfterItalic clamps forward to snap(x + shift).
+        let x0 = u(dot * 2_625 + 635); // +0.21 dots phase
+        let n_adv = u(145_728); // 47.81 dots -> rounds to 48
+        let n_ic = u(4_341); // 1.424 dots -> rounds to 1
+        let mut edge = EdgeSteps::default();
+        let _at_n = edge.place(&device, numbers, x0, n_adv + n_ic);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: n_ic,
+            boundary: EquationBoundary::ClampAfterItalic,
+            script_lead: None,
+        });
+        let at_r = edge.place(&device, numbers, x0 + n_adv + n_ic, u(100_000));
+        assert_eq!(at_r, device.snap(x0 + n_adv + n_ic));
+        // Ahead case (11 pt n -> R): prev_end + ic_step sits +1 dot ahead of snap(x + shift),
+        // so ClampAfterItalic keeps prev_end + ic_step rather than snapping back.
+        let n_adv_11 = u(160_299); // 52.59 dots -> rounds to 53
+        let n_ic_11 = u(4_775); // 1.567 dots -> rounds to 2
+        let mut edge2 = EdgeSteps::default();
+        let x1 = u(dot * 2_630);
+        let at_lead = edge2.place(&device, numbers, x1, n_adv_11 + n_ic_11);
+        edge2.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: n_ic_11,
+            boundary: EquationBoundary::ClampAfterItalic,
+            script_lead: None,
+        });
+        let at_next = edge2.place(&device, numbers, x1 + n_adv_11 + n_ic_11, u(100_000));
+        assert_eq!(at_next, at_lead + u(dot * 55));
+        assert!(at_next > device.snap(x1 + n_adv_11 + n_ic_11));
+    }
+
+    #[test]
+    fn steps_stacked_script_lead_separately() {
+        use super::{EquationBoundary, EquationRunStep};
+        let dot = 3_048; // 0.12 pt at 600 dpi
+        let u = Length::from_units;
+        let device = Device::per_inch(600).unwrap();
+        let numbers = NUMBERS_AT_600_DPI;
+
+        // 1. Subscript with negative corner kern: steps adv (51.30 dots -> 51) and kern
+        // (-2.78 dots -> -3) separately (= 48 dots), instead of rounding 48.52 -> 49.
+        let x0 = u(dot * 2_600);
+        let y_adv = u(156_345); // ~51.29 dots
+        let y_kern = u(-8_458); // ~-2.78 dots
+        let mut edge = EdgeSteps::default();
+        let at_y = edge.place(&device, numbers, x0, y_adv);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: Length::ZERO,
+            boundary: EquationBoundary::None,
+            script_lead: Some((y_kern, Length::ZERO)),
+        });
+        let at_sub = edge.place(&device, numbers, x0 + y_adv + y_kern, u(128_000));
+        assert_eq!((at_sub - at_y).units() / dot, 48);
+
+        // 2. Superscript with adv, italic correction, and corner kern: confirm the 3-step checked
+        // placement produces 49 + 3 + 4 = 56 dots from the base dot.
+        let x_base = u(dot * 2_715 + 1_800);
+        let x_adv = u(148_705); // 48.788 dots -> rounds to 49
+        let x_ic = u(8_458); // 2.775 dots -> rounds to 3
+        let x_kern = u(13_269); // 4.353 dots -> rounds to 4
+        let mut edge = EdgeSteps::default();
+        let at_b = edge.place(&device, numbers, x_base, x_adv);
+        assert_eq!((at_b - x_base).units(), dot - 1_800);
+        edge.at_equation_run_step(EquationRunStep {
+            shift: Length::ZERO,
+            prev_delimiter: false,
+            prev_italic: x_ic,
+            boundary: EquationBoundary::None,
+            script_lead: Some((x_ic + x_kern, x_ic)),
+        });
+        let placed_sup = edge.place(&device, numbers, x_base + x_adv + x_ic + x_kern, u(98_000));
+        assert_eq!((placed_sup - at_b).units() / dot, 56);
     }
 
     #[test]
@@ -2389,46 +2630,32 @@ pub(in crate::grid) mod tests {
         // Under `CharacterSpacingCount::NearestUnit` a spacing of -3 twips, -536.4 units of
         // 1/3,576 pt, counts as -536 units: 10,160/3,576 half-EMUs (2.84) more than the document
         // gives. One twip, 178.8 units, counts as 179: 5,080/3,576 half-EMUs (1.42) more. Five
-        // twips are 894 units and count as they are, and under `Exact` no spacing adds anything.
-        let device =
-            |count: CharacterSpacingCount| Device::per_inch_with(600, |p| p.with_variant(count));
-        let (nearest, exact) = (
-            device(CharacterSpacingCount::NearestUnit),
-            device(CharacterSpacingCount::Exact),
-        );
-        let excess = |device: &Device, twips: i64| {
-            super::spacing_excess(device, Length::from_units(twips * 1_270))
-        };
-        assert_eq!(excess(&nearest, -3), super::Exact::reduced(10_160, 3_576));
-        assert_eq!(excess(&nearest, 1), super::Exact::reduced(5_080, 3_576));
-        assert_eq!(excess(&nearest, 5), super::Exact::ZERO);
-        assert_eq!(excess(&exact, -3), super::Exact::ZERO);
+        // twips are 894 units and count as they are.
+        let excess = |twips: i64| super::spacing_excess(Length::from_units(twips * 1_270));
+        assert_eq!(excess(-3), super::Exact::reduced(10_160, 3_576));
+        assert_eq!(excess(1), super::Exact::reduced(5_080, 3_576));
+        assert_eq!(excess(5), super::Exact::ZERO);
     }
 
     #[test]
     fn keeps_a_glyph_whose_exact_edge_the_counted_spacing_widens() {
         // Lines of three glyphs condensed by 3 twips on a device of 600 dots per inch under the
-        // edge check `GlyphEdgeCheck::Exact`. Under `NearestUnit` each glyph's spacing counts
+        // edge check `GlyphEdgeCheck::Exact`. A glyph's counted spacing counts
         // 2.84 half-EMUs more in the exact edge, from the glyph that started the steps on, so
-        // for some widths a glyph whose edge lies that close past the limit stays where `Exact`
-        // moves it. A spacing of 5 twips counts as it is and changes no place.
-        let exact_device = Device::per_inch_with(600, |p| {
-            p.with_variant(GlyphEdgeCheck::Exact)
-                .with_variant(CharacterSpacingCount::Exact)
-        });
-        let nearest_device = Device::per_inch_with(600, |p| {
-            p.with_variant(GlyphEdgeCheck::Exact)
-                .with_variant(CharacterSpacingCount::NearestUnit)
-        });
-        let line = |device: &Device, width: i64, spacing: i64| -> Vec<Length> {
+        // for some widths a glyph whose edge lies that close past the limit stays where it moves
+        // without the count. A spacing of 5 twips counts as it is and changes no place.
+        let device = Device::per_inch_with(600, |p| p.with_variant(GlyphEdgeCheck::Exact));
+        let line = |counted: bool, width: i64, spacing: i64| -> Vec<Length> {
             let spacing = Length::from_units(spacing);
             let advance = Length::from_units(width) + spacing;
             let mut edge = EdgeSteps::default();
             (0..3)
                 .map(|k| {
                     edge.with_extra(GlyphExtra::spacing(spacing));
-                    edge.with_character_spacing(spacing);
-                    let at = edge.place(device, NUMBERS_AT_600_DPI, advance * k, advance);
+                    if counted {
+                        edge.with_character_spacing(spacing);
+                    }
+                    let at = edge.place(&device, NUMBERS_AT_600_DPI, advance * k, advance);
                     edge.after_extra(GlyphExtra::spacing(spacing));
                     at
                 })
@@ -2436,9 +2663,7 @@ pub(in crate::grid) mod tests {
         };
         let differ = |spacing: i64| {
             (30_000..36_000)
-                .filter(|&width| {
-                    line(&exact_device, width, spacing) != line(&nearest_device, width, spacing)
-                })
+                .filter(|&width| line(false, width, spacing) != line(true, width, spacing))
                 .count()
         };
         assert!(differ(-3_810) > 0);
@@ -2711,7 +2936,7 @@ pub(in crate::grid) mod tests {
             x += u(31_547);
         }
         // Mark glyph 0: 9.4 dots (28,651 units) -> device width 9 dots, snaps to 21 dots.
-        edge.at_note_ref_start(&device);
+        edge.at_note_ref_start();
         let m0 = edge.place(&device, numbers, x, u(28_651));
         assert_eq!(m0, dot * 21);
         x += u(28_651);
@@ -2719,7 +2944,7 @@ pub(in crate::grid) mod tests {
         // accumulating +1.6 dots if checked; must stay at pure 11-dot steps with no -1 move.
         let mut expected = dot * 30;
         for _ in 0..4 {
-            edge.at_note_mark_step(&device);
+            edge.at_note_mark_step();
             let mk = edge.place(&device, numbers, x, u(32_309));
             assert_eq!(mk, expected);
             x += u(32_309);
@@ -2762,10 +2987,10 @@ pub(in crate::grid) mod tests {
         // Two-digit note mark whose glyphs each advance 10.45 dots (31,852 units) and snap to
         // 10 dots (losing 0.90 dots total relative to exact x).
         let mark_adv = u(31_852);
-        edge.at_note_ref_start(&device);
+        edge.at_note_ref_start();
         edge.place(&device, numbers, x, mark_adv);
         x += mark_adv;
-        edge.at_note_mark_step(&device);
+        edge.at_note_mark_step();
         edge.place(&device, numbers, x, mark_adv);
         x += mark_adv;
         // Next glyph (35 dots) reaches 60 + 35 = 95 dots of non-mark text (< 100-dot segment),
@@ -2810,11 +3035,11 @@ pub(in crate::grid) mod tests {
         let mut edge = EdgeSteps::default();
         let mut x = dot * 10;
         for _ in 0..3 {
-            edge.at_note_mark_step(&device);
+            edge.at_note_mark_step();
             edge.place(&device, numbers, x, u(92_659));
             x += u(92_659);
         }
-        edge.after_note_mark(&device);
+        edge.after_note_mark();
         // Restepped glyph sits at 10 + 30 * 3 = 100 dots, while exact x is 101.20 dots.
         let restep = edge.place(&device, numbers, x, dot * 50);
         assert_eq!(restep, dot * 100);

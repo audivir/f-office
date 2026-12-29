@@ -4,7 +4,7 @@
 
 use super::super::{
     Edit, EditPosition, EditRange, FirstLine, FontSlot, HistoryMode, ParagraphProperty, Refusal,
-    RunProperty, TabStopKind,
+    RunProperty, SourceDocument, TabStopKind,
 };
 use super::package::{all_paragraphs, apply_checked, body, open, read_texts, word_package};
 use crate::params::MAX_TAB_STOP_POSITION;
@@ -237,4 +237,43 @@ fn tab_stops_keep_the_order_of_their_places_and_go_with_the_last() {
             r#"<w:p><w:r><w:t>two</w:t></w:r></w:p>"#,
         )
     );
+}
+
+#[test]
+fn the_mark_of_a_paragraph_takes_run_properties_and_keeps_the_others() {
+    let original = word_package(
+        r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:cs="David"/></w:rPr></w:pPr><w:r><w:t>one</w:t></w:r></w:p>"#,
+        |builder| builder,
+    );
+    let set = |properties: Vec<RunProperty>| {
+        move |source: &SourceDocument| {
+            vec![Edit::SetMarkProperties {
+                paragraph: all_paragraphs(source)[0],
+                properties: properties.clone(),
+            }]
+        }
+    };
+    let ascii = |font: Option<&str>| RunProperty::Font(FontSlot::Ascii, font.map(str::to_owned));
+    let applied = apply_checked(
+        &original,
+        set(vec![
+            RunProperty::Size(Some(28)),
+            ascii(Some("Courier New")),
+        ]),
+    );
+    assert_eq!(
+        body(&applied.source),
+        concat!(
+            r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Courier New" w:cs="David"/><w:sz w:val="28"/></w:rPr></w:pPr>"#,
+            "<w:r><w:t>one</w:t></w:r></w:p>",
+        )
+    );
+    let plain = apply_checked(
+        &original,
+        set(vec![
+            ascii(None),
+            RunProperty::Font(FontSlot::ComplexScript, None),
+        ]),
+    );
+    assert_eq!(body(&plain.source), "<w:p><w:r><w:t>one</w:t></w:r></w:p>");
 }

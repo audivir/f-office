@@ -10,7 +10,9 @@
 //! clips of its records.
 
 use f_office_drawingml::color::on_white;
-use f_office_drawingml::shape::{Geometry, outside_ring, picture_clip_path, picture_outside_ring};
+use f_office_drawingml::shape::{
+    Geometry, centered_ring, outside_ring, picture_clip_path, picture_outside_ring,
+};
 use f_office_drawingml::{Feature as DrawingMlFeature, Warning as DrawingMlWarning};
 use f_office_effects::{MaskFormat, MaskSource};
 use f_office_emf::{Drawing, FontHeight, Frame, Horizontal, Spacing, Text, Vertical};
@@ -45,6 +47,43 @@ impl Layout<'_> {
         self.picture_items_in(picture, x, top, None).items
     }
 
+    /// Resolves the VML metafile half-dot shift for `picture`, skipping the shift when a VML WMF
+    /// picture holds a single bitmap within one logical unit of its window on every edge (scanned
+    /// from record headers without playing or decoding the file).
+    fn vml_metafile_shift(&self, picture: &Picture) -> Length {
+        let is_vml_metafile = picture.from_vml
+            && picture
+                .image
+                .as_ref()
+                .is_some_and(|image| matches!(image.format, ImageFormat::Emf | ImageFormat::Wmf));
+        if !is_vml_metafile {
+            return Length::ZERO;
+        }
+        let base_shift = decisions::vml_metafile_shift(
+            &self.context.quirks,
+            self.device.dots(1).div_toward_zero(2),
+        );
+        if base_shift == Length::ZERO {
+            return Length::ZERO;
+        }
+        let wmf = picture
+            .image
+            .as_ref()
+            .filter(|image| image.format == ImageFormat::Wmf);
+        if let Some(image) = wmf
+            && let Some(bytes) = image.load_bytes()
+        {
+            return decisions::vml_wmf_shift(
+                &self.context.quirks,
+                self.context.screen,
+                picture.color != f_office_paint::ImageColor::Original,
+                &bytes,
+                base_shift,
+            );
+        }
+        base_shift
+    }
+
     /// The items of a picture as [`Self::picture_items`] gives them, with its own items cut to
     /// `cut` where it has one and the picture reaches past it ([`clipped_to`]).
     pub(super) fn picture_items_in(
@@ -54,19 +93,7 @@ impl Layout<'_> {
         top: Length,
         cut: Option<PictureCut>,
     ) -> DrawnPicture {
-        let is_vml_metafile = picture.from_vml
-            && picture
-                .image
-                .as_ref()
-                .is_some_and(|image| matches!(image.format, ImageFormat::Emf | ImageFormat::Wmf));
-        let shift = if is_vml_metafile {
-            decisions::vml_metafile_shift(
-                &self.context.quirks,
-                self.device.dots(1).div_toward_zero(2),
-            )
-        } else {
-            Length::ZERO
-        };
+        let shift = self.vml_metafile_shift(picture);
         let (x, top) = (x + shift, top + shift);
         let line = self.picture_line(picture, x, top);
         let mut items = self.picture_shadow(picture, (x, top), line.as_ref());
@@ -99,6 +126,7 @@ impl Layout<'_> {
                 }),
                 places: GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             })]
         } else {
             image
@@ -156,13 +184,12 @@ impl Layout<'_> {
         let image = picture.image.as_ref()?;
         let format = mask_format(image.format)?;
         let shown = picture.shown(x, top)?;
-        let border = decisions::picture_line(&self.context.quirks, || {
-            let (rgb, alpha, width) = picture
-                .line
-                .as_ref()?
-                .resolve(&self.shaper.theme().shapes)?;
-            Some((on_white(rgb, alpha), width))
-        });
+        // quirk: PictureLinePlace::Outside (src/quirks.rs)
+        let border = picture
+            .line
+            .as_ref()
+            .and_then(|line| line.resolve(&self.shaper.theme().shapes))
+            .map(|(rgb, alpha, width)| (on_white(rgb, alpha), width));
         let clip = picture_clip_path(&picture.geometry, shown);
         let bytes = image.load_bytes()?;
         super::shadow::soft_edge_picture(super::shadow::SoftEdgePlacement {
@@ -312,13 +339,12 @@ impl Layout<'_> {
             let image = picture.image.as_ref()?;
             let format = mask_format(image.format)?;
             let shown = picture.shown(x, top)?;
-            let border = decisions::picture_line(&self.context.quirks, || {
-                let (rgb, alpha, width) = picture
-                    .line
-                    .as_ref()?
-                    .resolve(&self.shaper.theme().shapes)?;
-                Some((on_white(rgb, alpha), width))
-            });
+            // quirk: PictureLinePlace::Outside (src/quirks.rs)
+            let border = picture
+                .line
+                .as_ref()
+                .and_then(|line| line.resolve(&self.shaper.theme().shapes))
+                .map(|(rgb, alpha, width)| (on_white(rgb, alpha), width));
             let clip = picture_clip_path(&picture.geometry, shown);
             let bytes = image.load_bytes()?;
             super::shadow::picture_reflection_item(super::shadow::PictureReflectionPlacement {
@@ -351,26 +377,28 @@ impl Layout<'_> {
     /// color, and a color with an opacity takes the target's paint of it
     /// ([`decisions::translucent_paint`]).
     fn picture_line(&self, picture: &Picture, x: Length, top: Length) -> Option<Item> {
-        decisions::picture_line(&self.context.quirks, || {
-            let (rgb, alpha, width) = picture
-                .line
-                .as_ref()?
-                .resolve(&self.shaper.theme().shapes)?;
-            let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
-            let color = paint.color;
-            if picture.geometry == Geometry::Rect {
-                let ring = outside_ring(picture.covered(x, top)?, width, color);
-                return picture
-                    .turned_line(x, top, ring)
-                    .map(|ring| paint.layered_item(ring));
-            }
-            let mut ring =
-                picture_outside_ring(&picture.geometry, picture.shown(x, top)?, width, color)?;
-            if let Item::Path(path) = &mut ring {
-                picture.turn_commands(x, top, &mut path.commands)?;
-            }
-            Some(paint.layered_item(ring))
-        })
+        // quirk: PictureLinePlace::Outside (src/quirks.rs)
+        let pic_line = picture.line.as_ref()?;
+        let (rgb, alpha, width) = pic_line.resolve(&self.shaper.theme().shapes)?;
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        let color = paint.color;
+        if picture.geometry == Geometry::Rect {
+            let frame = picture.covered(x, top)?;
+            let ring = if pic_line.is_centered() {
+                centered_ring(frame, width, color)
+            } else {
+                outside_ring(frame, width, color)
+            };
+            return picture
+                .turned_line(x, top, ring)
+                .map(|ring| paint.layered_item(ring));
+        }
+        let mut ring =
+            picture_outside_ring(&picture.geometry, picture.shown(x, top)?, width, color)?;
+        if let Item::Path(path) = &mut ring {
+            picture.turn_commands(x, top, &mut path.commands)?;
+        }
+        Some(paint.layered_item(ring))
     }
 
     /// The drawing of an EMF or WMF picture, in one group, or the image item of any other
@@ -402,7 +430,10 @@ impl Layout<'_> {
                     decisions::play_wmf(
                         &self.context.quirks,
                         self.context.screen,
-                        picture.from_vml,
+                        (
+                            picture.from_vml,
+                            picture.color != f_office_paint::ImageColor::Original,
+                        ),
                         &bytes,
                         frame,
                     )
@@ -422,6 +453,7 @@ impl Layout<'_> {
             clip,
             places: GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         })]
     }
 
@@ -437,6 +469,7 @@ impl Layout<'_> {
                     clip: Some(clipped.clip),
                     places: GroupPlaces::Own,
                     opacity: f_office_paint::Opacity::FULL,
+                    mask: None,
                 })),
             }
         }
@@ -468,7 +501,6 @@ impl Layout<'_> {
             Vertical::Top => {
                 text.y
                     + decisions::metafile_top_ascent(
-                        &self.context.quirks,
                         || scaled(ascent),
                         || self.logical_pixel_ascent(text, face),
                     )
@@ -963,6 +995,7 @@ fn clip_one_item(item: Item, bounds: Edges<Length>, cut: PictureCut) -> Item {
             clip: Some(clip_rect(left, top, right, bottom)),
             places: GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         }),
         other => other,
     }

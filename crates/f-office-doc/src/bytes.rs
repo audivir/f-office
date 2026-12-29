@@ -58,6 +58,14 @@ pub(crate) fn slice<'a>(
     data.get(offset..end).ok_or(Error::Corrupt(ctx))
 }
 
+/// Returns how many records of `record_len` bytes fit in `available` bytes, at most `count`.
+///
+/// A reader reserves this many entries for a count that it reads from the file, so a count
+/// larger than its bytes reserves no memory that no record can fill.
+pub(crate) fn records_that_fit(count: usize, available: usize, record_len: usize) -> usize {
+    count.min(available / record_len.max(1))
+}
+
 /// Sets or clears bitmask `bit` in `flags`.
 pub(crate) fn set_bit_flag(flags: &mut u8, bit: u8, on: bool) {
     if on {

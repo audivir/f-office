@@ -3,8 +3,8 @@ use crate::enumerations::assert_names;
 use crate::ns::{A, PIC, R, V, W, WP};
 use crate::quirks::{
     BodyFieldResults, ContinuousSectionEnd, ElementsInText, HeaderFieldResults, NumberForms,
-    PageWithoutSection, ParagraphsInText, RepeatedNoteId, SavedDateWithoutPicture, SectionEndFoot,
-    SmallPageSides, SnapToCharsGrid, VerticalSection,
+    PageWithoutSection, ParagraphsInText, RepeatedNoteId, SavedDateWithoutPicture, SmallPageSides,
+    SnapToCharsGrid, VerticalSection,
 };
 use crate::reader::PartReader;
 use crate::warnings::ReadAs;
@@ -186,6 +186,148 @@ fn check_number_ref(
     }
 }
 
+/// The text of the first paragraph of the body `xml` by its runs, each with whether it is bold.
+fn bold_texts(xml: &str) -> Vec<(String, bool)> {
+    let parsed = body_with(xml, BodyFieldResults::ComputesFieldsAndReferences);
+    let texts = first_paragraph(&parsed.blocks).runs.iter().map(|run| {
+        let text: String = (run.content.iter())
+            .filter_map(|item| match item {
+                Content::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        (text, run.props.bold == Some(true))
+    });
+    texts.filter(|(text, _)| !text.is_empty()).collect()
+}
+
+/// Builds a two-paragraph body whose first paragraph holds a `REF a` field (`code`) with stored
+/// result `result` and whose second paragraph holds bookmark `a` around `held`.
+fn ref_body_bold_texts(held: &str, code: &str, lock: &str, result: &str) -> Vec<(String, bool)> {
+    bold_texts(&format!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r>{code}<w:r><w:fldChar w:fldCharType="separate"/></w:r>{result}<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:bookmarkStart w:id="1" w:name="a"/>{held}<w:bookmarkEnd w:id="1"/></w:p>"#
+    ))
+}
+
+#[test]
+fn an_updated_reference_shows_the_text_of_its_bookmark_with_its_formatting() {
+    let run = |text: &str, bold: bool| {
+        let props = if bold { "<w:rPr><w:b/></w:rPr>" } else { "" };
+        format!("<w:r>{props}<w:t>{text}</w:t></w:r>")
+    };
+    let instr = |switch: &str| format!("<w:r><w:instrText> REF a {switch}</w:instrText></w:r>");
+    let owned = |texts: &[(&str, bool)]| -> Vec<(String, bool)> {
+        texts.iter().map(|&(t, b)| (t.to_owned(), b)).collect()
+    };
+    let held = run("ab", false) + &run("cd", true);
+    let old = run("old", true);
+    let copied = owned(&[("ab", false), ("cd", true)]);
+    let kept = owned(&[("old", true)]);
+    assert_eq!(ref_body_bold_texts(&held, &instr(""), "", &old), copied);
+    assert_eq!(ref_body_bold_texts(&held, &instr(r"\h "), "", &old), copied);
+    assert_eq!(
+        ref_body_bold_texts(&held, &instr(r"\* MERGEFORMAT "), "", &old),
+        owned(&[("abcd", true)])
+    );
+    // An up-to-date `\* MERGEFORMAT` field keeps its stored per-run formatting intact.
+    let mixed_stored = run("ab", false) + &run("cd", true);
+    assert_eq!(
+        ref_body_bold_texts(&held, &instr(r"\* MERGEFORMAT "), "", &mixed_stored),
+        copied
+    );
+    // A locked field, an empty bookmark, and a bookmark with non-text keep their stored results.
+    assert_eq!(
+        ref_body_bold_texts(&held, &instr(""), r#" w:fldLock="true""#, &old),
+        kept
+    );
+    assert_eq!(
+        ref_body_bold_texts(&format!("{held}<w:r><w:tab/></w:r>"), &instr(""), "", &old),
+        kept
+    );
+    assert_eq!(ref_body_bold_texts("", &instr(""), "", &old), kept);
+}
+
+#[test]
+fn an_updated_reference_takes_the_formatting_and_case_that_its_last_switches_name() {
+    let run = |text: &str, props: &str| {
+        format!(r#"<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    };
+    let part = |code: &str, props: &str| {
+        format!(
+            r#"<w:r><w:rPr>{props}</w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r>"#
+        )
+    };
+    let held = run("ab c", "") + &run("d ef", "<w:b/>");
+    let old = "<w:r><w:t>old</w:t></w:r>";
+    let code = |switches: &str| part(&format!(" REF a {switches} "), "<w:b/>");
+    let whole = |text: &str, bold: bool| vec![(text.to_owned(), bold)];
+    let parts = |a: &str, b: &str| vec![(a.to_owned(), false), (b.to_owned(), true)];
+    let split = part(" ", "") + &part("R", "<w:b/>") + &part(r"EF a \* CHARFORMAT ", "");
+    for (instr_xml, expected) in [
+        (code(r"\* CHARFORMAT"), whole("ab cd ef", true)),
+        (
+            code(r"\* charformat \* MERGEFORMAT"),
+            whole("ab cd ef", false),
+        ),
+        (
+            code(r"\* MERGEFORMAT \* CHARFORMAT \* Upper"),
+            whole("AB CD EF", true),
+        ),
+        (split, whole("ab cd ef", true)),
+        (code(r"\* Upper"), parts("AB C", "D EF")),
+        (code(r"\* Upper \* Lower"), parts("ab c", "d ef")),
+        (code(r"\* FirstCap"), parts("Ab c", "d ef")),
+        (code(r"\* Caps"), parts("Ab C", "d Ef")),
+    ] {
+        assert_eq!(ref_body_bold_texts(&held, &instr_xml, "", old), expected);
+    }
+}
+
+#[test]
+fn an_updated_reference_to_a_part_of_an_equation_takes_its_font_or_switch_format() {
+    let eq_xml = |switch: &str| {
+        format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:b/></w:rPr><w:instrText xml:space="preserve"> REF a {switch} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><m:oMath xmlns:m="{}"><m:r><m:t>x</m:t></m:r><w:bookmarkStart w:id="1" w:name="a"/><m:r><m:t>42</m:t></m:r><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
+            crate::ns::M
+        )
+    };
+    let read_runs = |switch: &str| -> Vec<(String, bool, bool, bool)> {
+        let parsed = body_with(
+            &eq_xml(switch),
+            BodyFieldResults::ComputesFieldsAndReferences,
+        );
+        first_paragraph(&parsed.blocks)
+            .runs
+            .iter()
+            .filter_map(|run| {
+                let text: String = run
+                    .content
+                    .iter()
+                    .filter_map(|item| match item {
+                        Content::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                (!text.is_empty()).then_some((
+                    text,
+                    run.props.math == Some(true),
+                    run.props.bold == Some(true),
+                    run.props.italic == Some(true),
+                ))
+            })
+            .collect()
+    };
+    assert_eq!(read_runs(""), vec![("42".to_owned(), true, false, false)]);
+    assert_eq!(
+        read_runs(r"\* CHARFORMAT"),
+        vec![("42".to_owned(), false, true, false)]
+    );
+    assert_eq!(
+        read_runs(r"\* MERGEFORMAT"),
+        vec![("42".to_owned(), false, false, true)]
+    );
+}
+
 #[test]
 fn reads_the_shown_branch_of_alternate_content_around_runs_blocks_and_cells() {
     fn text(blocks: &[Block]) -> Vec<String> {
@@ -295,13 +437,8 @@ const TWO_PARAGRAPHS: &str = "<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b
 
 /// The page that each target's profile gives a body without section properties.
 fn pages_of_targets() -> Vec<PageWithoutSection> {
-    crate::Target::all()
-        .map(|target| {
-            crate::profile::Profile::of(target)
-                .unwrap()
-                .quirks()
-                .page_without_section
-        })
+    crate::profile::testing::Machine::all()
+        .map(|target| target.profile().unwrap().quirks().page_without_section)
         .collect()
 }
 
@@ -679,7 +816,7 @@ fn keeps_a_section_end_of_spaces_marks_and_breaks_empty() {
 fn stays_at_foot(
     xml: &str,
     mode: crate::mode::CompatibilityMode,
-    (ends, foot): (ContinuousSectionEnd, SectionEndFoot),
+    ends: ContinuousSectionEnd,
 ) -> Vec<bool> {
     let doc = Document::parse(
         format!(r#"<w:body xmlns:w="{W}">{xml}</w:body>"#).as_bytes(),
@@ -692,8 +829,7 @@ fn stays_at_foot(
         (
             crate::reader::settings::ReaderSettings::base()
                 .with_body_results(BodyFieldResults::ComputesFields)
-                .with_section_ends(ends)
-                .with_section_end_foot(foot),
+                .with_section_ends(ends),
             crate::mode::ModeRules::of(mode),
         ),
     );
@@ -710,7 +846,6 @@ fn stays_at_foot(
 fn keeps_an_empty_section_end_with_its_line_before_a_continuous_section_on_its_page() {
     use crate::mode::CompatibilityMode::{Mode14, Mode15};
     use ContinuousSectionEnd::{KeepsSpacesWithoutLine, OnlyBlockKeepsLine};
-    use SectionEndFoot::{Moves, Stays};
     let continuous = r#"<w:sectPr><w:type w:val="continuous"/></w:sectPr>"#;
     let end = |inner: &str| format!("<w:p><w:pPr>{continuous}</w:pPr>{inner}</w:p>");
     let text = "<w:p><w:r><w:t>A</w:t></w:r></w:p>";
@@ -730,14 +865,13 @@ fn keeps_an_empty_section_end_with_its_line_before_a_continuous_section_on_its_p
     // The section's only empty block and, in mode 15, the empty paragraph after the table keep
     // their lines, and stay; the continuous section end has none, and text moves.
     let kept = vec![false, false, true, true, false, false];
-    assert_eq!(stays(Mode15, (KeepsSpacesWithoutLine, Stays)), kept);
+    assert_eq!(stays(Mode15, KeepsSpacesWithoutLine), kept);
     let after_table = vec![false, false, true, false, false, false];
-    assert_eq!(stays(Mode14, (KeepsSpacesWithoutLine, Stays)), after_table);
+    assert_eq!(stays(Mode14, KeepsSpacesWithoutLine), after_table);
     // Where the empty paragraph of a bookmark after a paragraph keeps its line, it stays too,
     // and the one after the table shows nothing.
     let bookmarked = vec![false, true, true, false, false, false];
-    assert_eq!(stays(Mode15, (OnlyBlockKeepsLine, Stays)), bookmarked);
-    assert_eq!(stays(Mode15, (KeepsSpacesWithoutLine, Moves)), [false; 6]);
+    assert_eq!(stays(Mode15, OnlyBlockKeepsLine), bookmarked);
 }
 
 #[test]
@@ -805,7 +939,7 @@ fn marks_tracked_changes_in_the_color_of_their_author() {
     let runs = &first_paragraph(&body.blocks).runs;
     let marks: Vec<_> = runs
         .iter()
-        .map(|r| (r.props.strike, r.props.underline, r.props.color))
+        .map(|r| (r.props.resolved_strike(), r.props.underline, r.props.color))
         .collect();
     assert_eq!(marks[0], (None, None, None));
     // The author's color wins over the run's own color.
@@ -1255,12 +1389,12 @@ fn reads_page_borders_without_art_borders() {
 /// border styles.
 fn top_page_side(
     doc: &Document,
-    target: crate::Target,
+    target: crate::profile::testing::Machine,
 ) -> (
     Option<super::PageSide>,
     crate::reader::settings::BorderStyles,
 ) {
-    let quirks = crate::profile::Profile::of(target).unwrap().quirks();
+    let quirks = target.profile().unwrap().quirks();
     let styles = crate::reader::settings::BorderStyles::of(&quirks);
     let read = Body::read(
         &mut PartReader::new(doc).with_border_styles(styles),
@@ -1290,8 +1424,8 @@ fn reads_a_page_border_of_a_picture_style_as_pieces_where_the_target_draws_them(
         &Limits::default(),
     )
     .unwrap();
-    for target in crate::Target::all() {
-        let (top, styles) = top_page_side(&doc, target);
+    for target in crate::profile::testing::Machine::all() {
+        let (top, _) = top_page_side(&doc, target);
         let side = super::PieceSide {
             style: crate::props::PieceStyle::DoubleWave,
             size: 8,
@@ -1300,14 +1434,10 @@ fn reads_a_page_border_of_a_picture_style_as_pieces_where_the_target_draws_them(
         };
         assert_eq!(
             top.and_then(super::PageSide::pieces),
-            styles.draws_pieces().then_some(side),
+            Some(side),
             "{target:?}"
         );
-        assert_eq!(
-            top.and_then(super::PageSide::line).is_some(),
-            !styles.draws_pieces(),
-            "{target:?}"
-        );
+        assert_eq!(top.and_then(super::PageSide::line), None, "{target:?}");
     }
 }
 
@@ -2078,6 +2208,26 @@ fn shows_macrobutton_and_gotobutton_display_text_with_per_run_formatting() {
         text_of(nested_instr_result),
         vec![("(1-1)".to_owned(), None, None)]
     );
+}
+
+#[test]
+fn keeps_a_bookmark_of_a_part_of_an_equation_for_the_references_to_it() {
+    let parsed = body_with(
+        &format!(
+            concat!(
+                r#"<w:p><m:oMathPara xmlns:m="{}"><m:oMath><m:d><m:e>"#,
+                r#"<w:bookmarkStart w:id="0" w:name="number"/><m:r><m:t>7</m:t></m:r>"#,
+                r#"<w:bookmarkEnd w:id="0"/></m:e></m:d></m:oMath></m:oMathPara></w:p>"#,
+            ),
+            crate::ns::M
+        ),
+        BodyFieldResults::ComputesFieldsAndReferences,
+    );
+    let paragraph = first_paragraph(&parsed.blocks);
+    assert!(paragraph.props.internal.display_equation());
+    let bookmarks = (paragraph.runs.iter().flat_map(|run| &run.content))
+        .filter(|item| matches!(item, Content::Bookmark(name) if name == "number"));
+    assert_eq!(bookmarks.count(), 1);
 }
 
 #[test]
@@ -2921,7 +3071,7 @@ fn gives_a_simple_fields_value_no_direct_format_and_each_value_its_code_runs_sty
                     .any(|c| matches!(c, Content::PageNumber | Content::PageCount))
             })
             .unwrap();
-        let props = run.direct_props(true, false);
+        let props = run.direct_props(true);
         (
             run.character_style(true).map(str::to_owned),
             props.size,
@@ -2973,7 +3123,7 @@ fn takes_the_one_run_of_a_complex_fields_start_code_and_separator_as_its_code_ru
         .iter()
         .find(|run| run.content.contains(&Content::PageNumber))
         .unwrap();
-    let props = run.direct_props(true, false);
+    let props = run.direct_props(true);
     // Not the format of a simple field's value, which has no code run.
     assert_eq!((props.size, props.bold), (Some(16), Some(true)));
 }
@@ -3000,11 +3150,11 @@ fn keeps_the_style_and_direct_properties_of_the_code_run_in_a_page_reference() {
 #[test]
 fn gives_a_page_number_the_color_of_its_size_and_no_decorations_where_the_target_says_so() {
     use crate::props::Color;
-    use crate::quirks::{ComputedFieldDecorations as Decorations, ComputedFieldFormat as Format};
+    use crate::quirks::ComputedFieldFormat as Format;
     let (red, gray) = (Color::Rgb([255, 0, 0]), Color::Rgb([128, 128, 128]));
     let code = r#"<w:rPr><w:color w:val="FF0000"/></w:rPr>"#;
     let result = r#"<w:rPr><w:color w:val="808080"/><w:u w:val="single"/><w:strike/><w:highlight w:val="yellow"/></w:rPr>"#;
-    let shown = |instruction: &str, format: Format, decorations: Decorations| {
+    let shown = |instruction: &str, format: Format| {
         let parsed = body(&format!(
             r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r>{code}<w:instrText>{instruction}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r>{result}<w:t>9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
         ));
@@ -3017,23 +3167,17 @@ fn gives_a_page_number_the_color_of_its_size_and_no_decorations_where_the_target
                     .any(|c| matches!(c, Content::PageNumber | Content::PageCount))
             })
             .unwrap();
-        let props = run.direct_props(format == Format::CodeRun, decorations == Decorations::Drawn);
-        let decorated =
-            props.underline.is_some() || props.strike.is_some() || props.highlight.is_some();
+        let props = run.direct_props(format == Format::CodeRun);
+        let decorated = props.underline.is_some()
+            || props.resolved_strike().is_some()
+            || props.highlight.is_some();
         (props.color, decorated)
     };
-    let win = (Format::CodeRun, Decorations::Dropped);
-    assert_eq!(shown(" PAGE ", win.0, win.1), (Some(red), false));
-    assert_eq!(
-        shown(r" NUMPAGES \* CHARFORMAT ", win.0, win.1),
-        (Some(red), false)
-    );
-    assert_eq!(
-        shown(r" PAGE \* MERGEFORMAT ", win.0, win.1),
-        (Some(gray), false)
-    );
-    let kept = (Format::ResultRun, Decorations::Drawn);
-    assert_eq!(shown(" PAGE ", kept.0, kept.1), (Some(gray), true));
+    let win = Format::CodeRun;
+    assert_eq!(shown(" PAGE ", win), (Some(red), false));
+    assert_eq!(shown(r" NUMPAGES \* CHARFORMAT ", win), (Some(red), false));
+    assert_eq!(shown(r" PAGE \* MERGEFORMAT ", win), (Some(gray), false));
+    assert_eq!(shown(" PAGE ", Format::ResultRun), (Some(gray), false));
 }
 
 #[test]
@@ -3060,7 +3204,7 @@ fn gives_a_styleref_field_the_code_run_format_without_merge_format() {
             .iter()
             .find(|r| r.content.iter().any(|c| matches!(c, Content::StyleRef(_))))
             .unwrap();
-        let props = run.direct_props(true, false);
+        let props = run.direct_props(true);
         (props.bold, props.size)
     };
     let bold12 = r#"<w:rPr><w:b/><w:sz w:val="24"/></w:rPr>"#;
@@ -3112,7 +3256,7 @@ fn style_ref_edge_cases_split_code_lock_and_character_style() {
         r#"<w:r><w:t>X</w:t></w:r>"#,
         r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
     ));
-    let split_props = split.direct_props(true, false);
+    let split_props = split.direct_props(true);
     assert_eq!((split_props.bold, split_props.size), (Some(true), Some(24)));
 
     // Locked STYLEREF keeps its stored text and stored result formatting.
@@ -3129,7 +3273,7 @@ fn style_ref_edge_cases_split_code_lock_and_character_style() {
             .iter()
             .any(|c| matches!(c, Content::Text(t) if t == "X"))
     );
-    let locked_props = locked.direct_props(true, false);
+    let locked_props = locked.direct_props(true);
     assert_eq!(
         (locked_props.bold, locked_props.size),
         (Some(true), Some(24))
@@ -3514,6 +3658,72 @@ fn streamed_body_unwraps_body_level_custom_xml_identically_to_tree_reader() {
     assert_eq!(streamed_body.blocks, dom_body.blocks);
     assert_eq!(streamed_body.sections, dom_body.sections);
     assert_eq!(stream_warnings, dom_warnings);
+}
+
+#[test]
+fn streamed_and_dom_update_referenced_bookmarks_across_case_and_equations() {
+    use crate::mode::ModeRules;
+    use crate::reader::settings::ReaderSettings;
+
+    let xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+        r#"<w:body>"#,
+        r#"<w:p><w:bookmarkStart w:id="0" w:name="_TocUnused"/><w:r><w:t>Heading</w:t></w:r><w:bookmarkEnd w:id="0"/></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF totalmark </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF übersicht </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF EQVAL </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="TotalMark"/><w:r><w:t>Alpha</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="2" w:name="Übersicht"/><w:r><w:rPr><w:b/></w:rPr><w:t>Beta</w:t></w:r><w:bookmarkEnd w:id="2"/></w:p>"#,
+        r#"<w:p><m:oMath><w:bookmarkStart w:id="3" w:name="eqVal"/><m:r><m:t>42</m:t></m:r><w:bookmarkEnd w:id="3"/></m:oMath></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>"#,
+        r#"</w:body></w:document>"#,
+    );
+    let limits = f_office_xml::Limits::default();
+    let settings =
+        ReaderSettings::base().with_body_results(BodyFieldResults::ComputesFieldsAndReferences);
+    let scan = f_office_xml::scan_body_children(
+        xml.as_bytes(),
+        &[crate::ns::W, crate::ns::W_STRICT],
+        &crate::body::BodyWrapper::LOCALS,
+        &crate::revisions::TRACKED,
+        &limits,
+    )
+    .unwrap()
+    .expect("should scan UTF-8 body");
+    let doc =
+        Document::parse_with_aliases(xml.as_bytes(), &limits, crate::ns::STRICT_ALIASES).unwrap();
+    let body_node = doc
+        .child(doc.root().unwrap(), crate::ns::W, "body")
+        .unwrap();
+    let mut dom_w = crate::Warnings::new();
+    let dom_ids = crate::body::ParagraphIds::default();
+    let mut dom_r = crate::parts::Reading::new(&mut dom_w, &dom_ids, settings);
+    let dom = crate::parts::read_with(
+        &doc,
+        ("word/document.xml", body_node),
+        &mut dom_r,
+        |p, n| Body::read(p, n, (settings, ModeRules::default())),
+    );
+    let mut stream_w = crate::Warnings::new();
+    let stream_ids = crate::body::ParagraphIds::default();
+    let mut stream_r = crate::parts::Reading::new(&mut stream_w, &stream_ids, settings);
+    let streamed = Body::read_streamed(
+        xml.as_bytes(),
+        &scan,
+        ("word/document.xml", &limits),
+        &mut stream_r,
+        (settings, ModeRules::default()),
+    )
+    .unwrap();
+    assert_eq!(streamed.blocks, dom.blocks);
+    let texts: Vec<String> = super::all_paragraphs(&dom.blocks)
+        .into_iter()
+        .skip(1)
+        .take(3)
+        .map(|p| super::runs::text_of_runs(&p.runs))
+        .collect();
+    assert_eq!(texts, ["Alpha", "Beta", "42"]);
 }
 
 /// The body `xml`, read with the reading of the elements that a text element holds of the

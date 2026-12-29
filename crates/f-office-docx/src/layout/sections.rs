@@ -1,10 +1,12 @@
 //! Sections: page size, margins, headers, footers and page numbers that change within a
 //! body.
 
+use f_office_units::Length;
+
 use crate::body::{Block, LineNumberRestart, ParagraphId, Section, SectionStart};
 
 use super::cursor::SectionEntry;
-use super::{Layout, PageInfo, SectionLayout};
+use super::{BodyTop, Layout, PageInfo, SectionLayout};
 
 /// Outcome of stepping one section through [`Layout::flow_section`].
 pub(super) enum SectionFlow {
@@ -31,6 +33,52 @@ impl SectionIndex {
     /// Reconstructs a section index from a recorded checkpoint index.
     pub(super) const fn from_raw(index: usize) -> Self {
         Self(index)
+    }
+
+    /// Raw section index from 0.
+    pub(super) const fn raw(self) -> usize {
+        self.0
+    }
+}
+
+/// The frame of a continuous section that started on the page being filled, which the pages
+/// after it take: the section, its page settings on the next page, where the body starts and
+/// ends on its pages of each header and footer kind, measured when the section started, and the
+/// number of the next page. The layout reads it for every page after the page being filled,
+/// and the next page takes it over when it adopts the section ([`Layout::adopt_pending`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PendingFrame {
+    index: SectionIndex,
+    /// The section's page settings on the next page, with the side margins of its side.
+    pub(super) section: Section,
+    /// Where the body starts, by the slot of the kind (`[First, Even, Default]`).
+    tops: [BodyTop; 3],
+    /// Where the body ends, by the slot of the kind.
+    bottoms: [Length; 3],
+    /// The number of the page after the page being filled.
+    number: i64,
+}
+
+impl PendingFrame {
+    /// The index of the section among the sections of the flow.
+    pub(super) const fn index(&self) -> usize {
+        self.index.0
+    }
+
+    /// Where the body starts on the section's pages of the kind of `slot`.
+    pub(super) fn top(&self, slot: usize) -> BodyTop {
+        self.tops
+            .get(slot)
+            .copied()
+            .unwrap_or(BodyTop::Margin(self.section.top))
+    }
+
+    /// Where the body ends on the section's pages of the kind of `slot`.
+    pub(super) fn bottom(&self, slot: usize) -> Length {
+        self.bottoms
+            .get(slot)
+            .copied()
+            .unwrap_or(self.section.height - self.section.bottom)
     }
 }
 
@@ -99,7 +147,7 @@ impl Layout<'_> {
         if entry == SectionEntry::New
             && let Some(kind) = self.section_balance_kind(flushes_endnotes, continuous)
         {
-            self.balanced_blocks(body_part, kind);
+            self.balanced_blocks(body_part, blocks.get(end), kind);
             self.finish_section_tail(
                 part,
                 body_part.len(),
@@ -171,7 +219,50 @@ impl Layout<'_> {
     /// current page, or the current page's adopted section.
     pub(super) fn active_section_index(&self) -> SectionIndex {
         self.pending
-            .map_or(self.section_index, SectionIndex::from_raw)
+            .as_ref()
+            .map_or(self.section_index, |pending| pending.index)
+    }
+
+    /// The frame of the continuous section that started on the page being filled, for the page
+    /// of `index` when it comes after that page.
+    pub(super) fn pending_after(&self, index: usize) -> Option<&PendingFrame> {
+        self.pending
+            .as_ref()
+            .filter(|_| index > self.output.pages.len())
+    }
+
+    /// The frame of continuous section `index`, which starts on the page being filled, on the
+    /// pages after it: their page settings with the side margins of the next page's side, as
+    /// [`Self::adopt`] takes them there, and where their body starts and ends, measured as
+    /// [`Self::measure_body`] measures it when that page starts.
+    fn pending_frame(&mut self, index: usize) -> Option<PendingFrame> {
+        let (section, restarts) = self
+            .sections
+            .get(index)
+            .map(|s| (s.section, s.restarts_numbers))?;
+        let number = if restarts {
+            section.first_page_number
+        } else {
+            self.page_number(self.output.pages.len()).saturating_add(1)
+        };
+        let even = matches!(Parity::of(number), Parity::Even);
+        let mut frame = section.body_frame();
+        (frame.left, frame.right) = frame.side_margins(self.settings.side_margins, even);
+        // With the styled text of an earlier pass, the header and footer show the `STYLEREF`
+        // text of the next page.
+        if self.context.earlier.header_styles.0.is_some() {
+            self.story_page = Some(self.first_page + self.output.pages.len() + 1);
+        }
+        let index = SectionIndex(index);
+        let (tops, bottoms) = self.measure_frame(index, &frame);
+        self.story_page = None;
+        Some(PendingFrame {
+            index,
+            section: frame,
+            tops,
+            bottoms,
+            number,
+        })
     }
 
     /// Reconciles active footnotes before starting continuous section `index` on the current page.
@@ -250,7 +341,7 @@ impl Layout<'_> {
                 super::columns::SectionTop::Placed
             };
         }
-        self.pending = Some(index);
+        self.pending = self.pending_frame(index);
         true
     }
 
@@ -349,26 +440,42 @@ impl Layout<'_> {
     /// numbers: by its place in the document, the odd places, or by the number of the page
     /// before it, after which it takes the other side; the first page is a right-hand page.
     fn right_hand_next(&self) -> bool {
-        super::decisions::restart_side(
-            &self.context.quirks,
-            || self.output.pages.len().is_multiple_of(2),
-            || {
-                self.output
-                    .page_infos
-                    .last()
-                    .is_none_or(|before| Parity::of(before.number) == Parity::Even)
-            },
-        )
+        // quirk: RestartSide::PreviousNumber (src/quirks.rs)
+        self.output
+            .page_infos
+            .last()
+            .is_none_or(|before| Parity::of(before.number) == Parity::Even)
     }
 
     /// Makes a section the current one from the page being filled on.
     pub(super) fn adopt(&mut self, index: usize) {
+        if self.take_section(index) {
+            self.measure_body();
+            self.start_wraps();
+        }
+    }
+
+    /// Makes the continuous section of `pending`, which started on the page before, the
+    /// current one from the page being filled on, with the frame that was measured for its
+    /// pages when it started.
+    pub(super) fn adopt_pending(&mut self, pending: &PendingFrame) {
+        if self.take_section(pending.index()) {
+            self.tops = pending.tops;
+            self.bottoms = pending.bottoms;
+            self.start_wraps();
+        }
+    }
+
+    /// Takes the numbers, the page settings, the device, the side margins and the columns of
+    /// section `index` from the page being filled on, as [`Self::adopt`] does before it
+    /// measures the frame; `false` when the flow has no such section.
+    fn take_section(&mut self, index: usize) -> bool {
         let Some((section, restarts)) = self
             .sections
             .get(index)
             .map(|s| (s.section, s.restarts_numbers))
         else {
-            return;
+            return false;
         };
         let next = self.output.page_infos.last().map_or_else(
             || {
@@ -398,14 +505,25 @@ impl Layout<'_> {
         self.section_origin = None;
         self.take_side_margins(&section);
         self.set_columns();
-        self.measure_body();
-        self.start_wraps();
+        true
     }
 
     /// The section and the number of a page, finished or being filled.
     pub(super) fn page_info(&self, index: usize) -> PageInfo {
         if let Some(info) = self.output.page_infos.get(index) {
             return *info;
+        }
+        // The pages after the page on which a continuous section started belong to it and go
+        // on from the number of the next page. Its first page is the page on which it started.
+        if let Some(pending) = self.pending_after(index) {
+            let offset = index.saturating_sub(self.output.pages.len() + 1);
+            return PageInfo {
+                section: pending.index,
+                number: pending
+                    .number
+                    .saturating_add(f_office_units::count_factor(offset)),
+                first: false,
+            };
         }
         let offset = index.saturating_sub(self.section_first_page);
         PageInfo {
@@ -501,7 +619,7 @@ mod tests {
     /// The page, from 0, of the second section's first glyph in a body of two sections under
     /// different headers of odd and even pages: the first starts its page numbers at `first`
     /// and holds `pages` pages, and the second starts on the next page and restarts its
-    /// numbers at `restart`, on the base target with the restart side `side`.
+    /// numbers at `restart`, on the test device with the restart side `side`.
     fn second_section_page(side: RestartSide, first: u32, pages: usize, restart: u32) -> usize {
         let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
         let mut body = String::new();
@@ -554,19 +672,15 @@ mod tests {
     }
 
     #[test]
-    fn a_restarted_section_takes_its_side_from_the_number_of_the_page_before_where_the_target_does()
-    {
+    fn a_restarted_section_takes_its_side_from_the_number_of_the_page_before() {
         // The first number, the pages and the restart of each case. After a first page
-        // numbered 1, both variants make the second page a left-hand page: a restart at 1 leaves
-        // a blank page, one at 2 none. After a first page numbered 2, the second page is a
-        // left-hand page by its place and a right-hand page by the number before it. After
-        // pages 42 and 43, the third page is a right-hand page by its place and a left-hand page
-        // by the number before it.
+        // numbered 1, the second page is a left-hand page: a restart at 1 leaves a blank page, one
+        // at 2 none. After a first page numbered 2, the second page is a right-hand page by the
+        // number before it. After pages 42 and 43, the third page is a left-hand page.
         let cases = [(1, 1, 1), (1, 1, 2), (2, 1, 1), (2, 1, 2), (42, 2, 1)];
         let pages = |side| {
             cases.map(|(first, count, restart)| second_section_page(side, first, count, restart))
         };
-        assert_eq!(pages(RestartSide::Place), [2, 1, 2, 1, 2]);
         assert_eq!(pages(RestartSide::PreviousNumber), [2, 1, 1, 2, 3]);
     }
 
@@ -877,9 +991,5 @@ mod tests {
         assert_eq!(mirrored["RTL_C2"].0, pt(72));
         assert_eq!(mirrored["LTR_C1"].0, pt(72));
         assert_eq!(mirrored["LTR_C2"].0, pt(324));
-
-        let (_, unmirrored) = run(crate::quirks::RightToLeftSectionColumns::FromLeft);
-        assert_eq!(unmirrored["RTL_C1"].0, pt(72));
-        assert_eq!(unmirrored["RTL_C2"].0, pt(324));
     }
 }

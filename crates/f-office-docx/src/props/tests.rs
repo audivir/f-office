@@ -65,7 +65,7 @@ fn reads_run_properties() {
         (props.underline, props.caps),
         (Some(super::Underline::Single), Some(true))
     );
-    assert_eq!(props.strike, Some(super::Strike::Single));
+    assert_eq!(props.resolved_strike(), Some(super::Strike::Single));
 }
 
 /// A theme's colors whose dark 2 is `44546A` and whose accent 1 is `4472C4`, and no others.
@@ -1006,8 +1006,8 @@ fn warns_of_the_run_properties_that_show_what_it_does_not_draw() {
             r#"<w:outline w:val="0"/><w:shadow w:val="false"/><w:emboss w:val="off"/><w:imprint w:val="none"/>"#,
             vec![],
         ),
-        // A double strike that is on; one that is off, and a single strike, are drawn.
-        ("<w:dstrike/>", vec!["double-strike-not-supported"]),
+        // A double strike and a single strike are drawn.
+        ("<w:dstrike/>", vec![]),
         (r#"<w:dstrike w:val="0"/><w:strike/>"#, vec![]),
         // Inline character borders are drawn (no unsupported warning).
         (
@@ -1228,12 +1228,11 @@ fn reads_vertical_alignment_and_hidden_text() {
     assert_eq!(props.kern, Some(0));
 }
 
-/// The counts of the warnings `value-not-supported` and `double-strike-not-supported` that the
-/// run properties `xml` give on a target whose underline forms are `forms`.
-fn underline_warnings(xml: &str, forms: crate::quirks::UnderlineForms) -> (usize, usize) {
+/// The counts of the warnings `value-not-supported` and of unsupported properties that the run
+/// properties `xml` give.
+fn underline_warnings(xml: &str) -> (usize, usize) {
     let doc = parse(xml);
-    let kinds = crate::reader::settings::LineKinds::with_forms(forms);
-    let mut reader = PartReader::new(&doc).with_line_kinds(kinds);
+    let mut reader = PartReader::new(&doc);
     let run = RunProps::read(&mut reader, doc.root().unwrap());
     (
         reader.unsupported_values().len(),
@@ -1242,25 +1241,19 @@ fn underline_warnings(xml: &str, forms: crate::quirks::UnderlineForms) -> (usize
 }
 
 #[test]
-fn warns_of_an_underline_or_a_double_strike_only_where_the_target_draws_another_form() {
-    use crate::quirks::UnderlineForms::{AllSingle, ByKind};
-    let double = r#"<w:u w:val="double"/>"#;
-    let cases = [
-        // A target that draws each kind in its own form draws a double underline and a double
-        // strike as they are, and a wave as a single underline.
-        (double, ByKind, (0, 0)),
-        (r#"<w:u w:val="dotDash"/>"#, ByKind, (0, 0)),
-        (r#"<w:u w:val="wave"/>"#, ByKind, (1, 0)),
-        ("<w:dstrike/>", ByKind, (0, 0)),
-        // A target that draws every line as a single one warns of each other kind and of the
-        // double strike, and of neither a single underline nor none.
-        (double, AllSingle, (1, 0)),
-        (r#"<w:u w:val="single"/>"#, AllSingle, (0, 0)),
-        (r#"<w:u w:val="none"/>"#, AllSingle, (0, 0)),
-        ("<w:dstrike/>", AllSingle, (0, 1)),
-    ];
-    let warned = cases.map(|(xml, forms, _)| underline_warnings(xml, forms));
-    assert_eq!(warned, cases.map(|(_, _, expected)| expected));
+fn warns_of_no_kind_of_underline_and_of_no_double_strike() {
+    for xml in [
+        r#"<w:u w:val="double"/>"#,
+        r#"<w:u w:val="dotDash"/>"#,
+        r#"<w:u w:val="wave"/>"#,
+        r#"<w:u w:val="wavyHeavy"/>"#,
+        r#"<w:u w:val="wavyDouble"/>"#,
+        r#"<w:u w:val="single"/>"#,
+        r#"<w:u w:val="none"/>"#,
+        "<w:dstrike/>",
+    ] {
+        assert_eq!(underline_warnings(xml), (0, 0), "{xml}");
+    }
 }
 
 #[test]
@@ -1270,9 +1263,8 @@ fn reads_each_kind_of_underline_and_text_as_missing() {
     let mut reader = PartReader::new(&doc);
     let run = RunProps::read(&mut reader, doc.root().unwrap());
     assert_eq!(run.underline, Some(Underline::Double));
-    // A reader without a target draws every kind as a single underline, so a double one reads
-    // as drawn as another value.
-    assert_eq!(reader.unsupported_values().len(), 1);
+    // A double underline is drawn in its own form.
+    assert_eq!(reader.unsupported_values().len(), 0);
     let underline = |value: &str| {
         let doc = parse(&format!(r#"<w:u w:val="{value}"/>"#));
         RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).underline
@@ -1361,24 +1353,38 @@ fn cascades_underline_color_independently_of_kind() {
 }
 
 #[test]
-fn reads_a_double_strike_as_two_lines_and_the_later_strike_property_wins() {
+fn reads_single_and_double_strike_independently_with_double_taking_precedence() {
     use super::Strike;
     let strike = |xml: &str| {
         let doc = parse(xml);
-        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).strike
+        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).resolved_strike()
     };
-    assert_eq!(strike("<w:dstrike/>"), Some(Strike::Double));
-    assert_eq!(strike("<w:strike/>"), Some(Strike::Single));
-    // A double strike that is off takes back a double strike, and leaves a single one.
+    let got = [
+        "<w:dstrike/>",
+        "<w:strike/>",
+        "<w:strike/><w:dstrike/>",
+        "<w:dstrike/><w:strike/>",
+        r#"<w:dstrike/><w:dstrike w:val="0"/>"#,
+        r#"<w:strike/><w:dstrike w:val="0"/>"#,
+        r#"<w:dstrike/><w:strike w:val="0"/>"#,
+        r#"<w:dstrike w:val="0"/>"#,
+        r#"<w:strike w:val="0"/>"#,
+    ]
+    .map(strike);
     assert_eq!(
-        strike(r#"<w:dstrike/><w:dstrike w:val="0"/>"#),
-        Some(Strike::None)
+        got,
+        [
+            Some(Strike::Double),
+            Some(Strike::Single),
+            Some(Strike::Double),
+            Some(Strike::Double),
+            Some(Strike::None),
+            Some(Strike::Single),
+            Some(Strike::Double),
+            Some(Strike::None),
+            Some(Strike::None),
+        ]
     );
-    assert_eq!(
-        strike(r#"<w:strike/><w:dstrike w:val="0"/>"#),
-        Some(Strike::Single)
-    );
-    assert_eq!(strike(r#"<w:dstrike w:val="0"/>"#), None);
 }
 
 #[test]
@@ -1683,6 +1689,33 @@ fn reads_a_list_level_as_written_or_by_its_octet() {
     for (value, read) in octets {
         assert_eq!(level(value, ListLevelReading::ByOctet), read, "{value}");
     }
+}
+
+#[test]
+fn gives_a_paragraph_that_names_a_list_and_no_level_the_first_level_of_the_list() {
+    let place = |xml: &str| {
+        let doc = parse(xml);
+        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).list_place()
+    };
+    let list = |id| std::num::NonZeroU32::new(id);
+    assert_eq!(
+        place(r#"<w:numPr><w:numId w:val="3"/></w:numPr>"#),
+        list(3).zip(Some(0))
+    );
+    assert_eq!(
+        place(r#"<w:numPr><w:ilvl w:val="2"/><w:numId w:val="3"/></w:numPr>"#),
+        list(3).zip(Some(2))
+    );
+    // The list 0 removes the list, a level alone names none, and a level that reads as none
+    // gives no number.
+    assert_eq!(place(r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#), None);
+    assert_eq!(place(r#"<w:numPr><w:ilvl w:val="1"/></w:numPr>"#), None);
+    let unnumbered = ParaProps {
+        numbering: Some(ListRef::of(3)),
+        numbering_level: Some(ListLevel::Unnumbered),
+        ..ParaProps::default()
+    };
+    assert_eq!(unnumbered.list_place(), None);
 }
 
 #[test]
@@ -2141,14 +2174,41 @@ fn reads_a_multiple_of_automatic_spacing_beyond_the_limit_as_the_limit() {
     };
     let limit = |n| (Some(LineSpacing::Auto(n)), vec![(Limit::LineMultiple, 1)]);
     assert_eq!(read("9223372036854775807"), limit(MAX_LINE_MULTIPLE));
-    assert_eq!(read("-9223372036854775808"), limit(-MAX_LINE_MULTIPLE));
-    // The limit itself, and a negative multiple within it, read as they are.
+    // The limit itself reads as it is; negative `w:line` reads as exact `|w:line|` twips,
+    // dropping values whose negation overflows `Length`.
     let within = |n| (Some(LineSpacing::Auto(n)), vec![]);
     assert_eq!(
         read(&MAX_LINE_MULTIPLE.to_string()),
         within(MAX_LINE_MULTIPLE)
     );
-    assert_eq!(read("-240"), within(-240));
+    assert_eq!(read("-9223372036854775808"), (None, vec![]));
+    assert_eq!(
+        read("-240"),
+        (Length::from_twips(240).map(LineSpacing::Exact), vec![])
+    );
+}
+
+#[test]
+fn reads_negative_line_spacing_as_exact_or_at_least() {
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).line
+    };
+    let exact_360 = Length::from_twips(360).map(LineSpacing::Exact);
+    let at_least_360 = Length::from_twips(360).map(LineSpacing::AtLeast);
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="auto"/>"#),
+        exact_360
+    );
+    assert_eq!(read(r#"<w:spacing w:line="-360"/>"#), exact_360);
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="atLeast"/>"#),
+        exact_360
+    );
+    assert_eq!(
+        read(r#"<w:spacing w:line="-360" w:lineRule="exact"/>"#),
+        at_least_360
+    );
 }
 
 #[test]

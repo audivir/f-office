@@ -113,6 +113,8 @@ pub struct SelectionFormat {
     pub italic: TriState,
     /// An underline of any kind.
     pub underline: TriState,
+    /// The kind of the underline, which can be none (`None` when mixed).
+    pub underline_kind: Option<Underline>,
     /// One or two lines through the text.
     pub strike: TriState,
     /// Superscript, subscript or the baseline (`None` when mixed).
@@ -247,7 +249,7 @@ impl Formats {
                     parts::read_with(&doc, (&name, root), &mut reading, Styles::read)
                 },
             );
-            crate::link_and_refer_styles(context.reader, &context.settings, &mut styles);
+            crate::link_and_refer_styles(&context.settings, &mut styles);
             styles
         } else {
             context.styles.clone()
@@ -371,6 +373,26 @@ impl SourceDocument {
             );
         }
         Ok(selection_format(&texts, &shown, link))
+    }
+
+    /// The formatting of the end of the paragraph `paragraph` of the body, its mark
+    /// (`w:pPr/w:rPr`), with the paragraph's own formatting, as [`Self::selection_format`]
+    /// gives that of a selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::NoSuchParagraph`] for an element that is no paragraph of the body,
+    /// and [`Refusal::NoSuchPart`] for a source made without its reader.
+    pub fn mark_format(&self, paragraph: NodeKey) -> Result<SelectionFormat, Refusal> {
+        let context = self.formats.0.as_deref().ok_or(Refusal::NoSuchPart)?;
+        if !self.is_paragraph(paragraph) {
+            return Err(Refusal::NoSuchParagraph);
+        }
+        let cascaded = context.paragraph(self.main(), paragraph);
+        let text = context.text(self.main(), &cascaded, Sample::Mark);
+        let shown =
+            context.shown_paragraph(cascaded, self.definitions.default_paragraph.as_deref());
+        Ok(selection_format(&[text], &[shown], None))
     }
 
     /// Collects the character/run/mark samples of `paragraph` for bytes `from..to` (or to the end
@@ -728,6 +750,7 @@ fn selection_format(
         bold: on(|look| look.bold),
         italic: on(|look| look.italic),
         underline: on(|look| look.underline != Underline::None),
+        underline_kind: uniform(texts, |text| Some(text.look.underline)),
         strike: on(|look| look.strike != Strike::None),
         vertical_align: uniform(texts, |text| Some(text.look.vertical)),
         font_family: uniform(texts, |text| text.look.name.clone()),

@@ -2,41 +2,26 @@
 //! column, the floor, the side wall and the back wall, and the flat parts of the round and
 //! pointed columns: a cylinder's top, a cut cone's top and a pyramid's faces and cut top.
 //!
-//! A face keeps a share of each channel of its fill, [`AMBIENT`] and [`DIFFUSE`] times the
-//! cosine of the angle between the face's direction and the light, in [`STEPS`] steps: the step
-//! is the whole part of the share of the steps for a full channel, at most all of them, and
-//! comes back as the nearest level, a half rounded down. A face that the light meets adds a
-//! white part where the light that it mirrors nears the viewer, [`HIGHLIGHT`] times the cosine
-//! of the angle between the mirrored light and the viewer to the power [`SHININESS`], rounded
-//! down to whole levels, at most 255 with the step. Seen from the front at a tilt and a turn of
-//! 0 to 90 degrees, only a front and the back wall take a white part.
+//! A face keeps a share of each channel of its fill, [`COLUMN_FACE_AMBIENT`] and
+//! [`COLUMN_FACE_DIFFUSE`] times the cosine of the angle between the face's direction and the
+//! light, in [`COLUMN_FACE_STEPS`] steps: the step is the whole part of the share of the steps
+//! for a full channel, at most all of them, and comes back as the nearest level, a half rounded
+//! down. A face that the light meets adds a white part where the light that it mirrors nears the
+//! viewer, [`COLUMN_FACE_HIGHLIGHT`] times the cosine of the angle between the mirrored light and
+//! the viewer to the power [`COLUMN_FACE_SHININESS`], rounded down to whole
+//! levels, at most 255 with the step. Seen from the front at a tilt and a turn of 0 to 90
+//! degrees, only a front and the back wall take a white part.
 //!
 //! A round column's flat parts take the light in the column's own space, where its depth is as
 //! long as its width: the depth of the direction toward the light is divided by the column's
 //! depth as a share of its width, and so is the depth of the direction toward the viewer.
 
 use super::{UP, Vector, dot, unit};
+use crate::params::{
+    COLUMN_FACE_AMBIENT, COLUMN_FACE_DIFFUSE, COLUMN_FACE_HIGHLIGHT, COLUMN_FACE_SHININESS,
+    COLUMN_FACE_STEPS, COLUMN_FACE_TOWARD_LIGHT,
+};
 use crate::samples::CornerLight;
-
-/// The share of each channel of a fill that a face keeps without light.
-const AMBIENT: f64 = 0.4;
-
-/// The share of each channel of a fill that the light adds where it meets the face head on.
-const DIFFUSE: f64 = 0.75;
-
-/// The direction toward the light before it is made of length one: to the right, up and toward
-/// the viewer.
-pub(super) const TOWARD_LIGHT: Vector = [0.4, 0.6, -1.0];
-
-/// The white part where the light that a face mirrors meets the viewer head on, in levels of 0
-/// to 255.
-const HIGHLIGHT: f64 = 57.33;
-
-/// The power of the cosine by which the white part falls off away from its middle.
-const SHININESS: u32 = 8;
-
-/// The steps in which a lit face keeps each channel, from none to a full channel.
-const STEPS: u16 = 128;
 
 /// The direction of a box column's front and of the back wall's face, toward the viewer.
 pub(super) const FRONT: Vector = [0.0, 0.0, -1.0];
@@ -69,7 +54,7 @@ impl FlatLight {
     /// one.
     pub(super) fn of((sin_turn, sin_tilt): (f64, f64)) -> Self {
         Self {
-            toward_light: unit(TOWARD_LIGHT),
+            toward_light: unit(COLUMN_FACE_TOWARD_LIGHT),
             toward_viewer: unit([sin_turn, sin_tilt, -1.0]),
         }
     }
@@ -82,7 +67,11 @@ impl FlatLight {
     pub(super) fn own(ratio: f64, (sin_turn, sin_tilt): (f64, f64)) -> Self {
         let length = (sin_turn * sin_turn + sin_tilt * sin_tilt + 1.0).sqrt();
         Self {
-            toward_light: unit([TOWARD_LIGHT[0], TOWARD_LIGHT[1], TOWARD_LIGHT[2] / ratio]),
+            toward_light: unit([
+                COLUMN_FACE_TOWARD_LIGHT[0],
+                COLUMN_FACE_TOWARD_LIGHT[1],
+                COLUMN_FACE_TOWARD_LIGHT[2] / ratio,
+            ]),
             toward_viewer: [
                 sin_turn / length,
                 sin_tilt / length,
@@ -111,7 +100,7 @@ impl FlatLight {
     /// part in whole levels.
     pub(super) fn parts(&self, normal: Vector) -> (f64, u8) {
         let lit = dot(normal, self.toward_light);
-        let share = AMBIENT + DIFFUSE * lit.max(0.0);
+        let share = COLUMN_FACE_AMBIENT + COLUMN_FACE_DIFFUSE * lit.max(0.0);
         let white = if lit > 0.0 {
             let light = self.toward_light;
             let mirror = [
@@ -120,7 +109,9 @@ impl FlatLight {
                 2.0 * lit * normal[2] - light[2],
             ];
             let facing = dot(mirror, self.toward_viewer).max(0.0);
-            whole_levels(HIGHLIGHT * crate::math::pow_u32(facing, SHININESS))
+            whole_levels(
+                COLUMN_FACE_HIGHLIGHT * crate::math::pow_u32(facing, COLUMN_FACE_SHININESS),
+            )
         } else {
             0
         };
@@ -128,15 +119,16 @@ impl FlatLight {
     }
 }
 
-/// The level of `channel` at the share `share` in [`STEPS`] steps.
+/// The level of `channel` at the share `share` in [`COLUMN_FACE_STEPS`] steps.
 fn stepped(channel: u8, share: f64) -> u8 {
-    let steps = f64::from(STEPS);
+    let steps = f64::from(COLUMN_FACE_STEPS);
     let step = whole_steps((f64::from(channel) * share * steps / 255.0).min(steps));
-    let level = (u32::from(step) * 255 + u32::from(STEPS / 2) - 1) / u32::from(STEPS);
+    let level = (u32::from(step) * 255 + u32::from(COLUMN_FACE_STEPS / 2) - 1)
+        / u32::from(COLUMN_FACE_STEPS);
     u8::try_from(level).unwrap_or(u8::MAX)
 }
 
-/// The whole part of the steps `steps`, which lie from 0 to [`STEPS`].
+/// The whole part of the steps `steps`, which lie from 0 to [`COLUMN_FACE_STEPS`].
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -174,7 +166,7 @@ mod tests {
         // as their nominal face shares.
         let light = seen(15, 20);
         for (normal, nominal) in [(FRONT, 1.008_330), (TOP, 0.764_998), (SIDE, 0.643_332)] {
-            let share = AMBIENT + DIFFUSE * dot(normal, light.toward_light);
+            let share = COLUMN_FACE_AMBIENT + COLUMN_FACE_DIFFUSE * dot(normal, light.toward_light);
             for channel in 0..=u8::MAX {
                 assert_eq!(
                     stepped(channel, share),

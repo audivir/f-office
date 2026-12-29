@@ -369,6 +369,28 @@ impl Layout<'_> {
         frame: Edges<Length>,
         anchor: Option<Length>,
     ) -> Option<CategoryLayout> {
+        let (layout, width, lines) = self.unfitted_form(chart, span)?;
+        if matches!(layout.form, CategoryForm::Upright(_)) {
+            return Some(layout);
+        }
+        if let CategoryForm::Vertical(widest) = layout.form {
+            return self.fit_vertical_layout(
+                chart,
+                layout,
+                (widest, width, lines),
+                (frame, anchor),
+            );
+        }
+        self.fit_diagonal_layout(chart, layout, lines, (frame, anchor))
+    }
+
+    /// The form of the category labels of `chart` below a plot area `span` wide before turned
+    /// labels are cut or wrapped, with the category width and the labels' lines.
+    fn unfitted_form(
+        &mut self,
+        chart: &Columns,
+        span: Length,
+    ) -> Option<(CategoryLayout, Length, LabelLines)> {
         let (
             ChartGroup::Columns { .. }
             | ChartGroup::Columns3D { .. }
@@ -393,18 +415,7 @@ impl Layout<'_> {
             span.div_toward_zero(count)
         };
         let layout = self.category_form(chart, width, lines.line)?;
-        if matches!(layout.form, CategoryForm::Upright(_)) {
-            return Some(layout);
-        }
-        if let CategoryForm::Vertical(widest) = layout.form {
-            return self.fit_vertical_layout(
-                chart,
-                layout,
-                (widest, width, lines),
-                (frame, anchor),
-            );
-        }
-        self.fit_diagonal_layout(chart, layout, lines, (frame, anchor))
+        Some((layout, width, lines))
     }
 
     /// The labels turned 45 degrees of `layout` below `chart`'s plot area in `frame`. Below an
@@ -412,7 +423,8 @@ impl Layout<'_> {
     /// turned line box is half of [`Layout::diagonal_label_height`]. Below a manual `inner` plot
     /// area, they are cut short to the width whose turned line box fits the smaller of the room
     /// below the labels' start and [`CHART_TURNED_LABEL_CUT_SHARE`] of the frame's height, less
-    /// the top label gap and [`CHART_LINES_OUTER_GAP`], returning `None` when that limit is not
+    /// the top label gap with the labels' written distance ([`Self::label_offset_shift`]) and
+    /// [`CHART_LINES_OUTER_GAP`], returning `None` when that limit is not
     /// positive or for an `outer` manual plot area. The labels start at the category axis
     /// `anchor` where it crosses inside the plot area, and else at the manual plot area's bottom,
     /// as below 3-D columns, whose front stands above it.
@@ -442,7 +454,8 @@ impl Layout<'_> {
                     .filter(|_| flat)
                     .map_or(manual_bottom, |anchor| anchor.min(manual_bottom));
                 let avail = (frame.bottom - start).min(half_frame);
-                let cap = avail - lines.category_start()? - CHART_LINES_OUTER_GAP;
+                let start = lines.category_start()? + self.label_offset_shift(chart)?;
+                let cap = avail - start - CHART_LINES_OUTER_GAP;
                 if cap <= Length::ZERO {
                     return None;
                 }
@@ -908,7 +921,8 @@ impl Layout<'_> {
         if let Some(levels) = chart.category_levels.as_ref().filter(|l| l.flattened) {
             return self.flattened_category_labels(chart, levels, (plot, anchor), (color, lines));
         }
-        let (layout, drawn) = self.drawn_form(chart, names, (span, frame, anchor), lines)?;
+        let (layout, drawn) =
+            self.drawn_form(chart, names, ((plot.top, span), frame, anchor), lines)?;
         let anchor = self.offset_anchor(chart, anchor, above)?;
         let mut items = Vec::new();
         for (idx, name) in layout.shown(names) {
@@ -1178,20 +1192,87 @@ impl Layout<'_> {
     }
 
     /// The form in which the category labels `names` are drawn below `anchor` in `frame`, along
-    /// an axis `span` long, fitted into the room of a manual plot area
+    /// an axis `span` long of a plot area from `top`, fitted into the room of a manual plot area
     /// ([`Self::fit_manual_below_layout`]), and the lines by which they are drawn
     /// ([`Self::drawn_category_lines`]).
     pub(super) fn drawn_form(
         &mut self,
         chart: &Columns,
         names: &[String],
-        (span, frame, anchor): (Length, Edges<Length>, Length),
+        ((top, span), frame, anchor): ((Length, Length), Edges<Length>, Length),
         lines: LabelLines,
     ) -> Option<(CategoryLayout, LabelLines)> {
-        let layout = self.below_form_at(chart, span, frame, Some(anchor))?;
+        let layout = match self.moved_diagonal_form(chart, (top, span), (frame, anchor)) {
+            Some(whole) => whole,
+            None => self.below_form_at(chart, span, frame, Some(anchor))?,
+        };
         let layout = self.fit_manual_below_layout(chart, names, layout, (anchor, frame), lines)?;
         let drawn = self.drawn_category_lines(chart, &layout.form, lines)?;
         Some((layout, drawn))
+    }
+
+    /// The labels of `chart` turned 45 degrees below a manual plot area from `top` that moved for
+    /// them ([`Layout::moved_manual_plot`]) and `span` wide, where its axis at `anchor` leaves them
+    /// their room: at most half a line of the value labels less than they take below it.
+    fn moved_diagonal_form(
+        &mut self,
+        chart: &Columns,
+        (top, span): (Length, Length),
+        (frame, anchor): (Edges<Length>, Length),
+    ) -> Option<CategoryLayout> {
+        let PlotPlace::Manual(layout) = chart.plot_place else {
+            return None;
+        };
+        if !layout.inner || !crate::layout::decisions::chart_manual_plot_moves(&self.context.quirks)
+        {
+            return None;
+        }
+        // A plot area that moved stands above its written place.
+        let written = self.resolve_plot_box(chart, layout.edges, frame)?.top;
+        if top >= written {
+            return None;
+        }
+        let (whole, half_line) = self.whole_diagonal_form(chart, (top, span), frame)?;
+        let room = self.diagonal_room(chart, &whole)?;
+        (room - half_line <= frame.bottom - anchor).then_some(whole)
+    }
+
+    /// The labels of `chart` turned 45 degrees below a plot area `span` wide that moved for them, and
+    /// half a line of its value labels. The labels show whole, or cut to the width whose turned
+    /// line box is half of the height from the plot area's `top` to half a line above the frame's
+    /// bottom. `None` for labels in another form.
+    pub(super) fn whole_diagonal_form(
+        &mut self,
+        chart: &Columns,
+        (top, span): (Length, Length),
+        frame: Edges<Length>,
+    ) -> Option<(CategoryLayout, Length)> {
+        let (layout, _, lines) = self.unfitted_form(chart, span)?;
+        if !matches!(layout.form, CategoryForm::Diagonal(_)) {
+            return None;
+        }
+        let half_line = self.plot_side_lines(chart, lines)?.left_half_line();
+        let half = (frame.bottom - half_line - top).div_toward_zero(2);
+        let limit = square_diagonal(half)? - lines.line;
+        Some((self.cut_diagonal_labels(chart, layout, limit)?, half_line))
+    }
+
+    /// The room that the labels of `chart` in the layout `layout` take from their axis to the
+    /// frame's bottom beside a manual plot area when they are turned 45 degrees, and `None` in
+    /// another form: [`CHART_LINES_OUTER_GAP`] and their turned line box.
+    pub(super) fn diagonal_room(
+        &mut self,
+        chart: &Columns,
+        layout: &CategoryLayout,
+    ) -> Option<Length> {
+        if !matches!(layout.form, CategoryForm::Diagonal(_)) {
+            return None;
+        }
+        let lines = self.label_lines(chart)?;
+        let below = self.plot_side_lines(chart, lines)?.below;
+        let offset = self.label_offset_shift(chart)?;
+        let line = CHART_LINES_OUTER_GAP + below.band() + below.top_part() + offset;
+        Some(line + layout.form.room(below)?)
     }
 
     /// The lines by which the category labels in the form `form` are drawn: for upright labels

@@ -91,6 +91,7 @@ pub(super) fn piece_items(
             clip: None,
             places: GroupPlaces::Points,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         }));
     }
     missing
@@ -160,6 +161,7 @@ pub(super) fn piece_strip(
             clip: None,
             places: GroupPlaces::Points,
             opacity: Opacity::FULL,
+            mask: None,
         })
     })
 }

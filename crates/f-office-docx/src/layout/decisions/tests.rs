@@ -1,17 +1,18 @@
 //! The layout's target decisions on the variants of their quirks.
 
 use super::{
-    AskedCell, ChartUnits, ColumnAsk, GridTies, SingleUnderline, SliceStroke, SolidPaint,
-    TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, aligned_object_end,
-    aligned_picture_shift, area_share, box_top_inset, chart_unit_label, chart_units,
-    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
-    end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
-    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark,
-    lone_mark_start, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
-    own_size_share, play_emf, play_wmf, property_date, run_marks_follow_steps, screen_form_share,
-    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
-    unhung_mark_lead, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
+    AskedCell, ChartUnits, ColumnAsk, GridTies, PercentLeast, ShortfallPayers, SingleUnderline,
+    SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end,
+    aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
+    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
+    compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
+    grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
+    kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
+    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
+    property_date, row_mark_after_table, run_marks_follow_steps, screen_form_share, share_size,
+    shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line, single_underline,
+    slice_stroke, start_mark_share, top_band_rows, translucent_paint, unhung_mark_lead,
+    unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
     vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
@@ -22,20 +23,20 @@ use crate::dates::DateTime;
 use crate::grid::{Device, LineRounding};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, LineStartMark, LoneMarkStart, OpeningWithoutHalf, UnhungMarkLead,
-    VinculumOf,
+    UnhungMarkWord, VinculumOf,
 };
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, EastAsianDefaultUse, EastAsianUnderline,
-    EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
+    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse,
+    EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
     FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
     InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
-    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
-    RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct, TranslucentPaint,
-    TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UnnamedEastAsianBreaks,
+    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PercentSpanLeast,
+    PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct,
+    TranslucentPaint, TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks,
     UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
     WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
@@ -266,19 +267,9 @@ fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the
         None => (-(dot * 9), dot * 6),
         Some(pels) => (-(dot * i64::from(pels / 7)), dot * 7),
     };
-    let exact = base.quirks();
-    assert_eq!(
-        single_underline(&exact, &device, (size, false), post, depth).line,
-        (-(dot * 9), dot * 6)
-    );
-    let pixels = base.with_variant(UnderlineSize::WholePixels);
-    assert_eq!(
-        single_underline(&pixels.quirks(), &device, (size, false), post, depth).line,
-        (-(dot * 11), dot * 7)
-    );
     // The line from 11 to 18 dots below rises until it ends at the depth of 16 dots, and its
     // form stays at 11 dots below.
-    let roomed = pixels.with_variant(UnderlineRoom::PixelDepth).quirks();
+    let roomed = base.quirks();
     assert_eq!(
         single_underline(&roomed, &device, (size, false), post, depth),
         SingleUnderline {
@@ -293,28 +284,15 @@ fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the
     );
     // An East Asian face's line from its depth keeps its place: 0.7 of 16 pixels is 11.2, 11
     // rounded, and 4 more; a twentieth of 9.5 pt is 9.5 twips, 10 rounded, 4.17 dots.
-    let east_asian = pixels
-        .with_variant(UnderlineRoom::PixelDepth)
-        .with_variant(EastAsianUnderline::PixelDescent)
-        .quirks();
+    // The line carries its thickness of 10 whole twips as the gap of its double underline.
+    let east_asian = base.with_variant(EastAsianUnderline::PixelDescent).quirks();
     assert_eq!(
         single_underline(&east_asian, &device, (size, true), post, depth),
         SingleUnderline {
             line: (-(dot * 15), dot * 4),
             form: -(dot * 15),
-            gap: None,
+            gap: Length::from_twips(10),
         }
-    );
-    // Where the target draws its other kinds from the line itself, the line carries its
-    // thickness of 10 whole twips as the gap of its double underline.
-    let single_line = pixels
-        .with_variant(UnderlineRoom::PixelDepth)
-        .with_variant(EastAsianUnderline::PixelDescent)
-        .with_variant(EastAsianUnderlineForm::SingleLine)
-        .quirks();
-    assert_eq!(
-        single_underline(&single_line, &device, (size, true), post, depth).gap,
-        Length::from_twips(10)
     );
 }
 
@@ -490,12 +468,18 @@ fn stands_an_upright_glyph_whole_dots_across_its_line_where_the_target_does() {
     let axis = size.checked_mul(92).unwrap().div_toward_zero(256);
     // Half the drawn size, 44 dots, less the axis at the drawn size, 31.625 dots rounded to 32.
     assert_eq!(
-        upright_across(&drawn, &device, (size, axis)),
+        upright_across(&drawn, &device, (size, axis, None)),
         device.dots(12)
+    );
+    // The middle of the frame of Yu Mincho's ideographs, 1557/4096 of the size, is 33.45 dots.
+    let middle = size.checked_mul(1557).unwrap().div_toward_zero(4096);
+    assert_eq!(
+        upright_across(&drawn, &device, (size, axis, Some(middle))),
+        device.dots(11)
     );
     // The exact distance is 36/256 of the size, about 12.3 dots.
     assert_eq!(
-        upright_across(&exact, &device, (size, axis)),
+        upright_across(&exact, &device, (size, axis, Some(middle))),
         size.div_toward_zero(2) - axis
     );
 }
@@ -668,6 +652,24 @@ fn the_em_dash_joins_no_digits_only_under_ends_word() {
     let joins = base.with_variant(EmDashCompound::Joins).quirks();
     assert_eq!(compound_symbols(&ends_word), CompoundSymbols::ExceptEmDash);
     assert_eq!(compound_symbols(&joins), CompoundSymbols::All);
+}
+
+#[test]
+fn the_paragraph_after_a_table_meets_the_row_end_mark_only_under_row_mark() {
+    let base = Profile::base();
+    let row_mark = base.with_variant(ContextAfterTable::RowMark).quirks();
+    let ignored = base.with_variant(ContextAfterTable::Ignored).quirks();
+    assert!(row_mark_after_table(&row_mark));
+    assert!(!row_mark_after_table(&ignored));
+}
+
+#[test]
+fn an_unhung_closing_quote_ends_its_word_only_under_ends_word() {
+    let base = Profile::base();
+    let ends_word = base.with_variant(UnhungMarkCompound::EndsWord).quirks();
+    let joins = base.with_variant(UnhungMarkCompound::Joins).quirks();
+    assert_eq!(unhung_mark_word(&ends_word), UnhungMarkWord::Ends);
+    assert_eq!(unhung_mark_word(&joins), UnhungMarkWord::Joins);
 }
 
 #[test]
@@ -865,6 +867,33 @@ fn run_marks_follow_the_steps_only_under_steps_on_a_line_without_right_to_left_t
 }
 
 #[test]
+fn a_mark_that_starts_a_line_counts_one_quarter_only_under_half_before_from_mode_15() {
+    use super::split_start;
+    use crate::lines::SplitStart;
+    let base = Profile::base();
+    for (share, mode, start) in [
+        (
+            StartMarkShare::HalfBefore,
+            CompatibilityMode::Mode15,
+            SplitStart::RightQuarter,
+        ),
+        (
+            StartMarkShare::HalfBefore,
+            CompatibilityMode::Mode14,
+            SplitStart::Whole,
+        ),
+        (
+            StartMarkShare::AllAfter,
+            CompatibilityMode::Mode15,
+            SplitStart::Whole,
+        ),
+    ] {
+        let quirks = base.with_variant(share).quirks();
+        assert_eq!(split_start(&quirks, ModeRules::of(mode)), start);
+    }
+}
+
+#[test]
 fn a_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_before_mode_15() {
     use crate::layout::line::shift::StartShare;
     let base = Profile::base();
@@ -877,7 +906,7 @@ fn a_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_before_mode_
     }
     assert_eq!(
         start_mark_share(&half, rules(CompatibilityMode::Mode15)),
-        StartShare::AllAfter
+        StartShare::RightQuarter
     );
     assert_eq!(
         start_mark_share(&all, rules(CompatibilityMode::Mode15)),
@@ -1277,14 +1306,18 @@ fn fills_the_window_over_the_held_size_in_whole_pixels() {
             (131 * 34_400, 1_763 * 2_560),
             (105 * 21_500, 1_411 * 1_600)
         )
-        .map(|share| (share, f_office_emf::ScreenGrid::new((131, 105), (0, 0), 16)))
+        .map(|share| super::WmfPlacement {
+            share: Some((share, f_office_emf::ScreenGrid::new((131, 105), (0, 0), 16))),
+            skip_wmfc: false,
+            vml_bbox_px: Some((132, 106)),
+        })
     );
     // 100 by 80 units at 96 an inch: 2,645 by 2,116 hundredths of a millimeter, rounded down,
     // which are 196.837 by 157.470 pixels; the window fills the nearest whole pixels, 197 across,
     // rounded up, by 157 down, rounded down.
     let bitmap = placeable_wmf((100, 80), 96, &[stretch_dib(0, 0, 100, 80)]);
     assert_eq!(
-        screen_form_share(screen, &bitmap).map(|(share, _)| share),
+        screen_form_share(screen, &bitmap).and_then(|p| p.share.map(|(share, _)| share)),
         f_office_emf::WindowShare::new(
             (197 * 34_400, 2_645 * 2_560),
             (157 * 21_500, 2_116 * 1_600)
@@ -1378,12 +1411,12 @@ fn drawn_on_screens(
         width: Length::from_points(50).unwrap(),
         height: Length::from_points(40).unwrap(),
     };
-    crate::Target::all()
+    crate::profile::testing::Machine::all()
         .filter_map(|target| {
-            let profile = Profile::of(target).unwrap();
+            let profile = target.profile().unwrap();
             let own = profile.screen()?;
             let drawn = |quirks| {
-                play_wmf(&quirks, Some(own), from_vml, file, frame)
+                play_wmf(&quirks, Some(own), (from_vml, false), file, frame)
                     .unwrap()
                     .value
             };
@@ -1441,6 +1474,148 @@ fn plays_a_drawingml_picture_window_over_its_own_share_where_the_target_draws_on
     }
 }
 
+#[test]
+fn plays_a_vml_color_effect_wmf_over_its_logical_window_plus_one_unit() {
+    let (profile, own) = crate::profile::testing::Machine::all()
+        .find_map(|target| {
+            let profile = target.profile().ok()?;
+            let own = profile.screen()?;
+            Some((profile, own))
+        })
+        .expect("a target with a screen");
+    let quirks = profile.with_variant(WmfForm::ScreenForm).quirks();
+    let frame = f_office_emf::Frame {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: Length::from_points(91).unwrap(),
+        height: Length::from_points(67).unwrap(),
+    };
+    // Multi-record WMF (rectangle + DIB) with a color effect scales uniformly by (w+1)/w, (h+1)/h.
+    let multi = placeable_wmf(
+        (91, 67),
+        85,
+        &[rectangle_of_window(), stretch_dib(0, 0, 91, 67)],
+    );
+    let plain = play_wmf(&quirks, Some(own), (true, false), &multi, frame)
+        .unwrap()
+        .value;
+    let colored = play_wmf(&quirks, Some(own), (true, true), &multi, frame)
+        .unwrap()
+        .value;
+    assert_ne!(colored, plain);
+    let image = colored
+        .iter()
+        .find_map(|item| match item {
+            f_office_emf::Drawing::Item(f_office_paint::Item::Image(image)) => Some(image),
+            _ => None,
+        })
+        .expect("expected image item");
+    assert_eq!(image.width, Length::from_points(92).unwrap());
+    assert_eq!(image.height, Length::from_points(68).unwrap());
+
+    // Single bitmap covering the whole window still fills the exact frame without +1 expansion.
+    let single = placeable_wmf((91, 67), 85, &[stretch_dib(0, 0, 91, 67)]);
+    let single_colored = play_wmf(&quirks, Some(own), (true, true), &single, frame)
+        .unwrap()
+        .value;
+    let single_whole = play_wmf(
+        &profile.with_variant(WmfForm::WholeBox).quirks(),
+        Some(own),
+        (true, true),
+        &single,
+        frame,
+    )
+    .unwrap()
+    .value;
+    assert_eq!(single_colored, single_whole);
+}
+
+#[test]
+fn detects_single_bitmap_wmf_within_one_logical_unit_of_window() {
+    let (profile, own) = crate::profile::testing::Machine::all()
+        .find_map(|target| {
+            let profile = target.profile().ok()?;
+            let own = profile.screen()?;
+            Some((profile, own))
+        })
+        .expect("a target with a screen");
+    let quirks = profile.with_variant(WmfForm::ScreenForm).quirks();
+    let frame = f_office_emf::Frame {
+        x: Length::from_points(72).unwrap(),
+        y: Length::from_points(72).unwrap(),
+        width: Length::from_points(95).unwrap(),
+        height: Length::from_points(67).unwrap(),
+    };
+    let check = |colored: bool, records: &[(u16, Vec<i16>)]| {
+        let wmf = placeable_wmf((140, 100), 144, records);
+        super::play_wmf_checked(&quirks, Some(own), (true, colored), &wmf, frame).expect("played")
+    };
+    // Exact, -1, +1, and dx=1 all draw as a direct image covering the exact frame.
+    for rect in [
+        (0, 0, 140, 100),
+        (0, 0, 139, 99),
+        (0, 0, 141, 100),
+        (0, 0, 140, 101),
+        (1, 0, 139, 100),
+    ] {
+        let (played, direct) = check(false, &[stretch_dib(rect.0, rect.1, rect.2, rect.3)]);
+        assert!(direct, "expected direct image for {rect:?}");
+        let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] =
+            played.value.as_slice()
+        else {
+            panic!("expected single image for {rect:?}");
+        };
+        assert_eq!(
+            (image.x, image.y, image.width, image.height),
+            (frame.x, frame.y, frame.width, frame.height)
+        );
+    }
+    // Color-effect single bitmap within 1 logical unit also takes the direct image path.
+    assert!(check(true, &[stretch_dib(0, 0, 140, 100)]).1);
+    // Any edge off by 2+ logical units, or an extra drawing record, stays a form.
+    for records in [
+        vec![stretch_dib(0, 0, 142, 100)],
+        vec![stretch_dib(0, 0, 138, 100)],
+        vec![stretch_dib(2, 0, 138, 100)],
+        vec![stretch_dib(0, 0, 140, 100), rectangle_of_window()],
+    ] {
+        assert!(!check(false, &records).1, "expected form for {records:?}");
+    }
+}
+
+#[test]
+fn snaps_vml_wmf_form_image_edges_to_sixteenths_of_plus_one_bbox_pixel() {
+    let (profile, own) = crate::profile::testing::Machine::all()
+        .find_map(|target| {
+            let profile = target.profile().ok()?;
+            let own = profile.screen()?;
+            Some((profile, own))
+        })
+        .expect("a target with a screen");
+    let quirks = profile
+        .with_variant(WmfForm::ScreenForm)
+        .with_variant(WmfShapeEdges::ScreenSteps)
+        .quirks();
+    let frame = f_office_emf::Frame {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: Length::from_points(110).unwrap(),
+        height: Length::from_points(81).unwrap(),
+    };
+    // 596x434 @ 400 dpi with overflowing DIB (600x434): held P=(282, 205), Form /BBox=(283, 206).
+    // 206 * (205 / 205.023) = 205.977 -> rounds to 206.000/206 = exact frame.height (81.0000 pt),
+    // rather than 80.9908 pt.
+    let wmf = placeable_wmf((596, 434), 400, &[stretch_dib(0, 0, 600, 434)]);
+    let (played, direct) =
+        super::play_wmf_checked(&quirks, Some(own), (true, false), &wmf, frame).expect("played");
+    assert!(!direct);
+    let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] = played.value.as_slice()
+    else {
+        panic!("expected single image");
+    };
+    assert_eq!(image.height, frame.height);
+}
+
 /// For each target whose profile has a screen, what `play_wmf` draws of `file` in a frame of 50
 /// by 40 pt under `WmfForm::ScreenForm`, with `WmfShapeEdges::ScreenSteps` and with
 /// `WmfShapeEdges::Exact`, for a VML picture when `from_vml` is set and for a DrawingML picture
@@ -1455,13 +1630,13 @@ fn edges_on_screens(
         width: Length::from_points(50).unwrap(),
         height: Length::from_points(40).unwrap(),
     };
-    crate::Target::all()
+    crate::profile::testing::Machine::all()
         .filter_map(|target| {
-            let profile = Profile::of(target).unwrap();
+            let profile = target.profile().unwrap();
             let own = profile.screen()?;
             let form = profile.with_variant(WmfForm::ScreenForm);
             let drawn = |quirks| {
-                play_wmf(&quirks, Some(own), from_vml, file, frame)
+                play_wmf(&quirks, Some(own), (from_vml, false), file, frame)
                     .unwrap()
                     .value
             };
@@ -1496,8 +1671,8 @@ fn puts_the_edges_of_a_wmf_box_on_the_screen_steps_by_its_variant() {
 
 #[test]
 fn lowered_picture_ascent_follows_its_variant() {
-    for target in crate::Target::all() {
-        let profile = Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let whole = profile
             .with_variant(LoweredPictureAscent::WholeDots)
             .quirks();
@@ -1509,8 +1684,8 @@ fn lowered_picture_ascent_follows_its_variant() {
 
 #[test]
 fn rounds_a_math_bar_by_its_variant_and_a_border_box_line_to_the_nearest_dot() {
-    for target in crate::Target::all() {
-        let profile = Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let sixty_fourths = profile.with_variant(MathBarDots::SixtyFourths).quirks();
         let nearest = profile.with_variant(MathBarDots::Nearest).quirks();
         for of in [VinculumOf::Radical, VinculumOf::Bar] {
@@ -1540,8 +1715,8 @@ const PINK: Rgb = Rgb {
 #[test]
 fn paints_a_translucent_color_mixed_with_white_or_as_itself_at_its_opacity() {
     let half = Opacity::clamped(50_000);
-    for target in crate::Target::all() {
-        let profile = Profile::of(target).unwrap();
+    for target in crate::profile::testing::Machine::all() {
+        let profile = target.profile().unwrap();
         let on_white = profile.with_variant(TranslucentPaint::OnWhite).quirks();
         let layered = profile.with_variant(TranslucentPaint::Layered).quirks();
         // Mixed with white, the color draws opaque.
@@ -1588,6 +1763,7 @@ fn lays_each_item_of_a_translucent_paint_in_a_layer_of_its_opacity_and_an_opaque
             clip: None,
             places: GroupPlaces::Page,
             opacity: half,
+            mask: None,
         })
     };
     let two = vec![square.clone(), square.clone()];
@@ -1778,26 +1954,41 @@ fn shares_narrowed_percent_twips_in_the_form_of_each_variant() {
             TwipShares::LargestRemainder,
         ),
         (
-            NarrowedPercentTwips::DownFromFirst,
-            TwipShares::DownFromFirst,
-        ),
-        (
-            NarrowedPercentTwips::NearestFromFirst,
-            TwipShares::NearestFromFirst,
-        ),
-        (
-            NarrowedPercentTwips::WholeFiftieths,
-            TwipShares::WholeFiftieths,
-        ),
-        (
-            NarrowedPercentTwips::FiftiethsMadeUpFromFirst,
-            TwipShares::FiftiethsMadeUpFromFirst,
-        ),
-        (
             NarrowedPercentTwips::WholeFiftiethsSpareToAll,
             TwipShares::WholeFiftiethsSpareToAll,
         ),
     ] {
         assert_eq!(narrowed(variant), form);
     }
+}
+
+#[test]
+fn counts_the_least_width_over_columns_in_percents_as_each_variant_says() {
+    let least = |variant: PercentSpanLeast| {
+        TableRules::of(&Profile::base().with_variant(variant).quirks()).percent_least()
+    };
+    assert_eq!(
+        least(PercentSpanLeast::WhatTheyLack),
+        PercentLeast::WhatTheyLack
+    );
+    assert_eq!(
+        least(PercentSpanLeast::SharesPaidRightThenLeft),
+        PercentLeast::RoundedSharesOrAfterTheFit
+    );
+}
+
+#[test]
+fn names_the_columns_that_pay_for_a_column_under_a_cell_across_percent_columns() {
+    // The third of six columns.
+    let payers = |variant: PercentSpanLeast| {
+        TableRules::of(&Profile::base().with_variant(variant).quirks()).percent_span_payers(2, 6)
+    };
+    assert_eq!(payers(PercentSpanLeast::WhatTheyLack), None);
+    assert_eq!(
+        payers(PercentSpanLeast::SharesPaidRightThenLeft),
+        Some(ShortfallPayers {
+            in_order: 3..6,
+            equally: 0..2
+        })
+    );
 }
