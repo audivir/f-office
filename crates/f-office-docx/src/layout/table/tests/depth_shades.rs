@@ -9,6 +9,7 @@ use f_office_units::Length;
 use crate::grid::DOT;
 use crate::layout::testing::{NORMAL, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
+use crate::quirks::DepthShades::{self, OneColor, SpacedTables};
 
 /// The lines' color, `C00000`, which is their light shade.
 const LIGHT: Rgb = Rgb { r: 192, g: 0, b: 0 };
@@ -24,10 +25,10 @@ type Colored = ([i64; 4], Rgb);
 
 /// The rectangles of the lines of a table of one cell, in their order of painting, whose
 /// table lines are all of `style`, 1.5 pt wide in `C00000`, with the table properties
-/// `spacing`.
-fn lines_of(style: &str, spacing: &str) -> Vec<Colored> {
+/// `spacing`, laid out under `shades`.
+fn lines_of(style: &str, spacing: &str, shades: DepthShades) -> Vec<Colored> {
     let mut sides = String::new();
-    for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+    for side in ["top", "left", "bottom", "right"] {
         let _ = write!(
             sides,
             r#"<w:{side} w:val="{style}" w:sz="12" w:space="0" w:color="C00000"/>"#
@@ -36,7 +37,7 @@ fn lines_of(style: &str, spacing: &str) -> Vec<Colored> {
     let props = format!("{spacing}<w:tblBorders>{sides}</w:tblBorders>");
     let cell = p("a");
     let body = table(&props, &[3000], &[("", &[cell.as_str()])]) + &p("z");
-    let target = on_base_with(Clone::clone);
+    let target = on_base_with(|profile| profile.with_variant(shades));
     let list: DisplayList =
         pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
     list.pages()[0]
@@ -116,8 +117,8 @@ fn shades_a_spaced_table_s_outline_as_its_style_says_and_its_cell_s_box_the_reve
     // Across and down the middle: the outline's left or top line, the cell box's left or top
     // line, the cell box's right or bottom line and the outline's right or bottom line.
     for spacing in [SPACED, r#"<w:tblCellSpacing w:w="0" w:type="dxa"/>"#] {
-        let outset = lines_of("outset", spacing);
-        let inset = lines_of("inset", spacing);
+        let outset = lines_of("outset", spacing, SpacedTables);
+        let inset = lines_of("inset", spacing, SpacedTables);
         for across in [true, false] {
             assert_eq!(
                 runs(&outset, across),
@@ -134,17 +135,19 @@ fn shades_a_spaced_table_s_outline_as_its_style_says_and_its_cell_s_box_the_reve
 }
 
 #[test]
-fn draws_every_side_in_the_line_s_color_without_a_spacing() {
-    let rects = lines_of("outset", "");
-    assert_ne!(rects, Vec::new());
-    assert!(rects.iter().all(|(_, color)| *color == LIGHT));
+fn draws_every_side_in_the_line_s_color_without_a_spacing_or_on_other_targets() {
+    for (spacing, shades) in [("", SpacedTables), (SPACED, OneColor)] {
+        let rects = lines_of("outset", spacing, shades);
+        assert_ne!(rects, Vec::new());
+        assert!(rects.iter().all(|(_, color)| *color == LIGHT), "{spacing}");
+    }
 }
 
 #[test]
 fn covers_the_corners_of_a_spaced_table_s_outline_with_its_lines_across() {
     // The top line, light, shows at both top corners, and the bottom line, dark, at both
     // bottom corners, over the left line, light, and the right line, dark.
-    let rects = lines_of("outset", SPACED);
+    let rects = lines_of("outset", SPACED, SpacedTables);
     let (left, right) = (middle(&rects, false, false), middle(&rects, false, true));
     let (top, bottom) = (middle(&rects, true, false), middle(&rects, true, true));
     assert_eq!(color_at(&rects, (left, top)), Some(LIGHT));
@@ -159,7 +162,7 @@ fn draws_three_d_table_borders_as_three_touching_shaded_bands_under_bands_quirk(
 
     let render = |style: &str, spacing: &str, quirk: ThreeDBorders| -> Vec<([i64; 4], Rgb)> {
         let mut sides = String::new();
-        for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+        for side in ["top", "left", "bottom", "right"] {
             let _ = write!(
                 sides,
                 r#"<w:{side} w:val="{style}" w:sz="24" w:space="0" w:color="000000"/>"#

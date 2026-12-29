@@ -692,8 +692,9 @@ impl Profile {
         let number_separators = own.configuration.number_separators;
         // A target that writes chart labels in their number formats writes the separators of
         // its machine.
-        // quirk: ChartLabelFormats::Codes (src/quirks.rs)
-        if number_separators.is_none() {
+        if quirks.chart_label_formats == crate::quirks::ChartLabelFormats::Codes
+            && number_separators.is_none()
+        {
             return Err(Error::Missing("number_separators"));
         }
         let zone_minutes = own.configuration.zone_minutes;

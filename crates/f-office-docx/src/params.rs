@@ -2292,6 +2292,13 @@ pub const RIGHT_TO_LEFT_LINE_DOTS: i64 = 1;
 /// - status: measured
 pub const WRITER_START_DIGITS: u32 = 5;
 
+/// The share of a text object's steps that must exceed their widths by the same length for
+/// the writer to give the object that length as character spacing: 20 of each 23.
+///
+/// - unit: share of the steps
+/// - status: measured
+pub const WRITER_SPACING_SHARE: (i64, i64) = (20, 23);
+
 /// The part of its own width up to which a stretched space of a filled justified line takes a
 /// share of the free space in proportion to that width, before the spaces take the rest in
 /// equal parts, where the quirk `StretchedSpaceShare::WidthFirst` holds: a half, of a share
@@ -2326,6 +2333,13 @@ pub const WRITER_SPACING_BAND: i64 = 1;
 /// - status: measured
 pub const WRITER_SPACING_LOOKAHEAD: i64 = 7;
 
+/// The steps per point in which the writer of `WriterSpacing::FirstStep` writes a text object's
+/// character spacing, a half rounded up: 1,000, three decimals.
+///
+/// - unit: steps per point
+/// - status: measured
+pub const WRITER_SPACING_STEPS: i64 = 1_000;
+
 /// The significant digits with which the writer of `WrittenSpacing::PrintedDigits` prints a text
 /// object's character spacing in points, a dropped half away from zero: -1.51 pt for an excess
 /// of -1.512 pt, 0.0178 pt for one of 0.01784 pt.
@@ -2341,6 +2355,13 @@ pub const WRITER_SPACING_DIGITS: u32 = 3;
 /// - unit: decimals
 /// - status: fitted
 pub const WRITER_SPACING_LEAST_DECIMALS: u32 = 2;
+
+/// What the writer adds to the ideal adjustment of a step longer than its width and spacing
+/// before it rounds the adjustment half away from zero: a thousandth of an em.
+///
+/// - unit: thousandths of an em
+/// - status: measured
+pub const WRITER_LONGER_EXTRA: i64 = 1;
 
 /// The adjustment below which the writer leaves a step as its width and spacing draw it, and
 /// carries what the step left out to the next one: 3 thousandths of an em. Word writes no
@@ -3991,6 +4012,12 @@ pub const ROMAN_LIMIT: i64 = 4_000;
 
 // The markup pane of comments.
 
+/// The steps of the page scale of a print with markup: a scale is a whole number of 1/300.
+///
+/// - unit: steps
+/// - status: fitted
+pub const MARKUP_SCALE_STEPS: i64 = 300;
+
 /// The steps of the scale by which a print with markup fills a paper form's width: the scale is
 /// the nearest whole number of 1/600.
 ///
@@ -3998,11 +4025,35 @@ pub const ROMAN_LIMIT: i64 = 4_000;
 /// - status: measured
 pub const MARKUP_FORM_SCALE_STEPS: i64 = 600;
 
+/// What the printed sheet leaves of the paper's width.
+///
+/// - unit: device dots
+/// - status: fitted
+pub const MARKUP_PAPER_MARGIN: i64 = 32;
+
 /// How far the markup area reaches right of the text column: 266.4 pt.
 ///
 /// - unit: device dots
 /// - status: fitted
 pub const MARKUP_REACH: i64 = 1_110;
+
+/// Where the gray markup area starts right of the text column.
+///
+/// - unit: device dots
+/// - status: fitted
+pub const MARKUP_GRAY_START: i64 = 38;
+
+/// Where a balloon starts right of the text column.
+///
+/// - unit: device dots
+/// - status: fitted
+pub const BALLOON_START: i64 = 131;
+
+/// The width of a balloon: 230.4 pt.
+///
+/// - unit: device dots
+/// - status: fitted
+pub const BALLOON_WIDTH: i64 = 960;
 
 /// The room between a balloon's side and its text.
 ///
@@ -4015,6 +4066,12 @@ pub const BALLOON_PADDING: i64 = 19;
 /// - unit: device dots
 /// - status: fitted
 pub const BALLOON_TOP: i64 = 9;
+
+/// The room between the bottom of a balloon's last line and the top of the next balloon.
+///
+/// - unit: device dots
+/// - status: fitted
+pub const BALLOON_BOTTOM: i64 = 14;
 
 /// Where the gray markup area starts right of the text column, on the page, where the
 /// balloons have round corners: 7.11 pt.
@@ -4228,6 +4285,18 @@ pub const BRACKET_SERIF_START: Length = point_parts(12, PERCENT);
 /// - unit: red, green and blue
 /// - status: measured
 pub const DELETED_CELL_COLOR: [u8; 3] = [239, 112, 188];
+
+/// The extra offset of the page from the top of the paper.
+///
+/// - unit: tenths of a device dot
+/// - status: fitted
+pub const MARKUP_TOP_OFFSET: i64 = 27;
+
+/// The point about which the page scale shrinks its x offset.
+///
+/// - unit: device dots
+/// - status: fitted
+pub const MARKUP_X_PIVOT: i64 = 16;
 
 /// The size of balloon text without a "Balloon Text" style.
 ///
@@ -5218,7 +5287,7 @@ pub const KERNED_KERN_FEATURE_MODE: CompatibilityMode = CompatibilityMode::Mode1
 pub const LEGACY_RTL_DASH_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
 /// The compatibility mode of Word 2013, from which a target that takes a later column's edge by
-/// its parts (`ColumnEdgeHalves::ColumnParts`) takes it as one length. Before
+/// its parts (`ColumnEdgeHalves::ColumnParts`) takes it as one length, as `WholeEdge`. Before
 /// it, the left margin and each earlier column's width with its space go to the dot one by one.
 ///
 /// - unit: compatibility mode
@@ -5351,6 +5420,28 @@ pub const OFFICE_2023_THEME_COLORS: [[u8; 3]; 12] = [
     [0x96, 0x60, 0x7D],
 ];
 
+/// The color scheme of the Office theme of Word's default template from 2013 to 2022, the theme
+/// of the fonts Calibri and Calibri Light, from `a:dk1` to `a:folHlink`, which a document without
+/// a theme part takes for its theme colors on a target with that template: the colors of that
+/// theme's own theme part.
+///
+/// - unit: red, green and blue
+/// - status: derived
+pub const OFFICE_2013_THEME_COLORS: [[u8; 3]; 12] = [
+    [0x00, 0x00, 0x00],
+    [0xFF, 0xFF, 0xFF],
+    [0x44, 0x54, 0x6A],
+    [0xE7, 0xE6, 0xE6],
+    [0x44, 0x72, 0xC4],
+    [0xED, 0x7D, 0x31],
+    [0xA5, 0xA5, 0xA5],
+    [0xFF, 0xC0, 0x00],
+    [0x5B, 0x9B, 0xD5],
+    [0x70, 0xAD, 0x47],
+    [0x05, 0x63, 0xC1],
+    [0x95, 0x4F, 0x72],
+];
+
 /// The largest font size that a run's `w:sz` or `w:szCs` gives: 2^28 half-points. A larger size
 /// reads as the limit, with the warning `limit-reached` (`Limit::FontSize`), so that a size is
 /// always a length and its products with a font's units and a glyph's advance fit in an `i64`.
@@ -5360,6 +5451,13 @@ pub const OFFICE_2023_THEME_COLORS: [[u8; 3]; 12] = [
 /// - unit: half-points
 /// - status: limit
 pub const MAX_FONT_SIZE: i64 = 268_435_456;
+
+/// The size of superscript and subscript text: two thirds of the run's size, rounded down to
+/// whole half-points.
+///
+/// - unit: share of the font size
+/// - status: fitted
+pub const SCRIPT_SIZE: (i64, i64) = (2, 3);
 
 /// The largest share of the run's size at which a script in a font's own size
 /// (`quirks::ScriptSize::FaceValues`), to the nearest half-point, falls back to
@@ -5699,6 +5797,12 @@ pub const MATH_MATRIX_COLUMNS: i64 = 255;
 /// - unit: lines or ems
 /// - status: specified
 pub const MATH_MATRIX_ONE_AND_A_HALF: (i64, i64) = (3, 2);
+
+/// How far a subscript drops: a quarter of the size that it loses.
+///
+/// - unit: parts of the lost size
+/// - status: fitted
+pub const SUBSCRIPT_DROP_PARTS: i64 = 4;
 
 /// The color in which a target that does not draw a text outline in its theme color draws it,
 /// whatever the theme color is.

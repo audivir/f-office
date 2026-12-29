@@ -39,8 +39,7 @@ impl Layout<'_> {
         if !self.settings.mode_rules.takes_column_edge_by_parts() {
             return None;
         }
-        // quirk: ColumnEdgeHalves::ColumnParts (src/quirks.rs)
-        self.edge_parts()
+        decisions::column_edge_parts(&self.context.quirks, || self.edge_parts())
     }
 
     /// The parts of the left edge of the current column of the page that [`Self::column_parts`]
@@ -195,6 +194,7 @@ impl Layout<'_> {
     fn right_to_left_last_start(&self, line: &Line, origin: &Origin, width: Length) -> Origin {
         if line.width() <= width
             && self.device.aligns_on_dots()
+            && self.device.starts_right_to_left_on_dots()
             && let Some(column) = self.column_edges(origin, width)
         {
             return Origin {
@@ -245,7 +245,7 @@ impl Layout<'_> {
     /// a line without a written end or with an inline drawing. A centered line that ends its
     /// right-to-left paragraph lies where [`Self::right_to_left_center`] puts it. A line of a
     /// paragraph of display equations alone (`display`) keeps `origin` where the target starts
-    /// a display at its exact place.
+    /// a display at its exact place ([`crate::grid::Device::aligns_display_on_dots`]).
     fn aligned_start(
         &mut self,
         line: &Line,
@@ -256,10 +256,11 @@ impl Layout<'_> {
         let centered = alignment == Alignment::Center;
         let moves = centered || alignment == Alignment::End;
         let right_to_left = origin.right_to_left.is_some();
-        // quirk: RightToLeftLineStart::WholeDots (src/quirks.rs)
-        let whole_dots = right_to_left && !origin.mark;
-        // quirk: RightToLeftJustifiedLine::EndsAtEdge (src/quirks.rs)
-        let ends_at_edge = right_to_left && origin.space_extra != Length::ZERO;
+        let whole_dots =
+            right_to_left && !origin.mark && self.device.starts_right_to_left_on_dots();
+        let ends_at_edge = right_to_left
+            && origin.space_extra != Length::ZERO
+            && self.device.ends_right_to_left_at_edge();
         let steps_alone = whole_dots || ends_at_edge;
         // A line with an inline drawing keeps its exact start: the drawing's own text is laid
         // out when the line is drawn, which the line cannot do twice.
@@ -278,7 +279,7 @@ impl Layout<'_> {
         if !(moves || ends_at_edge)
             || boxed
             || !self.device.aligns_on_dots()
-            || display
+            || (display && !self.device.aligns_display_on_dots())
             || (right_to_left && !steps_alone)
         {
             return *origin;
@@ -297,8 +298,9 @@ impl Layout<'_> {
         // list label's gap can count its segment from the exact start, so that it lands on the
         // dot of its exact place in the line before it moves, as in a start-aligned line.
         // quirk: AlignedLineSegments (src/quirks.rs)
-        let segment_rest =
-            crate::grid::Device::aligned_segment_rest((exact_start, start), steps_alone);
+        let segment_rest = self
+            .device
+            .aligned_segment_rest((exact_start, start), steps_alone);
         let column = self.column_edges(origin, width);
         let edge = if steps_alone {
             self.device

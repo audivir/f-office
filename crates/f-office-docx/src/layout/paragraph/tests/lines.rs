@@ -270,38 +270,41 @@ fn no_break_gap_after(start: &str, styles: &str, mode: u32, share: NoBreakSpaceS
 
 #[test]
 fn stretches_a_no_break_space_below_mode_15_with_east_asian_run_defaults() {
-    use NoBreakSpaceShare::EastAsianDefaults;
+    use NoBreakSpaceShare::{EastAsianDefaults, None as Kept};
     let east_asian = run_defaults(&format!(r#"<w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/>"#));
     let latin = run_defaults(r#"<w:rFonts w:eastAsia="Fake Sans"/>"#);
     let template = format!("<w:docDefaults><w:pPrDefault/></w:docDefaults>{NORMAL}");
     for styles in [east_asian.as_str(), &template] {
-        // From mode 15 the no-break space keeps its width.
-        let kept = no_break_gap(styles, 15, EastAsianDefaults);
+        let kept = no_break_gap(styles, 12, Kept);
         assert!(no_break_gap(styles, 12, EastAsianDefaults) > kept);
         assert!(no_break_gap(styles, 14, EastAsianDefaults) > kept);
+        // From mode 15 the no-break space keeps its width.
+        assert_eq!(
+            no_break_gap(styles, 15, EastAsianDefaults),
+            no_break_gap(styles, 15, Kept)
+        );
     }
     // A Latin face in the East Asian slot, and run defaults without one, keep its width too.
     for styles in [latin.as_str(), NORMAL] {
         assert_eq!(
             no_break_gap(styles, 12, EastAsianDefaults),
-            no_break_gap(styles, 15, EastAsianDefaults)
+            no_break_gap(styles, 12, Kept)
         );
     }
 }
 
 #[test]
 fn keeps_the_width_of_a_no_break_space_that_starts_a_text_object() {
-    use NoBreakSpaceShare::EastAsianDefaults;
+    use NoBreakSpaceShare::{EastAsianDefaults, None as Kept};
     let template = format!("<w:docDefaults><w:pPrDefault/></w:docDefaults>{NORMAL}");
-    let gap = |start: &str, mode| no_break_gap_after(start, &template, mode, EastAsianDefaults);
-    // From mode 15 no no-break space stretches.
-    let kept = gap(r#"<w:r><w:t xml:space="preserve">a"#, 15);
+    let gap = |start: &str, share| no_break_gap_after(start, &template, 12, share);
+    let kept = gap(r#"<w:r><w:t xml:space="preserve">a"#, Kept);
     // A run with another revision ID starts a text object at the no-break space.
     let apart = r#"<w:r><w:t>a</w:t></w:r><w:r w:rsidR="00100001"><w:t xml:space="preserve">"#;
-    assert_eq!(gap(apart, 12), kept);
+    assert_eq!(gap(apart, EastAsianDefaults), kept);
     // A run written as the one before continues its text object.
     let alike = r#"<w:r><w:t>a</w:t></w:r><w:r><w:t xml:space="preserve">"#;
-    assert!(gap(alike, 12) > kept);
+    assert!(gap(alike, EastAsianDefaults) > kept);
 }
 
 #[test]
@@ -3477,17 +3480,18 @@ fn trailing_spaces(ppr: &str, rpr: &str, count: usize) -> String {
 }
 
 #[test]
-fn underlines_the_spaces_at_a_line_s_end_only_where_the_document_says_so() {
-    use crate::quirks::TrailingSpaceUnderline::BySetting;
+fn underlines_the_spaces_at_a_line_s_end_only_where_the_target_and_the_document_say_so() {
+    use crate::quirks::TrailingSpaceUnderline::{BySetting, Never};
     use crate::styles::CompatFlag::{Off, On};
     let body = trailing_spaces("", r#"<w:u w:val="single"/>"#, 4);
     let x = |ch: char| find(&lay_out(&body, NORMAL, Some(15)), ch).1 / DOT;
     // The underline runs from the end of the letter over the four spaces' advances, only where
-    // the document sets it.
+    // the target follows the setting and the document sets it.
     let spans = trailing_marks(&body, BySetting, On);
     assert_eq!(spans.len(), 1);
     assert!(spans[0].0 > x('a') && spans[0].1 > spans[0].0);
     assert_eq!(trailing_marks(&body, BySetting, Off), []);
+    assert_eq!(trailing_marks(&body, Never, On), []);
 }
 
 #[test]

@@ -3190,6 +3190,19 @@ mod tests {
     }
 
     #[test]
+    fn gives_a_document_without_a_theme_part_the_office_2013_theme() {
+        let theme = of_template(TemplateTheme::Office2013);
+        assert_eq!(theme.family(&FontRef::MinorLatin), Some("Calibri"));
+        assert_eq!(theme.family(&FontRef::MajorLatin), Some("Calibri Light"));
+        let color = Rgb {
+            r: 0x05,
+            g: 0x63,
+            b: 0xC1,
+        };
+        assert_eq!(hyperlink(&theme), Some(color));
+    }
+
+    #[test]
     fn gives_a_theme_without_a_template_no_fonts_and_no_colors() {
         assert_eq!(Theme::default().family(&FontRef::MinorLatin), None);
         assert_eq!(hyperlink(&Theme::default()), None);

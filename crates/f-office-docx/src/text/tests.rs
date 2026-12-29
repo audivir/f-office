@@ -4,8 +4,8 @@ use f_office_fonts::FamilyName;
 use f_office_paint::{Join, Outline, Rgb};
 
 use super::{
-    BalancedAs, Edges, MathRoom, ScriptScale, SpaceKind, SymbolFont, background, outline,
-    size_and_rise, symbol_stand_in,
+    BalancedAs, Edges, MathRoom, ScriptMove, ScriptScale, SpaceKind, SymbolFont, background,
+    outline, size_and_rise, symbol_stand_in,
 };
 use crate::body::RowSpacing;
 use crate::character_class::CharacterClass;
@@ -1848,7 +1848,7 @@ fn entry_parts(charset: &str, class: &str, pages: Option<&str>) -> String {
 #[test]
 fn draws_complex_script_text_of_a_missing_font_with_the_font_of_the_quirk() {
     use crate::props::FontRef;
-    use crate::quirks::MissingComplexFont::ByFontTable;
+    use crate::quirks::MissingComplexFont::{self, Arial, ByFontTable};
     let fonts = Only(&[
         "Latin",
         "Arial",
@@ -1869,7 +1869,7 @@ fn draws_complex_script_text_of_a_missing_font_with_the_font_of_the_quirk() {
         ("Plain Roman", entry_parts("00", "roman", None)),
         (long, entry_parts("B2", "swiss", None)),
     ]);
-    let drawn = |complex: &str| {
+    let drawn = |quirk: MissingComplexFont, complex: &str| {
         let latin = RunProps {
             font_ascii: Some(FontRef::Name("Latin".into())),
             font_cs: Some(Box::new(FontRef::Name(complex.into()))),
@@ -1879,7 +1879,7 @@ fn draws_complex_script_text_of_a_missing_font_with_the_font_of_the_quirk() {
             rtl: Some(true),
             ..latin.clone()
         };
-        let settings = super::ShaperSettings::base_with(|p| p.with_variant(ByFontTable));
+        let settings = super::ShaperSettings::base_with(|p| p.with_variant(quirk));
         let mut shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
         let mut glyphs = Vec::new();
         shaper.measure(&latin, "a", &mut glyphs);
@@ -1890,7 +1890,8 @@ fn draws_complex_script_text_of_a_missing_font_with_the_font_of_the_quirk() {
             .collect();
         (faces.first().copied(), faces.last().copied())
     };
-    // The Latin letter keeps its font. The Hebrew letter takes, by the entry: Times New Roman without one or for a name too long to read it; Arial
+    // The Latin letter keeps its font. The Hebrew letter takes Arial whatever the entry says,
+    // or, by the entry: Times New Roman without one or for a name too long to read it; Arial
     // for an entry of another class than roman that names a complex script by its character
     // set or the code page 1256; Calibri for one that names none, also by a signature with the
     // four European code pages beside 1256; and for a roman entry, Sakkal Majalla when it names
@@ -1907,7 +1908,12 @@ fn draws_complex_script_text_of_a_missing_font_with_the_font_of_the_quirk() {
         (long, 3),
     ];
     for (missing, face) in cases {
-        assert_eq!(drawn(missing), (Some(0), Some(face)), "{missing}");
+        assert_eq!(drawn(Arial, missing), (Some(0), Some(1)), "{missing}");
+        assert_eq!(
+            drawn(ByFontTable, missing),
+            (Some(0), Some(face)),
+            "{missing}"
+        );
     }
 }
 
@@ -1982,7 +1988,7 @@ fn other_character_glyphs(
 #[test]
 fn draws_the_other_characters_of_a_missing_complex_font_in_the_face_of_its_latin_text() {
     use crate::props::FontRef;
-    use crate::quirks::MissingComplexOthers::LatinFallback;
+    use crate::quirks::MissingComplexOthers::{LatinFallback, LettersFace};
     let mut alternate = String::from(r#"<w:altName w:val="Courier New"/>"#);
     alternate.push_str(&entry_parts("B2", "auto", Some("00000040")));
     let table = font_table(&[
@@ -2028,6 +2034,9 @@ fn draws_the_other_characters_of_a_missing_complex_font_in_the_face_of_its_latin
         let drawn = |quirk, label| other_character_fonts(&table, quirk, (&font, None), label);
         assert_eq!(drawn(LatinFallback, false), text, "{missing}");
         assert_eq!(drawn(LatinFallback, true), label, "{missing}");
+        let letters = [text[0]; 5];
+        assert_eq!(drawn(LettersFace, false), letters, "{missing}");
+        assert_eq!(drawn(LettersFace, true), letters, "{missing}");
     }
     // An entry that names the Japanese character set gives the hyphen, the full stop and the
     // space Yu Gothic, the font of that set, as Latin text has it. The target's substitute of a
@@ -2180,7 +2189,7 @@ impl crate::Fonts for NarrowCambria {
 fn fits_the_other_characters_in_the_letters_face_with_the_advances_of_the_latin_face() {
     use crate::props::BidiScript::Arabic;
     use crate::props::FontRef;
-    use crate::quirks::MissingComplexOthers::LatinFallback;
+    use crate::quirks::MissingComplexOthers::{LatinFallback, LettersFace};
     let table = font_table(&[
         ("European", entry_parts("00", "roman", Some("0000001F"))),
         (
@@ -2218,13 +2227,16 @@ fn fits_the_other_characters_in_the_letters_face_with_the_advances_of_the_latin_
         .collect();
     assert_eq!(narrower, [false, false, true, true, false]);
     assert_eq!(differences(&latin), [Length::ZERO; 5]);
+    // Where the target keeps them in the letters' face, they fit in it too.
+    let letters_face = glyphs("European Arabic", LettersFace);
+    assert_eq!(differences(&letters_face), [Length::ZERO; 5]);
 }
 
 #[test]
 fn measures_the_line_of_the_other_characters_that_keep_the_letters_face_in_the_latin_face() {
     use crate::props::BidiScript::Arabic;
     use crate::props::FontRef;
-    use crate::quirks::MissingComplexOthers::LatinFallback;
+    use crate::quirks::MissingComplexOthers::{LatinFallback, LettersFace};
     let table = font_table(&[
         ("European", entry_parts("00", "roman", Some("0000001F"))),
         (
@@ -2245,8 +2257,10 @@ fn measures_the_line_of_the_other_characters_that_keep_the_letters_face_in_the_l
     let measured: Vec<bool> = kept.iter().map(Option::is_some).collect();
     assert_eq!(measured, [false, true, true, true, false]);
     assert!(kept[1] == kept[2] && kept[2] == kept[3]);
-    // Where Cambria draws them, the faces that draw them measure their line.
+    // Where Cambria draws them, or where the target keeps them in the letters' face, the faces
+    // that draw them measure their line.
     assert_eq!(fit_faces("European", LatinFallback), [None; 5]);
+    assert_eq!(fit_faces("European Arabic", LettersFace), [None; 5]);
 }
 
 /// Has the families "Named", "Arial", "Calibri" and "Times New Roman" as fonts 0 to 3, and
@@ -2295,16 +2309,16 @@ impl crate::Fonts for Substituting {
 #[test]
 fn draws_complex_script_text_of_a_missing_family_with_its_substitute_first() {
     use crate::props::FontRef;
-    use crate::quirks::MissingComplexFont::ByFontTable;
+    use crate::quirks::MissingComplexFont::{Arial, ByFontTable};
     let table = crate::styles::FontTable::default();
     let theme = crate::styles::Theme::default();
-    let drawn = |text: &str| {
+    let drawn = |quirk, text: &str| {
         let props = RunProps {
             font_ascii: Some(FontRef::Name("Other".into())),
             font_cs: Some(Box::new(FontRef::Name("Other".into()))),
             ..RunProps::default()
         };
-        let settings = super::ShaperSettings::base_with(|p| p.with_variant(ByFontTable));
+        let settings = super::ShaperSettings::base_with(|p| p.with_variant(quirk));
         let mut shaper = super::Shaper::new(&Substituting, &theme, &table, &settings);
         let mut glyphs = Vec::new();
         shaper.measure(&props, text, &mut glyphs);
@@ -2313,10 +2327,13 @@ fn draws_complex_script_text_of_a_missing_family_with_its_substitute_first() {
             .map(|g| shaper.faces[g.face.0].font.index())
             .collect::<Vec<u32>>()
     };
-    // The target's substitute of the family, font 9, comes before the fallbacks of a missing
-    // complex script font for a Hebrew letter, as it comes for a Latin letter.
-    assert_eq!(drawn("\u{05D0}"), [9]);
-    assert_eq!(drawn("a"), [9]);
+    for quirk in [Arial, ByFontTable] {
+        // The target's substitute of the family, font 9, comes before Arial or Times New
+        // Roman, the fallbacks of a missing complex script font, for a Hebrew letter, as it
+        // comes for a Latin letter.
+        assert_eq!(drawn(quirk, "\u{05D0}"), [9], "{quirk:?}");
+        assert_eq!(drawn(quirk, "a"), [9], "{quirk:?}");
+    }
 }
 
 #[test]
@@ -2347,22 +2364,21 @@ fn draws_the_digits_of_a_right_to_left_run_with_its_ascii_font() {
             .map(|g| shaper.faces[g.face.0].font.index())
             .collect::<Vec<_>>()
     };
-    // The Hebrew letter and the hyphen take Calibri, the last of the faces
-    // that the fonts have, for the missing complex script font, and the
+    // The Hebrew letter and the hyphen take Arial for the missing complex script font, and the
     // digits the run's ASCII font, also with `w:cs` beside `w:rtl`.
-    assert_eq!(drawn("Latin", (true, false), "\u{05D0}1-2"), [2, 0, 2, 0]);
-    assert_eq!(drawn("Latin", (true, true), "\u{05D0}1-2"), [2, 0, 2, 0]);
+    assert_eq!(drawn("Latin", (true, false), "\u{05D0}1-2"), [1, 0, 1, 0]);
+    assert_eq!(drawn("Latin", (true, true), "\u{05D0}1-2"), [1, 0, 1, 0]);
     // A full stop, a comma and a colon between two digits take the face of the digits; a full
     // stop after the digits takes the complex script font.
     assert_eq!(
         drawn("Latin", (true, false), "5.0,6:1."),
-        [0, 0, 0, 0, 0, 0, 0, 2]
+        [0, 0, 0, 0, 0, 0, 0, 1]
     );
-    assert_eq!(drawn("Latin", (true, false), ".5 :"), [2, 0, 2, 2]);
+    assert_eq!(drawn("Latin", (true, false), ".5 :"), [1, 0, 1, 1]);
     // In a run with `w:cs` alone, the digits take the complex script font as the letters do.
-    assert_eq!(drawn("Latin", (false, true), "\u{05D0}1.2"), [2, 2, 2, 2]);
-    // When the ASCII font is missing too, the digits keep Calibri.
-    assert_eq!(drawn("Gone", (true, false), "\u{05D0}1-2"), [2, 2, 2, 2]);
+    assert_eq!(drawn("Latin", (false, true), "\u{05D0}1.2"), [1, 1, 1, 1]);
+    // When the ASCII font is missing too, the digits keep Arial.
+    assert_eq!(drawn("Gone", (true, false), "\u{05D0}1-2"), [1, 1, 1, 1]);
 }
 
 #[test]
@@ -3742,8 +3758,11 @@ fn balanced_space_records_widening_extra_for_own_device_step() {
             (pt(8), pt(4), Length::ZERO),
             (pt(8), Length::ZERO, Length::ZERO),
             (pt(10), Length::ZERO, Length::ZERO),
-            // The average width of 1024 units scales to 819, 80% rounded down.
-            ((pt(8) * 819).div_round(1024), Length::ZERO, Length::ZERO),
+            (
+                (pt(8) * 80).div_toward_zero(100),
+                Length::ZERO,
+                Length::ZERO
+            ),
         ],
     );
 
@@ -3971,7 +3990,7 @@ fn punctuation_kerning_activates_from_east_asian_default_without_use_fe_layout()
 }
 
 #[test]
-fn keeps_the_widths_of_the_regular_face_in_synthetic_bold() {
+fn widens_synthetic_bold_glyphs_but_not_spaces_by_a_fiftieth_of_the_size() {
     let (theme, table) = (
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
@@ -3988,11 +4007,16 @@ fn keeps_the_widths_of_the_regular_face_in_synthetic_bold() {
         shaper.measure(&props, "a b", &mut glyphs);
         glyphs.iter().map(|g| g.advance.units()).collect::<Vec<_>>()
     };
-    // At 10 pt, a glyph of 100 units is 25,400 wide, also in a shaper forked from this one.
-    for bold in [false, true] {
-        assert_eq!(advances(&mut shaper, bold), [25_400; 3]);
-        assert_eq!(advances(&mut shaper.fork(), bold), [25_400; 3]);
-    }
+    // At 10 pt, a glyph of 100 units is 25,400 wide, and a fiftieth of 10 pt is 5,080.
+    assert_eq!(advances(&mut shaper, false), [25_400, 25_400, 25_400]);
+    assert_eq!(advances(&mut shaper, true), [30_480, 25_400, 30_480]);
+    // A target whose synthetic bold keeps the regular widths does not widen it, nor does a
+    // shaper forked from it.
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::SyntheticBoldWidth::KeepsWidths)
+    });
+    let keeps = super::Shaper::new(&Joining, &theme, &table, &settings);
+    assert_eq!(advances(&mut keeps.fork(), true), [25_400, 25_400, 25_400]);
 }
 
 #[test]
@@ -4972,6 +4996,50 @@ fn superscripts_in_a_denominator_take_the_cramped_shift() {
     assert_eq!(rise(display.inside(MathStep::Superscript, None)), pt(450));
 }
 
+#[test]
+fn superscripts_take_two_thirds_in_whole_half_points() {
+    let points = |half_points: i64| Length::from_half_points(half_points).unwrap();
+    let run = |size, vertical| RunProps {
+        size: Some(size),
+        vertical,
+        ..RunProps::default()
+    };
+    let sup = Some(VerticalAlign::Superscript);
+    let lost = ScriptMove::LostSize(None);
+    // 22 half-points: two thirds is 14.67, so 14.
+    assert_eq!(
+        size_and_rise(&run(22, sup), lost, ScriptScale::TwoThirds).0,
+        points(14)
+    );
+    assert_eq!(
+        size_and_rise(&run(24, sup), lost, ScriptScale::TwoThirds).0,
+        points(16)
+    );
+    let sub = size_and_rise(
+        &run(24, Some(VerticalAlign::Subscript)),
+        lost,
+        ScriptScale::TwoThirds,
+    );
+    assert_eq!(sub, (points(16), Length::from_units(-points(2).units())));
+    assert_eq!(
+        size_and_rise(&run(22, None), lost, ScriptScale::TwoThirds),
+        (points(22), Length::ZERO)
+    );
+    // At 10 pt the run loses 3.5 pt: a superscript rises by that, a subscript drops a
+    // quarter of it.
+    assert_eq!(
+        size_and_rise(&run(20, sup), lost, ScriptScale::TwoThirds),
+        (points(13), points(7))
+    );
+    let sub = size_and_rise(
+        &run(20, Some(VerticalAlign::Subscript)),
+        lost,
+        ScriptScale::TwoThirds,
+    )
+    .1;
+    assert_eq!(sub, Length::from_units(-points(7).units() / 4));
+}
+
 fn script_size_in(
     half_points: i64,
     vertical: VerticalAlign,
@@ -4982,7 +5050,8 @@ fn script_size_in(
         vertical: Some(vertical),
         ..RunProps::default()
     };
-    ScriptScale::of_face(metrics, Some(vertical)).size(super::full_size(&run))
+    let scale = ScriptScale::of_face(metrics, Some(vertical));
+    size_and_rise(&run, ScriptMove::LostSize(None), scale).0
 }
 
 fn script_face(
@@ -5102,7 +5171,10 @@ fn scripts_whose_superscript_offset_lies_below_a_quarter_of_their_line_fall_back
             no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(&garamond, Some(sup));
-        assert_eq!(size_and_rise(&run, edges, scale).1, points(expected_rise));
+        assert_eq!(
+            size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1,
+            points(expected_rise)
+        );
     }
 }
 
@@ -5139,7 +5211,6 @@ fn scripts_meet_the_edges_of_their_line_on_dots_and_half_points() {
         line_top: 1950,
         script_top: 1950,
         descent: 550,
-        subscript_offset: 2048,
         ..crate::FaceMetrics::default()
     };
     let moved = |size, vertical, metrics| {
@@ -5152,12 +5223,8 @@ fn scripts_meet_the_edges_of_their_line_on_dots_and_half_points() {
         };
         size_and_rise(
             &run(size, vertical),
-            edges,
-            ScriptScale::OwnShare {
-                part: 650,
-                offset: 350,
-                whole: 1000,
-            },
+            ScriptMove::LineEdges(edges),
+            ScriptScale::TwoThirds,
         )
         .1
     };
@@ -5202,7 +5269,7 @@ fn superscripts_whose_font_values_are_not_used_meet_the_line_top_within_the_em_w
             no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(VerticalAlign::Superscript));
-        size_and_rise(&run, edges, scale).1
+        size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
     };
     let with_top = |top: u16, offset: i16, size: i16, east_asian: bool| crate::FaceMetrics {
         line_top: top,
@@ -5242,7 +5309,7 @@ fn subscripts_meet_the_line_bottom_by_their_font_values_and_the_east_asian_room(
             no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(VerticalAlign::Subscript));
-        Length::ZERO - size_and_rise(&run, edges, scale).1
+        Length::ZERO - size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
     };
     let face = |superscript_offset: i16, subscript_offset: i16| crate::FaceMetrics {
         line_top: 1638,
@@ -5283,7 +5350,7 @@ fn east_asian_superscripts_include_east_asian_room_above_script_top() {
             no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(VerticalAlign::Superscript));
-        size_and_rise(&run, edges, scale).1
+        size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
     };
     // FangSong / KaiTi / SimHei (upm=256, win=220/36, hhea gap=0, room=38, sup=128/128):
     // top room lifts the line top so superscripts reach the 50% ySuperscriptYOffset cap.
@@ -5328,7 +5395,7 @@ fn script_edges_scale_by_device_pixel_height_and_round_line_gap_separately() {
             no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(vertical));
-        size_and_rise(&run, edges, scale).1
+        size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
     };
     // At 600 DPI, 26 pt is 216.67 dots, which snaps to 217 device pixels per em. Scaling
     // ascent 1950/2048 by 217 gives 207 dots (25.0 pt) instead of 206 dots (24.5 pt), so a
@@ -5476,7 +5543,6 @@ fn scripts_take_the_heights_of_the_vdmx_table_when_the_font_gives_them() {
         line_top: 1912,
         script_top: 1825,
         descent: 443,
-        subscript_offset: 2048,
         ..crate::FaceMetrics::default()
     };
     let vdmx = |pels: u16| match pels {
@@ -5494,12 +5560,8 @@ fn scripts_take_the_heights_of_the_vdmx_table_when_the_font_gives_them() {
         };
         size_and_rise(
             &run(vertical),
-            edges,
-            ScriptScale::OwnShare {
-                part: 650,
-                offset: 350,
-                whole: 1000,
-            },
+            ScriptMove::LineEdges(edges),
+            ScriptScale::TwoThirds,
         )
         .1
     };
@@ -5511,22 +5573,43 @@ fn scripts_take_the_heights_of_the_vdmx_table_when_the_font_gives_them() {
 }
 
 #[test]
-fn ignores_vertical_align_on_math_runs_but_keeps_it_on_normal_math_text() {
-    let full = Length::from_half_points(24).unwrap();
-    let metrics = crate::FaceMetrics {
+fn superscripts_rise_no_higher_than_their_font_raises_them() {
+    let points = |half_points: i64| Length::from_half_points(half_points).unwrap();
+    let sup = RunProps {
+        size: Some(28),
+        vertical: Some(VerticalAlign::Superscript),
+        ..RunProps::default()
+    };
+    // At 14 pt the run loses 5 pt. A font that raises superscripts by 0.25 em gives
+    // 3.5 pt, and one that raises them by 0.5 em leaves the 5 pt.
+    let metrics = |offset| crate::FaceMetrics {
         units_per_em: 1000,
-        line_top: 1000,
-        script_top: 1000,
-        descent: 500,
+        superscript_offset: offset,
         ..crate::FaceMetrics::default()
     };
-    let edges = Edges {
-        metrics: &metrics,
-        dot: per_inch(600),
-        heights: &|_| None,
-        room: 0,
-        no_leading: crate::styles::CompatFlag::Off,
+    let rise = |offset| {
+        let cap = super::superscript_cap(&sup, &metrics(offset));
+        size_and_rise(&sup, ScriptMove::LostSize(cap), ScriptScale::TwoThirds).1
     };
+    assert_eq!(rise(250), points(7));
+    assert_eq!(rise(500), points(10));
+    // A font that does not say keeps the lost size.
+    assert_eq!(rise(0), points(10));
+    let sub = RunProps {
+        vertical: Some(VerticalAlign::Subscript),
+        ..sup
+    };
+    let cap = super::superscript_cap(&sub, &metrics(250));
+    assert_eq!(
+        size_and_rise(&sub, ScriptMove::LostSize(cap), ScriptScale::TwoThirds).1,
+        Length::from_units(-points(10).units() / 4)
+    );
+}
+
+#[test]
+fn ignores_vertical_align_on_math_runs_but_keeps_it_on_normal_math_text() {
+    let full = Length::from_half_points(24).unwrap();
+    let lost = ScriptMove::LostSize(None);
     for vertical in [VerticalAlign::Subscript, VerticalAlign::Superscript] {
         let math_run = RunProps {
             size: Some(24),
@@ -5535,14 +5618,14 @@ fn ignores_vertical_align_on_math_runs_but_keeps_it_on_normal_math_text() {
             ..RunProps::default()
         };
         assert_eq!(
-            size_and_rise(&math_run, edges, ScriptScale::Fallback),
+            size_and_rise(&math_run, lost, ScriptScale::TwoThirds),
             (full, Length::ZERO)
         );
         let normal_math = RunProps {
             math: Some(false),
             ..math_run
         };
-        let (size, rise) = size_and_rise(&normal_math, edges, ScriptScale::Fallback);
+        let (size, rise) = size_and_rise(&normal_math, lost, ScriptScale::TwoThirds);
         assert!(size < full);
         assert_ne!(rise, Length::ZERO);
     }
@@ -7413,21 +7496,21 @@ fn places_a_limit_of_normal_text_by_the_equation_math_font_under_its_limit_font(
     let (upper, lower) = (MathStep::UpperLimit(sum), MathStep::LowerLimit(sum));
     // Under `LimitFont::EquationMathFont`, a limit of normal text in a font without a `MATH`
     // table stands where a limit of a math run stands: the upper one's baseline 1250 + 250
-    // units of 12 pt above the operator's, which rises 0.13 pt onto the math axis, 76 dots of
-    // the test device rounded, and the lower one's 700 + 500 units below it, 59 dots.
+    // units of 12 pt above the operator's, 18 pt, and the lower one's 700 + 500 units below it,
+    // 14.4 pt.
     let borrowed = LimitFont::EquationMathFont;
-    assert_eq!(rise_in_text(borrowed, false, upper), hundredths(1824));
-    assert_eq!(rise_in_text(borrowed, false, lower), hundredths(-1416));
-    // Beside the operator, 1250 - 290 units above it, 11.65 pt, 49 dots.
+    assert_eq!(rise_in_text(borrowed, false, upper), hundredths(1800));
+    assert_eq!(rise_in_text(borrowed, false, lower), hundredths(-1440));
+    // Beside the operator, 1250 - 290 units above it, 11.52 pt.
     let beside = MathStep::UpperLimit(Limit {
         beside: true,
         ..sum
     });
-    assert_eq!(rise_in_text(borrowed, false, beside), hundredths(1176));
+    assert_eq!(rise_in_text(borrowed, false, beside), hundredths(1152));
     // A limit of a math run in that font takes the math font under both variants.
     let own = LimitFont::OwnFont;
-    assert_eq!(rise_in_text(own, true, upper), hundredths(1824));
-    assert_eq!(rise_in_text(borrowed, true, upper), hundredths(1824));
+    assert_eq!(rise_in_text(own, true, upper), hundredths(1800));
+    assert_eq!(rise_in_text(borrowed, true, upper), hundredths(1800));
 }
 
 #[test]
@@ -7492,11 +7575,9 @@ fn places_the_limits_of_a_display_operator_by_its_ink() {
         let face = &shaper.faces[face.0];
         (face.size, face.rise, face.math.room)
     };
-    // The limits take 8.5 pt. The operator rises 0.13 pt, until the middle of its ink, 275 units
-    // of 12 pt, lies on the math axis, 585 of 2048 units. The upper limit's baseline stands
-    // 1250 + 250 units above that, 18.13 pt, 76 dots of the test device rounded, and the lower
-    // one's 700 + 500 units below it, 14.27 pt, 59 dots, and both get the room of their ink with
-    // 1.5 pt over it.
+    // The limits take 8.5 pt. The upper one's baseline stands 1250 + 250 units of 12 pt above
+    // the operator's, 18 pt, and the lower one's 700 + 500 units below it, 14.4 pt, and both
+    // get the room of their ink with 1.5 pt over it.
     let room = MathRoom::Ink {
         leading: hundredths(150),
     };
@@ -7506,26 +7587,25 @@ fn places_the_limits_of_a_display_operator_by_its_ink() {
     };
     assert_eq!(
         limit(MathStep::UpperLimit(stacked)),
-        (hundredths(850), hundredths(1824), room)
+        (hundredths(850), hundredths(1800), room)
     );
     assert_eq!(
         limit(MathStep::LowerLimit(stacked)),
-        (hundredths(850), hundredths(-1416), room)
+        (hundredths(850), hundredths(-1440), room)
     );
     // Beside the operator, the upper limit's baseline stands 1250 - 290 units above the
-    // operator's, 11.65 pt, 49 dots, and the lower one's 700 + 200 units below it, 10.67 pt,
-    // 44 dots.
+    // operator's, 11.52 pt, and the lower one's 700 + 200 units below it, 10.8 pt.
     let beside = Limit {
         beside: true,
         ..stacked
     };
     assert_eq!(
         limit(MathStep::UpperLimit(beside)),
-        (hundredths(850), hundredths(1176), room)
+        (hundredths(850), hundredths(1152), room)
     );
     assert_eq!(
         limit(MathStep::LowerLimit(beside)),
-        (hundredths(850), hundredths(-1056), room)
+        (hundredths(850), hundredths(-1080), room)
     );
     // A script of a display keeps the room of its lines.
     assert_eq!(limit(MathStep::Superscript).2, MathRoom::Lines);
@@ -8545,7 +8625,7 @@ impl crate::Fonts for Styled {
 #[test]
 fn an_italic_complex_run_takes_the_upright_face_where_its_italic_face_lacks_the_language_script() {
     use crate::props::{BidiScript, FontRef};
-    use crate::quirks::ComplexItalicFace::UprightForLanguage;
+    use crate::quirks::ComplexItalicFace::{Italic, UprightForLanguage};
     let theme = crate::styles::Theme::default();
     let table = crate::styles::FontTable::default();
     let font = |family: &str, bold: bool, language: Option<BidiScript>, quirk| {
@@ -8580,6 +8660,8 @@ fn an_italic_complex_run_takes_the_upright_face_where_its_italic_face_lacks_the_
     );
     // The italic faces of "Sans" hold no letter of a complex script, and stay.
     assert_eq!(font("Sans", false, None, UprightForLanguage), 6);
+    // Under the other variant, every italic run keeps its italic face.
+    assert_eq!(font("Serif", true, None, Italic), 3);
 }
 
 /// Fonts whose families have no italic face: an italic run takes the upright face, which
@@ -11053,16 +11135,6 @@ fn proportional_punctuation_font_marks_punctuation_half_absent_and_skips_kerning
             };
             Some(chosen)
         }
-        fn classification(
-            &self,
-            _: f_office_fonts::FontId,
-        ) -> Option<f_office_fonts::FaceClassification> {
-            Some(f_office_fonts::FaceClassification {
-                east_asian: true,
-                ..f_office_fonts::FaceClassification::default()
-            })
-        }
-
         fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
             Some(u32::from(ch))
         }
@@ -11162,16 +11234,6 @@ fn a_character_as_wide_as_the_corner_bracket_takes_a_whole_cell() {
             chosen.metrics.east_asian = true;
             chosen.font = f_office_fonts::FontId::from_index(u32::from(family.is("Even")));
             Some(chosen)
-        }
-
-        fn classification(
-            &self,
-            _: f_office_fonts::FontId,
-        ) -> Option<f_office_fonts::FaceClassification> {
-            Some(f_office_fonts::FaceClassification {
-                east_asian: true,
-                ..f_office_fonts::FaceClassification::default()
-            })
         }
 
         fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
@@ -11758,9 +11820,15 @@ fn off_equation_size_math_runs_take_ink_room() {
 
 #[test]
 fn math_axis_shift_centers_whole_dot_box_with_device_delta_on_word_win() {
+    use crate::quirks::{BarStructureDots, FractionBarEdges};
     let dot = per_inch(600);
-    let mut win = super::ShaperSettings::base();
+    let mut win = super::ShaperSettings::base_with(|p| {
+        p.with_variant(FractionBarEdges::WholeDotsUp)
+            .with_variant(BarStructureDots::GlyphBoxes)
+    });
     win.dot = dot;
+    let mut exact = super::ShaperSettings::base();
+    exact.dot = dot;
     // Cambria Math cases: 11 pt grown '(' / '[' / '⟨', 12.5 pt (+1 device delta),
     // 6.5 pt (ceil=55 delta 0 vs round=54 delta +1), 10 pt '|' vs '⟨', and 22 pt '('.
     let em = 2048;
@@ -11777,10 +11845,15 @@ fn math_axis_shift_centers_whole_dot_box_with_device_delta_on_word_win() {
     ];
     for (n, d, ink, expected_dots) in cases {
         assert_eq!(
-            win.whole_dot_math_axis_shift(pt(n, d), ink, em),
+            win.math_axis_shift(pt(n, d), ink, em),
             dot.dots(expected_dots)
         );
     }
+    // Exact profile leaves '[' v3 unshifted.
+    assert_eq!(
+        exact.math_axis_shift(pt(11, 1), (-1452, 2622), em),
+        Length::ZERO
+    );
 }
 
 #[test]
@@ -11971,14 +12044,18 @@ fn block_substitute_is_sticky_until_primary_glyph_or_reset() {
 #[test]
 fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() {
     use crate::props::{FontRef, Limit};
-    use crate::quirks::MathShiftSize;
+    use crate::quirks::{BarStructureDots, FractionBarEdges, MathShiftSize};
 
     let (theme, table) = (
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
     );
-    let win_settings =
-        super::ShaperSettings::base_with(|p| p.with_variant(MathShiftSize::WholeDotsUp));
+    let win_settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(FractionBarEdges::WholeDotsUp)
+            .with_variant(BarStructureDots::GlyphBoxes)
+            .with_variant(MathShiftSize::WholeDotsUp)
+    });
+    let base_settings = super::ShaperSettings::base();
     let dot = win_settings.dot;
     let size = Length::from_half_points(20).unwrap();
     let ink = (-700_i64, 1250_i64);
@@ -11987,6 +12064,7 @@ fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() 
     assert_ne!(expected_exact_axis, Length::ZERO);
 
     let win = super::Shaper::new(&Operators, &theme, &table, &win_settings);
+    let base = super::Shaper::new(&Operators, &theme, &table, &base_settings);
     let font = win
         .fonts
         .face(&FamilyName::from_static("Cambria Math"), false, false)
@@ -11997,11 +12075,11 @@ fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() 
         beside: false,
     });
     let (_, win_exact) = win.limit_shift(&|| (font, em), limit, size).unwrap();
-    // Without the axis shift, the limit stands 1250 + 250 units of 10 pt above the operator.
-    let plain = Length::from_points(15).unwrap();
-    assert_eq!(win_exact - plain, expected_exact_axis);
+    let (_, base_exact) = base.limit_shift(&|| (font, em), limit, size).unwrap();
+    assert_eq!(win_exact - base_exact, expected_exact_axis);
 
     let mut win_mut = super::Shaper::new(&Operators, &theme, &table, &win_settings);
+    let mut base_mut = super::Shaper::new(&Operators, &theme, &table, &base_settings);
     let props = RunProps {
         font_ascii: Some(FontRef::Name("Cambria Math".into())),
         size: Some(20),
@@ -12012,10 +12090,15 @@ fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() 
     let op_face_win = win_mut.face(&props, true).unwrap();
     let op_win = win_mut.glyph(op_face_win, '\u{2211}').unwrap();
     assert_eq!(op_win.id, 9000);
+    let op_face_base = base_mut.face(&props, true).unwrap();
+    let op_base = base_mut.glyph(op_face_base, '\u{2211}').unwrap();
     let win_target = win_mut
         .display_upper_limit_baseline(&op_win, &props)
         .unwrap();
-    assert_eq!(win_target - plain, expected_exact_axis);
+    let base_target = base_mut
+        .display_upper_limit_baseline(&op_base, &props)
+        .unwrap();
+    assert_eq!(win_target - base_target, expected_exact_axis);
 
     // Ungrown display n-ary centering keeps exact_axis in raised + shift_rest and op_y in
     // rise + drawn_lift.
@@ -12027,7 +12110,9 @@ fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() 
         .unwrap();
     win_mut.center_ungrown_display_nary(&mut ungrown, (&old_face, &base_face), em);
     let centered = win_mut.faces[ungrown.face.0];
-    let expected_by = win_settings.whole_dot_math_axis_shift(size, ink, em);
+    let expected_by = win_settings
+        .whole_dot_math_axis_shift(size, ink, em)
+        .unwrap();
     assert_eq!(
         centered.raised + centered.math.shift_rest,
         expected_exact_axis

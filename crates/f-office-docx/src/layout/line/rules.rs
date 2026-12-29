@@ -17,6 +17,7 @@ use crate::layout::{Layout, decisions};
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
 use crate::props::{ShadingFill, Strike, Underline};
+use crate::quirks::Quirks;
 use crate::text::{Face, FaceIndex};
 
 impl Layout<'_> {
@@ -494,14 +495,14 @@ impl LineMarks {
 
     pub(super) fn flush(
         &mut self,
-        device: &Device,
+        (device, quirks): (&Device, &Quirks),
         items: &mut crate::layout::page_items::PageItems,
     ) -> Vec<RunBorderBox> {
         if let Some(entry) = self.bg_fills.take() {
             let bgs = self.take_backgrounds(device);
             items.put_fills(entry, bgs);
         }
-        items.extend(self.take_underlines(device));
+        items.extend(self.take_underlines(device, quirks));
         self.take_run_borders(device)
     }
     pub(super) fn push_background(
@@ -577,7 +578,7 @@ impl LineMarks {
     }
 
     /// Emits unified underline items for every contiguous same-style, same-baseline span.
-    pub(super) fn take_underlines(&mut self, device: &Device) -> Vec<Item> {
+    pub(super) fn take_underlines(&mut self, device: &Device, quirks: &Quirks) -> Vec<Item> {
         let mut items = Vec::new();
         let mut group: Vec<UnderlineSeg> = Vec::new();
         for item in self.underlines.drain(..) {
@@ -590,18 +591,18 @@ impl LineMarks {
                                 || prev.rise == seg.rise)
                     });
                     if !joins && !group.is_empty() {
-                        flush_underline_group(device, &group, &mut items);
+                        flush_underline_group((device, quirks), &group, &mut items);
                         group.clear();
                     }
                     group.push(seg);
                 }
                 UnderlineItem::Break => {
-                    flush_underline_group(device, &group, &mut items);
+                    flush_underline_group((device, quirks), &group, &mut items);
                     group.clear();
                 }
             }
         }
-        flush_underline_group(device, &group, &mut items);
+        flush_underline_group((device, quirks), &group, &mut items);
         items
     }
 
@@ -735,6 +736,25 @@ fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, SingleUnd
     )
 }
 
+/// The room of a contiguous underline group: the rooms of the segments at the group's lowest
+/// rise `min_rise`, weighted by their widths as [`unified_single`] weights their single lines,
+/// at the nearest dot; `None` where one of them has none.
+fn unified_room(device: &Device, group: &[UnderlineSeg], min_rise: Length) -> Option<Length> {
+    let (mut sum_w, mut sum_room) = (0_i128, 0_i128);
+    for seg in group.iter().filter(|seg| seg.rise == min_rise) {
+        let room = seg.room?;
+        let w = seg_weight(seg);
+        sum_w += w;
+        sum_room += w * i128::from(room.units());
+    }
+    if sum_w <= 0 {
+        return group.first().and_then(|seg| seg.room);
+    }
+    Some(device.snap(Length::from_units(saturated(div_round_i128(
+        sum_room, sum_w,
+    )))))
+}
+
 /// The double underline of a contiguous underline group on `baseline`: each segment at the
 /// group's lowest rise `min_rise` gives its own two lines, from its own single line, form, gap
 /// and room ([`double_lines`]). The group's upper line takes the top of theirs, its lines the
@@ -830,21 +850,40 @@ fn unified_wave(
 /// single line ([`unified_single`]), one double underline and one wave box at
 /// `baseline - min_rise` across the whole group, and merging contiguous same-color sub-spans.
 /// The double and wave underlines come from the segments' own lines ([`unified_double`],
-/// [`unified_wave`]).
-fn flush_underline_group(device: &Device, group: &[UnderlineSeg], out: &mut Vec<Item>) {
+/// [`unified_wave`]), or from the unified single line with the unified room
+/// ([`unified_room`]), as the target draws a line across runs ([`decisions::joined_underline`]).
+fn flush_underline_group(
+    (device, quirks): (&Device, &Quirks),
+    group: &[UnderlineSeg],
+    out: &mut Vec<Item>,
+) {
     let Some((first, rest)) = group.split_first() else {
         return;
     };
     let (min_rise, single) = unified_single(device, group);
     let kind = first.kind;
     let baseline = first.baseline - min_rise;
-    // quirk: JoinedUnderline::RunLines (src/quirks.rs)
-    let double = unified_double(device, group, (min_rise, baseline));
-    let wave = if is_wave(kind) {
-        unified_wave(device, group, (min_rise, baseline))
-    } else {
-        WaveLines::default()
-    };
+    let (double, wave) = decisions::joined_underline(
+        quirks,
+        (
+            || {
+                let double = unified_double(device, group, (min_rise, baseline));
+                let wave = if is_wave(kind) {
+                    unified_wave(device, group, (min_rise, baseline))
+                } else {
+                    WaveLines::default()
+                };
+                (double, wave)
+            },
+            || {
+                let room = unified_room(device, group, min_rise);
+                let line = span_rect(device, first.color, (first.span, baseline), single.line);
+                let double = DoubleLines::of_run(device, &line, (baseline, single, room));
+                let wave = WaveLines::from_double(device, double);
+                (double, wave)
+            },
+        ),
+    );
     let single = single.line;
     let mut color = first.color;
     let mut span = first.span;
@@ -901,7 +940,7 @@ impl Layout<'_> {
     /// the face `index`, may reach, from its pixel depth at the device's size where the target
     /// limits the box ([`decisions::underline_room`]).
     pub(super) fn underline_room(&self, index: FaceIndex, face: &Face) -> Option<Length> {
-        decisions::underline_room(&self.device, face.size, |pels| {
+        decisions::underline_room(&self.context.quirks, &self.device, face.size, |pels| {
             self.shaper
                 .whole_pixel_heights(index, pels)
                 .map(|(_, descent)| descent)
@@ -1564,6 +1603,7 @@ mod tests {
     use crate::layout::decisions::SingleUnderline;
     use crate::params;
     use crate::props::{Strike, Underline};
+    use crate::quirks::UnderlineForms;
     use crate::text::RunLines;
 
     /// A device of 600 dots per inch, whose dot is 0.12 pt.
@@ -1813,19 +1853,43 @@ mod tests {
     }
 
     #[test]
-    fn draws_each_kind_in_its_own_form_and_the_waves_as_single_lines() {
-        let drawn = |lines| crate::text::ShaperSettings::run_lines(lines, false);
-        let lines = |kind| drawn((Some(kind), Some(Strike::Double)));
-        let by_kind = lines(Underline::DotDash);
+    fn draws_every_kind_as_a_single_line_unless_the_target_draws_each_form() {
+        let drawn = |lines, forms| {
+            crate::text::ShaperSettings::base_with(|p| p.with_variant(forms))
+                .run_lines(lines, false)
+        };
+        let lines = |kind, forms| drawn((Some(kind), Some(Strike::Double)), forms);
+        let all_single = lines(Underline::DotDash, UnderlineForms::AllSingle);
+        assert_eq!(
+            (all_single.under, all_single.through),
+            (Underline::Single, Strike::Single)
+        );
+        let by_kind = lines(Underline::DotDash, UnderlineForms::ByKind);
         assert_eq!(
             (by_kind.under, by_kind.through),
             (Underline::DotDash, Strike::Double)
         );
-        // Waves keep their own kind, and no line stays none.
-        for wave in [Underline::Wave, Underline::WavyHeavy, Underline::WavyDouble] {
-            assert_eq!(lines(wave).under, wave);
-        }
-        assert_eq!(drawn((None, Some(Strike::None))), RunLines::default());
+        // Waves keep their own kind under ByKind and stay single under AllSingle; no line stays none.
+        assert_eq!(
+            lines(Underline::Wave, UnderlineForms::ByKind).under,
+            Underline::Wave
+        );
+        assert_eq!(
+            lines(Underline::WavyHeavy, UnderlineForms::ByKind).under,
+            Underline::WavyHeavy
+        );
+        assert_eq!(
+            lines(Underline::WavyDouble, UnderlineForms::ByKind).under,
+            Underline::WavyDouble
+        );
+        assert_eq!(
+            lines(Underline::WavyDouble, UnderlineForms::AllSingle).under,
+            Underline::Single
+        );
+        assert_eq!(
+            drawn((None, Some(Strike::None)), UnderlineForms::ByKind),
+            RunLines::default()
+        );
     }
 
     #[test]

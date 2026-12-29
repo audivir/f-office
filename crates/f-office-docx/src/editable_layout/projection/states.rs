@@ -203,7 +203,7 @@ pub(super) fn raw_children(
     for &child in nodes {
         let entry = waiting;
         if accepting {
-            waiting = crate::revisions::deletion_after(doc, child, entry);
+            waiting = crate::revisions::deletion_after(doc, child, settings, entry);
         }
         if let Some(key) = doc.key(child) {
             let raw = RawChild {

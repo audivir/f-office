@@ -144,14 +144,15 @@ fn fills_each_part_of_a_merged_cell_open_over_a_split_row_where_asked() {
         p.with_variant(SplitRowFills::EachPart)
             .with_variant(MergedCellFill::FirstCell)
     });
-    // The fill's edges lie on the nearest dots.
-    let dot = |twips: i64| target.0.snap(Length::from_twips(twips).unwrap()).units();
     let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
     assert_eq!(lines_per_page(&list, 'q'), [63, 37]);
-    assert_eq!(union(spans_of(&list, 0, 0xD9)), [(dot(1440), dot(14240))]);
+    assert_eq!(
+        union(spans_of(&list, 0, 0xD9)),
+        [(twips(1440), twips(14240))]
+    );
     assert_eq!(
         union(spans_of(&list, 1, 0xD9)),
-        [(dot(1440), dot(1440 + 38 * 200))]
+        [(twips(1440), twips(1440 + 38 * 200))]
     );
 }
 

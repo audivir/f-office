@@ -2552,8 +2552,9 @@ impl<'a> Layout<'a> {
         let stamped = self.stamp_pages_with_chrome(count);
         self.output.pages = stamped.pages;
         self.output.page_sources = stamped.sources;
-        // quirk: ShapeShadows::Picture (src/quirks.rs)
-        shadow::trim_effect_pictures(&mut self.output.pages);
+        if decisions::shape_shadow(&self.context.quirks, || ()).is_some() {
+            shadow::trim_effect_pictures(&mut self.output.pages);
+        }
         self.output.placed.extend(stamped.lines);
         let header_prefixes = stamped.prefixes;
         self.print_markup();

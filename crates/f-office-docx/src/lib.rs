@@ -2814,18 +2814,20 @@ pub(crate) fn read_styles_and_theme(
         }
         _ => Styles::without_part(),
     };
-    link_and_refer_styles(settings, &mut styles);
+    link_and_refer_styles(reading.settings, settings, &mut styles);
     Ok((styles, theme))
 }
 
 /// Gives `styles`, the styles that a document's styles part gives, or the defaults of a document
 /// without one, the default paragraph style of Word's own template when the settings `settings`
-/// link the styles to the template, and the references of
+/// link the styles to the template and the target `reader` follows that, and the references of
 /// paragraph and run properties that the target resolves.
-pub(crate) fn link_and_refer_styles(settings: &Settings, styles: &mut Styles) {
-    ReaderSettings::link_template_styles(settings.template_styles, styles);
-    // quirk: ParagraphStyleReference::ParagraphStyle (src/quirks.rs)
-    styles.refer_only_paragraph_styles();
-    // quirk: RunStyleReference::CharacterStyle (src/quirks.rs)
-    styles.refer_runs_only_to_character_styles();
+pub(crate) fn link_and_refer_styles(
+    reader: ReaderSettings,
+    settings: &Settings,
+    styles: &mut Styles,
+) {
+    reader.link_template_styles(settings.template_styles, styles);
+    reader.refer_paragraphs(styles);
+    reader.refer_runs(styles);
 }

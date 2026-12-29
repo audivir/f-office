@@ -1098,8 +1098,10 @@ impl Layout<'_> {
         let opening = shape.grid.opening_line(index, place.edges.above);
         let outline = (top, bottom + bottoms);
         let closing = (opening, OutlineEnd::of_row(shape, index));
-        // quirk: SpacedOutlineOrder::RowTopFirst (src/quirks.rs)
-        self.table_outline(shape, (index, slots), outline, closing, OutlinePart::Head);
+        let (head, rest) = OutlinePart::around_cells(&self.context.quirks);
+        if let Some(head) = head {
+            self.table_outline(shape, (index, slots), outline, closing, head);
+        }
         let lines_from = self.items.len();
         // The bottom lines below the row round a half dot by the rests at its end.
         self.table_twips.row_end = end.filter(|_| slots.iter().all(|slot| slot.gaps.is_none()));
@@ -1122,7 +1124,7 @@ impl Layout<'_> {
             (place.top, place.inner, bottom),
             closed,
         );
-        self.table_outline(shape, (index, slots), outline, closing, OutlinePart::Rest);
+        self.table_outline(shape, (index, slots), outline, closing, rest);
         bottoms
     }
 
@@ -1736,7 +1738,7 @@ impl Layout<'_> {
         let previous = self.previous.take();
         let next_style = self.cell_next_style(slot);
         let after = previous
-            .filter(super::super::paragraph::Previous::keeps_after_at_cell_end)
+            .filter(|p| p.keeps_after_at_cell_end(&self.context.quirks))
             .filter(|p| !p.drops_after_before(next_style))
             .map_or(Length::ZERO, |p| p.after);
         self.end_cell_lines(slot, lines, after);
@@ -2087,7 +2089,7 @@ pub(super) fn cell_fills(
 ) -> (Vec<Vec<Item>>, Vec<(usize, Item)>) {
     let mut fills = Vec::with_capacity(slots.len());
     let mut under = Vec::new();
-    let edge = |place| decisions::fill_row_edge(place, &snap);
+    let edge = |place| decisions::fill_row_edge(quirks, place, &snap);
     for (index, slot) in slots.iter().enumerate() {
         let mut own = Vec::new();
         let Some(shading) = cell_fill(slot) else {
@@ -2100,7 +2102,7 @@ pub(super) fn cell_fills(
             (top, inner),
         ));
         let (left, right) = slot.fill(quirks);
-        let to = edge(fill_bottom(slot, (bottom, end)));
+        let to = edge(fill_bottom(slot, quirks, (bottom, end)));
         let fill = shading_fill_item((left, from, right - left, to - from), shading);
         if slot.merged_above() {
             under.push((slot.first, fill));
@@ -2115,12 +2117,16 @@ pub(super) fn cell_fills(
 
 /// Where the fill of the cell `slot` ends, in a row whose content ends at `bottom` and which
 /// ends at `end`, the next row's top, below its cells' bottom lines and the spacing below them:
-/// at `end` for a cell that a merged region goes on from into the next row, since
-/// such a region in a table with cell spacing is one box, and at `bottom` for every other cell. Without cell
+/// at `end` for a cell that a merged region goes on from into the next row, where the target
+/// draws such a region in a table with cell spacing as one box
+/// ([`decisions::spaced_merge_one_box`]), and at `bottom` for every other cell. Without cell
 /// spacing, `end` is `bottom`.
-fn fill_bottom(slot: &Slot, (bottom, end): (Length, Length)) -> Length {
-    // quirk: SpacedMergeBox::OneBox (src/quirks.rs)
-    if slot.merged_below { end } else { bottom }
+fn fill_bottom(slot: &Slot, quirks: &Quirks, (bottom, end): (Length, Length)) -> Length {
+    if slot.merged_below && decisions::spaced_merge_one_box(quirks) {
+        end
+    } else {
+        bottom
+    }
 }
 
 /// The drawn fill of a cell, or `None` for no fill. A white fill is drawn too: it covers

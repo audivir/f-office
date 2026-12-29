@@ -270,8 +270,8 @@ fn custom_mark(apart: bool) -> String {
 /// The links of the PDF of a document with an empty paragraph and one paragraph of 24 points
 /// before, which holds a footnote reference with the custom mark `abcd`, in a run of its own
 /// where `apart` says so, in a bookmark and a `NOTEREF` field that links to that bookmark,
-/// with the height of the document's first page.
-fn note_link_boxes(apart: bool) -> (Vec<PdfLink>, f_office_units::Length) {
+/// where the quirk `LinkBoxes` takes `variant`; with the height of the document's first page.
+fn note_link_boxes(variant: &str, apart: bool) -> (Vec<PdfLink>, f_office_units::Length) {
     let mark = custom_mark(apart);
     let body = paragraph("")
         + &paragraph(
@@ -297,9 +297,11 @@ fn note_link_boxes(apart: bool) -> (Vec<PdfLink>, f_office_units::Length) {
         )
         .zip()
         .unwrap();
-    let document = Document::open(&docx, &carlito(), &Options::base())
-        .unwrap()
-        .value;
+    let options = Options {
+        overrides: Options::base().overrides.with_quirk("LinkBoxes", variant),
+        ..Options::base()
+    };
+    let document = Document::open(&docx, &carlito(), &options).unwrap().value;
     let height = document.page_size(0).unwrap().1;
     (crate::suite::pdf_navigation(&document).links, height)
 }
@@ -313,41 +315,72 @@ fn destination(link: &PdfLink) -> PdfDestination {
     }
 }
 
-/// Asserts that the destination of each of `places` lies on whole points from the left and the foot
-/// of its page, `height` high.
-fn assert_whole_points(places: &[PdfLink], height: f_office_units::Length) {
-    for to in places.iter().map(destination) {
-        let rests = [to.left.unwrap(), height - to.top.unwrap()]
-            .map(|at| at.units() % f_office_units::Length::UNITS_PER_POINT);
-        assert_eq!(rests, [0, 0], "{to:?}");
-    }
+/// Checks the box `place` of a link of [`note_link_boxes`] where the quirk `LinkBoxes` takes
+/// `LayoutPlaces` against the box `glyph` of the same link where it takes `GlyphEdges`, on a
+/// page `height` high.
+fn assert_box_over_layout_places(glyph: &PdfLink, place: &PdfLink, height: f_office_units::Length) {
+    let point = f_office_units::Length::UNITS_PER_POINT;
+    let before = f_office_units::Length::from_points(24).unwrap();
+    // The box reaches up over the paragraph's space before, down to the same foot.
+    assert_eq!(place.rect.y, glyph.rect.y - before);
+    assert_eq!(
+        place.rect.y + place.rect.height,
+        glyph.rect.y + glyph.rect.height
+    );
+    // It starts about 2.25 points before the glyph.
+    let ahead = glyph.rect.x - place.rect.x;
+    assert!(
+        ahead.units() > 2 * point && ahead.units() < 5 * point / 2,
+        "{ahead:?}"
+    );
+    // Its destination lies on whole points from the page's left and foot.
+    let to = destination(place);
+    let (left, top) = (to.left.unwrap(), to.top.unwrap());
+    assert_eq!(left.units() % point, 0, "{left:?}");
+    assert_eq!((height - top).units() % point, 0, "{top:?}");
 }
 
 #[test]
-fn boxes_links_over_their_layout_places_and_sends_them_to_whole_points() {
-    let point = f_office_units::Length::UNITS_PER_POINT;
-    let (places, height) = note_link_boxes(false);
-    // The box of the custom mark, which covers its first letter alone, and the box of the field's
-    // result, its one digit with the two pads either way. Both reach up over the paragraph's space
-    // before of 24 points, down to one foot.
-    assert_eq!(places.len(), 2, "{places:?}");
-    let (mark, result) = (&places[0], &places[1]);
-    assert!(mark.rect.height.units() > 24 * point, "{mark:?}");
-    assert_whole_points(&places, height);
-    assert_eq!(mark.rect.y, result.rect.y);
-    assert_eq!(mark.rect.height, result.rect.height);
+fn boxes_links_over_their_layout_places_and_sends_them_to_whole_points_where_the_quirk_says() {
+    let (glyphs, _) = note_link_boxes("GlyphEdges", false);
+    let (places, height) = note_link_boxes("LayoutPlaces", false);
+    // The box of the custom mark and the box of the field's result.
+    assert_eq!(
+        (glyphs.len(), places.len()),
+        (2, 2),
+        "{glyphs:?} {places:?}"
+    );
+    for (glyph, place) in glyphs.iter().zip(&places) {
+        assert_box_over_layout_places(glyph, place, height);
+    }
+    // The box of the custom mark covers its first letter alone, and the result's box its one
+    // digit with the two pads either way.
+    assert!(
+        places[0].rect.width < glyphs[0].rect.width,
+        "{places:?} {glyphs:?}"
+    );
+    assert!(
+        places[1].rect.width > glyphs[1].rect.width,
+        "{places:?} {glyphs:?}"
+    );
     // The field's link goes to the bookmark at the reference, on the reference's line.
-    let (note, reference) = (destination(mark), destination(result));
+    let (note, reference) = (destination(&places[0]), destination(&places[1]));
     assert_eq!((note.page, reference.page), (0, 0));
-    assert!(reference.left.unwrap() <= mark.rect.x, "{reference:?}");
+    assert!(reference.left.unwrap() <= places[0].rect.x, "{reference:?}");
 }
 
 #[test]
 fn leaves_out_the_link_of_a_reference_whose_custom_mark_a_later_run_gives() {
-    let (apart, _) = note_link_boxes(true);
-    let (together, _) = note_link_boxes(false);
-    // The reference, whose own run shows nothing, has no box; the field's result has its box as
-    // with the mark in the reference's run.
-    assert_eq!((apart.len(), together.len()), (1, 2), "{apart:?}");
-    assert_eq!(apart[0].rect, together[1].rect);
+    for variant in ["GlyphEdges", "LayoutPlaces"] {
+        let (apart, _) = note_link_boxes(variant, true);
+        let (together, _) = note_link_boxes(variant, false);
+        // The reference, whose own run shows nothing, has no box; the field's result has its
+        // box as with the mark in the reference's run.
+        assert_eq!(
+            (apart.len(), together.len()),
+            (1, 2),
+            "{variant}: {apart:?}"
+        );
+        assert_eq!(apart[0].rect, together[1].rect, "{variant}");
+    }
 }

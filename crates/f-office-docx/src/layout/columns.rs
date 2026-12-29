@@ -274,14 +274,14 @@ impl Layout<'_> {
     }
 
     /// Paints the lines between the text columns of the section on the page being filled, as
-    /// its columns end there, where the section asks for them (`w:sep`).
+    /// its columns end there, where the section asks for them (`w:sep`) and the target draws
+    /// them ([`decisions::column_separators`]).
     pub(super) fn paint_column_separators(&mut self) {
         if !self.section.columns.separator || self.columns.len() < 2 || self.story.is_some() {
             return;
         }
-        // quirk: ColumnSeparator::SpaceMiddle (src/quirks.rs)
-        let lines = self.separator_lines();
-        self.items.extend(lines);
+        let lines = decisions::column_separators(&self.context.quirks, || self.separator_lines());
+        self.items.extend(lines.into_iter().flatten());
     }
 
     /// The lines between the text columns of the page being filled: one in each space between
@@ -539,8 +539,9 @@ impl Layout<'_> {
     /// takes its first line in any case; the last column need not hold the space after of its
     /// last paragraph below the limit, and that space takes the next section no lower than the
     /// limit.
-    /// On the last page of a section that starts on an earlier page, the columns share the text
-    /// from its first paragraph that starts on it in the same way, with the page's top as their top;
+    /// Where the target balances the last page of a section that starts on an earlier page
+    /// (`decisions::balanced_last_page`), the columns of that page share the text from its
+    /// first paragraph that starts on it in the same way, with the page's top as their top;
     /// the lines before that paragraph stay in the first column, and the pages before stay as
     /// they fill.
     /// Whether the current section's multi-column blocks balance before a continuous section break
@@ -571,8 +572,8 @@ impl Layout<'_> {
         let section_mark = self.mark();
         let count = i64::try_from(self.columns.len()).unwrap_or(1);
         if count >= 2 {
-            // quirk: LastPageBalance::LastPage (src/quirks.rs)
-            self.page_marks = Some(PageMarks::default());
+            self.page_marks =
+                decisions::balanced_last_page(&self.context.quirks, PageMarks::default());
         }
         let below_text = self.plain_blocks(blocks, next, BlockStart::default(), kind);
         let marks = self.page_marks.take();
@@ -640,8 +641,8 @@ impl Layout<'_> {
         let start_mark = self.mark();
         let count = i64::try_from(self.columns.len()).unwrap_or(1);
         if count >= 2 {
-            // quirk: LastPageBalance::LastPage (src/quirks.rs)
-            self.page_marks = Some(PageMarks::default());
+            self.page_marks =
+                decisions::balanced_last_page(&self.context.quirks, PageMarks::default());
         }
         self.flow_endnotes_from(notes, (0, BlockStart::default()));
         let marks = self.page_marks.take();
@@ -963,8 +964,7 @@ impl Layout<'_> {
         if self.new_page_space == super::NewPageSpace::Goes {
             let new_page = self.output.pages.len() != page;
             let at_page_top = self.column_top <= self.page_top(page);
-            // quirk: ColumnTopSpace::GoesAtPageTop (src/quirks.rs)
-            if new_page || at_page_top {
+            if new_page || decisions::column_top_space_goes(&self.context.quirks, at_page_top) {
                 return Length::ZERO;
             }
         }
@@ -1479,7 +1479,8 @@ impl Layout<'_> {
 
 /// The columns of `section`, as the left edge and the width of each in the order of the text,
 /// equal columns with the width that the target's `quirks` give
-/// ([`decisions::equal_column_width`]). The columns of a right-to-left section lie at the mirrors
+/// ([`decisions::equal_column_width`]). Where the target mirrors them
+/// ([`decisions::mirrored_columns`]), the columns of a right-to-left section lie at the mirrors
 /// of their places across the text area.
 pub(super) fn areas(section: &Section, quirks: &Quirks) -> Vec<(Length, Length)> {
     let width = section.width - section.left - section.right;
@@ -1490,9 +1491,11 @@ pub(super) fn areas(section: &Section, quirks: &Quirks) -> Vec<(Length, Length)>
         return areas;
     }
     let right = section.left + width;
-    // quirk: RightToLeftSectionColumns::FromRight (src/quirks.rs)
-    areas
-        .iter()
-        .map(|&(left, column)| (section.left + right - left - column, column))
-        .collect()
+    decisions::mirrored_columns(quirks, || {
+        areas
+            .iter()
+            .map(|&(left, column)| (section.left + right - left - column, column))
+            .collect()
+    })
+    .unwrap_or(areas)
 }

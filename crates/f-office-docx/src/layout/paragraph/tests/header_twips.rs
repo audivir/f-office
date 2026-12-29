@@ -74,6 +74,19 @@ fn moves_body_lines_on_half_a_dot_up_below_a_header_distance_held_above_its_plac
 }
 
 #[test]
+fn moves_header_lines_on_half_a_dot_down_below_a_header_distance_held_below_its_place() {
+    // 726 twips is 148,684.8 of 1/4,096 pt, held 0.2 below its place: a line on half a dot
+    // takes the dot down the page; in the header, that is not the dot that a place without a
+    // rest takes.
+    let moved = moves(726);
+    assert!(
+        moved.iter().all(|&dots| dots == 0 || dots == 1),
+        "{moved:?}"
+    );
+    assert!(moved[..HEADER.len()].contains(&1), "{moved:?}");
+}
+
+#[test]
 fn keeps_every_line_below_a_header_distance_of_whole_4096ths() {
     // 720 twips is 147,456 of 1/4,096 pt, which leaves no rest: every line takes the dot that a
     // place without a rest takes.

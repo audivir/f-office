@@ -4,7 +4,10 @@
 use f_office_units::Length;
 
 use super::{ColumnEdges, Device};
-use crate::quirks::{AlignedEnds, DeviceAdvance, SpacedLastGlyph};
+use crate::quirks::{
+    AlignedEnds, DeviceAdvance, RightToLeftEndSpaceObject, RightToLeftLineEdge,
+    RightToLeftTrailingSpaceEnd, SpacedLastGlyph,
+};
 
 impl Device {
     /// The last visible glyph of a filled justified line, `last`, when the device can move it
@@ -66,13 +69,17 @@ impl Device {
         }
     }
 
-    /// Snaps `right` and `inset` on their own under `RightToLeftLineEdge::FromColumnRight`.
-    fn right_to_left_snapped(self, right: Length, inset: Length) -> (Length, Length) {
+    /// Snaps `right` and `inset` on their own under `RightToLeftLineEdge::FromColumnRight`, or
+    /// returns `None` under `AsAligned`.
+    fn right_to_left_snapped(self, right: Length, inset: Length) -> Option<(Length, Length)> {
         // quirk: RightToLeftLineEdge::FromColumnRight (src/quirks.rs)
-        (
-            self.snap(self.line_start(right)),
-            self.snap(self.line_start(inset)),
-        )
+        match self.quirks.right_to_left_line_edge {
+            RightToLeftLineEdge::FromColumnRight => Some((
+                self.snap(self.line_start(right)),
+                self.snap(self.line_start(inset)),
+            )),
+            RightToLeftLineEdge::AsAligned => None,
+        }
     }
 
     /// The dot of the right edge of the space of a start-aligned right-to-left line whose start
@@ -87,9 +94,10 @@ impl Device {
         column: Option<ColumnEdges>,
         column_left: Length,
     ) -> Length {
-        if let Some(column) = column {
-            let (right, inset) =
-                self.right_to_left_snapped(column_left + column.width, column.inset);
+        if let Some(column) = column
+            && let Some((right, inset)) =
+                self.right_to_left_snapped(column_left + column.width, column.inset)
+        {
             return right - inset;
         }
         self.aligned_edge((start, width), column)
@@ -107,12 +115,42 @@ impl Device {
         column: Option<ColumnEdges>,
         column_left: Length,
     ) -> Length {
-        if let Some(column) = column {
-            let (right, reach) =
-                self.right_to_left_snapped(column_left + column.width, column.inset + width);
+        if let Some(column) = column
+            && let Some((right, reach)) =
+                self.right_to_left_snapped(column_left + column.width, column.inset + width)
+        {
             return right - reach;
         }
         start
+    }
+
+    /// Whether the right-to-left text of a line ends at its visual right on the nearest dot of
+    /// its exact end when a space at the end of its paragraph follows it in reading order, as
+    /// when the paragraph mark follows it: under `RightToLeftTrailingSpaceEnd::NearestDot`, on
+    /// a line that is not `centered`. Else it ends where the device's steps put the space.
+    #[must_use]
+    pub const fn ends_right_to_left_before_trailing_space_on_dot(self, centered: bool) -> bool {
+        // quirk: RightToLeftTrailingSpaceEnd (src/quirks.rs)
+        !centered
+            && matches!(
+                self.quirks.right_to_left_trailing_space_end,
+                RightToLeftTrailingSpaceEnd::NearestDot
+            )
+    }
+
+    /// Whether the PDF writer writes the spaces at the end of a line of a right-to-left
+    /// paragraph at the line's left, first in the text object of its leftmost glyph, after the
+    /// face's space that marks where the line's steps end
+    /// (`RightToLeftEndSpaceObject::LeftmostObject`), where the leftmost glyph is right-to-left
+    /// text and the last of the line's text in reading order and the spaces follow it in its
+    /// face. Else they lie at the line's right, after its other pieces (`AfterLine`).
+    #[must_use]
+    pub const fn writes_left_end_spaces(self) -> bool {
+        // quirk: RightToLeftEndSpaceObject (src/quirks.rs)
+        matches!(
+            self.quirks.right_to_left_end_space_object,
+            RightToLeftEndSpaceObject::LeftmostObject
+        )
     }
 
     /// The dot of a tab stop at the visual right edge of a right-to-left stretch whose exact
@@ -124,20 +162,22 @@ impl Device {
     /// back to `self.snap(read)` otherwise.
     #[must_use]
     pub fn right_to_left_tab_stop(self, read: Length, anchor: Option<(Length, Length)>) -> Length {
-        if let Some((column_right, x_shift)) = anchor {
-            let (right, tab_inset) =
-                self.right_to_left_snapped(column_right, column_right - (read - x_shift));
+        if let Some((column_right, x_shift)) = anchor
+            && let Some((right, tab_inset)) =
+                self.right_to_left_snapped(column_right, column_right - (read - x_shift))
+        {
             return right - tab_inset;
         }
         self.snap(read)
     }
 
     /// How far a last right-to-left line's exact start shifts when its `inset` from the column's
-    /// right edge snaps on its own under `RightToLeftLineEdge::FromColumnRight`.
+    /// right edge snaps on its own under `RightToLeftLineEdge::FromColumnRight`, zero under
+    /// `AsAligned`.
     #[must_use]
     pub fn right_to_left_inset_shift(self, inset: Length) -> Length {
-        let (_, snapped) = self.right_to_left_snapped(Length::ZERO, inset);
-        inset - snapped
+        self.right_to_left_snapped(Length::ZERO, inset)
+            .map_or(Length::ZERO, |(_, snapped)| inset - snapped)
     }
 }
 
@@ -146,7 +186,30 @@ mod tests {
     use f_office_units::Length;
 
     use crate::grid::Device;
-    use crate::quirks::{LineStartHalves, RightToLeftLineEdge};
+    use crate::quirks::{
+        LineStartHalves, RightToLeftEndSpaceObject, RightToLeftLineEdge,
+        RightToLeftTrailingSpaceEnd,
+    };
+
+    #[test]
+    fn ends_right_to_left_text_before_a_trailing_space_on_a_dot_off_centered_lines() {
+        let mut device = Device::per_inch(600).unwrap();
+        device.quirks.right_to_left_trailing_space_end = RightToLeftTrailingSpaceEnd::NearestDot;
+        assert!(device.ends_right_to_left_before_trailing_space_on_dot(false));
+        assert!(!device.ends_right_to_left_before_trailing_space_on_dot(true));
+        device.quirks.right_to_left_trailing_space_end = RightToLeftTrailingSpaceEnd::StepsPlace;
+        assert!(!device.ends_right_to_left_before_trailing_space_on_dot(false));
+        assert!(!device.ends_right_to_left_before_trailing_space_on_dot(true));
+    }
+
+    #[test]
+    fn writes_left_end_spaces_in_the_leftmost_object_only_under_that_variant() {
+        let mut device = Device::per_inch(600).unwrap();
+        device.quirks.right_to_left_end_space_object = RightToLeftEndSpaceObject::LeftmostObject;
+        assert!(device.writes_left_end_spaces());
+        device.quirks.right_to_left_end_space_object = RightToLeftEndSpaceObject::AfterLine;
+        assert!(!device.writes_left_end_spaces());
+    }
 
     #[test]
     fn snaps_right_to_left_last_line_inset_under_from_column_right() {
@@ -169,6 +232,10 @@ mod tests {
             device.right_to_left_inset_shift(inset_726),
             inset_726 - dot * 303
         );
+        // Under AsAligned, the inset does not snap separately.
+        let mut plain = device;
+        plain.quirks.right_to_left_line_edge = RightToLeftLineEdge::AsAligned;
+        assert_eq!(plain.right_to_left_inset_shift(inset_726), Length::ZERO);
     }
 
     #[test]
@@ -210,6 +277,14 @@ mod tests {
             device.right_to_left_far_edge((start_11907, w_11907), Some(col_11907), ml),
             dot * 701
         );
+
+        // Under AsAligned, the far edge falls back to `start`.
+        let mut plain = device;
+        plain.quirks.right_to_left_line_edge = RightToLeftLineEdge::AsAligned;
+        assert_eq!(
+            plain.right_to_left_far_edge((start_a4, w_a4), Some(col_a4), ml),
+            start_a4
+        );
     }
 
     #[test]
@@ -232,7 +307,17 @@ mod tests {
                 dot * 4061
             );
         }
-        // Without an anchor, falls back to `device.snap(read)`.
+        // Without an anchor or under AsAligned, falls back to `device.snap(read)`.
         assert_eq!(device.right_to_left_tab_stop(exact_tab, None), dot * 4060);
+        let mut plain = device;
+        plain.quirks.right_to_left_line_edge = RightToLeftLineEdge::AsAligned;
+        assert_eq!(
+            plain.right_to_left_tab_stop(exact_tab + dot, Some((col_right, dot))),
+            dot * 4061
+        );
+        assert_eq!(
+            plain.right_to_left_tab_stop(exact_tab, Some((col_right, Length::ZERO))),
+            dot * 4060
+        );
     }
 }

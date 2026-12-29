@@ -67,10 +67,9 @@ fn draws_a_dotted_box_as_dashes_with_whole_corner_pieces_where_the_target_does()
         panic!("{solid:?}")
     };
     // A line of 3 pt, 12.5 dots, is drawn 12 dots wide. The side lines run from the top line's
-    // top to within a dot of the bottom line's bottom, which lies on dots of its own.
+    // top to the bottom line's bottom.
     assert_eq!([left.2, top.3, bottom.3, right.2], [12; 4]);
-    assert_eq!(left.1, top.1);
-    assert!((left.1 + left.3 - bottom.1 - bottom.3).abs() <= 1);
+    assert_eq!((left.1, left.1 + left.3), (top.1, bottom.1 + bottom.3));
     let mut expected = Vec::new();
     // The top and bottom lines: a dash of one width and a gap of one width from the left end.
     for line in [top, bottom] {
@@ -79,11 +78,11 @@ fn draws_a_dotted_box_as_dashes_with_whole_corner_pieces_where_the_target_does()
         }
     }
     // Each side line: a corner piece as high as the top line, its dashes from below it, and a
-    // corner piece from the bottom line's top to the side line's end.
+    // corner piece as high as the bottom line.
     for line in [left, right] {
         expected.push((line.0, top.1, line.2, top.3));
         expected.extend(side_dashes(&[1, 1], line, (top.1 + top.3, bottom.1)));
-        expected.push((line.0, bottom.1, line.2, line.1 + line.3 - bottom.1));
+        expected.push((line.0, bottom.1, line.2, bottom.3));
     }
     expected.sort_unstable();
     assert_eq!(boxed(&sides, ParagraphBorderDashes::BoxPieces), expected);
@@ -224,8 +223,7 @@ fn draws_a_small_gap_box_as_dashes_fixed_to_the_page_with_whole_corner_squares()
         for (a, z) in page_dashes((top.1 + top.3, bottom.1), line.2) {
             expected.push((line.0, a, line.2, z - a));
         }
-        // The last corner piece ends where the side line ends.
-        expected.push((line.0, bottom.1, line.2, line.1 + line.3 - bottom.1));
+        expected.push((line.0, bottom.1, line.2, bottom.3));
     }
     expected.sort_unstable();
     assert_eq!(small_gap_box(SmallGapBorders::PageDashes), expected);

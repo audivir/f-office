@@ -249,7 +249,7 @@ impl Formats {
                     parts::read_with(&doc, (&name, root), &mut reading, Styles::read)
                 },
             );
-            crate::link_and_refer_styles(&context.settings, &mut styles);
+            crate::link_and_refer_styles(context.reader, &context.settings, &mut styles);
             styles
         } else {
             context.styles.clone()

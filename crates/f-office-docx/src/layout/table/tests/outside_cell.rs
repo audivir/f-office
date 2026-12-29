@@ -128,10 +128,7 @@ fn keeps_the_lines_after_the_table_out_of_the_wrap() {
     let drawing = outside(("column", 0), ("page", 190), (50, 30), SQUARE_WRAP);
     let moved = moves(&body(&drawing, (1, 0)), 14, "abcwx");
     assert_eq!(moved[..4], [(0, 0); 4]);
-    // The line at the wrap edge starts on the edge's own dot.
-    let (across, down) = moved[4];
-    assert!((across - 50 * Length::UNITS_PER_POINT).abs() <= crate::grid::DOT / 2);
-    assert_eq!(down, 0);
+    assert_eq!(moved[4], (Length::from_points(50).unwrap().units(), 0));
 }
 
 #[test]

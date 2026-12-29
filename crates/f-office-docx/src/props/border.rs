@@ -765,7 +765,7 @@ impl LineStyleName {
 
 /// A style of `ST_Border` that a target can draw on a page border's side as a row of pieces,
 /// small pictures of the side's color with masks of one bit a pixel
-/// (`PicturePageBorders::Pieces`).
+/// ([`BorderStyles::draws_pieces`](crate::reader::settings::BorderStyles::draws_pieces)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum PieceStyle {
@@ -1268,11 +1268,11 @@ pub(crate) fn read_table_border(reader: &mut PartReader, side: NodeId) -> Option
 /// Reads one side of a table's or a cell's borders, as [`read_border`] does, with the dashes,
 /// shadow flag, piece style and depth of its style.
 fn read_table_line(reader: &mut PartReader, side: NodeId) -> Option<Border> {
-    // quirk: PicturePageBorders::Pieces (src/quirks.rs)
-    if let Some(style) = reader
-        .doc
-        .attribute(side, Some(W), "val")
-        .and_then(PieceStyle::of_name)
+    if reader.border_styles().draws_pieces()
+        && let Some(style) = reader
+            .doc
+            .attribute(side, Some(W), "val")
+            .and_then(PieceStyle::of_name)
     {
         let eighths = u32::try_from(reader.whole_number(side, "sz").unwrap_or(0)).unwrap_or(0);
         let line = Length::from_eighth_points(i64::from(eighths))?;

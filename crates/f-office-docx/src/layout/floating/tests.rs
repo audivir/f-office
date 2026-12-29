@@ -760,24 +760,29 @@ fn puts_a_rectangular_wrap_polygon_on_whole_twip_corners() {
             "<w:p>{EXACT_18}<w:r>{}</w:r><w:r><w:t>x</w:t></w:r></w:p>",
             shape.drawing()
         );
-        let target = crate::layout::testing::target_at(600, |p| p.with_variant(place));
-        let dot = target.0.dots(1).units();
+        let target = on_base_with(|p| p.with_variant(place));
         let pass = pass_with(&body, (NORMAL, None), None, Numbering::default(), target);
-        find(&pass.list, 'x').1 / dot
+        find(&pass.list, 'x').1
     };
+    let twip = Length::UNITS_PER_TWIP;
     // Column left is 1,440 twips (72 pt) and `distR = 0` on `AnchoredShape`.
     // Case 1: `pos_x = -258` twips (`-163,830` EMU), `cx = 2,161` twips (`1,372,235` EMU),
     // `poly_right = 21,590`: `Exact` places the right edge at `1,440 - 258 + 2,160 = 3,342`
-    // twips, on dot 1,393, and `TwipCorners` at `3,341` twips, on dot 1,392.
+    // twips (1 twip right of `TwipCorners` at `3,341` twips).
     let narrow_exact = start_x(PolygonPlace::Exact, -163_830, 1_372_235, 21_590);
     let narrow_twip = start_x(PolygonPlace::TwipCorners, -163_830, 1_372_235, 21_590);
-    assert_eq!((narrow_exact, narrow_twip), (1_393, 1_392));
+    assert_eq!(narrow_twip, 3_341 * twip);
+    assert_eq!(narrow_exact - narrow_twip, twip);
 
     // Case 2: fractional-twip width `cx = 1,458,978` EMU (`2,297.60` twips, read as `2,297`
     // twips on `on_base_with`), `pos_x = -25` twips, `poly_right = 21,684`: `TwipCorners`
-    // truncates `2,297 * 21,684 / 21,600` to `2,305` twips (`3,720` twips total, 1,550 dots).
+    // truncates `2,297 * 21,684 / 21,600` to `2,305` twips (`3,720` twips total), while `Exact`
+    // keeps the fractional share (`+1,184` half-EMUs = `+0.93` twips).
+    let wide_exact = start_x(PolygonPlace::Exact, -15_935, 1_458_978, 21_684);
     let wide_twip = start_x(PolygonPlace::TwipCorners, -15_935, 1_458_978, 21_684);
-    assert_eq!(wide_twip, 1_550);
+    assert_eq!(wide_twip, 3_720 * twip);
+    assert!(wide_exact > wide_twip);
+    assert!(wide_exact - wide_twip < twip);
 }
 
 /// A through wrap on the drawing's left side only, whose polygon's left edge runs from its top
@@ -3006,16 +3011,18 @@ fn effect_shape_top(mode: u32, centered: bool, top: i64, rule: AlignedEffectTop)
 
 #[test]
 fn lies_the_top_of_an_effect_extent_below_a_drawing_aligned_across_in_older_modes() {
-    use AlignedEffectTop::AllDrawings;
+    use AlignedEffectTop::{AllDrawings, VmlShadows};
     let top = 19_050;
     let shift = Length::from_emus(top).unwrap().units();
     // In modes below 15, a drawing aligned across and placed down by an offset lies the top of
-    // its effect extent lower; in mode 15 or placed across by an offset, it keeps its place.
+    // its effect extent lower; in mode 15, placed across by an offset or only for VML shadows,
+    // it keeps its place.
     let cases = [
         (14, true, AllDrawings, shift),
         (12, true, AllDrawings, shift),
         (15, true, AllDrawings, 0),
         (14, false, AllDrawings, 0),
+        (14, true, VmlShadows, 0),
     ];
     for (mode, centered, rule, moved) in cases {
         let with = effect_shape_top(mode, centered, top, rule);
@@ -3072,7 +3079,7 @@ fn shape_corner(items: &[f_office_paint::Item]) -> Option<(i64, i64)> {
 
 #[test]
 fn aligns_a_floating_vml_drawing_as_its_pixel_box_where_the_target_does() {
-    use VmlAlignedBox::PixelBox;
+    use VmlAlignedBox::{PixelBox, Side};
     let margin = crate::params::DEFAULT_MARGIN.units() / Length::UNITS_PER_TWIP;
     let (page_width, page_height) = crate::params::DEFAULT_PAGE_SIZE;
     let span = |page: Length| page.units() / Length::UNITS_PER_TWIP - 2 * margin;
@@ -3093,10 +3100,16 @@ fn aligns_a_floating_vml_drawing_as_its_pixel_box_where_the_target_does() {
         aligned_vml_rectangle(side, Align::Start, PixelBox),
         (margin, margin)
     );
+    // Without the rule, the rectangle takes the box across alone, from its look's room, and its
+    // side down.
+    assert_eq!(
+        aligned_vml_rectangle(side, Align::Center, Side),
+        (centered(across, boxed), centered(down, side))
+    );
     // A side of whole pixels is its own box.
     assert_eq!(
-        aligned_vml_rectangle(boxed, Align::Center, PixelBox),
-        (centered(across, boxed), centered(down, boxed))
+        aligned_vml_rectangle(9_030, Align::Center, PixelBox),
+        aligned_vml_rectangle(9_030, Align::Center, Side)
     );
 }
 

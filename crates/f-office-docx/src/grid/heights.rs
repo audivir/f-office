@@ -8,8 +8,8 @@ use super::Device;
 use crate::props::LineSpacing;
 use crate::quirks::{
     AtLeastSpaceAfter, BorderRoomBaseline, CellSpaceAfter, DroppedSpaceBox, ExactBaseline,
-    ExactBoxLength, ExactFifthHalves, GridPitchUnit, LineHeightUnit, LowMultipleBaseline,
-    LowSpaceAfter, MultipleBaseline, SpaceBeforeAscent, TwipLengthUnit,
+    ExactBoxLength, ExactFifthHalves, ExactSpacedBottom, GridPitchUnit, LineHeightUnit,
+    LowMultipleBaseline, LowSpaceAfter, MultipleBaseline, SpaceBeforeAscent, TwipLengthUnit,
 };
 
 /// Where the baseline of a line below single spacing goes, from a dot of its box
@@ -237,6 +237,18 @@ impl Device {
             TwipLengthUnit::HalfEmus => None,
             // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
             TwipLengthUnit::Nearest4096ths => Some(value),
+        }
+    }
+
+    /// The kind `kind` of a line of exact height that ends its paragraph with its space after
+    /// following it, where the page rounds the parts of such a line's bottom on their own
+    /// (`ExactSpacedBottom::PartsRounded`). `None` where it rounds their sum.
+    #[must_use]
+    pub fn spaced_exact_bottom<T>(self, kind: T) -> Option<T> {
+        match self.quirks.exact_spaced_bottom {
+            ExactSpacedBottom::SumRounded => None,
+            // quirk: ExactSpacedBottom::PartsRounded (src/quirks.rs)
+            ExactSpacedBottom::PartsRounded => Some(kind),
         }
     }
 

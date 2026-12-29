@@ -12,10 +12,24 @@ use crate::props::{
 };
 use crate::styles::FullWidthSpacing;
 
+/// How a superscript or subscript moves: the variant of the quirk `ScriptPlacement`
+/// (`src/quirks.rs`) that the target's profile names, with what it needs.
+#[derive(Clone, Copy)]
+pub(super) enum ScriptMove<'a> {
+    /// By the size that it loses, a superscript no higher than the cap, if any
+    /// (`ScriptPlacement::LostSize`).
+    LostSize(Option<Length>),
+    /// To the edges of its line (`ScriptPlacement::AlignsLineEdges`).
+    LineEdges(Edges<'a>),
+}
+
 /// How large a superscript or subscript is: the variant of the quirk `ScriptSize`
 /// (`src/quirks.rs`), with the share of the run's size that the font gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ScriptScale {
+    /// Two thirds of the run's size, rounded down to whole half-points
+    /// (`ScriptSize::TwoThirds`).
+    TwoThirds,
     /// [`crate::params::SCRIPT_FALLBACK_SIZE`] of the run's size, to the nearest half-point:
     /// the font's own script values are not used (`ScriptSize::FaceValues`).
     Fallback,
@@ -65,6 +79,7 @@ impl ScriptScale {
     /// offset lies below [`crate::params::SCRIPT_FALLBACK_OFFSET_MIN`] of the run's size.
     pub(super) fn falls_back(self, full: Length) -> bool {
         match self {
+            Self::TwoThirds => false,
             Self::Fallback => true,
             Self::OwnShare {
                 part,
@@ -83,6 +98,10 @@ impl ScriptScale {
     /// The size of a script of a run of the size `full`.
     pub(super) fn size(self, full: Length) -> Length {
         match self {
+            Self::TwoThirds => {
+                let (part, whole) = crate::params::SCRIPT_SIZE;
+                whole_half_points((full * part).div_toward_zero(whole))
+            }
             Self::Fallback => {
                 let (part, whole) = crate::params::SCRIPT_FALLBACK_SIZE;
                 nearest_half_points(full, part, whole)
@@ -174,7 +193,7 @@ impl Edges<'_> {
 /// The size of the glyphs and the rise of their baseline, a script's size as `scale` gives it.
 pub(super) fn size_and_rise(
     props: &RunProps,
-    edges: Edges<'_>,
+    how: ScriptMove<'_>,
     scale: ScriptScale,
 ) -> (Length, Length) {
     let full = full_size(props);
@@ -189,12 +208,20 @@ pub(super) fn size_and_rise(
     // A superscript rises by the size that it loses, but no higher than its font raises
     // superscripts, and a subscript drops by a quarter of that size.
     let lost = full - small;
-    let rise = match vertical {
+    let rise = match (vertical, how) {
+        (Some(VerticalAlign::Superscript), ScriptMove::LostSize(cap)) => {
+            cap.map_or(lost, |cap| lost.min(cap))
+        }
+        (Some(VerticalAlign::Subscript), ScriptMove::LostSize(_)) => {
+            -lost.div_round(crate::params::SUBSCRIPT_DROP_PARTS)
+        }
         // A superscript in a font whose own script values are not used meets the top of its
         // line with no cap by the font's offset, the top of the font no higher than its em; the
         // top of a font made for East Asian text is its em, so its superscript rises by the size
         // that it loses.
-        Some(VerticalAlign::Superscript) if scale.falls_back(full) => {
+        (Some(VerticalAlign::Superscript), ScriptMove::LineEdges(edges))
+            if scale.falls_back(full) =>
+        {
             if edges.metrics.east_asian {
                 lost
             } else {
@@ -202,13 +229,15 @@ pub(super) fn size_and_rise(
             }
         }
         // quirk: ScriptPlacement::AlignsLineEdges (src/quirks.rs)
-        Some(VerticalAlign::Superscript) => {
+        (Some(VerticalAlign::Superscript), ScriptMove::LineEdges(edges)) => {
             let m = edges.metrics;
             let rise = edges.top(full, edges.superscript_gap()) - edges.top(small, 0);
             capped(rise, m.superscript_offset, m, full)
         }
-        Some(VerticalAlign::Subscript) => -edge_drop(edges, scale, full, small),
-        Some(VerticalAlign::Baseline) | None => Length::ZERO,
+        (Some(VerticalAlign::Subscript), ScriptMove::LineEdges(edges)) => {
+            -edge_drop(edges, scale, full, small)
+        }
+        (Some(VerticalAlign::Baseline) | None, _) => Length::ZERO,
     };
     let size = match vertical {
         Some(VerticalAlign::Superscript | VerticalAlign::Subscript) => small,
@@ -231,6 +260,7 @@ pub(super) fn size_and_rise(
 fn edge_drop(edges: Edges<'_>, scale: ScriptScale, full: Length, small: Length) -> Length {
     let m = edges.metrics;
     let edges = match scale {
+        ScriptScale::TwoThirds => Edges { room: 0, ..edges },
         ScriptScale::Fallback | ScriptScale::OwnShare { .. } => edges,
     };
     let drop = edges.bottom(full) - edges.bottom(small);
@@ -406,6 +436,15 @@ fn capped(distance: Length, offset: i16, metrics: &FaceMetrics, full: Length) ->
     } else {
         distance
     }
+}
+
+/// How high the font of a run raises a superscript at the run's full size (`OS/2`
+/// `ySuperscriptYOffset`), or `None` when the font does not say.
+pub(super) fn superscript_cap(props: &RunProps, metrics: &FaceMetrics) -> Option<Length> {
+    let offset = i64::from(metrics.superscript_offset);
+    let em = i64::from(metrics.units_per_em);
+    // quirk: SuperscriptRise::RoundsToNearest (src/quirks.rs)
+    (offset > 0 && em > 0).then(|| (full_size(props) * offset).div_round(em))
 }
 
 /// Makes the characters of a run wider or narrower by a percentage of their width (`w:w`).

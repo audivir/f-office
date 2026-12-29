@@ -343,6 +343,10 @@ pub enum Feature {
     /// as an operator or holds a break (`m:box` with `m:opEmu` or `m:brk`). Its content is laid
     /// out in a row, without the structure's marks and places.
     MathStructure,
+    /// A double strike through a run's text that is on (`w:dstrike`): a target whose quirk
+    /// `UnderlineForms` is `AllSingle` draws it as a single strike. One warning for each
+    /// paragraph whose text shows it, for each part that sets it.
+    DoubleStrike,
     /// An emphasis mark of a run's text (`w:em` other than `none`), or two lines in one or text
     /// turned in its line (`w:eastAsianLayout` with `w:combine` or `w:vert` on): the text is
     /// laid out in its line without them. One warning for each paragraph whose text shows it, for each part that sets it.
@@ -383,6 +387,12 @@ pub enum Feature {
     /// differ, which make them the inside and outside indents of mirrored pages: the left
     /// indent stays on the left of every page. One warning for each such paragraph.
     MirrorIndents,
+    /// A right indent that moves to the section's grid of characters (`w:adjustRightInd`, on by
+    /// default, in a paragraph on the grid of a section whose `w:docGrid` is of the type
+    /// `linesAndChars`): the right indent stays as set. One warning for each such paragraph,
+    /// with the part that sets `w:adjustRightInd`, or the main document's where no layer sets
+    /// it.
+    GridRightIndent,
     /// A frame of the body that overlaps an earlier frame of its page in the layout, where one
     /// of the two must not overlap other frames (`w:suppressOverlap` on): Word moves it, and it
     /// stays at its own place. One warning for each such frame, with the part that sets
@@ -493,7 +503,7 @@ impl GroupTransform {
 impl Feature {
     /// Every feature, in the order of their declaration, each kind once: a feature that says
     /// what is not drawn takes its first value, such as [`GroupTransform::Turn`].
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 41] = [
         Self::VmlGeometry,
         Self::VmlRotation,
         Self::VmlPictureColors,
@@ -502,6 +512,7 @@ impl Feature {
         Self::TextEffect,
         Self::TextOutlineFill,
         Self::MathStructure,
+        Self::DoubleStrike,
         Self::EastAsianLayout,
         Self::AutoHyphenation,
         Self::SectionTextDirection,
@@ -511,6 +522,7 @@ impl Feature {
         Self::ParagraphTextDirection,
         Self::TurnedTextBox,
         Self::MirrorIndents,
+        Self::GridRightIndent,
         Self::FrameOverlap,
         Self::TextBoxTightWrap,
         Self::RowAlignment,
@@ -547,6 +559,7 @@ impl Feature {
             Self::TextEffect => "text-effect-not-supported",
             Self::TextOutlineFill => "text-outline-fill-not-supported",
             Self::MathStructure => "math-structure-not-supported",
+            Self::DoubleStrike => "double-strike-not-supported",
             Self::EastAsianLayout => "east-asian-layout-not-supported",
             Self::AutoHyphenation => "auto-hyphenation-not-supported",
             Self::SectionTextDirection => "section-text-direction-not-supported",
@@ -556,6 +569,7 @@ impl Feature {
             Self::ParagraphTextDirection => "paragraph-text-direction-not-supported",
             Self::TurnedTextBox => "turned-text-box-not-supported",
             Self::MirrorIndents => "mirror-indents-not-supported",
+            Self::GridRightIndent => "grid-right-indent-not-supported",
             Self::FrameOverlap => "frame-overlap-not-supported",
             Self::TextBoxTightWrap => "text-box-tight-wrap-not-supported",
             Self::RowAlignment => "row-alignment-not-supported",
@@ -622,6 +636,10 @@ impl fmt::Display for Feature {
                 "a structure of an equation such as a radical, an accent or a matrix is not \
                  supported, and its content is laid out in a row"
             }
+            Self::DoubleStrike => {
+                "a double strike through text is not supported on a target that does not draw \
+                 its own form, and it is drawn as a single strike"
+            }
             Self::EastAsianLayout => {
                 "an emphasis mark, two lines in one or text turned in its line is not supported, \
                  and the text is laid out in its line without them"
@@ -655,6 +673,9 @@ impl fmt::Display for Feature {
             }
             Self::MirrorIndents => {
                 "mirroring indents is not supported, and the left indent stays on the left"
+            }
+            Self::GridRightIndent => {
+                "moving a right indent to the grid is not supported, and it stays as set"
             }
             Self::FrameOverlap => {
                 "keeping frames apart is not supported, and a frame stays over the other"
@@ -875,7 +896,12 @@ pub enum ChartReason {
     /// A series of the line group has no properties (`c:spPr`) in a chart that names a chart
     /// style (`c:style`), which is not supported.
     ChartStyle,
-    /// A series' line has a stroke that the target does not draw: a flat or square cap, a miter or bevel join, or a dash of
+    /// A series of the line or scatter group is smoothed (`c:smooth`), which the target does not
+    /// draw (`ChartSmoothLines::Unknown`).
+    SmoothLines,
+    /// A series' line has a stroke that the target does not draw: under
+    /// `ChartLineStrokes::Unknown` no width that reads, caps or joins that are not written round,
+    /// or a dash; under `StyleRound` a flat or square cap, a miter or bevel join, or a dash of
     /// its own (`a:custDash`).
     LineLook,
     /// The one chart group is scatter points (`c:scatterChart`), which the target does not draw
@@ -1654,6 +1680,7 @@ impl fmt::Display for ChartReason {
             Self::ChartStyle => {
                 "of lines in the look of a chart style other than style 2 that it names"
             }
+            Self::SmoothLines => "of smoothed lines",
             Self::LineLook => "of lines without a width, round caps and round joins",
             Self::Scatter => "of scatter points on this target",
             Self::ScatterStyle => "of scatter points in a style other than lines and markers",

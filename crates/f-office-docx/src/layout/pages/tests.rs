@@ -450,7 +450,9 @@ fn single_sides(space: u32) -> String {
 /// A target that puts a page border's outer edges on its dots of 0.12 pt with the space from
 /// the page rounded down and the margins in fixed-point points.
 fn floor_edges_target() -> crate::profile::testing::Machine {
-    crate::profile::testing::Machine::Word
+    target_where(|quirks| {
+        quirks.page_border_edges == crate::quirks::PageBorderEdges::FloorAndFixedPoint
+    })
 }
 
 #[test]
@@ -651,7 +653,9 @@ fn runs_the_top_and_the_bottom_over_a_side_of_other_lines() {
 /// The rectangles of a page border whose top and bottom are of the style `across` and whose
 /// left and right are of the style `down`, each at 3 pt, on a target that draws sides of pieces.
 fn mixed_side_rects(across: &str, down: &str) -> Vec<([i64; 4], u8)> {
-    let pieces = crate::profile::testing::Machine::Word;
+    let pieces = target_where(|quirks| {
+        quirks.picture_page_borders == crate::quirks::PicturePageBorders::Pieces
+    });
     let sides = ["top", "left", "bottom", "right"]
         .map(|side| {
             let style = if side == "top" || side == "bottom" {
@@ -759,8 +763,12 @@ fn lays_a_side_of_several_lines_measured_from_the_text_out_from_its_inner_dot() 
 /// point, on the first page of a Letter document with margins of one inch whose header and
 /// footer, each two lines exactly 20 pt high, lie `distance` twips from the page's edges where
 /// the section shows them (`shown`), with a border of single lines of 1 pt 4 pt from the text and
-/// the settings `settings`.
-fn surround_sides(settings: &str, shown: (bool, bool), distance: u32) -> (i64, i64) {
+/// the settings `settings`, laid out with the quirk `PageBorderSurround` `variant`.
+fn surround_sides(
+    (settings, variant): (&str, &str),
+    shown: (bool, bool),
+    distance: u32,
+) -> (i64, i64) {
     let lines = |label: &str| {
         let line = format!(
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>{label}</w:t></w:r></w:p>"#
@@ -789,6 +797,7 @@ fn surround_sides(settings: &str, shown: (bool, bool), distance: u32) -> (i64, i
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
+        overrides: crate::profile::testing::overrides().with_quirk("PageBorderSurround", variant),
         ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -824,19 +833,39 @@ fn surrounds_the_header_and_the_footer_unless_the_settings_put_them_outside_the_
     let header = "<w:bordersDoNotSurroundHeader/>";
     let both = "<w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter/>";
     let parts = (true, true);
+    // At the margins: 5 pt above 72 pt and below 720 pt, whatever the settings say.
+    near(surround_sides((both, "Margins"), parts, 720), (6700, 72500));
     // Around the header and the footer: 5 pt above 36 pt and below 756 pt.
-    near(surround_sides(none, parts, 720), (3100, 76100));
+    near(
+        surround_sides((none, "Surrounds"), parts, 720),
+        (3100, 76100),
+    );
     // Outside the border, the header moves the top side to 5 pt above the body's top at 76 pt,
     // and the footer the bottom side to 5 pt below the body's end at 716 pt.
-    near(surround_sides(header, parts, 720), (7100, 76100));
-    near(surround_sides(both, parts, 720), (7100, 72100));
-    // A page without a header or a footer keeps the margins, 5 pt above 72 pt and below 720 pt; one with a header only surrounds
+    near(
+        surround_sides((header, "Surrounds"), parts, 720),
+        (7100, 76100),
+    );
+    near(
+        surround_sides((both, "Surrounds"), parts, 720),
+        (7100, 72100),
+    );
+    // A page without a header or a footer keeps the margins; one with a header only surrounds
     // the header.
-    near(surround_sides(none, (false, false), 720), (6700, 72500));
-    near(surround_sides(none, (true, false), 720), (3100, 72500));
+    near(
+        surround_sides((none, "Surrounds"), (false, false), 720),
+        (6700, 72500),
+    );
+    near(
+        surround_sides((none, "Surrounds"), (true, false), 720),
+        (3100, 72500),
+    );
     // Distances of 90 pt, larger than the margins, move the sides in to 5 pt above 90 pt and
     // below 702 pt.
-    near(surround_sides(none, parts, 1800), (8500, 70700));
+    near(
+        surround_sides((none, "Surrounds"), parts, 1800),
+        (8500, 70700),
+    );
 }
 
 #[test]
@@ -1024,8 +1053,9 @@ fn keeps_a_body_drawing_above_the_footnotes_found_on_its_page_where_the_body_are
 }
 
 /// The baseline of the body's character `a`, the one line of a section whose `w:vAlign` is
-/// `align`, with a footnote referenced from that line when `note` holds.
-fn aligned_line(align: &str, note: bool) -> i64 {
+/// `align`, with a footnote referenced from that line when `note` holds, under the variant
+/// `variant` of `AlignmentWithNotes`.
+fn aligned_line(align: &str, note: bool, variant: &str) -> i64 {
     let footnote = r#"<w:footnote w:id="1"><w:p><w:r><w:t>n</w:t></w:r></w:p></w:footnote>"#;
     let reference = if note {
         r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#
@@ -1042,6 +1072,7 @@ fn aligned_line(align: &str, note: bool) -> i64 {
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
+        overrides: crate::profile::testing::overrides().with_quirk("AlignmentWithNotes", variant),
         ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1051,19 +1082,28 @@ fn aligned_line(align: &str, note: bool) -> i64 {
 }
 
 #[test]
-fn keeps_a_centered_page_with_a_footnote_at_the_top() {
-    let top = aligned_line("top", false);
-    assert_eq!(aligned_line("top", true), top);
+fn keeps_a_centered_page_with_a_footnote_at_the_top_where_the_target_does() {
+    // Without a footnote, both variants center the line: it lies below the line of a page
+    // whose section is top-aligned.
+    let top = aligned_line("top", false, "AlignsPage");
+    for variant in ["AlignsPage", "TopWithNotes"] {
+        assert!(aligned_line("center", false, variant) > top, "{variant}");
+        assert!(aligned_line("bottom", false, variant) > top, "{variant}");
+    }
+    // With a footnote, the plain reading centers the line in the room above the footnote, and
+    // Word's variant keeps it at the top margin.
+    let top_with_note = aligned_line("top", true, "AlignsPage");
+    assert_eq!(top_with_note, top);
     for align in ["center", "bottom"] {
-        assert!(aligned_line(align, false) > top, "{align}");
-        // With a footnote, the line stays at the top margin.
-        assert_eq!(aligned_line(align, true), top, "{align}");
+        assert!(aligned_line(align, true, "AlignsPage") > top, "{align}");
+        assert_eq!(aligned_line(align, true, "TopWithNotes"), top, "{align}");
     }
 }
 
 /// The baselines in half-EMUs of the characters `a`, `b` and `c`, the three lines of a section
-/// whose `w:vAlign` is `align` on a page whose room below them is not whole dots.
-fn aligned_baselines(align: &str) -> Vec<i64> {
+/// whose `w:vAlign` is `align` on a page whose room below them is not whole dots, under the
+/// variant `variant` of `AlignedPageLines`.
+fn aligned_baselines(align: &str, variant: &str) -> Vec<i64> {
     let body = format!(
         r#"{}{}{}<w:sectPr><w:pgSz w:w="12240" w:h="15843"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1441" w:left="1440"/><w:vAlign w:val="{align}"/></w:sectPr>"#,
         p("a"),
@@ -1073,7 +1113,7 @@ fn aligned_baselines(align: &str) -> Vec<i64> {
     let bytes = docx(&body).plain_styles().zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::Overrides::default(),
+        overrides: crate::profile::Overrides::default().with_quirk("AlignedPageLines", variant),
         ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1094,22 +1134,26 @@ fn aligned_baselines(align: &str) -> Vec<i64> {
     baselines
 }
 
+/// Asserts that the three lines of a page aligned by `align` keep one place off the dots when
+/// the page moves as one, and that laid out at its move each line takes the dot of its own
+/// moved place, within a dot of its place when the page moves as one.
+fn assert_laid_out_at_move(align: &str) {
+    let dot = crate::grid::DOT;
+    let moved = aligned_baselines(align, "MovedAsBlock");
+    let laid = aligned_baselines(align, "FromAlignedTop");
+    assert_eq!((moved.len(), laid.len()), (3, 3), "{align}");
+    let off = moved[0].rem_euclid(dot);
+    assert_ne!(off, 0, "{align}");
+    assert!(moved.iter().all(|y| y.rem_euclid(dot) == off), "{align}");
+    assert!(laid.iter().all(|y| y.rem_euclid(dot) == 0), "{align}");
+    let near = |(moved, laid): (&i64, &i64)| (moved - laid).abs() < dot;
+    assert!(moved.iter().zip(&laid).all(near), "{align}");
+}
+
 #[test]
-fn lays_out_a_centered_page_at_its_move() {
-    // Laid out at its move, each line takes the dot of its own moved place.
-    let top = aligned_baselines("top");
-    for align in ["center", "bottom"] {
-        let laid = aligned_baselines(align);
-        assert_eq!(laid.len(), 3, "{align}");
-        assert!(
-            laid.iter().all(|y| y.rem_euclid(crate::grid::DOT) == 0),
-            "{align}"
-        );
-        assert!(
-            laid.iter().zip(&top).all(|(moved, at)| moved > at),
-            "{align}"
-        );
-    }
+fn lays_out_a_centered_page_at_its_move_where_the_target_does() {
+    assert_laid_out_at_move("center");
+    assert_laid_out_at_move("bottom");
 }
 
 #[test]
@@ -1516,7 +1560,12 @@ fn continuation_table_row_below_header_wrap_keeps_page_top_border() {
     assert_eq!(p2_first.2, p1_first.2);
 }
 
-fn valign_layout(body: &str, footnotes: Option<&str>, mode: u32) -> crate::DisplayList {
+fn valign_layout(
+    body: &str,
+    footnotes: Option<&str>,
+    mode: u32,
+    variant: &str,
+) -> crate::DisplayList {
     let settings = format!(
         r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
     );
@@ -1533,6 +1582,7 @@ fn valign_layout(body: &str, footnotes: Option<&str>, mode: u32) -> crate::Displ
     let bytes = doc.zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
+        overrides: crate::profile::testing::overrides().with_quirk("AlignmentWithNotes", variant),
         ..crate::Options::base()
     };
     crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1551,11 +1601,13 @@ fn vertically_justifies_blocks_with_valign_both() {
         ),
         None,
         15,
+        "TopWithNotes",
     );
     let one = valign_layout(
         &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"),
         None,
         15,
+        "TopWithNotes",
     );
     assert_eq!(find(&one, 'a').2, find(&top_only, 'a').2);
 
@@ -1566,6 +1618,7 @@ fn vertically_justifies_blocks_with_valign_both() {
         ),
         None,
         15,
+        "TopWithNotes",
     );
     let ya = find(&three, 'a').2;
     let yb = find(&three, 'b').2;
@@ -1585,6 +1638,7 @@ fn vertically_justifies_blocks_with_valign_both() {
         &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{tbl}<w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"),
         None,
         15,
+        "TopWithNotes",
     );
     let yx = find(&with_tbl, 'x').2;
     let yy = find(&with_tbl, 'y').2;
@@ -1609,21 +1663,46 @@ fn aligns_beneath_text_footnotes_and_mode_dependent_both_notes() {
             pos = pos,
         )
     };
-    let top_list = valign_layout(&body("top", "beneathText"), Some(fn_xml), 15);
+    let top_list = valign_layout(
+        &body("top", "beneathText"),
+        Some(fn_xml),
+        15,
+        "TopWithNotes",
+    );
     let top_a = find(&top_list, 'a').2;
     let top_n = find(&top_list, 'n').2;
 
     // Center + beneathText aligns body and footnote together in mode 15 and mode 12 (mode 12 sits
     // half notes_height lower since it does not double-subtract notes_height).
-    let c15 = valign_layout(&body("center", "beneathText"), Some(fn_xml), 15);
-    let c12 = valign_layout(&body("center", "beneathText"), Some(fn_xml), 12);
+    let c15 = valign_layout(
+        &body("center", "beneathText"),
+        Some(fn_xml),
+        15,
+        "TopWithNotes",
+    );
+    let c12 = valign_layout(
+        &body("center", "beneathText"),
+        Some(fn_xml),
+        12,
+        "TopWithNotes",
+    );
     assert!(find(&c15, 'a').2 > top_a + 400);
     assert_eq!(find(&c15, 'n').2 - find(&c15, 'a').2, top_n - top_a);
     assert!(find(&c12, 'a').2 > find(&c15, 'a').2);
 
     // Both + pageBottom justifies in mode 15, stays at top in mode 14 under TopWithNotes.
-    let b15 = valign_layout(&body("both", "pageBottom"), Some(fn_xml), 15);
-    let b14 = valign_layout(&body("both", "pageBottom"), Some(fn_xml), 14);
+    let b15 = valign_layout(
+        &body("both", "pageBottom"),
+        Some(fn_xml),
+        15,
+        "TopWithNotes",
+    );
+    let b14 = valign_layout(
+        &body("both", "pageBottom"),
+        Some(fn_xml),
+        14,
+        "TopWithNotes",
+    );
     assert!(find(&b15, 'b').2 > find(&top_list, 'b').2 + 1000);
     assert_eq!(find(&b14, 'b').2, find(&top_list, 'b').2);
 }
@@ -1681,11 +1760,13 @@ fn centers_floating_shape_with_body() {
         &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"),
         None,
         15,
+        "TopWithNotes",
     );
     let with_box = valign_layout(
         &format!("<w:p><w:r><w:t>a</w:t></w:r>{box_xml}</w:p>{sect}"),
         None,
         15,
+        "TopWithNotes",
     );
     // Tall floating box lowers the content bottom, so 'a' shifts less than without the box, and
     // 'q' inside the box shifts down with 'a' rather than staying near the top margin.

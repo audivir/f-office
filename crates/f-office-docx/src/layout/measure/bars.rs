@@ -100,7 +100,8 @@ fn end(
         ),
         BarSide::Bottom => (low - rise - lengths.gap, (Length::ZERO, lengths.room)),
     };
-    // quirk: InkRoomShift::Exact (src/quirks.rs)
+    let snapped = device.snap(top);
+    let top = snapped + device.ink_room_rest(top - snapped);
     let drawn = decisions::bar_drawn(
         quirks,
         &device,
@@ -239,15 +240,13 @@ mod tests {
     fn draws_a_bar_on_the_dots_from_the_boxes_of_the_glyphs_of_its_base() {
         let device = on_base_with(Clone::clone).0;
         // The top of the underbar under the glyph of `ch` at 10 pt in the layout and as the
-        // device draws it.
-        let tops = |ch: char| {
+        // device draws it, with the quirk `variant`.
+        let tops = |ch: char, variant: BarStructureDots| {
             let base = format!(r#"<m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>{ch}</m:t></m:r>"#);
-            let (drawn, _) = bars_on(&bar("bot", &base), |p| {
-                p.with_variant(BarStructureDots::GlyphBoxes)
-            });
+            let (drawn, _) = bars_on(&bar("bot", &base), |p| p.with_variant(variant));
             drawn.first().map(|bar| (bar.top, bar.drawn_top))
         };
-        let under = |ch| tops(ch).map(|(_, drawn)| drawn);
+        let under = |ch, variant| tops(ch, variant).map(|(_, drawn)| drawn);
         // Both glyphs have ink to 30 units below their baseline, 1.25 dots of the base device at
         // 10 pt (41.67 dots). In whole dots at 42 dots to the em, the tall glyph's box has its top
         // 29 dots up (700 units, 29.4 dots) and is 31 dots high (730 units, 30.66 dots), so its
@@ -255,27 +254,47 @@ mod tests {
         // dots) and is 18 dots high (430 units, 18.06 dots), so its bottom is 1 dot down. The gap
         // of 100 units at 10.08 pt, the size in whole dots up, is 4.2 dots, so 4: the bar under the
         // tall glyph has its top 6 dots down, one dot below the bar under the short glyph.
-        assert_eq!(under(SHALLOW_TALL), Some(device.dots(-6)));
-        assert_eq!(under(SHALLOW_SHORT), Some(device.dots(-5)));
+        let boxes = BarStructureDots::GlyphBoxes;
+        assert_eq!(under(SHALLOW_TALL, boxes), Some(device.dots(-6)));
+        assert_eq!(under(SHALLOW_SHORT, boxes), Some(device.dots(-5)));
+        // From the exact ink, both bars stand the gap, 4.17 dots, below the same bottom: at 5.42
+        // dots down, so 5.
+        let exact = BarStructureDots::Exact;
+        assert_eq!(under(SHALLOW_TALL, exact), Some(device.dots(-5)));
+        assert_eq!(under(SHALLOW_SHORT, exact), Some(device.dots(-5)));
         // In the layout, which gives the line its room, each bar keeps that place.
         for ch in [SHALLOW_TALL, SHALLOW_SHORT] {
-            let top = tops(ch).map(|(top, _)| top).unwrap();
-            assert!((top - device.dots(-5)).units().abs() < device.dots(1).units());
+            for variant in [boxes, exact] {
+                assert_eq!(tops(ch, variant).map(|(top, _)| top), Some(device.dots(-5)));
+            }
         }
     }
 
     #[test]
     fn keeps_exact_bar_edge_for_line_room_under_ink_room_shift_exact() {
+        use crate::quirks::InkRoomShift;
+
         let device = on_base_with(Clone::clone).0;
-        let base =
-            format!(r#"<m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>{SHALLOW_SHORT}</m:t></m:r>"#);
-        let (drawn, _) = bars_on(&bar("bot", &base), Clone::clone);
-        let (top, drawn_top) = drawn.first().map(|bar| (bar.top, bar.drawn_top)).unwrap();
-        // The layout top stays at the exact unsnapped edge (-5.42 dots = -33,020 half-EMUs) while
-        // the drawn top stays on whole dots (-5 dots).
-        let snapped = device.dots(-5);
-        assert_eq!(drawn_top, snapped);
-        assert_ne!(top, snapped);
-        assert!((top - snapped).units().abs() < device.dots(1).units());
+        let top_for = |dots: BarStructureDots, shift: InkRoomShift| {
+            let base = format!(
+                r#"<m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>{SHALLOW_SHORT}</m:t></m:r>"#
+            );
+            let (drawn, _) = bars_on(&bar("bot", &base), |p| {
+                p.with_variant(dots).with_variant(shift)
+            });
+            drawn.first().map(|bar| (bar.top, bar.drawn_top))
+        };
+        let snapped = top_for(BarStructureDots::Exact, InkRoomShift::Drawn);
+        let exact = top_for(BarStructureDots::GlyphBoxes, InkRoomShift::Exact);
+        // Under Drawn, the layout top rounds to whole dots (-5 dots).
+        // Under Exact with GlyphBoxes, the layout top stays at the exact unsnapped
+        // edge (-5.42 dots = -33,020 half-EMUs) while drawn_top stays on whole dots (-5 dots).
+        assert_eq!(snapped, Some((device.dots(-5), device.dots(-5))));
+        let (Some((exact_top, exact_drawn)), Some((snapped_top, _))) = (exact, snapped) else {
+            panic!("missing bars");
+        };
+        assert_eq!(exact_drawn, device.dots(-5));
+        assert_ne!(exact_top, snapped_top);
+        assert!((exact_top - snapped_top).units().abs() < device.dots(1).units());
     }
 }

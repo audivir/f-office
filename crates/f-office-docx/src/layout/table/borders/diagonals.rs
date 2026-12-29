@@ -17,7 +17,7 @@ use f_office_paint::{FillRule, Group, GroupPlaces, Item, Opacity, PathCommand, P
 use f_office_units::{Edges, Length};
 
 use super::super::merges::Open;
-use super::super::{Diagonals, MergeAbove, Shape, Slot};
+use super::super::{Diagonals, MergeAbove, Shape, Slot, width};
 use super::{CellSide, LinePart, RowTop, ShadedBox, has_shadow_or_space};
 use crate::layout::paragraph::box_corners::Band;
 use crate::layout::{Layout, decisions};
@@ -36,11 +36,17 @@ impl Layout<'_> {
             } else {
                 room
             };
-            let b = Self::shaded_box(&slot.box_lines, ShadedBox::Cell);
-            let snapped = place.snapped(&self.device);
-            let bands = self.cell_box_bands(&snapped, &b);
-            let left = bands[1].as_ref().map_or(snapped.left, Band::inner_edge);
-            let right = bands[3].as_ref().map_or(snapped.right, Band::inner_edge);
+            let b = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
+            let (left, right) = if decisions::spaced_box_corner_squares(&self.context.quirks) {
+                let snapped = place.snapped(&self.device);
+                let bands = self.cell_box_bands(&snapped, &b);
+                (
+                    bands[1].as_ref().map_or(snapped.left, Band::inner_edge),
+                    bands[3].as_ref().map_or(snapped.right, Band::inner_edge),
+                )
+            } else {
+                (place.left + width(b.left), place.right - width(b.right))
+            };
             return (left.min(right), left.max(right));
         }
         let (left_side, left_center, right_side, right_center) = if slot.left <= slot.right {
@@ -99,13 +105,17 @@ impl Layout<'_> {
             } else {
                 room
             };
-            let b = Self::shaded_box(&slot.box_lines, ShadedBox::Cell);
-            let snapped = place.snapped(&self.device);
-            let bands = self.cell_box_bands(&snapped, &b);
-            (
-                bands[0].as_ref().map_or(snapped.top, Band::inner_edge),
-                bands[2].as_ref().map_or(snapped.bottom, Band::inner_edge),
-            )
+            let b = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
+            if decisions::spaced_box_corner_squares(&self.context.quirks) {
+                let snapped = place.snapped(&self.device);
+                let bands = self.cell_box_bands(&snapped, &b);
+                (
+                    bands[0].as_ref().map_or(snapped.top, Band::inner_edge),
+                    bands[2].as_ref().map_or(snapped.bottom, Band::inner_edge),
+                )
+            } else {
+                (place.top + width(b.top), place.bottom - width(b.bottom))
+            }
         } else {
             let bottom_y = draws_bottom
                 .then_some(slot.borders.bottom)

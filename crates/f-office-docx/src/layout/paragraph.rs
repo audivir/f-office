@@ -15,6 +15,7 @@ use crate::props::{
     Border, Borders, DashStyle, FrameMark, HtmlAutoSpacing, LineSpacing, ListRef, ParaProps,
     RunProps,
 };
+use crate::quirks::Quirks;
 use crate::text::FaceIndex;
 
 use super::dashes::{Direction, drawn_piece, squares_at_ends};
@@ -228,13 +229,13 @@ impl Previous {
     }
 
     /// Whether this paragraph's space after stays at the end of a table cell: a written space
-    /// after, an automatic one where the reading keeps every automatic space, and the automatic
-    /// space after of a list paragraph.
-    pub(in crate::layout) fn keeps_after_at_cell_end(&self) -> bool {
+    /// after, an automatic one where the reading keeps every automatic space, and, where the
+    /// target's `quirks` keep it ([`super::decisions::kept_list_space`]), the automatic space
+    /// after of a list paragraph.
+    pub(in crate::layout) fn keeps_after_at_cell_end(&self, quirks: &Quirks) -> bool {
         !self.after_auto
             || !self.reading.drops_automatic_spacing()
-            // quirk: CellEndListSpace::Kept (src/quirks.rs)
-            || self.list.is_some()
+            || super::decisions::kept_list_space(quirks, self.list.as_ref()).is_some()
     }
 }
 
@@ -474,7 +475,10 @@ impl Layout<'_> {
     /// borders, so that the joined paragraph starts its own group of borders. Its fill stays
     /// its own.
     fn join_hidden_mark_borders(&self, paragraphs: &[&Paragraph], resolved: &mut [Resolved]) {
-        if !super::decisions::joins_hidden_mark_borders(self.settings.mode_rules) {
+        if !super::decisions::joins_hidden_mark_borders(
+            &self.context.quirks,
+            self.settings.mode_rules,
+        ) {
             return;
         }
         let hidden: Vec<bool> = paragraphs
@@ -1395,7 +1399,9 @@ impl Layout<'_> {
             } else {
                 previous.after
             });
-        } else if self.column.cell.is_some() && rest.is_end() && !previous.keeps_after_at_cell_end()
+        } else if self.column.cell.is_some()
+            && rest.is_end()
+            && !previous.keeps_after_at_cell_end(&self.context.quirks)
         {
             self.following_after = Some(Length::ZERO);
         }
@@ -2277,8 +2283,7 @@ impl Layout<'_> {
         if carries && self.output.pages.len() == page {
             let at_page_top = self.column_top <= self.page_top(page);
             let drops = self.drops_leading_break_space()
-                // quirk: ColumnTopSpace::GoesAtPageTop (src/quirks.rs)
-                && at_page_top;
+                && super::decisions::column_top_space_goes(&self.context.quirks, at_page_top);
             if !drops {
                 self.y += before;
             }
@@ -3123,7 +3128,8 @@ impl Layout<'_> {
     /// Warns once for the paragraph of each of its settings that F-Office does not apply, where
     /// the setting would change the page:
     /// mirrored indents whose left and
-    /// right indents differ (`w:mirrorIndents`), lines that
+    /// right indents differ (`w:mirrorIndents`), a right indent that moves to the section's grid
+    /// of characters in a paragraph on the grid (`w:adjustRightInd`, on by default), lines that
     /// take part in the tight wrap of their text box (`w:textboxTightWrap`), and an HTML div
     /// with margins or borders (`w:divId`), which Word adds to the paragraph. Each warning names
     /// the part that sets the setting
@@ -3144,6 +3150,23 @@ impl Layout<'_> {
                 flags.mirror_indents && indent(props.indent_left) != indent(props.indent_right),
                 crate::Feature::MirrorIndents,
                 props.mirror_indents.as_ref().map(|set| set.part.as_str()),
+            ),
+            (
+                flags.adjust_right_indent
+                    && flags.snap_to_grid
+                    && self.section.char_pitch.is_some()
+                    && super::decisions::grid_right_indent(
+                        &self.context.quirks,
+                        self.settings.mode_rules,
+                        Length::ZERO,
+                        Length::ZERO,
+                    )
+                    .is_none(),
+                crate::Feature::GridRightIndent,
+                props
+                    .adjust_right_indent
+                    .as_ref()
+                    .map(|set| set.part.as_str()),
             ),
             (
                 flags.tight_wrap && in_text_box,
@@ -4131,7 +4154,7 @@ impl Layout<'_> {
             .first()
             .map(|line| self.line_box_of(line, (mark_face, lines.len() == 1), props));
         let least = first.filter(|size| size.least_extra() > Length::ZERO);
-        if let Some(size) = crate::grid::Device::text_edge_line(line_spacing(props), first) {
+        if let Some(size) = self.device.text_edge_line(line_spacing(props), first) {
             let held = if lines.len() == 1 {
                 self.held_borders.bottom
             } else {
@@ -4203,7 +4226,7 @@ impl Layout<'_> {
             size.multiple
                 && super::decisions::multiple_bottom_from_text_edge(&self.context.quirks, spacing)
         });
-        let inner = if let Some(size) = crate::grid::Device::text_edge_line(spacing, last) {
+        let inner = if let Some(size) = self.device.text_edge_line(spacing, last) {
             let joined = super::decisions::bottom_border_space_after_joined(&self.context.quirks);
             let after = if joined {
                 self.kept_after(props, true)

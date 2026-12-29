@@ -393,9 +393,9 @@ fn places_a_drawing_from_the_top_border_of_its_paragraph() {
             _ => None,
         })
         .unwrap();
-    // The picture's top is the border's top, not the text's 9 pt lower, within a dot of the
-    // device, on which the border's place and room round apart.
-    assert!((picture - border).abs() <= DOT, "{picture} {border}");
+    // The picture's top is the border's top, not the text's 9 pt lower, within half a device
+    // unit of the grid that the border snaps to.
+    assert!((picture - border).abs() <= DOT / 2, "{picture} {border}");
 }
 
 /// An EMF file whose 1 by 1 inch frame is 100 by 100 device pixels, with a black rectangle in

@@ -95,9 +95,10 @@ fn two_comments() -> Page {
 #[test]
 fn prints_a_page_with_comments_smaller_beside_the_markup_area() {
     let page = two_comments();
-    // The page is drawn at 455/600 from the paper's left edge.
+    // The page is drawn at 224/300 from 4 device dots right of the paper's edge: the left
+    // margin at 0.96 + 72 * 224 / 300 pt.
     let body_x = runs(&page).iter().find(|r| r.0 == "text").unwrap().1;
-    assert_eq!(body_x, 72 * POINT * 455 / 600);
+    assert_eq!(body_x, 4 * DOT + 72 * POINT * 224 / 300);
     // The gray markup area lies behind everything else.
     assert!(matches!(&page.items()[0], Item::Rect(r) if r.color.r == 242));
 }
@@ -106,8 +107,8 @@ fn prints_a_page_with_comments_smaller_beside_the_markup_area() {
 fn puts_each_comment_in_a_balloon_with_its_label() {
     let page = two_comments();
     let runs = runs(&page);
-    // Each comment has a balloon with its label in the markup area, 35 to 36 pt right of the
-    // text column, one below the other.
+    // Each comment has a balloon with its label in the markup area, 36 pt right of the text
+    // column, one below the other.
     let labels: Vec<&(String, i64, i64)> = runs
         .iter()
         .filter(|r| r.0.starts_with("Commented"))
@@ -115,16 +116,15 @@ fn puts_each_comment_in_a_balloon_with_its_label() {
     assert_eq!(labels.len(), 2, "{runs:?}");
     assert_eq!(labels[0].0, "Commented [AB1]: ");
     assert_eq!(labels[1].0, "Commented [AB2]: ");
-    let on_page = labels[0].1 * 600 / 455;
-    assert!((575 * POINT..576 * POINT).contains(&on_page), "{on_page}");
+    assert_eq!(labels[0].1, 4 * DOT + (540 + 36) * POINT * 224 / 300);
     assert!(labels[1].2 > labels[0].2);
     // The balloon text has the 8 pt of the "Balloon Text" style, 33 device dots on the grid,
-    // drawn at 455/600.
+    // drawn at 224/300.
     let size = page.items().iter().find_map(|item| match item {
         Item::Glyphs(run) if run.text == "first" => Some(run.size.units()),
         _ => None,
     });
-    assert_eq!(size, Some(33 * DOT * 455 / 600));
+    assert_eq!(size, Some(33 * DOT * 224 / 300));
 }
 
 #[test]
@@ -151,10 +151,9 @@ fn shades_a_commented_range_where_the_page_prints_it() {
     let page = &document.pages()[0];
     let body_x = runs(page).iter().find(|r| r.0 == "marked").unwrap().1;
     // The shade lies behind the text, in the author's pale color, from the left edge of the
-    // text as the paper shows it, and as high as the text's single line on the paper, 12 pt of
-    // Carlito's 2,500 of 2,048 units an em at 455/600, without the room of the line's spacing; the
+    // text as the paper shows it, and as high as the line on the paper, at 224/300; the
     // balloons lie right of the text column, which ends at 540 pt on the page.
-    let column_end = 540 * POINT * 455 / 600;
+    let column_end = 4 * DOT + 540 * POINT * 224 / 300;
     let shade = page
         .items()
         .iter()
@@ -167,11 +166,10 @@ fn shades_a_commented_range_where_the_page_prints_it() {
         .unwrap();
     let (shade_x, shade_height) = shade;
     assert_eq!(shade_x, body_x);
-    let text_height = 12 * POINT * 2_500 / 2_048;
-    assert!(text_height < full_height, "{full_height}");
     assert!(
-        (shade_height - text_height * 455 / 600).abs() <= DOT,
-        "{shade_height}"
+        (shade_height - full_height * 224 / 300).abs() <= 1,
+        "{shade_height} {}",
+        full_height * 224 / 300
     );
 }
 

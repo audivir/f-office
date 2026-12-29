@@ -160,16 +160,14 @@ fn keeps_a_row_that_cannot_split_whole() {
     let rows: &[(&str, &[&str])] = &[("<w:cantSplit/>", &[&format!("{tall}{}", p("z"))])];
     let list = lay_out(&(filler(62) + &table("", &[2000], rows)), NORMAL, None);
     assert_eq!(find(&list, 'z'), (1, 1440 * 1270, base(1440 + 600)));
-    // From mode 15, a row at the top of a page that is taller than the page splits there.
+    // A row at the top of a page that is taller than the page splits there.
     let tall = filler(70);
     let rows: &[(&str, &[&str])] = &[("<w:cantSplit/>", &[&format!("{tall}{}", p("z"))])];
-    let list = lay_out(&table("", &[2000], rows), NORMAL, Some(15));
-    let found = find(&list, 'z');
-    assert_eq!((found.0, found.2), (1, base(1440 + 6 * 200)));
+    let list = lay_out(&table("", &[2000], rows), NORMAL, None);
+    assert_eq!(find(&list, 'z'), (1, 1440 * 1270, base(1440 + 6 * 200)));
     // Below other lines, such a row moves to the next page and splits there.
-    let list = lay_out(&(filler(62) + &table("", &[2000], rows)), NORMAL, Some(15));
-    let found = find(&list, 'z');
-    assert_eq!((found.0, found.2), (2, base(1440 + 6 * 200)));
+    let list = lay_out(&(filler(62) + &table("", &[2000], rows)), NORMAL, None);
+    assert_eq!(find(&list, 'z'), (2, 1440 * 1270, base(1440 + 6 * 200)));
 }
 
 #[test]
@@ -784,15 +782,9 @@ fn fills_each_part_of_a_split_row_on_a_target_that_asks() {
             continue;
         }
         // Each part is filled from the body's top, where the row starts, down to its last line.
-        // The fill's edges lie on the nearest dots.
-        let dot = |twips: i64| {
-            target
-                .0
-                .snap(f_office_units::Length::from_twips(twips).unwrap())
-                .units()
-        };
-        assert_eq!(first, [(dot(1440), dot(1440 + 64 * 200))]);
-        assert_eq!(second, [(dot(1440), dot(1440 + 36 * 200))]);
+        let twips = |twips: i64| twips * f_office_units::Length::UNITS_PER_TWIP;
+        assert_eq!(first, [(twips(1440), twips(1440 + 64 * 200))]);
+        assert_eq!(second, [(twips(1440), twips(1440 + 36 * 200))]);
     }
 }
 
@@ -2218,6 +2210,13 @@ fn keeps_a_row_with_cant_split_whole_at_the_top_of_an_empty_page_below_mode_15()
     // In mode 15 the row splits there.
     let list = lay_out_giving_way(&body, Some(15));
     assert_eq!(pages_of(&list, 'z'), [vec![1; 64], vec![2; 6]].concat());
+}
+
+#[test]
+fn splits_a_row_with_cant_split_below_the_header_rows_in_every_mode_on_the_other_variant() {
+    let list = lay_out(&kept_below_headers(1, 63, 70, false), NORMAL, Some(14));
+    assert_eq!(pages_of(&list, 'h'), [0, 1, 2]);
+    assert_eq!(pages_of(&list, 'z'), [vec![1; 63], vec![2; 7]].concat());
 }
 
 #[test]

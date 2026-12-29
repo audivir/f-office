@@ -5716,6 +5716,8 @@ pub enum JoinedSpaces {
     /// None: a line may break after any run of plain spaces.
     #[default]
     None,
+    /// A no-break space right before or right after the run.
+    NoBreakSpace,
     /// A no-break space or a non-breaking hyphen ([`NON_BREAKING_HYPHEN`]) right before or
     /// right after the run.
     NoBreakSpaceAndHyphen,
@@ -5726,6 +5728,7 @@ impl JoinedSpaces {
     fn joins_beside(self, ch: char) -> bool {
         match self {
             Self::None => false,
+            Self::NoBreakSpace => ch == NO_BREAK_SPACE,
             Self::NoBreakSpaceAndHyphen => matches!(ch, NO_BREAK_SPACE | NON_BREAKING_HYPHEN),
         }
     }
@@ -7304,6 +7307,10 @@ mod tests {
         pieces.push(Piece::Note(NoteNumber::of_index(0), 1));
         pieces.extend(glyphs(") d"));
         assert_eq!(
+            texts(&break_lines(&pieces, &with(NoteReferenceBreak::After))),
+            ["ab (c1|", ") d"]
+        );
+        assert_eq!(
             texts(&break_lines(&pieces, &with(NoteReferenceBreak::AsText))),
             ["ab ", "(c1|) d"]
         );
@@ -7352,8 +7359,12 @@ mod tests {
                 texts(&break_lines(&glyphs(text), &with(JoinedSpaces::None))),
                 apart
             );
-            let joined = with(JoinedSpaces::NoBreakSpaceAndHyphen);
-            assert_eq!(texts(&break_lines(&glyphs(text), &joined)), together);
+            for joined in [
+                JoinedSpaces::NoBreakSpace,
+                JoinedSpaces::NoBreakSpaceAndHyphen,
+            ] {
+                assert_eq!(texts(&break_lines(&glyphs(text), &with(joined))), together);
+            }
         }
     }
 
@@ -7390,6 +7401,7 @@ mod tests {
         ] {
             for (joined, lines) in [
                 (JoinedSpaces::None, &apart),
+                (JoinedSpaces::NoBreakSpace, &apart),
                 (JoinedSpaces::NoBreakSpaceAndHyphen, &together),
             ] {
                 assert_eq!(
@@ -8664,13 +8676,18 @@ mod tests {
 
     #[test]
     fn ends_text_after_a_center_or_decimal_stop_at_the_line_end_where_the_quirk_says() {
-        let ends = AlignedTabOverrun::EndsAtAreaEnd;
+        let (past, ends) = (
+            AlignedTabOverrun::RunsPast,
+            AlignedTabOverrun::EndsAtAreaEnd,
+        );
         // Centered on the stop, the text would end at 105, past the line's end at 100.
+        assert!(aligned_tab(TabKind::Center, 80, "bcdef", past, 0).0 > 1);
         assert_eq!(
             aligned_tab(TabKind::Center, 80, "bcdef", ends, 0),
             (1, Some(40))
         );
         // With its point at the stop, the text would end at 120.
+        assert!(aligned_tab(TabKind::Decimal, 80, "12.345", past, 0).0 > 1);
         assert_eq!(
             aligned_tab(TabKind::Decimal, 80, "12.345", ends, 0),
             (1, Some(30))
@@ -12486,12 +12503,12 @@ mod tests {
         };
         let cn = Frame {
             kinsoku: Some(Kinsoku::of(EastAsianScript::Simplified)),
-            joined_spaces: JoinedSpaces::NoBreakSpaceAndHyphen,
+            joined_spaces: JoinedSpaces::NoBreakSpace,
             ..frame(660)
         };
         let free = Frame {
             kinsoku: Some(Kinsoku::FREE),
-            joined_spaces: JoinedSpaces::NoBreakSpaceAndHyphen,
+            joined_spaces: JoinedSpaces::NoBreakSpace,
             ..frame(660)
         };
         assert_eq!(
@@ -12556,7 +12573,7 @@ mod tests {
         );
 
         let joined_frame = Frame {
-            joined_spaces: JoinedSpaces::NoBreakSpaceAndHyphen,
+            joined_spaces: JoinedSpaces::NoBreakSpace,
             ..frame(100)
         };
         let joined_word = glyphs(&format!(

@@ -313,8 +313,14 @@ mod tests {
     const AROUND_A_FRACTION: &str = "<m:d><m:e><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>y</m:t></m:r></m:den></m:f></m:e></m:d>";
 
     #[test]
-    fn grows_the_parentheses_around_a_fraction() {
-        // Both draw one variant taller than the base glyph, stand at one height, and
+    fn grows_the_parentheses_around_a_fraction_on_a_target_that_grows_them() {
+        // The base glyphs stay on the content's baseline in the room of their lines.
+        let base = parentheses(AROUND_A_FRACTION, GrownDelimiters::BaseGlyph);
+        assert_eq!(
+            base,
+            [(0x28, 0, MathRoom::Lines), (0x29, 0, MathRoom::Lines)]
+        );
+        // Grown, both draw one variant taller than the base glyph, stand at one height, and
         // take the room of their ink.
         let grown = parentheses(AROUND_A_FRACTION, GrownDelimiters::Variant);
         let ids: Vec<u32> = grown.iter().map(|p| p.0).collect();
@@ -328,6 +334,7 @@ mod tests {
         // Around line-high content the delimiter is no grown one, and keeps its base glyphs.
         let letter = "<m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d>";
         let plain = parentheses(letter, GrownDelimiters::Variant);
+        assert_eq!(plain, parentheses(letter, GrownDelimiters::BaseGlyph));
         assert_eq!(plain.iter().map(|p| p.0).collect::<Vec<_>>(), [0x28, 0x29]);
     }
 

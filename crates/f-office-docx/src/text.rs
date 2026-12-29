@@ -1033,8 +1033,8 @@ pub use face::{
     ShadowForm, ShadowRoom, SpaceKind, Standing, TextPlace, TextRelief,
 };
 use look::{
-    Edges, ScriptScale, background, color, full_size, hold_math_spaces, kerned, math_ink_below,
-    math_size_and_rise, outline, scale, size_and_rise, spread,
+    Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
+    math_ink_below, math_size_and_rise, outline, scale, size_and_rise, spread, superscript_cap,
 };
 pub use radical::{RadicalElement, RadicalLengths, RadicalUnits};
 pub(crate) use script::mirror;
@@ -2225,7 +2225,7 @@ impl<'a> Shaper<'a> {
         let standing = self
             .find(font_slot(&complex, true), &complex, Script::Complex)
             .is_some_and(|(_, origin)| origin != FaceOrigin::Own);
-        if !standing {
+        if !standing || self.settings.missing_complex_others(|| Some(())).is_none() {
             return;
         }
         let family = self.complex_others_family(&complex, label);
@@ -2533,11 +2533,10 @@ impl<'a> Shaper<'a> {
 
     /// The scaled font-unit advance for `units` under `ScaledSteps::NominalSum` (`w:w`), using
     /// the design-em average-width ratio `floor(xAvgCharWidth * w / 100) / xAvgCharWidth`.
-    fn design_scaled_units(face: &Face, units: i64) -> Option<i64> {
-        let (n_des, avg) = crate::text::ShaperSettings::average_width_scale(
-            face.scale,
-            i64::from(face.metrics.average_width),
-        )?;
+    fn design_scaled_units(&self, face: &Face, units: i64) -> Option<i64> {
+        let (n_des, avg) = self
+            .settings
+            .average_width_scale(face.scale, i64::from(face.metrics.average_width))?;
         Some(f_office_units::div_round(units * n_des, avg))
     }
 
@@ -2565,10 +2564,10 @@ impl<'a> Shaper<'a> {
         let face = self.faces().get(glyph.face)?;
         let avg = i64::from(face.metrics.average_width);
         let em = i64::from(face.metrics.units_per_em.max(1));
-        let (design_scaled, _) = crate::text::ShaperSettings::average_width_scale(face.scale, avg)?;
+        let (design_scaled, _) = self.settings.average_width_scale(face.scale, avg)?;
         let device_avg = f_office_units::div_round(avg * per_em, em);
         let (device_scaled, device_avg) =
-            crate::text::ShaperSettings::average_width_scale(face.scale, device_avg)?;
+            self.settings.average_width_scale(face.scale, device_avg)?;
         let width_glyph = self.width_glyph(glyph);
         let unscaled_dots = if !without_bias
             && self
@@ -2640,7 +2639,7 @@ impl<'a> Shaper<'a> {
     fn fit_own_advance(&self, glyph: &Glyph, em_1000: bool) -> Option<((i64, i64), i64)> {
         let face = self.faces().get(glyph.face).filter(|_| !glyph.part)?;
         let units = i64::from(self.fonts.advance(face.font, self.width_glyph(glyph))?);
-        let units = Self::design_scaled_units(face, units).unwrap_or(units);
+        let units = self.design_scaled_units(face, units).unwrap_or(units);
         let em = i64::from(face.metrics.units_per_em.max(1));
         let size = face.size.units();
         let kept = f_office_units::div_round(units * size, em);
@@ -2766,17 +2765,17 @@ impl<'a> Shaper<'a> {
 
     /// Scales `length` by `face.scale` (`w:w`), using `average_width_scale` under
     /// `ScaledSteps::NominalSum` and `percent / 100` otherwise.
-    pub(crate) fn scale_length_for_face(face: &Face, length: Length) -> Length {
+    pub(crate) fn scale_length_for_face(&self, face: &Face, length: Length) -> Length {
         let Some(percent) = face
             .scale
             .filter(|&p| p > 0 && p != f_office_units::scale::PERCENT)
         else {
             return length;
         };
-        if let Some((n_des, avg)) = crate::text::ShaperSettings::average_width_scale(
-            Some(percent),
-            i64::from(face.metrics.average_width),
-        ) {
+        if let Some((n_des, avg)) = self
+            .settings
+            .average_width_scale(Some(percent), i64::from(face.metrics.average_width))
+        {
             return Length::from_units(f_office_units::div_round(length.units() * n_des, avg));
         }
         (length * percent).div_toward_zero(f_office_units::scale::PERCENT)
@@ -2805,11 +2804,11 @@ impl<'a> Shaper<'a> {
         } else {
             face.size.div_toward_zero(2)
         };
-        let target = Self::scale_length_for_face(face, raw_target);
+        let target = self.scale_length_for_face(face, raw_target);
         let unspaced = if glyph.run_spacing == Length::ZERO {
             glyph.advance
         } else {
-            Self::scale_length_for_face(
+            self.scale_length_for_face(
                 face,
                 face.scale(i64::from(self.advance_units(face.font, glyph.ch, glyph.id))),
             )
@@ -3052,12 +3051,15 @@ impl<'a> Shaper<'a> {
 
     /// The lowest and the highest point of a glyph's ink as the bar of a bar structure over or
     /// under it measures it, from the face's baseline, up positive, within the room limit of
-    /// its face: in the whole dots of the glyph's box (`BarStructureDots::GlyphBoxes`).
+    /// its face: in the whole dots of the glyph's box where the target's `BarStructureDots`
+    /// gives one, and else as [`Self::ink`] gives it.
     #[must_use]
     pub fn bar_ink(&self, glyph: &Glyph) -> Option<(Length, Length)> {
         self.measured_ink(glyph, |face, (low, high)| {
             let em = i64::from(face.metrics.units_per_em.max(1));
-            self.settings.bar_glyph_box(face.size, (low, high), em)
+            self.settings
+                .bar_glyph_box(face.size, (low, high), em)
+                .unwrap_or_else(|| (face.scale(low), face.scale(high)))
         })
     }
 
@@ -3403,11 +3405,11 @@ impl<'a> Shaper<'a> {
     fn complex_face_at(&mut self, props: &RunProps, small: bool) -> Option<FaceIndex> {
         let complex = props.complex_script();
         let face = self.face_at(&complex, true, small, Script::Complex)?;
+        let settings = self.settings;
         if complex.italic == Some(true)
             && complex.math != Some(true)
             && let Some(upright) =
-                // quirk: ComplexItalicFace::UprightForLanguage (src/quirks.rs)
-                self.upright_for_language(&complex, face)
+                settings.complex_upright(|| self.upright_for_language(&complex, face))
         {
             return Some(self.slanted(upright));
         }
@@ -3637,22 +3639,25 @@ impl<'a> Shaper<'a> {
         let dot = self.settings.dot;
         let room = self.settings.single_line().east_asian_room(&chosen.metrics);
         let no_leading = self.settings.no_leading;
-        // quirk: ScriptPlacement::AlignsLineEdges (src/quirks.rs)
-        let edges = Edges {
-            metrics: &chosen.metrics,
-            dot,
-            heights: &heights,
-            room,
-            no_leading,
-        };
+        let how = self.settings.script_move(
+            || superscript_cap(props, &chosen.metrics),
+            || Edges {
+                metrics: &chosen.metrics,
+                dot,
+                heights: &heights,
+                room,
+                no_leading,
+            },
+        );
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
         let (size, rise, in_fraction, (shift_rest, drawn_lift)) =
             if let Some(script) = props.math_script {
                 self.math_script_steps(props, script, (math_font, math_em))
             } else {
-                // quirk: ScriptSize::FaceValues (src/quirks.rs)
-                let scale = ScriptScale::of_face(&chosen.metrics, props.vertical);
-                let (size, rise) = size_and_rise(props, edges, scale);
+                let scale = self
+                    .settings
+                    .script_scale(|| ScriptScale::of_face(&chosen.metrics, props.vertical));
+                let (size, rise) = size_and_rise(props, how, scale);
                 (size, rise, false, (Length::ZERO, Length::ZERO))
             };
         let (size, line_size, raised) =
@@ -3672,7 +3677,7 @@ impl<'a> Shaper<'a> {
             line_size,
             single_line: self.single_line_for(chosen.font),
             color: f_office_paint::Rgb::BLACK,
-            lines: crate::text::ShaperSettings::run_lines(
+            lines: self.settings.run_lines(
                 (props.underline, props.resolved_strike()),
                 props.changed.unwrap_or(false),
             ),
@@ -3762,8 +3767,9 @@ impl<'a> Shaper<'a> {
             Some(VerticalAlign::Superscript | VerticalAlign::Subscript)
         ) && props.math != Some(true)
         {
-            // quirk: ScriptSize::FaceValues (src/quirks.rs)
-            let scale = ScriptScale::of_face(&mark_metrics, props.vertical);
+            let scale = self
+                .settings
+                .script_scale(|| ScriptScale::of_face(&mark_metrics, props.vertical));
             scale.size(full_size(props))
         } else {
             face.size
@@ -3952,15 +3958,16 @@ impl<'a> Shaper<'a> {
         let complex_others = complex_face
             .filter(|_| has_non_complex)
             .and_then(|letters| {
-                // quirk: MissingComplexOthers::LatinFallback (src/quirks.rs)
-                self.complex_others_face(props, letters, false)
+                let settings = self.settings;
+                settings.missing_complex_others(|| self.complex_others_face(props, letters, false))
             });
         let small_complex_others =
             small_complex_face
                 .filter(|_| has_non_complex)
                 .and_then(|letters| {
-                    // quirk: MissingComplexOthers::LatinFallback (src/quirks.rs)
-                    self.complex_others_face(props, letters, true)
+                    let settings = self.settings;
+                    settings
+                        .missing_complex_others(|| self.complex_others_face(props, letters, true))
                 });
         let east_asian_props = east_asian.then(|| props.east_asian());
         RunFaces {
@@ -4539,6 +4546,7 @@ impl<'a> Shaper<'a> {
             self.kern(measured);
         }
         self.correct_italics(measured, props.math == Some(true));
+        self.embolden(measured);
         self.count_bold_units(measured);
         // The PDF font's width table holds unscaled glyph widths; record each glyph's own width
         // before horizontal scaling (`w:w`) or character spacing (`w:spacing`) changes its advance.
@@ -4588,10 +4596,10 @@ impl<'a> Shaper<'a> {
             Self::scale_glyph_percent(glyph, percent);
             return;
         };
-        let Some((n_des, avg)) = crate::text::ShaperSettings::average_width_scale(
-            Some(percent),
-            i64::from(face.metrics.average_width),
-        ) else {
+        let Some((n_des, avg)) = self
+            .settings
+            .average_width_scale(Some(percent), i64::from(face.metrics.average_width))
+        else {
             Self::scale_glyph_percent(glyph, percent);
             return;
         };
@@ -4670,10 +4678,12 @@ impl<'a> Shaper<'a> {
         })?;
         let slot = face_slot(lead, false, (props.uses_complex_formatting(), faces.hinted));
         let face = faces.get(slot)?;
-        // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-        let face = (!self.has_glyph(face, lead))
-            .then(|| self.block_substitute(face, slot, props, lead))
-            .flatten()
+        let face = settings
+            .block_substitute(|| {
+                (!self.has_glyph(face, lead))
+                    .then(|| self.block_substitute(face, slot, props, lead))
+                    .flatten()
+            })
             .unwrap_or(face);
         Some(face)
     }
@@ -4797,10 +4807,12 @@ impl<'a> Shaper<'a> {
                 }
             }
         }
-        // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-        (!self.has_glyph(face, lead))
-            .then(|| self.block_substitute(face, slot, props, lead))
-            .flatten()
+        self.settings
+            .block_substitute(|| {
+                (!self.has_glyph(face, lead))
+                    .then(|| self.block_substitute(face, slot, props, lead))
+                    .flatten()
+            })
             .unwrap_or(face)
     }
 
@@ -5157,7 +5169,8 @@ impl<'a> Shaper<'a> {
             return;
         };
         let scaled = |units: u16| {
-            let units = Self::design_scaled_units(face, i64::from(units))
+            let units = self
+                .design_scaled_units(face, i64::from(units))
                 .unwrap_or_else(|| i64::from(units));
             face.scale(units)
         };
@@ -5303,6 +5316,21 @@ impl<'a> Shaper<'a> {
                 }
             }
             start += len;
+        }
+    }
+
+    /// Widens each glyph of a synthetic bold face, except spaces and the later parts of a
+    /// ligature, by a fiftieth of the font size, when the target's variant widens it.
+    fn embolden(&self, glyphs: &mut [Glyph]) {
+        for glyph in glyphs.iter_mut().filter(|g| !g.part && g.ch != ' ') {
+            if let Some(widening) = self
+                .faces()
+                .get(glyph.face)
+                .filter(|f| f.standing.synthetic_bold)
+                .and_then(|face| self.settings.bold_widening(face.size))
+            {
+                glyph.advance += widening;
+            }
         }
     }
 
@@ -6017,9 +6045,10 @@ impl<'a> Shaper<'a> {
                 None,
             );
         }
+        let settings = self.settings;
         if slot.is_east_asian()
-            // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-            && let Some(substitute) = (!self.keeps_east_asian(face))
+            && let Some(substitute) = settings.block_substitute(|| {
+                (!self.keeps_east_asian(face))
                     .then(|| {
                         let mut missed = Vec::new();
                         let found = self
@@ -6037,6 +6066,7 @@ impl<'a> Shaper<'a> {
                         found
                     })
                     .flatten()
+            })
         {
             clear_sticky(self);
             return (
@@ -6048,17 +6078,15 @@ impl<'a> Shaper<'a> {
             clear_sticky(self);
             return (Some(face), None);
         }
-        // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-        let kept = props.form_text == Some(true) && substitute::kept_in_form_text(ch);
-        let substitute = (!kept)
-            .then(|| {
-                self.sticky_block_substitute
-                    .filter(|&(primary, sub)| primary == face && self.has_glyph(sub, ch))
-                    .map(|(_, sub)| sub)
-                    .or_else(|| self.block_substitute(face, slot, props, ch))
-            })
-            .flatten();
-        if let Some(substitute) = substitute {
+        if let Some(substitute) = settings.block_substitute(|| {
+            if props.form_text == Some(true) && substitute::kept_in_form_text(ch) {
+                return None;
+            }
+            self.sticky_block_substitute
+                .filter(|&(primary, sub)| primary == face && self.has_glyph(sub, ch))
+                .map(|(_, sub)| sub)
+                .or_else(|| self.block_substitute(face, slot, props, ch))
+        }) {
             if update_sticky {
                 self.sticky_ea_fallback = None;
                 self.sticky_block_substitute = Some((face, substitute));
@@ -6457,6 +6485,20 @@ impl<'a> Shaper<'a> {
         ))
     }
 
+    /// The exact math-axis shift of a display n-ary operator with ink `(low, high)` in font units
+    /// at `size` when the device centers glyphs on the math axis in whole dots; zero otherwise.
+    fn display_nary_exact_axis(&self, size: Length, ink: (i64, i64), em: i64) -> Length {
+        if self
+            .settings
+            .whole_dot_math_axis_shift(size, ink, em)
+            .is_some()
+        {
+            crate::text::decisions::exact_math_axis_shift(size, ink, em)
+        } else {
+            Length::ZERO
+        }
+    }
+
     /// The `(drawn, exact)` shift of a limit of an n-ary operator that a display draws with the
     /// larger variant of its glyph (`step`), whose base has the size `base`, up positive, from the
     /// ink of that variant at the size of the base. A limit over the operator rises from the top
@@ -6492,21 +6534,29 @@ impl<'a> Shaper<'a> {
             (true, true) => (high, -limits.superscript_baseline_drop_max),
             (false, true) => (low, -limits.subscript_baseline_drop_min),
         };
-        let exact_axis = crate::text::decisions::exact_math_axis_shift(base, ink, em);
+        let exact_axis = self.display_nary_exact_axis(base, ink, em);
         let exact = exact_axis + (base * (i64::from(edge) + i64::from(gap))).div_round(em);
-        let (box_low, box_high) = self.settings.bar_glyph_box(base, ink, em);
-        let axis_shift = self.settings.whole_dot_math_axis_shift(base, ink, em);
-        let box_edge = if upper { box_high } else { box_low };
-        let pixels = self.settings.dot.count(
-            self.settings.math_shift_size(base),
-            crate::grid::Rounding::HalfUp,
+        let drawn = self.settings.bar_glyph_box(base, ink, em).map_or_else(
+            || self.settings.math_drawn_step(exact),
+            |(box_low, box_high)| {
+                let axis_shift = self
+                    .settings
+                    .whole_dot_math_axis_shift(base, ink, em)
+                    .unwrap_or(Length::ZERO);
+                let box_edge = if upper { box_high } else { box_low };
+                let pixels = self.settings.dot.count(
+                    self.settings.math_shift_size(base),
+                    crate::grid::Rounding::HalfUp,
+                );
+                let gap_i = i64::from(gap);
+                let drawn_gap = self
+                    .settings
+                    .dot
+                    .dots(gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em));
+                axis_shift + box_edge + drawn_gap
+            },
         );
-        let gap_i = i64::from(gap);
-        let drawn_gap = self
-            .settings
-            .dot
-            .dots(gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em));
-        Some((axis_shift + box_edge + drawn_gap, exact))
+        Some((drawn, exact))
     }
 
     /// The exact baseline target of an `undOvr` upper limit above the operator glyph `op` of a
@@ -6519,11 +6569,8 @@ impl<'a> Shaper<'a> {
         let limits = self.fonts.math_limits(base_face.font)?;
         let em = i64::from(base_face.metrics.units_per_em.max(1));
         let (low, high) = self.font_ink(base_face.font, op.id)?;
-        let exact_axis = crate::text::decisions::exact_math_axis_shift(
-            base_face.size,
-            (i64::from(low), i64::from(high)),
-            em,
-        );
+        let exact_axis =
+            self.display_nary_exact_axis(base_face.size, (i64::from(low), i64::from(high)), em);
         let units = i64::from(high) + i64::from(limits.upper_limit_baseline_rise_min);
         Some(base_face.rise + exact_axis + (base_face.size * units).div_round(em))
     }
@@ -6577,7 +6624,10 @@ impl<'a> Shaper<'a> {
         let (low, high) = self.font_ink(font, glyph)?;
         let ink = (i64::from(low), i64::from(high));
         let exact = crate::text::decisions::exact_math_axis_shift(size, ink, em);
-        let drawn = self.settings.whole_dot_math_axis_shift(size, ink, em);
+        let drawn = self
+            .settings
+            .whole_dot_math_axis_shift(size, ink, em)
+            .unwrap_or(exact);
         Some((drawn, exact))
     }
 
@@ -6850,7 +6900,10 @@ impl<'a> Shaper<'a> {
         let center_shift = match_center_shift(match_extent, delim_height);
         let exact_by =
             crate::text::decisions::exact_math_axis_shift(f.size, ink, em) + center_shift;
-        let by = self.settings.whole_dot_math_axis_shift(f.size, ink, em) + center_shift;
+        let by = self
+            .settings
+            .whole_dot_math_axis_shift(f.size, ink, em)
+            .map_or(exact_by, |shift| shift + center_shift);
         let mut drawn = f;
         let exact_rise = self.settings.dot.snap(f.rise + exact_by);
         let drawn_rise = self.settings.dot.snap(f.rise + by);
@@ -6901,7 +6954,8 @@ impl<'a> Shaper<'a> {
     }
 
     /// Grows an n-ary operator `glyph` (`m:nary` with `m:grow` on) to the vertical variant that
-    /// the target picks for the ink `(low, high)` of its element: the first whose height reaches the least height of the
+    /// the target picks for the ink `(low, high)` of its element: the one that covers the ink
+    /// (`NaryGrowth::Cover`), or the first whose height reaches the least height of the
     /// element's need, twice the larger of its ink above and below the math axis at the
     /// operator's size. Returns the grown glyph's ink bounds, limit shifts, and italic
     /// correction when a taller vertical variant is chosen.
@@ -6927,8 +6981,10 @@ impl<'a> Shaper<'a> {
         let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
         let axis = base_y + (base_face.size * axis).div_round(axis_em);
         let need = (high - axis).max(axis - low) * 2;
-        let least = ShaperSettings::nary_least_height(need);
-        let variant = self.reaching_vertical_variant(&base_face, base, first, least)?;
+        let variant = match self.settings.nary_least_height(need) {
+            None => self.covering_vertical_variant(&base_face, base, first, (low, high))?,
+            Some(least) => self.reaching_vertical_variant(&base_face, base, first, least)?,
+        };
         if variant == base || variant == glyph.id {
             if display {
                 self.center_ungrown_display_nary(glyph, (&old_face, &base_face), em);
@@ -6940,14 +6996,11 @@ impl<'a> Shaper<'a> {
             .math_leading(props, base_face.font, em)
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
-        let exact_axis = crate::text::decisions::exact_math_axis_shift(
-            base_face.size,
-            (i64::from(v_low), i64::from(v_high)),
-            em,
-        );
+        let exact_axis =
+            self.display_nary_exact_axis(base_face.size, (i64::from(v_low), i64::from(v_high)), em);
         let exact_op = base_face.rise + exact_axis;
         let exact_rise = self.settings.dot.snap(exact_op);
-        let op_y = self.nary_operator_y(&base_face, (v_low, v_high), em);
+        let op_y = self.nary_operator_y(&base_face, (v_low, v_high), em, base_y);
         drawn.rise = exact_rise;
         drawn.raised = exact_rise;
         drawn.math.shift_rest = exact_op - exact_rise;
@@ -6980,9 +7033,12 @@ impl<'a> Shaper<'a> {
             return;
         };
         let ink = (i64::from(v_low), i64::from(v_high));
-        let by = self
+        let Some(by) = self
             .settings
-            .whole_dot_math_axis_shift(base_face.size, ink, em);
+            .whole_dot_math_axis_shift(base_face.size, ink, em)
+        else {
+            return;
+        };
         let exact_axis = crate::text::decisions::exact_math_axis_shift(base_face.size, ink, em);
         let exact_op = base_face.rise + exact_axis;
         let exact_rise = self.settings.dot.snap(exact_op);
@@ -7003,12 +7059,60 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    fn nary_operator_y(&self, base_face: &Face, (v_low, v_high): (i32, i32), em: i64) -> Length {
-        let ink = (i64::from(v_low), i64::from(v_high));
-        let by = self
-            .settings
-            .whole_dot_math_axis_shift(base_face.size, ink, em);
-        self.settings.dot.snap(base_face.rise + by)
+    fn nary_operator_y(
+        &self,
+        base_face: &Face,
+        (v_low, v_high): (i32, i32),
+        em: i64,
+        base_y: Length,
+    ) -> Length {
+        self.settings
+            .whole_dot_math_axis_shift(base_face.size, (i64::from(v_low), i64::from(v_high)), em)
+            .map_or(base_y, |by| self.settings.dot.snap(base_face.rise + by))
+    }
+
+    /// Smallest vertical variant of `base`, from `first` on when it is given, whose ink at
+    /// `face`'s baseline covers `(low, high)` within the font's limit-gap tolerance, or the
+    /// tallest variant if none covers both bounds.
+    fn covering_vertical_variant(
+        &self,
+        face: &Face,
+        base: u32,
+        first: Option<u32>,
+        (low, high): (Length, Length),
+    ) -> Option<u32> {
+        let base_y = self.settings.dot.snap(face.rise);
+        let (low_slack, high_slack) =
+            self.fonts
+                .math_limit_gaps(face.font)
+                .map_or((Length::ZERO, Length::ZERO), |g| {
+                    (
+                        face.scale(i64::from(g.lower_limit_gap_min)),
+                        face.scale(i64::from(g.upper_limit_gap_min)),
+                    )
+                });
+        let mut least = 0;
+        let mut previous = None;
+        let mut first = first;
+        loop {
+            let (variant, reached) = match first.take() {
+                Some(variant) => (variant, true),
+                None => self.fonts.vertical_variant(face.font, base, least)?,
+            };
+            if !reached || previous == Some(variant) {
+                return Some(variant);
+            }
+            let Some((v_low, v_high)) = self.font_ink(face.font, variant) else {
+                return Some(variant);
+            };
+            if base_y + face.scale(i64::from(v_low)) - low_slack <= low
+                && base_y + face.scale(i64::from(v_high)) + high_slack >= high
+            {
+                return Some(variant);
+            }
+            previous = Some(variant);
+            least = least.max(v_high.saturating_sub(v_low)).saturating_add(2);
+        }
     }
 
     /// The first vertical variant of `base` whose height reaches `least` at `face`'s size, or
@@ -7321,10 +7425,8 @@ impl<'a> Shaper<'a> {
         {
             Some(percent) => {
                 if let Some((n_des, avg)) = chosen.and_then(|face| {
-                    crate::text::ShaperSettings::average_width_scale(
-                        Some(percent),
-                        i64::from(face.metrics.average_width),
-                    )
+                    self.settings
+                        .average_width_scale(Some(percent), i64::from(face.metrics.average_width))
                 }) {
                     let units = f_office_units::div_round_i128(
                         i128::from(font_size.units()) * i128::from(n_des),
@@ -7540,8 +7642,8 @@ impl<'a> Shaper<'a> {
         // text, or, where the target decides by the font table, to a font by its entry; text
         // that names no font keeps Word's default.
         let complex = |family: &FamilyName| {
-            // quirk: MissingComplexFont::ByFontTable (src/quirks.rs)
-            self.missing_complex_by_table(family)
+            self.settings
+                .missing_complex_font(|| self.missing_complex_by_table(family))
         };
         let set = family.map(|family| self.missing_font_set(family));
         let passed = self.passes_alternate(family, alternate);

@@ -149,8 +149,10 @@ impl Layout<'_> {
         {
             return;
         }
-        // quirk: FormatBalloons::Shown (src/quirks.rs)
-        let family = crate::layout::decisions::SEGOE_UI;
+        let Some(family) = crate::layout::decisions::format_balloon_font(&self.context.quirks)
+        else {
+            return;
+        };
         let balloons = self.format_balloons(paragraph, resolved, family);
         self.comment_markup.note_formats(paragraph.id, balloons);
     }

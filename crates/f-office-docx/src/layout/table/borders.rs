@@ -89,6 +89,19 @@ pub(super) enum OutlinePart {
     Rest,
 }
 
+impl OutlinePart {
+    /// The part that a row draws before the lines of its cells, if any, and the part that it
+    /// draws after them, as the target paints them
+    /// ([`decisions::spaced_outline_top_first`]).
+    pub(super) fn around_cells(quirks: &crate::quirks::Quirks) -> (Option<Self>, Self) {
+        if decisions::spaced_outline_top_first(quirks) {
+            (Some(Self::Head), Self::Rest)
+        } else {
+            (None, Self::Whole)
+        }
+    }
+}
+
 impl OutlineEnd {
     /// The end of the outline below the whole row `index`: the table's end below its last row.
     pub(super) fn of_row(shape: &Shape, index: usize) -> Self {
@@ -1212,8 +1225,9 @@ impl Layout<'_> {
     /// Where the target places such lines by their inner edges
     /// ([`decisions::cell_box_inner_edges`]), each line goes where [`inner_edges_at`] puts it, and
     /// the box runs from the outer edge of one line to that of the other.
-    /// The box is painted in pieces with a square or nested corner at each corner, as
-    /// [`Self::box_pieces`] says, handling solid, dashed, compound, and mixed sides alike. The box takes its place from the
+    /// Where the target paints such a box in pieces with a square or nested corner at each corner
+    /// ([`decisions::spaced_box_corner_squares`]), it paints them as [`Self::box_pieces`] says,
+    /// handling solid, dashed, compound, and mixed sides alike. The box takes its place from the
     /// room of the cell's lines, and draws its own lines, which can differ, where
     /// [`Self::drawn_box`] puts them. A part of a merged region opens toward the region's other
     /// rows as [`Self::merged_box`] says, with `row_end` the next row's top, if known.
@@ -1231,17 +1245,43 @@ impl Layout<'_> {
         } else {
             room
         };
-        let lines = Self::shaded_box(&slot.box_lines, ShadedBox::Cell);
+        let lines = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
         let (place, lines) = self.merged_box((slot, top, row_end), drawn, lines);
-        // quirk: SpacedBoxPieces::CornerSquares (src/quirks.rs)
-        let snapped = place.snapped(&self.device);
-        let bands = self.cell_box_bands(&snapped, &lines);
-        self.box_pieces(&snapped, &bands);
+        let b = &lines;
+        if decisions::spaced_box_corner_squares(&self.context.quirks) {
+            let snapped = place.snapped(&self.device);
+            let bands = self.cell_box_bands(&snapped, b);
+            self.box_pieces(&snapped, &bands);
+            return;
+        }
+        let BoxPlace {
+            left,
+            right,
+            top,
+            bottom,
+            right_line,
+            bottom_line,
+        } = place;
+        for (border, y) in [(b.top, top), (b.bottom, bottom_line)] {
+            if let Some(border) = border {
+                self.border_rect(
+                    border,
+                    Point { x: left, y },
+                    right - left,
+                    Direction::Across,
+                );
+            }
+        }
+        for (border, x) in [(b.left, left), (b.right, right_line)] {
+            if let Some(border) = border {
+                self.border_rect(border, Point { x, y: top }, bottom - top, Direction::Down);
+            }
+        }
     }
 
     /// The place `place` and the lines `lines` of the own box of the cell `slot` in a table with
     /// cell spacing, in a row from `top`, as a part of one box over the rows of a merged region
-    /// (`SpacedMergeBox::OneBox`): a part that the region
+    /// where the target draws one ([`decisions::spaced_merge_one_box`]): a part that the region
     /// goes on from below runs down to `row_end`, the next row's top, without its bottom line,
     /// and a part that goes on from the row above on the same page, which has no top line, starts
     /// at its row's top, each on the nearest dot, where the fills of the region's parts meet too.
@@ -1252,7 +1292,9 @@ impl Layout<'_> {
         mut place: BoxPlace,
         mut lines: Sides<Option<Border>>,
     ) -> (BoxPlace, Sides<Option<Border>>) {
-        // quirk: SpacedMergeBox::OneBox (src/quirks.rs)
+        if !decisions::spaced_merge_one_box(&self.context.quirks) {
+            return (place, lines);
+        }
         if slot.joined_above() {
             place.top = self.device.snap(top);
         }
@@ -1308,8 +1350,15 @@ impl Layout<'_> {
     fn drawn_box(&self, slot: &Slot, gaps: Gaps, top: Length, room: &BoxPlace) -> BoxPlace {
         let device = self.device;
         let (kept, lines) = (&slot.borders, &slot.box_lines);
+        let stacked = decisions::spaced_box_corner_squares(&self.context.quirks);
         let reach = |border: Option<Border>| {
-            border.map_or(Length::ZERO, |border| table_band_width(&device, border))
+            border.map_or(Length::ZERO, |border| {
+                if stacked {
+                    table_band_width(&device, border)
+                } else {
+                    border_drawn_end(&device, border, Length::ZERO)
+                }
+            })
         };
         let place = room.snapped(&device);
         let mut drawn = place;
@@ -1338,11 +1387,11 @@ impl Layout<'_> {
 
     /// The lines `lines` of a box of the kind `kind` in a table with cell spacing, as the target
     /// draws them: where it shades the lines of the style `inset` and `outset`
-    /// (`DepthShades::SpacedTables`), each such line in one shade of its color, the top and left
+    /// ([`decisions::depth_shades`]), each such line in one shade of its color, the top and left
     /// lines in the shade that the box's look gives them (`Depth::top_and_left`) and the bottom
     /// and right lines in the other; every other line as it is.
-    fn shaded_box(lines: &Sides<Option<Border>>, kind: ShadedBox) -> Sides<Option<Border>> {
-        if !Self::shades(lines) {
+    fn shaded_box(&self, lines: &Sides<Option<Border>>, kind: ShadedBox) -> Sides<Option<Border>> {
+        if !self.shades(lines) {
             return *lines;
         }
         let shaded = |line: Option<Border>, top_or_left: bool| {
@@ -1368,13 +1417,13 @@ impl Layout<'_> {
 
     /// Whether the target draws some of the lines `lines` of a box in a table with cell spacing
     /// in two shades: where it shades the lines of the style `inset` and `outset`
-    /// (`DepthShades::SpacedTables`) and one of `lines` is of such a style.
-    fn shades(lines: &Sides<Option<Border>>) -> bool {
-        // quirk: DepthShades::SpacedTables (src/quirks.rs)
-        [lines.top, lines.left, lines.bottom, lines.right]
-            .iter()
-            .flatten()
-            .any(|border| border.depth.is_some())
+    /// ([`decisions::depth_shades`]) and one of `lines` is of such a style.
+    fn shades(&self, lines: &Sides<Option<Border>>) -> bool {
+        decisions::depth_shades(&self.context.quirks)
+            && [lines.top, lines.left, lines.bottom, lines.right]
+                .iter()
+                .flatten()
+                .any(|border| border.depth.is_some())
     }
 
     /// Paints the own box of a cell in a table with cell spacing at `place`, whose bands are
@@ -1797,7 +1846,7 @@ impl Layout<'_> {
         ) else {
             return;
         };
-        if Self::uses_outline_pieces(&frame) {
+        if self.uses_outline_pieces(&frame) {
             self.outline_in_pieces(shape, slots, &frame, part);
         } else {
             self.whole_outline(shape, slots, &frame, part);
@@ -1821,7 +1870,7 @@ impl Layout<'_> {
         } else {
             (slots.first()?, slots.last()?)
         };
-        let (lines, order) = Self::outline_lines(shape, index, (opening, end));
+        let (lines, order) = self.outline_lines(shape, index, (opening, end));
         // Each side line is cut at the text top of the cell beside it, within the row.
         let device = self.device;
         let row_end = device.snap(top) + device.snap(bottom - top);
@@ -1881,6 +1930,7 @@ impl Layout<'_> {
     /// the page, each in its shade, and when their lines across are painted beside the side
     /// lines.
     fn outline_lines(
+        &self,
         shape: &Shape,
         index: usize,
         (opening, end): (Option<Border>, OutlineEnd),
@@ -1897,16 +1947,16 @@ impl Layout<'_> {
             ..lines
         };
         (
-            Self::shaded_box(&outline, ShadedBox::Outline),
-            Self::across_order(&outline),
+            self.shaded_box(&outline, ShadedBox::Outline),
+            self.across_order(&outline),
         )
     }
 
     /// Whether the target paints the outline of `frame` in pieces with corners
-    /// (`SpacedOutlinePieces::CornerSquares`): where the outline takes one shade.
-    fn uses_outline_pieces(frame: &OutlineFrame) -> bool {
-        // quirk: SpacedOutlinePieces::CornerSquares (src/quirks.rs)
+    /// ([`decisions::spaced_outline_corner_squares`]): where the outline takes one shade.
+    fn uses_outline_pieces(&self, frame: &OutlineFrame) -> bool {
         frame.order == AcrossOrder::BeforeSides
+            && decisions::spaced_outline_corner_squares(&self.context.quirks)
     }
 
     /// The `[above, left, below, right]` [`Band`]s of the outline of `frame` at `place` for `part`.
@@ -2102,8 +2152,8 @@ impl Layout<'_> {
     /// When the table's outline of a table with cell spacing, of the lines `outline`, paints its
     /// lines across: after its side lines where it takes two shades ([`Self::shades`]), so that
     /// they cover the corners, else before them.
-    fn across_order(outline: &Sides<Option<Border>>) -> AcrossOrder {
-        if Self::shades(outline) {
+    fn across_order(&self, outline: &Sides<Option<Border>>) -> AcrossOrder {
+        if self.shades(outline) {
             AcrossOrder::AfterSides
         } else {
             AcrossOrder::BeforeSides

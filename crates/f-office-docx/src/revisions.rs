@@ -531,7 +531,7 @@ pub(crate) fn accept_from(doc: &mut Document, settings: ReaderSettings, waiting:
     doc.strip_namespace_attributes(crate::ns::NOTE);
     if let Ok(root) = doc.root() {
         note_inserted_runs(doc, root, settings);
-        note_deleted_characters(doc, root, waiting);
+        note_deleted_characters(doc, root, settings, waiting);
         accept_below(doc, root, false);
     }
 }
@@ -556,9 +556,14 @@ pub(crate) struct WaitingDeletion {
 /// mark. The walk goes in
 /// document order from the characters `waiting` and leaves out deleted rows. A run after
 /// deleted runs is also marked as one, at which a target's writer can start a text object.
-fn note_deleted_characters(doc: &mut Document, root: NodeId, waiting: WaitingDeletion) {
+fn note_deleted_characters(
+    doc: &mut Document,
+    root: NodeId,
+    settings: ReaderSettings,
+    waiting: WaitingDeletion,
+) {
     let mut found = Vec::new();
-    walk_deletions(doc, root, (waiting, &mut found));
+    walk_deletions(doc, root, settings, (waiting, &mut found));
     for (run, characters, after_runs) in found {
         doc.set_attribute(
             run,
@@ -577,9 +582,10 @@ fn note_deleted_characters(doc: &mut Document, root: NodeId, waiting: WaitingDel
 pub(crate) fn deletion_after(
     doc: &Document,
     node: NodeId,
+    settings: ReaderSettings,
     waiting: WaitingDeletion,
 ) -> WaitingDeletion {
-    walk_deletions(doc, node, (waiting, &mut Vec::new()))
+    walk_deletions(doc, node, settings, (waiting, &mut Vec::new()))
 }
 
 /// Walks `root` and what it holds in document order from the characters `waiting`, as
@@ -588,6 +594,7 @@ pub(crate) fn deletion_after(
 fn walk_deletions(
     doc: &Document,
     root: NodeId,
+    settings: ReaderSettings,
     (mut waiting, found): (WaitingDeletion, &mut Vec<(NodeId, usize, bool)>),
 ) -> WaitingDeletion {
     // `None` stands where a deleted paragraph mark ends its paragraph.
@@ -598,7 +605,7 @@ fn walk_deletions(
             continue;
         };
         if REMOVED.iter().any(|name| doc.is(node, W, name)) && doc.child(node, W, "r").is_some() {
-            waiting.characters += deleted_characters(doc, node);
+            waiting.characters += deleted_characters(doc, node, settings);
             waiting.after_runs = true;
             continue;
         }
@@ -620,13 +627,13 @@ fn walk_deletions(
 
 /// The characters that the runs below `node` hold in Word's text, which a deleted run counts
 /// as the same run counts live.
-fn deleted_characters(doc: &Document, node: NodeId) -> usize {
+fn deleted_characters(doc: &Document, node: NodeId, settings: ReaderSettings) -> usize {
     doc.child_elements(node)
         .map(|child| {
             if doc.is(child, W, "r") {
-                run_characters(doc, child)
+                run_characters(doc, child, settings)
             } else {
-                deleted_characters(doc, child)
+                deleted_characters(doc, child, settings)
             }
         })
         .sum()
@@ -657,21 +664,22 @@ const RUN_MARKS: [&str; 18] = [
 
 /// The characters of the children of the run, or of the branch of alternate content, `node`
 /// in Word's text, as the body reader reads them: the letters of text and field codes, a mark
-/// of [`TEXT_BUFFER_MARK_LENGTH`] for each of [`RUN_MARKS`] and a comment's reference, only the branch of alternate content that the reader shows
+/// of [`TEXT_BUFFER_MARK_LENGTH`] for each of [`RUN_MARKS`], a comment's reference as
+/// the reader's `settings` say, only the branch of alternate content that the reader shows
 /// (`body::alternate_branch`), and nothing for a child that the reader leaves out.
-fn run_characters(doc: &Document, node: NodeId) -> usize {
+fn run_characters(doc: &Document, node: NodeId, settings: ReaderSettings) -> usize {
     doc.child_elements(node)
         .map(|child| {
             let local = doc.element(child).map_or("", |e| e.name.local);
             match local {
                 "AlternateContent" if doc.is(child, MC, "AlternateContent") => {
                     crate::body::alternate_branch(doc, child)
-                        .map_or(0, |branch| run_characters(doc, branch))
+                        .map_or(0, |branch| run_characters(doc, branch, settings))
                 }
                 "t" | "delText" | "instrText" | "delInstrText" => {
                     crate::buffers::characters(&doc.text_content(child))
                 }
-                "commentReference" => crate::params::TEXT_BUFFER_MARK_LENGTH,
+                "commentReference" => settings.comment_anchor_length(),
                 _ if RUN_MARKS.contains(&local) => TEXT_BUFFER_MARK_LENGTH,
                 _ => 0,
             }

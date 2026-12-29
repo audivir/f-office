@@ -837,7 +837,7 @@ pub enum ValueCrossing {
 /// The titles of a drawn chart's axes (`c:title` of `c:catAx` or `c:valAx`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AxisTitles {
-    /// The titles that the target draws (`ChartAxisTitles::BesidePlot`), each `None` for an
+    /// The titles that the target draws ([`PlotRules::draws_axis_titles`]), each `None` for an
     /// axis without a title: the value axis' title reads upward at the plot area's left, and
     /// the category axis' title stands upright below it.
     Drawn {
@@ -1393,11 +1393,12 @@ pub struct LineLook {
     pub form: LineForm,
     /// The preset dash of its line, or `None` for a solid line.
     pub dash: Option<LineDash>,
-    /// The compound type with which its line is drawn.
+    /// The compound type with which its line is drawn ([`PlotRules::compound_line`]).
     pub compound: CompoundLine,
 }
 
-/// A preset dash of a series line (`a:prstDash`) other than `solid`.
+/// A preset dash of a series line (`a:prstDash`) other than `solid`, which a target draws
+/// when [`PlotRules::fills_line_strokes`] holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineDash {
     /// `dot`.
@@ -1452,7 +1453,8 @@ impl LineDash {
 pub enum LineForm {
     /// Straight pieces from each point to the next.
     Straight,
-    /// A smooth curve through the points (`c:smooth` true), under `ChartSmoothLines::Curves`.
+    /// A smooth curve through the points (`c:smooth` true), on a target that draws one
+    /// ([`PlotRules::draws_smooth_lines`]).
     Smooth,
 }
 
@@ -6999,14 +7001,9 @@ impl Scatter {
         rules: PlotRules,
     ) -> Result<(ChartGroup, Vec<ChartSeries>, FormatCode, bool, bool), ChartReason> {
         let style_ok = match self.style {
-            // quirk: ChartSmoothLines::Curves (src/quirks.rs)
-            Some(
-                ScatterStyle::LineMarker
-                | ScatterStyle::Line
-                | ScatterStyle::SmoothMarker
-                | ScatterStyle::Smooth,
-            ) => true,
+            Some(ScatterStyle::LineMarker | ScatterStyle::Line) => true,
             Some(ScatterStyle::Marker) => rules.draws_style_look(),
+            Some(ScatterStyle::SmoothMarker | ScatterStyle::Smooth) => rules.draws_smooth_lines(),
             _ => false,
         };
         if matches!(self.style, Some(ScatterStyle::Line | ScatterStyle::Smooth)) {
@@ -7186,20 +7183,31 @@ impl SeriesLine {
 }
 
 impl SeriesLine {
-    /// The width and the dash with which the target draws this series' line, or why it leaves the
-    /// group out: a width, a cap or a join that the line leaves out is the chart style's, and a
-    /// preset dash is drawn.
-    fn stroke(&self) -> Result<(StyleWidth, Option<LineDash>), ChartReason> {
-        // quirk: ChartLineStrokes::StyleRound (src/quirks.rs)
-        let width = self.width.map_or(StyleWidth::Automatic, StyleWidth::Set);
+    /// The width and the dash with which the target draws this series' line under `rules`, or
+    /// why it leaves the group out: under [`PlotRules::fills_line_strokes`], a width, a cap or a
+    /// join that the line leaves out is the chart style's, and a preset dash is drawn; else the
+    /// line needs its width, round caps, round joins and no dash.
+    fn stroke(&self, rules: PlotRules) -> Result<(StyleWidth, Option<LineDash>), ChartReason> {
+        let fills = rules.fills_line_strokes();
+        let width = match (self.width, fills) {
+            (Some(width), _) => StyleWidth::Set(width),
+            (None, true) => StyleWidth::Automatic,
+            (None, false) => return Err(ChartReason::LineLook),
+        };
+        let ends = match self.ends {
+            LineEnds::Round => true,
+            LineEnds::Unwritten => fills,
+            LineEnds::Other => false,
+        };
         let dash = match self.dash {
             SeriesDash::Solid => None,
-            SeriesDash::Preset(dash) => Some(dash),
-            SeriesDash::Other => return Err(ChartReason::LineLook),
+            SeriesDash::Preset(dash) if fills => Some(dash),
+            SeriesDash::Preset(_) | SeriesDash::Other => return Err(ChartReason::LineLook),
         };
-        match self.ends {
-            LineEnds::Round | LineEnds::Unwritten => Ok((width, dash)),
-            LineEnds::Other => Err(ChartReason::LineLook),
+        if ends {
+            Ok((width, dash))
+        } else {
+            Err(ChartReason::LineLook)
         }
     }
 }
@@ -7378,7 +7386,8 @@ impl Lines {
     /// The look of each series of a drawn case, with the chart style's colors given to the
     /// series that set none, or why the group is not a drawn case's: no series, stacked lines,
     /// up-down bars (or drop / high-low lines on a target without style look or with unsupported
-    /// stroke features), a line whose stroke the target does not draw
+    /// stroke features), a smoothed line on a target that does not draw smooth lines (`rules`,
+    /// [`PlotRules::draws_smooth_lines`]), a line whose stroke the target does not draw
     /// ([`SeriesLine::stroke`]), markers that F-Office does not draw or that leave out a part
     /// that the target does not fill ([`PlotRules::fills_marker_looks`]), the style's colors in a
     /// group of more than the six [`ACCENTS`], or a series without properties in a chart that
@@ -7411,13 +7420,15 @@ impl Lines {
         if self.series.is_empty() {
             return Err(ChartReason::NoSeries);
         }
-        let stacking = self
-            .grouping
-            .ok_or(ChartReason::NotClustered)
+        let stacking = rules
+            .bar_stacking(self.grouping)
             .map_err(|_| ChartReason::StackedLines)?;
         let extras = self
             .extras
             .resolve(doc, rules.draws_style_look(), warnings)?;
+        if !rules.draws_smooth_lines() && self.settings.iter().any(|line| line.smooth) {
+            return Err(ChartReason::SmoothLines);
+        }
         let count = self.series.len();
         let vary_by_category = combo_colors.is_none()
             && palette.is_some()
@@ -7430,8 +7441,12 @@ impl Lines {
         let mut looks = Vec::with_capacity(count);
         for (index, (line, series)) in self.settings.iter().zip(&mut self.series).enumerate() {
             let style_index = series.index.unwrap_or(offset + index);
-            let (width, dash) =
-                resolve_line_stroke(line, series, (palette, style_index, style_count), hidden)?;
+            let (width, dash) = resolve_line_stroke(
+                line,
+                series,
+                (palette, style_index, style_count),
+                (hidden, rules),
+            )?;
             if vary_by_category && index == 0 {
                 vary_line =
                     line.styled || (!series.fill_written && !series.no_fill && width.is_some());
@@ -7468,11 +7483,12 @@ impl Lines {
             } else {
                 LineForm::Straight
             };
-            // quirk: ChartCompoundLines::Bands (src/quirks.rs)
-            let compound = series
-                .outline
-                .as_ref()
-                .map_or(CompoundLine::Single, |outline| outline.compound);
+            let compound = rules.compound_line(
+                series
+                    .outline
+                    .as_ref()
+                    .map_or(CompoundLine::Single, |outline| outline.compound),
+            );
             looks.push(LineLook {
                 width,
                 marker,
@@ -7498,7 +7514,7 @@ fn resolve_line_stroke(
     line: &SeriesLine,
     series: &mut ChartSeries,
     (palette, style_index, style_count): (Option<StylePalette>, usize, usize),
-    hidden: HiddenLine,
+    (hidden, rules): (HiddenLine, PlotRules),
 ) -> Result<(Option<StyleWidth>, Option<LineDash>), ChartReason> {
     if line.styled {
         let palette = palette.ok_or(ChartReason::ChartStyle)?;
@@ -7510,8 +7526,8 @@ fn resolve_line_stroke(
     if line.hidden && hidden == HiddenLine::MarkersAlone {
         return Ok((None, None));
     }
-    let (width, dash) = line.stroke()?;
-    if !series.fill_written {
+    let (width, dash) = line.stroke(rules)?;
+    if !series.fill_written && rules.fills_line_strokes() {
         let palette = palette.ok_or(ChartReason::ChartStyle)?;
         let color =
             style_color_for(palette, style_index, style_count).ok_or(ChartReason::StyleColors)?;
@@ -7992,9 +8008,12 @@ impl Part {
         )?;
         let title = drawn_title(chart.title, rules, &chart.text, &mut warnings)?;
         let plot_place = plot_place(chart.plot_layout.as_ref());
-        let (category_crossing, value_crossing) =
-            axis_crossings(&resolved.group, (category_axis.crosses, value_axis.crosses))
-                .map_or((None, ValueCrossing::Start), |(cat, val)| (Some(cat), val));
+        let (category_crossing, value_crossing) = axis_crossings(
+            &resolved.group,
+            (category_axis.crosses, value_axis.crosses),
+            rules,
+        )
+        .map_or((None, ValueCrossing::Start), |(cat, val)| (Some(cat), val));
         let value_format = primary_format(&resolved, &value_axis, secondary_axis.is_some(), rules);
         let group = resolved.group;
         let date_ctx = (
@@ -8023,7 +8042,7 @@ impl Part {
             &mut warnings,
         )?;
         let (scale, display_units) = (value_axis.set_scale(), value_axis.display_units);
-        let scatter_cross_between = xy_cross_between(&group, &category_axis, &value_axis);
+        let scatter_cross_between = xy_cross_between(&group, &category_axis, &value_axis, rules);
         let span_blanks = BlankSpan::from_blanks(chart.blanks);
         let lines = drawn_lines(
             doc,
@@ -8185,6 +8204,7 @@ fn xy_cross_between(
     group: &ChartGroup,
     category_axis: &Axis,
     value_axis: &Axis,
+    rules: PlotRules,
 ) -> ScatterCrossBetween {
     if !group.is_xy_values() {
         return ScatterCrossBetween::default();
@@ -8192,7 +8212,7 @@ fn xy_cross_between(
     ScatterCrossBetween {
         x_between: category_axis.cross_between == Some(false),
         y_between: value_axis.cross_between == Some(false),
-        y_crossing: xy_crossing(value_axis.crosses).unwrap_or_default(),
+        y_crossing: xy_crossing(value_axis.crosses, rules).unwrap_or_default(),
     }
 }
 
@@ -8906,20 +8926,23 @@ fn set_scatter_x_scale(group: &mut ChartGroup, axis: &Axis) {
 fn axis_crossings(
     group: &ChartGroup,
     (category, value): (Crossing, Crossing),
+    rules: PlotRules,
 ) -> Option<(CategoryCrossing, ValueCrossing)> {
     if group.is_xy_values() {
-        return xy_crossing(category)
-            .filter(|_| xy_crossing(value).is_some())
+        return xy_crossing(category, rules)
+            .filter(|_| xy_crossing(value, rules).is_some())
             .map(|x_crossing| (x_crossing, ValueCrossing::Start));
     }
     let allow_extended = !group.is_3d();
-    PlotRules::axis_crossings(category, value, allow_extended)
+    rules.axis_crossings(category, value, allow_extended)
 }
 
 /// Where an axis of a scatter or bubble chart that writes `crossing` crosses the other axis, a
 /// value axis too, or `None` when the target does not draw it.
-fn xy_crossing(crossing: Crossing) -> Option<CategoryCrossing> {
-    PlotRules::axis_crossings(crossing, Crossing::AutoZero, true).map(|(crossing, _)| crossing)
+fn xy_crossing(crossing: Crossing, rules: PlotRules) -> Option<CategoryCrossing> {
+    rules
+        .axis_crossings(crossing, Crossing::AutoZero, true)
+        .map(|(crossing, _)| crossing)
 }
 
 /// The chart's own title as a drawn case holds it, with its fill warnings added to `warnings`,
@@ -8945,7 +8968,7 @@ fn drawn_title(
 /// The titles of a drawn case's axes from the titles `category` and `value` that they show,
 /// in a chart whose text is `text`, with the warnings of the drawn titles' fills added to
 /// `warnings`. Where the chart takes axis titles (`titled_group`: a chart of columns or lines
-/// `ChartAxisTitles::BesidePlot`), each title in a form that
+/// on a target that draws them, [`PlotRules::draws_axis_titles`]), each title in a form that
 /// F-Office draws ([`OwnTitle::axis_title`]) is drawn, in each turn that it writes. Any other title gives [`AxisTitles::Other`].
 fn axis_titles(
     (category, value): (Option<OwnTitle>, Option<OwnTitle>),
@@ -9178,12 +9201,12 @@ fn drawn_group(
         if bars.direction != BarDirection::Vertical && !rules.draws_horizontal_bars() {
             return Err(ChartReason::HorizontalBars);
         }
-        let stacking = match bars.grouping {
-            BarGrouping::Clustered => BarStacking::Clustered,
-            BarGrouping::Stacked => BarStacking::Stacked,
-            BarGrouping::PercentStacked => BarStacking::PercentStacked,
-            BarGrouping::Standard => return Err(ChartReason::NotClustered),
-        };
+        let stacking = rules.bar_stacking(match bars.grouping {
+            BarGrouping::Clustered => Some(BarStacking::Clustered),
+            BarGrouping::Stacked => Some(BarStacking::Stacked),
+            BarGrouping::PercentStacked => Some(BarStacking::PercentStacked),
+            BarGrouping::Standard => None,
+        })?;
         match bars.direction {
             BarDirection::Vertical => ChartGroup::Columns {
                 gap,
@@ -9289,6 +9312,7 @@ fn resolve_areas_parts(
     areas: Areas,
     (style_palette, style_row): (Option<StylePalette>, StyleRow),
     (slot_offset, total_override): (usize, Option<usize>),
+    rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<
     (
@@ -9300,7 +9324,7 @@ fn resolve_areas_parts(
     ),
     ChartReason,
 > {
-    let stacking = areas.grouping.ok_or(ChartReason::NotClustered)?;
+    let stacking = rules.bar_stacking(areas.grouping)?;
     let mut series = areas.series;
     let total = total_override.unwrap_or_else(|| style_slot_count(&series, slot_offset));
     if let Some(palette) = style_palette {
@@ -9361,7 +9385,7 @@ fn drawn_areas(
         return Err(ChartReason::OtherGroup);
     }
     let (stacking, series, outlines, drop_lines, _) =
-        resolve_areas_parts(doc, areas, style, (0, None), warnings)?;
+        resolve_areas_parts(doc, areas, style, (0, None), rules, warnings)?;
     Ok(DrawnGroup {
         group: ChartGroup::Areas {
             stacking,
@@ -9438,6 +9462,7 @@ fn resolve_combo_second(
                 *areas,
                 (style_palette, style_row),
                 (bar_count, Some(total)),
+                rules,
                 warnings,
             )?;
             let on_secondary =
@@ -9500,12 +9525,12 @@ fn drawn_combo(
     if bars.direction != BarDirection::Vertical {
         return Err(ChartReason::NotOneGroup);
     }
-    let stacking = match bars.grouping {
-        BarGrouping::Clustered => BarStacking::Clustered,
-        BarGrouping::Stacked => BarStacking::Stacked,
-        BarGrouping::PercentStacked => BarStacking::PercentStacked,
+    let stacking = rules.bar_stacking(match bars.grouping {
+        BarGrouping::Clustered => Some(BarStacking::Clustered),
+        BarGrouping::Stacked => Some(BarStacking::Stacked),
+        BarGrouping::PercentStacked => Some(BarStacking::PercentStacked),
         BarGrouping::Standard => return Err(ChartReason::NotOneGroup),
-    };
+    })?;
     let bar_count = bars.series.len();
     if bar_count == 0 {
         return Err(ChartReason::NoSeries);
@@ -9536,11 +9561,11 @@ fn drawn_combo(
         warnings,
     )?;
     let bars_on_secondary = on_secondary(&bars.ax_ids) && !on_secondary(&line_ax_ids);
-    let group = PlotRules::combo_group(
+    let group = rules.combo_group(
         (bars.gap, bars.overlap, stacking),
         (bar_count, bars_on_secondary),
         combo_second,
-    );
+    )?;
     series.extend(trailing_series);
     Ok(DrawnGroup {
         group,
@@ -10118,7 +10143,7 @@ fn drawn_axes(
     };
     let category_font = (cat_font != font).then_some(cat_font);
     let category_complex_font = text.complex_font(category_axis.label_complex_font.clone());
-    let titled_group = supports_axis_titles(group);
+    let titled_group = rules.draws_axis_titles() && supports_axis_titles(group);
     let mut warnings = Warnings::new();
     let titles = axis_titles(
         (category_axis.title.take(), value_axis.title.take()),
@@ -10389,7 +10414,7 @@ fn build_secondary_axis(
     };
     let title = match sec.title {
         None => None,
-        Some(_) if sec.deleted => {
+        Some(_) if !rules.draws_axis_titles() || sec.deleted => {
             return Err(ChartReason::AxisTitle);
         }
         Some(own) => Some(
@@ -10397,12 +10422,12 @@ fn build_secondary_axis(
                 .ok_or(ChartReason::AxisTitle)?,
         ),
     };
-    let unit_label = if sec.deleted {
-        None
-    } else {
+    let unit_label = if rules.draws_axis_titles() && !sec.deleted {
         sec.unit_label
             .and_then(|label| label.unit_label(text, warnings))
             .map(Box::new)
+    } else {
+        None
     };
     let (bold, italic) = sec.label_emphasis.drawn(text.bold);
     warnings.extend(sec.label_fill.warnings, std::convert::identity);

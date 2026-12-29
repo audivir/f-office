@@ -2475,7 +2475,5 @@ fn inline_vml_rotation_swaps_placement_box_in_45_to_135_quadrants() {
         assert_eq!((inline.left, inline.top), (pt(-35), pt(35)));
     }
     let r90 = read_rot(90);
-    // The room is the nearest whole pixels of 0.75 pt, 50.25 pt across.
-    let across = pt(201).div_round(4);
-    assert_eq!((r90.width, r90.height), (across, pt(120)));
+    assert_eq!((r90.width, r90.height), (pt(50), pt(120)));
 }

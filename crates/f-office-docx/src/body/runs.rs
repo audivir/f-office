@@ -1710,7 +1710,7 @@ fn read_drop_down(reader: &mut PartReader, begin: NodeId) -> Option<String> {
 
 /// Reads the size of an inline drawing (`wp:inline`): its box plus the effect extent on each
 /// side. The box is the extent, or for a rotated picture the box that the target gives it
-/// (`settings::turned_box`), with the picture's frame at its centre. A floating drawing
+/// (`TurnedPictures::turned_box`), with the picture's frame at its centre. A floating drawing
 /// (`wp:anchor`) takes no room on the line.
 fn read_inline(reader: &mut PartReader, drawing: NodeId) -> Option<Content> {
     let doc = reader.doc;
@@ -1732,7 +1732,7 @@ fn read_inline(reader: &mut PartReader, drawing: NodeId) -> Option<Content> {
         raw_height.toward_zero_whole(twip),
     );
     let rotation = crate::picture::rotation(doc, inline);
-    let (box_width, box_height) = crate::reader::settings::turned_box((cx, cy), rotation);
+    let (box_width, box_height) = reader.turned_pictures().turned_box((cx, cy), rotation);
     // Each value reads within `f_office_drawingml::COORDINATE_LIMIT`; the sums are taken as
     // lengths, which hold them also beyond that range.
     let width = (box_width + left + right).max(Length::ZERO);

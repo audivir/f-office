@@ -181,14 +181,6 @@ pub(super) struct TextStart {
     pub(super) edge_aligned: bool,
 }
 
-/// What the text of a centered table's cells before mode 15, whose cells run from left to right,
-/// loses when the table's first grid line `start` is put on a whole twip past the left edge of the
-/// text column: the half twip of an odd free width, dropped toward the left.
-fn whole_twip_text(column: &Column, start: Length) -> Length {
-    // quirk: CenteredTableTextBefore15::WholeTwip (src/quirks.rs)
-    half_twip_rest(start, column.left)
-}
-
 /// The cells of a row with the grid columns that they cover.
 /// The half twip that a centered table's first grid line `start` loses when it is put on a
 /// whole twip past the left edge `left` of its text column: zero for an even free width, minus
@@ -653,17 +645,16 @@ impl<'t> TableGrid<'t> {
                     // dot below where the target rounds it away from that dot.
                     self.halves_away_from = device.left_table_halves_edge(edge);
                 }
-                self.text_start.rest = self.whole_twip_border_text(rules);
+                self.text_start.rest = self.whole_twip_border_text(&device, rules);
             }
             Some(TableAlignment::Center) if !self.right_to_left() => {
                 if rules.aligns_table_edge() {
                     self.outer_place = self.fixed_outer_edge(&device, column, total);
                     self.round_outer_edge(&device, start, rules);
-                    self.text_start.rest =
-                        crate::grid::Device::edge_text_gain(self.edge_shift(rules));
+                    self.text_start.rest = device.edge_text_gain(self.edge_shift(rules));
                 } else {
                     self.round_column_edge(&device, column, start);
-                    self.text_start.rest = whole_twip_text(column, start);
+                    self.text_start.rest = self.whole_twip_text(&device, column, start);
                 }
             }
             Some(TableAlignment::Center | TableAlignment::End) => {}
@@ -1193,7 +1184,9 @@ impl<'t> TableGrid<'t> {
     fn takes_edge_halves(&self, column: &Column) -> bool {
         column.cell.is_none()
             && self.props.placement.is_none_or(|place| {
-                crate::layout::decisions::TableRules::across_align(place.x_align, place.x).is_none()
+                self.table_rules
+                    .across_align(place.x_align, place.x)
+                    .is_none()
             })
     }
 
@@ -1212,15 +1205,29 @@ impl<'t> TableGrid<'t> {
         self.halves_away_from = Some(rounded);
     }
 
+    /// What the text of a centered table's cells before mode 15, whose cells run from left to
+    /// right, loses when the table's first grid line `start` is put on a whole twip past the
+    /// left edge of the text column: the half twip of an odd free width, dropped toward the
+    /// left, as [`crate::grid::Device::centered_text_loss`] says.
+    fn whole_twip_text(
+        &self,
+        device: &crate::grid::Device,
+        column: &Column,
+        start: Length,
+    ) -> Length {
+        let _ = self;
+        device.centered_text_loss(half_twip_rest(start, column.left))
+    }
+
     /// What the upright text of the cells of a table whose outer edge sits at its place
     /// (`rules`) and whose cells run from left to right gains when half its left border, by
     /// which its first grid line lies right of its outer edge, is rounded up to whole twips, as
     /// [`crate::grid::Device::edge_text_gain`] says. Any other table gains nothing.
-    fn whole_twip_border_text(&self, rules: ModeRules) -> Length {
+    fn whole_twip_border_text(&self, device: &crate::grid::Device, rules: ModeRules) -> Length {
         if !rules.aligns_table_edge() || self.right_to_left() {
             return Length::ZERO;
         }
-        crate::grid::Device::edge_text_gain(self.edge_shift(rules))
+        device.edge_text_gain(self.edge_shift(rules))
     }
 
     /// How far the first grid line of a left-aligned table lies right of its indent.
@@ -1724,7 +1731,7 @@ impl<'t> TableGrid<'t> {
     /// without a top line where it goes on with a merge below the cell above it
     /// (`joined_above`), of the cells' own lines `own` and the bottom line `above` of the cell
     /// above it. With cell spacing, the room is that of its own lines and its box draws the
-    /// lines that the target gives a box (`SpacedBoxSides::InsideLines`), else its own;
+    /// lines that the target gives a box ([`TableRules::inside_box_sides`]), else its own;
     /// without, the room is that of the lines that the table draws ([`Self::drawn_borders`]).
     fn slot_lines(
         &self,
@@ -1735,8 +1742,10 @@ impl<'t> TableGrid<'t> {
     ) -> (Sides<Option<Border>>, Sides<Option<Border>>) {
         let mine = own.get(i).copied().unwrap_or_default();
         let (kept, lines) = if self.row_spacing(row).is_some() {
-            // quirk: SpacedBoxSides::InsideLines (src/quirks.rs)
-            let lines = self.inside_box_sides(row, span);
+            let lines = self
+                .table_rules
+                .inside_box_sides(|| self.inside_box_sides(row, span))
+                .unwrap_or(mine);
             (mine, lines)
         } else {
             (self.drawn_borders(own, i, above), mine)
@@ -2164,8 +2173,8 @@ impl<'t> TableGrid<'t> {
     pub(super) fn page_part_lines(&self, row: usize) -> Option<(Option<Border>, Option<Border>)> {
         self.row_spacing(row)?;
         let outline = self.outline(row);
-        // quirk: SpacedTableBreaks::AroundPagePart (src/quirks.rs)
-        Some((outline.top, outline.bottom))
+        self.table_rules
+            .page_part_lines((outline.top, outline.bottom))
     }
 
     /// The table's own line that a table with cell spacing draws above row `row`, which meets

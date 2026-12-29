@@ -9,7 +9,7 @@ use crate::numbering::ListCounters;
 
 use super::notes::NumberedNote;
 use super::output::PassOutput;
-use super::{Layout, Story, StoryKind, StoryNumbers};
+use super::{Layout, Story, StoryKind, StoryNumbers, decisions};
 
 #[cfg(test)]
 mod tests;
@@ -175,9 +175,10 @@ impl Layout<'_> {
         self.output.placed.extend(lines);
     }
 
-    /// Whether the first endnote may start below the separator that ends at `below`, which stays
-    /// with it: whether the lines of its first paragraph that may stand at the foot of a page
-    /// fit there. An endnote that starts with a table is not checked.
+    /// Whether the first endnote may start below the separator that ends at `below`: where the
+    /// target keeps the separator with the first endnote ([`decisions::kept_note_start`]),
+    /// whether the lines of its first paragraph that may stand at the foot of a page fit there,
+    /// and otherwise always. An endnote that starts with a table is not checked.
     fn first_endnote_fits(&mut self, below: Length) -> bool {
         let context = self.context;
         let Some(note) = self.pending_endnotes().first().cloned() else {
@@ -191,8 +192,8 @@ impl Layout<'_> {
                 Some(Block::Paragraph(paragraph)) => Some(paragraph),
                 _ => None,
             });
-        // quirk: EndnoteSeparatorKeep::WithFirstLines (src/quirks.rs)
-        let Some(paragraph) = start else {
+        let Some(paragraph) = start.and_then(|p| decisions::kept_note_start(&context.quirks, p))
+        else {
             return true;
         };
         // The check resolves the paragraph once more, so the list counters go back after it.

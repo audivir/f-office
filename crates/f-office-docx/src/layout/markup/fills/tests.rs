@@ -1,8 +1,10 @@
-//! The fills of the comments' ranges on the pages, and their brackets.
+//! The fills of the comments' ranges on the pages, in each variant of `CommentFill`, and their
+//! brackets in each variant of `CommentBracket`.
 
 use f_office_paint::{GroupPlaces, Item, PathCommand, Point, Rect};
 use f_office_units::Length;
 
+use crate::grid::DOT;
 use crate::params::{BRACKET_LINE, CLOSING_BRACKET_GAP, OPENING_BRACKET_GAP};
 use crate::testing::WordParts;
 
@@ -14,29 +16,41 @@ fn run(text: &str) -> String {
     format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
 }
 
-/// The fills, and the count of the brackets, on the first page of the document of `body`, whose
-/// comments part holds the comment 1, on `target` with all markup. The body has no comment
-/// reference, so that the page shows no balloon and prints at its own size: its rectangles are the
-/// fills, which no other item of these pages draws.
-fn fills(body: &str, target: crate::profile::testing::Machine) -> (Vec<Rect>, usize) {
-    let items = items(body, target);
-    let brackets = items
-        .iter()
-        .filter(|item| matches!(item, Item::Group(group) if group.places == GroupPlaces::Points))
-        .count();
-    let fills = items
+/// The fills and the brackets on the first page of the document of `body`, whose comments
+/// part holds the comment 1, on `target` with all markup, in the variant `variant` of
+/// `CommentFill` and with brackets one dot wide over the line's box. The body has no comment
+/// reference, so that the page shows no balloon and prints at its own size: the rectangles one
+/// dot wide are the brackets, and the others the fills, which no other item of these pages
+/// draws.
+fn fills(
+    body: &str,
+    target: crate::profile::testing::Machine,
+    variant: &str,
+) -> (Vec<Rect>, Vec<Rect>) {
+    rects(body, target, variant)
+        .into_iter()
+        .partition(|rect| rect.width != Length::from_units(DOT))
+}
+
+/// The rectangles on the first page of the document of `body`, as for [`fills`].
+fn rects(body: &str, target: crate::profile::testing::Machine, variant: &str) -> Vec<Rect> {
+    let quirks = [("CommentFill", variant), ("CommentBracket", "LineBoxDot")];
+    items(body, target, &quirks)
         .into_iter()
         .filter_map(|item| match item {
             Item::Rect(rect) => Some(rect),
             _ => None,
         })
-        .collect();
-    (fills, brackets)
+        .collect()
 }
 
 /// The items on the first page of the document of `body`, whose comments part holds the
-/// comment 1, on `target` with all markup.
-fn items(body: &str, target: crate::profile::testing::Machine) -> Vec<Item> {
+/// comment 1, on `target` with all markup and the quirks' variants `quirks`, by their names.
+fn items(
+    body: &str,
+    target: crate::profile::testing::Machine,
+    quirks: &[(&str, &str)],
+) -> Vec<Item> {
     let comments = r#"<w:comment w:id="1" w:author="Ann"><w:p/></w:comment>"#;
     let bytes = crate::testing::docx(&format!("{body}{SECTION}"))
         .word_part(
@@ -51,7 +65,11 @@ fn items(body: &str, target: crate::profile::testing::Machine) -> Vec<Item> {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
         configuration: target.configuration(),
-        overrides: target.overrides(),
+        overrides: quirks
+            .iter()
+            .fold(target.overrides(), |overrides, (name, variant)| {
+                overrides.with_quirk(name, variant)
+            }),
         markup_mode: crate::revisions::MarkupMode::AllMarkup,
         ..crate::Options::default()
     };
@@ -65,14 +83,15 @@ fn items(body: &str, target: crate::profile::testing::Machine) -> Vec<Item> {
     pages.pages()[0].items().to_vec()
 }
 
-/// The fill of the comment's range and the brackets on the first page of the document of `body` on
-/// `target`, as for [`items`]: each
+/// The fill of the comment's range and the brackets of the kind `PixelBar` on the first page
+/// of the document of `body` on `target`, as for [`items`], with the text box's fill: each
 /// bracket's bar and serifs, the bounds of each, left, top, right and bottom.
 fn pixel_brackets(
     body: &str,
     target: crate::profile::testing::Machine,
 ) -> (Rect, Vec<[[Length; 4]; 3]>) {
-    let items = items(body, target);
+    let quirks = [("CommentFill", "TextBox"), ("CommentBracket", "PixelBar")];
+    let items = items(body, target, &quirks);
     let fill = items
         .iter()
         .find_map(|item| match item {
@@ -111,47 +130,45 @@ fn pixel_brackets(
     (fill, brackets)
 }
 
-/// The fill of a range over the last word of a paragraph and the text `end` after it, on `target`,
-/// from the paragraph's properties `ppr`.
-fn last_word_fill(ppr: &str, end: &str, target: crate::profile::testing::Machine) -> Rect {
+/// The fill of a range over the last word of a paragraph and the space after it, in both
+/// variants, on `target`, from the paragraph's properties `ppr`.
+fn last_word_fills(ppr: &str, target: crate::profile::testing::Machine) -> (Rect, Rect) {
     let body = format!(
         r#"<w:p><w:pPr>{ppr}</w:pPr>{}<w:commentRangeStart w:id="1"/>{}<w:commentRangeEnd w:id="1"/></w:p>"#,
         run("aaa "),
-        run(&format!("bbb{end}"))
+        run("bbb ")
     );
-    let (fills, brackets) = fills(&body, target);
-    assert_eq!((fills.len(), brackets), (1, 2), "{target:?}");
-    fills[0].clone()
+    let one = |variant| {
+        let (fills, brackets) = fills(&body, target, variant);
+        assert_eq!(
+            (fills.len(), brackets.len()),
+            (1, 2),
+            "{target:?} {variant}"
+        );
+        fills[0].clone()
+    };
+    (one("TextBox"), one("LineBox"))
 }
 
 #[test]
 fn fills_a_range_on_its_line_without_the_spaces_at_the_line_end() {
     for target in crate::profile::testing::Machine::all() {
-        let fill = |end| last_word_fill("", end, target);
-        // The two fills agree within a dot, to which the end of the text rounds.
-        let (spaced, plain) = (fill(" "), fill(""));
-        assert_eq!(
-            Rect {
-                width: plain.width,
-                ..spaced.clone()
-            },
-            plain,
-            "{target:?}"
-        );
-        let apart = (spaced.width - plain.width).units().abs();
-        assert!(apart <= crate::grid::DOT, "{target:?} {apart}");
+        let (text, line) = last_word_fills("", target);
+        assert_eq!(text.x, line.x, "{target:?}");
+        assert!(text.width < line.width, "{target:?}");
+        assert!(text.height <= line.height, "{target:?}");
     }
 }
 
 #[test]
 fn fills_the_text_of_a_double_line_and_the_whole_box_of_an_exact_one() {
     for target in crate::profile::testing::Machine::all() {
-        let height = |rule: &str| last_word_fill(rule, " ", target).height;
-        let single = height("");
-        let double = height(r#"<w:spacing w:line="480" w:lineRule="auto"/>"#);
-        assert_eq!(double, single, "{target:?}");
-        let exact = height(r#"<w:spacing w:line="600" w:lineRule="exact"/>"#);
-        assert_eq!(Some(exact), Length::from_points(30), "{target:?}");
+        let (text, line) =
+            last_word_fills(r#"<w:spacing w:line="480" w:lineRule="auto"/>"#, target);
+        assert!(text.height < line.height, "{target:?}");
+        let (text, line) =
+            last_word_fills(r#"<w:spacing w:line="600" w:lineRule="exact"/>"#, target);
+        assert_eq!((text.y, text.height), (line.y, line.height), "{target:?}");
     }
 }
 
@@ -170,9 +187,9 @@ fn fills_a_range_without_the_space_before_its_reference_at_the_paragraph_end() {
         run(" ")
     );
     for target in crate::profile::testing::Machine::all() {
-        let page = fills(&inside, target);
-        assert!(!page.0.is_empty(), "{target:?}");
-        assert_eq!(page, fills(&outside, target), "{target:?}");
+        let page = rects(&inside, target, "TextBox");
+        assert!(!page.is_empty(), "{target:?}");
+        assert_eq!(page, rects(&outside, target, "TextBox"), "{target:?}");
     }
 }
 
@@ -184,7 +201,13 @@ fn fills_nothing_of_an_empty_range() {
         run("bbb")
     );
     for target in crate::profile::testing::Machine::all() {
-        assert_eq!(fills(&body, target), (Vec::new(), 0), "{target:?}");
+        for variant in ["TextBox", "LineBox"] {
+            let (fills, brackets) = fills(&body, target, variant);
+            assert!(
+                fills.is_empty() && brackets.is_empty(),
+                "{target:?} {variant}"
+            );
+        }
     }
 }
 
@@ -198,19 +221,22 @@ fn brackets_a_range_over_paragraphs_at_its_first_and_its_last_line() {
         run(" ddd")
     );
     for target in crate::profile::testing::Machine::all() {
-        let (fills, _) = fills(&body, target);
-        assert_eq!(fills.len(), 2, "{target:?}");
-        let (first, last) = (&fills[0], &fills[1]);
-        assert!(first.y < last.y, "{target:?}");
-        // The opening bracket stands at the start of the first fill, and the closing one after the
-        // end of the last.
-        let (_, brackets) = pixel_brackets(&body, target);
-        let [[opening, ..], [closing, ..]] = brackets.as_slice() else {
-            panic!("{target:?} {brackets:?}");
-        };
-        assert!(opening[0] < first.x && first.y < opening[3], "{target:?}");
-        assert!(closing[2] > last.x + last.width, "{target:?}");
-        assert!(closing[1] < last.y + last.height && opening[3] < last.y + last.height);
+        for variant in ["TextBox", "LineBox"] {
+            let (fills, brackets) = fills(&body, target, variant);
+            assert_eq!(
+                (fills.len(), brackets.len()),
+                (2, 2),
+                "{target:?} {variant}"
+            );
+            let (first, last) = (&fills[0], &fills[1]);
+            assert!(first.y < last.y, "{target:?} {variant}");
+            assert_eq!(brackets[0].x, first.x, "{target:?} {variant}");
+            assert_eq!(
+                brackets[1].x + brackets[1].width,
+                last.x + last.width,
+                "{target:?} {variant}"
+            );
+        }
     }
 }
 

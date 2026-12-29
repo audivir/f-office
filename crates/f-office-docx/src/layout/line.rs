@@ -399,7 +399,7 @@ impl Layout<'_> {
     fn free_rounding(&self, line: &Line) -> (i128, i128) {
         let spacing = free_glyphs(line)
             .filter(|glyph| glyph.spacing != Length::ZERO)
-            .map(|glyph| crate::grid::counted_spacing_excess(glyph.spacing));
+            .map(|glyph| crate::grid::counted_spacing_excess(&self.device, glyph.spacing));
         let bold = free_glyphs(line).filter_map(|glyph| {
             let (size, per) = self.shaper.bold_counted_extra(glyph)?;
             Some((size - glyph.counted.units() * per, per))
@@ -446,18 +446,21 @@ impl Layout<'_> {
         shift: &Shift,
         shares: (shift::SpaceShares, MarkShrink),
     ) -> Option<CountedShares> {
-        // quirk: EdgeShares::ExactFree (src/quirks.rs)
-        let mut lost = self.free_rounding(line);
-        if line.fit_width() + shift.spread == place.width {
-            let (w_lost, w_per) = width_parts_rounding(self.column.width, place.start, place.width);
-            lost = f_office_units::lowest_terms(lost.0 * w_per + w_lost * lost.1, lost.1 * w_per);
-        }
-        shift.counted_shares(
-            line,
-            shares,
-            lost,
-            self.settings.mode_rules.share_rounding(),
-        )
+        decisions::counted_edge_shares(&self.context.quirks, || {
+            let mut lost = self.free_rounding(line);
+            if line.fit_width() + shift.spread == place.width {
+                let (w_lost, w_per) =
+                    width_parts_rounding(self.column.width, place.start, place.width);
+                lost =
+                    f_office_units::lowest_terms(lost.0 * w_per + w_lost * lost.1, lost.1 * w_per);
+            }
+            shift.counted_shares(
+                line,
+                shares,
+                lost,
+                self.settings.mode_rules.share_rounding(),
+            )
+        })
     }
 
     /// The lowest bottom of any `wrapTopAndBottom` band overlapping a line of box `size` at
@@ -1123,8 +1126,7 @@ impl Layout<'_> {
         if !props.flags().bidi
             && self.column.within == super::Within::Page
             && self.column.cell.is_none()
-            // quirk: WrapEdgeDot::WrapEdge (src/quirks.rs)
-            && let Some(edge) = place.edge
+            && let Some(edge) = decisions::wrap_edge(&self.context.quirks, place.edge)
         {
             let dot = self
                 .device
@@ -1492,7 +1494,8 @@ impl Layout<'_> {
             && super::bidi::holds_rtl_letter(line)
             && next.is_some_and(super::bidi::starts_with_rtl_letter);
         let wrapped_rtl_kept = if wraps_into_rtl_letter {
-            super::bidi::wrapped_rtl_letter_end_spaces(line)
+            let units = decisions::mixed_run_units(&self.context.quirks);
+            super::bidi::wrapped_rtl_letter_end_spaces(line, units)
         } else {
             0
         };
@@ -1773,6 +1776,7 @@ impl Layout<'_> {
     ) {
         // A comment's fill takes the text's box from the baseline that the line draws on.
         let fill = super::decisions::comment_fill(
+            &self.context.quirks,
             (self.y, self.y + size.height),
             rule,
             self.line_text_band(line, size, base),
@@ -1780,9 +1784,12 @@ impl Layout<'_> {
         // A comment's bracket takes the line's heights in whole pixels, where the line holds a
         // part of a comment's range.
         let bracket = self.comment_markup.holds_ranges(place.paragraph).then(|| {
-            super::decisions::comment_bracket((self.y, self.y + size.height), base, || {
-                self.line_pixel_heights(line)
-            })
+            super::decisions::comment_bracket(
+                &self.context.quirks,
+                (self.y, self.y + size.height),
+                base,
+                || self.line_pixel_heights(line),
+            )
         });
         let edges = super::markup::LineEdges::new((fill, bracket), &drawn.edges, &drawn.order);
         self.note_comments(line, (place.paragraph, place.index, place.last), &edges);

@@ -1220,9 +1220,9 @@ impl Run {
     /// The run's direct properties for layout: a page number or page count that Word computes,
     /// and the box of a check box form field, take the format of the field's code run where
     /// `code_format`, and a page number or page count drops its underline, strikethrough and
-    /// highlight.
+    /// highlight unless `page_decorations`.
     #[must_use]
-    pub fn direct_props(&self, code_format: bool) -> Cow<'_, RunProps> {
+    pub fn direct_props(&self, code_format: bool, page_decorations: bool) -> Cow<'_, RunProps> {
         let props = match &self.code_format {
             Some(code) if code_format => Cow::Owned(code.over(&self.props)),
             _ => Cow::Borrowed(&self.props),
@@ -1231,8 +1231,7 @@ impl Run {
             .content
             .iter()
             .any(|content| matches!(content, Content::PageNumber | Content::PageCount));
-        // quirk: ComputedFieldDecorations::Dropped (src/quirks.rs)
-        if page_value {
+        if !page_decorations && page_value {
             Cow::Owned(RunProps {
                 underline: None,
                 strike: None,
@@ -2189,7 +2188,7 @@ fn keep_end_before_continuous(
             .set_kept_continuous_end();
     }
     if is_empty_paragraph(paragraph) && keeps_its_line(paragraph) {
-        crate::reader::settings::ReaderSettings::keep_end_on_page(&mut paragraph.props);
+        settings.keep_end_on_page(&mut paragraph.props);
     }
 }
 

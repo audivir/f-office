@@ -285,10 +285,9 @@ impl Picture {
             .child(inline, A, "graphic")
             .and_then(|graphic| doc.child(graphic, A, "graphicData"))
             .and_then(|data| doc.child(data, PIC, "pic"))?;
-        let (width, height) = crate::reader::settings::fitted_picture_size(
-            (frame.width(), frame.height()),
-            drawn_extent(doc, pic),
-        );
+        let (width, height) = reader
+            .turned_pictures()
+            .fit_size((frame.width(), frame.height()), drawn_extent(doc, pic));
         let fitted = Edges::placed(frame.left, frame.top, width, height)?;
         let picture = Self::from_pic(reader, pic, fitted)?;
         Some(Self {
@@ -930,7 +929,9 @@ fn turn_of(reader: &mut PartReader, pic: NodeId) -> Shape {
     let rotation = reader
         .or_missing_in(xfrm, (None, "rot"), f_office_drawingml::integer)
         .unwrap_or(0);
-    let shape = crate::reader::settings::turned_shape(rotation, [on("flipH"), on("flipV")]);
+    let shape = reader
+        .turned_pictures()
+        .turn(rotation, [on("flipH"), on("flipV")]);
     if matches!(shape, Shape::OtherAngle) {
         reader.drawingml_feature_not_supported(Feature::Turn);
     }
@@ -1446,19 +1447,17 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_drawings_without_a_picture_and_turns_one_by_any_angle() {
+    fn leaves_out_drawings_without_a_picture_or_turned_by_another_angle() {
         let blip = r#"<pic:blipFill><a:blip r:embed="rId1"/></pic:blipFill>"#;
         let cases = [
             String::new(),
             "<pic:pic/>".to_owned(),
             r#"<pic:pic><pic:blipFill><a:blip r:link="rId1"/></pic:blipFill></pic:pic>"#.to_owned(),
+            format!(r#"<pic:pic>{blip}<pic:spPr><a:xfrm rot="1800000"/></pic:spPr></pic:pic>"#),
         ];
         for pic in cases {
             assert_eq!(inline(&pic), None, "{pic}");
         }
-        let turned =
-            format!(r#"<pic:pic>{blip}<pic:spPr><a:xfrm rot="1800000"/></pic:spPr></pic:pic>"#);
-        assert!(inline(&turned).unwrap().turn.is_some());
         let plain = format!(r#"<pic:pic>{blip}<pic:spPr><a:xfrm flipH="0"/></pic:spPr></pic:pic>"#);
         assert_eq!(inline(&plain).unwrap().turn, None);
     }

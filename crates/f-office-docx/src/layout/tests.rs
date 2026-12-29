@@ -97,6 +97,7 @@ fn adds_and_keeps_every_space_in_the_fixed_reading() {
 #[test]
 fn keeps_a_space_after_at_a_cell_end_where_the_paragraph_or_the_reading_says_so() {
     use crate::props::HtmlAutoSpacing;
+    use crate::quirks::CellEndListSpace::{Dropped, Kept};
     let auto = |list: Option<u32>, reading: HtmlAutoSpacing| {
         Previous::of(&ParaProps {
             after_auto: Some(true),
@@ -105,15 +106,19 @@ fn keeps_a_space_after_at_a_cell_end_where_the_paragraph_or_the_reading_says_so(
             ..ParaProps::default()
         })
     };
+    let quirks =
+        |list_space| crate::layout::testing::on_base_with(|p| p.with_variant(list_space)).1;
+    let (kept, dropped) = (&quirks(Kept), &quirks(Dropped));
     let item = auto(Some(1), HtmlAutoSpacing::Html);
-    assert!(item.keeps_after_at_cell_end());
-    assert!(!auto(None, HtmlAutoSpacing::Html).keeps_after_at_cell_end());
-    assert!(auto(None, HtmlAutoSpacing::Fixed).keeps_after_at_cell_end());
+    assert!(item.keeps_after_at_cell_end(kept));
+    assert!(!item.keeps_after_at_cell_end(dropped));
+    assert!(!auto(None, HtmlAutoSpacing::Html).keeps_after_at_cell_end(kept));
+    assert!(auto(None, HtmlAutoSpacing::Fixed).keeps_after_at_cell_end(dropped));
     let written = Previous::of(&ParaProps {
         after: Length::from_twips(100),
         ..ParaProps::default()
     });
-    assert!(written.keeps_after_at_cell_end());
+    assert!(written.keeps_after_at_cell_end(dropped));
 }
 
 #[test]
@@ -4559,13 +4564,14 @@ fn clip_top(group: &f_office_paint::Group) -> Option<Length> {
 }
 
 #[test]
-fn cuts_an_inline_chart_to_its_line_and_paints_its_area_line_last() {
+fn cuts_an_inline_chart_to_its_line_and_paints_its_area_line_last_where_word_does() {
     use crate::ns::{A, C, WP};
     use f_office_paint::{GroupPlaces, Item, Rgb};
     // An inline chart of 216 by 144 pt in a paragraph of lines exactly 18 pt high, at the top
-    // of the body, 72 pt down the page, reaches above the page. The
-    // chart's items lie in one group of the page's items under a clip from the line's top, the
-    // area's line last.
+    // of the body, 72 pt down the page, reaches above the page. Where Word cuts an inline chart
+    // to its line's box and paints its area's line last, the chart's items lie in one group of
+    // the page's items under a clip from the line's top, the area's line last. Where it does
+    // not, the chart's items lie on the page, whole, the area's line before the columns.
     let body = format!(
         r#"<w:p><w:pPr><w:spacing w:line="360" w:lineRule="exact"/></w:pPr><w:r><w:drawing xmlns:wp="{WP}" xmlns:a="{A}" xmlns:c="{C}"><wp:inline><wp:extent cx="2743200" cy="1828800"/><a:graphic><a:graphicData><c:chart r:id="c1"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
     );
@@ -4575,13 +4581,22 @@ fn cuts_an_inline_chart_to_its_line_and_paints_its_area_line_last() {
         .zip()
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let list = crate::layout(
-        &package,
-        (&super::testing::Fake, &crate::ArtPictures::new()),
-        &crate::Options::default(),
-    )
-    .unwrap()
-    .value;
+    let items = |line: &str, clip: &str| {
+        let options = crate::Options {
+            overrides: crate::profile::Overrides::default()
+                .with_quirk("ChartAreaLine", line)
+                .with_quirk("InlineChartClip", clip),
+            ..crate::Options::default()
+        };
+        let list = crate::layout(
+            &package,
+            (&super::testing::Fake, &crate::ArtPictures::new()),
+            &options,
+        )
+        .unwrap()
+        .value;
+        list.pages()[0].items().to_vec()
+    };
     let page_group = |items: &[Item]| {
         items.iter().find_map(|item| match item {
             Item::Group(group) if group.places == GroupPlaces::Page => Some(group.clone()),
@@ -4598,11 +4613,17 @@ fn cuts_an_inline_chart_to_its_line_and_paints_its_area_line_last() {
         g: 0x72,
         b: 0xC4,
     };
-    let cut = page_group(list.pages()[0].items()).expect("the chart in a group of the page");
+    let cut = page_group(&items("Last", "LineBox")).expect("the chart in a group of the page");
     assert_eq!(clip_top(&cut), Length::from_points(72), "{:?}", cut.clip);
     let colors = painted_colors(&cut.items);
     assert!(colors.contains(&column), "{colors:?}");
     assert_eq!(colors.last(), Some(&area_line));
+    let whole = items("WithFill", "Whole");
+    assert_eq!(page_group(&whole), None);
+    let colors = painted_colors(&whole);
+    let first = |color: Rgb| colors.iter().position(|painted| *painted == color);
+    assert!(first(area_line) < first(column), "{colors:?}");
+    assert!(first(column).is_some(), "{colors:?}");
 }
 
 #[test]
@@ -5195,7 +5216,7 @@ fn truncates_wp_extent_to_whole_twips_for_inline_and_anchor_placement() {
 }
 
 #[test]
-fn places_an_overfull_right_to_left_line_from_its_start_side() {
+fn places_an_overfull_right_to_left_line_from_its_start_side_where_the_target_says_so() {
     use f_office_paint::Item;
     let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
     png.extend_from_slice(&20_u32.to_be_bytes());
@@ -5228,10 +5249,10 @@ fn places_an_overfull_right_to_left_line_from_its_start_side() {
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let pt = |n: i64| Length::from_units(n * 25_400);
     for target in crate::profile::testing::Machine::all() {
-        let lefts: Vec<Length> = {
+        let lefts = |variant: &str| -> Vec<Length> {
             let options = crate::Options {
                 configuration: target.configuration(),
-                overrides: target.overrides(),
+                overrides: target.overrides().with_quirk("OverfullLineSide", variant),
                 ..crate::Options::default()
             };
             let list = crate::layout(
@@ -5252,52 +5273,71 @@ fn places_an_overfull_right_to_left_line_from_its_start_side() {
         };
         // From the start side, each right-to-left picture ends at the line's right edge, 540
         // pt, whatever the alignment; the left-to-right picture starts at the line's left edge.
-        assert_eq!(lefts, [pt(52), pt(52), pt(52), pt(52), pt(72)]);
+        assert_eq!(lefts("StartSide"), [pt(52), pt(52), pt(52), pt(52), pt(72)]);
+        // From the left edge, the pictures that are not centered start at the line's left
+        // edge; a centered line takes its place by the target's rules of centered lines.
+        let left_edge = lefts("LeftEdge");
+        assert_eq!(
+            [left_edge[0], left_edge[2], left_edge[3], left_edge[4]],
+            [pt(72); 4]
+        );
     }
 }
 
 #[test]
-fn writes_the_spaces_at_the_end_of_a_right_to_left_line_at_its_left() {
+fn writes_the_spaces_at_the_end_of_a_right_to_left_line_at_its_left_where_the_target_says_so() {
     use f_office_paint::{Page, Painted};
     // A right-to-left paragraph of two Hebrew words and two spaces at its end, in one run.
     let body = r#"<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">אבג דהו  </w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
     let bytes = crate::testing::docx(body).zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    // The target writes the spaces there; the test device keeps them after the letters.
-    let target = crate::profile::testing::Machine::Word;
-    // How many painted spaces lie left of every letter.
-    let spaces_at_left = {
-        let options = crate::Options {
-            configuration: target.configuration(),
-            overrides: target.overrides(),
-            ..crate::Options::default()
+    let mut moved = 0;
+    for target in crate::profile::testing::Machine::all() {
+        // How many painted spaces lie left of every letter, and the painted letters' places.
+        let spaces_at_left = |variant: &str| -> (usize, Vec<Length>) {
+            let options = crate::Options {
+                configuration: target.configuration(),
+                overrides: target
+                    .overrides()
+                    .with_quirk("RightToLeftEndSpaceObject", variant),
+                ..crate::Options::default()
+            };
+            let list = crate::layout(
+                &package,
+                (&super::testing::Fake, &crate::ArtPictures::new()),
+                &options,
+            )
+            .unwrap()
+            .value;
+            let glyphs: Vec<(bool, Length)> = list
+                .pages()
+                .iter()
+                .flat_map(Page::painted)
+                .filter_map(|item| match item {
+                    Painted::Glyphs(run) => Some(run),
+                    _ => None,
+                })
+                .flat_map(|run| {
+                    run.glyphs
+                        .iter()
+                        .map(|glyph| (run.glyph_text(glyph) == Some(" "), glyph.x))
+                })
+                .collect();
+            let letters: Vec<Length> = glyphs.iter().filter(|g| !g.0).map(|g| g.1).collect();
+            let leftmost = letters.iter().copied().min().unwrap();
+            let spaces = glyphs.iter().filter(|g| g.0 && g.1 < leftmost).count();
+            (spaces, letters)
         };
-        let list = crate::layout(
-            &package,
-            (&super::testing::Fake, &crate::ArtPictures::new()),
-            &options,
-        )
-        .unwrap()
-        .value;
-        let glyphs: Vec<(bool, Length)> = list
-            .pages()
-            .iter()
-            .flat_map(Page::painted)
-            .filter_map(|item| match item {
-                Painted::Glyphs(run) => Some(run),
-                _ => None,
-            })
-            .flat_map(|run| {
-                run.glyphs
-                    .iter()
-                    .map(|glyph| (run.glyph_text(glyph) == Some(" "), glyph.x))
-            })
-            .collect();
-        let leftmost = glyphs.iter().filter(|g| !g.0).map(|g| g.1).min().unwrap();
-        glyphs.iter().filter(|g| g.0 && g.1 < leftmost).count()
-    };
-    // The two spaces at the end lie left of the letters.
-    assert_eq!(spaces_at_left, 2, "{target:?}");
+        let (after_line, letters) = spaces_at_left("AfterLine");
+        let (leftmost_object, moved_letters) = spaces_at_left("LeftmostObject");
+        // After the line, no space lies left of the letters; in the leftmost object, the two
+        // spaces at the end do where the device steps by whole dots, and no letter moves.
+        assert_eq!(after_line, 0, "{target:?}");
+        assert_eq!(moved_letters, letters, "{target:?}");
+        assert!([0, 2].contains(&leftmost_object), "{target:?}");
+        moved += usize::from(leftmost_object == 2);
+    }
+    assert!(moved > 0);
 }
 
 #[test]
@@ -5317,58 +5357,72 @@ fn writes_the_end_space_of_each_stretched_right_to_left_line_of_a_paragraph_at_o
     );
     let bytes = crate::testing::docx(&body).zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    // The target writes the spaces there; the test device keeps them after the letters.
-    let target = crate::profile::testing::Machine::Word;
-    // For each line, from the top, the place of the leftmost space that lies left of every
-    // letter of the line, if one does.
-    let end_spaces: Vec<Option<Length>> = {
-        let options = crate::Options {
-            configuration: target.configuration(),
-            overrides: target.overrides(),
-            ..crate::Options::default()
-        };
-        let list = crate::layout(
-            &package,
-            (&super::testing::Fake, &crate::ArtPictures::new()),
-            &options,
-        )
-        .unwrap()
-        .value;
-        let mut lines: std::collections::BTreeMap<Length, Vec<(bool, Length)>> =
-            std::collections::BTreeMap::new();
-        for run in list
-            .pages()
-            .iter()
-            .flat_map(Page::painted)
-            .filter_map(|item| match item {
-                Painted::Glyphs(run) => Some(run),
-                _ => None,
-            })
-        {
-            for glyph in &run.glyphs {
-                let space = run.glyph_text(glyph) == Some(" ");
-                lines.entry(glyph.y).or_default().push((space, glyph.x));
+    let mut moved = 0;
+    for target in crate::profile::testing::Machine::all() {
+        // For each line, from the top, the place of the leftmost space that lies left of every
+        // letter of the line, if one does.
+        let end_spaces = |variant: &str| -> Vec<Option<Length>> {
+            let options = crate::Options {
+                configuration: target.configuration(),
+                overrides: target
+                    .overrides()
+                    .with_quirk("RightToLeftEndSpaceObject", variant),
+                ..crate::Options::default()
+            };
+            let list = crate::layout(
+                &package,
+                (&super::testing::Fake, &crate::ArtPictures::new()),
+                &options,
+            )
+            .unwrap()
+            .value;
+            let mut lines: std::collections::BTreeMap<Length, Vec<(bool, Length)>> =
+                std::collections::BTreeMap::new();
+            for run in list
+                .pages()
+                .iter()
+                .flat_map(Page::painted)
+                .filter_map(|item| match item {
+                    Painted::Glyphs(run) => Some(run),
+                    _ => None,
+                })
+            {
+                for glyph in &run.glyphs {
+                    let space = run.glyph_text(glyph) == Some(" ");
+                    lines.entry(glyph.y).or_default().push((space, glyph.x));
+                }
             }
+            lines
+                .values()
+                .map(|glyphs| {
+                    let leftmost = glyphs.iter().filter(|g| !g.0).map(|g| g.1).min()?;
+                    glyphs
+                        .iter()
+                        .filter(|g| g.0 && g.1 < leftmost)
+                        .map(|g| g.1)
+                        .min()
+                })
+                .collect()
+        };
+        let after_line = end_spaces("AfterLine");
+        let leftmost_object = end_spaces("LeftmostObject");
+        // After the line, no space lies left of the letters. In the leftmost object, each line
+        // that stretches puts its end space at the one place that the paragraph's left edge
+        // gives, whatever the words before it, where the device steps by whole dots.
+        assert!(after_line.iter().all(Option::is_none), "{target:?}");
+        let stretched = leftmost_object
+            .split_last()
+            .map_or(&[][..], |(_, lines)| lines);
+        if stretched.iter().all(Option::is_none) {
+            continue;
         }
-        lines
-            .values()
-            .map(|glyphs| {
-                let leftmost = glyphs.iter().filter(|g| !g.0).map(|g| g.1).min()?;
-                glyphs
-                    .iter()
-                    .filter(|g| g.0 && g.1 < leftmost)
-                    .map(|g| g.1)
-                    .min()
-            })
-            .collect()
-    };
-    // Each line that stretches puts its end space at the one place that the paragraph's left edge
-    // gives, whatever the words before it.
-    let stretched = end_spaces.split_last().map_or(&[][..], |(_, lines)| lines);
-    assert!(stretched.len() >= 2, "{target:?}");
-    let first = stretched.first().copied().flatten();
-    assert!(first.is_some(), "{target:?}");
-    assert!(stretched.iter().all(|place| *place == first), "{target:?}");
+        assert!(stretched.len() >= 2, "{target:?}");
+        let first = stretched.first().copied().flatten();
+        assert!(first.is_some(), "{target:?}");
+        assert!(stretched.iter().all(|place| *place == first), "{target:?}");
+        moved += 1;
+    }
+    assert!(moved > 0);
 }
 
 #[test]
@@ -7658,17 +7712,12 @@ fn the_narrower_text_of_a_phonetic_guide_spreads_over_the_wider_one() {
     let narrow = ruby_xml("distributeSpace", ("g", 20, 24), ("AB", 40)) + &run("X", 40);
     assert_eq!(x(&narrow, 'g') - x(&narrow, 'A'), (base_ab - guide_g) / 2);
     assert_eq!(x(&narrow, 'X'), left + base_ab);
-    // A guide text wider than its base text: one base letter stands in the middle of the guide
-    // text, which starts where the guide starts, or at its end where the guide aligns it right, and
-    // the text after the guide follows the guide text.
-    let room = guide_ggggg - base_a;
-    for (align, before) in [
-        ("distributeSpace", room / 2),
-        ("center", room / 2),
-        ("right", room),
-    ] {
+    // A guide text wider than its base text: on the test device, one base letter stands in the
+    // middle of the guide text, which starts where the guide starts, and the text after the
+    // guide follows the guide text, whatever the alignment.
+    for align in ["distributeSpace", "center", "right"] {
         let wide = ruby_xml(align, ("ggggg", 20, 24), ("A", 40)) + &run("X", 40);
-        assert_eq!(x(&wide, 'A') - left, before, "{align}");
+        assert_eq!(x(&wide, 'A') - left, (guide_ggggg - base_a) / 2, "{align}");
         assert_eq!(x(&wide, 'g'), left, "{align}");
         assert_eq!(x(&wide, 'X'), left + guide_ggggg, "{align}");
     }

@@ -1802,10 +1802,8 @@ fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
         // Body contextual spacing stays collapsed; in-cell inter-paragraph and cell-end spacing
         // both keep their 240-twip space after.
         assert_eq!(on.0, off.0, "body mode={mode:?}");
-        for (kept, left_out, place) in [(on.1, off.1, "in-cell"), (on.2, off.2, "cell-end")] {
-            let apart = kept - left_out - space_after;
-            assert!(apart.abs() <= 1, "{place} mode={mode:?}: {apart}");
-        }
+        assert_eq!(on.1 - off.1, space_after, "in-cell mode={mode:?}");
+        assert_eq!(on.2 - off.2, space_after, "cell-end mode={mode:?}");
     }
     // Compatibility mode 15 ignores w:allowSpaceOfSameStyleInTable.
     assert_eq!(measure(Some(15), true), off);
@@ -2169,14 +2167,14 @@ fn draws_hairline_borders_one_device_dot_wide() {
     let list = lay_out(&table(borders, &[2000], &[("", &[&p("a")])]), NORMAL, None);
     // The top line ends at the right grid line, rounded to the device grid. It starts right of
     // the left line, which starts below it, and where both end the corner is a square, drawn
-    // once for each of them before the lines.
+    // once for each of them.
     assert_eq!(
         rects(&list, 0),
         vec![
-            (du(1332), 300, 1, 1),
-            (du(1332), 300, 1, 1),
             (du(1332) + 1, 300, du(3332) - du(1332) - 1, 1),
-            (du(1332), 301, 1, du(200) - 1)
+            (du(1332), 301, 1, du(200) - 1),
+            (du(1332), 300, 1, 1),
+            (du(1332), 300, 1, 1)
         ]
     );
 }
@@ -2316,16 +2314,13 @@ fn keeps_the_cells_of_a_table_with_cell_spacing_apart() {
 #[test]
 fn draws_a_box_for_each_cell_of_a_table_with_cell_spacing() {
     let rects = rects(&spaced(Some(40)), 0);
-    // The table's own top line runs between the squares of 4 dots at its corners, 4,020 twips in
-    // all; the first cell's box lies inside it with its edges on the device grid toward the inside,
-    // its top line between squares too; and no line runs between the boxes.
-    let left = du(1332 - 10);
-    assert!(rects.contains(&(left, 300, 4, 4)), "{rects:?}");
+    // The table's own top line spans the table, the first cell's box lies inside it with its
+    // edges on the device grid toward the inside, and no line runs between the boxes.
     assert!(
-        rects.contains(&(left + 4, 300, du(4020) - 8, 4)),
+        rects.contains(&(du(1332 - 10), 300, du(4020), 4)),
         "{rects:?}"
     );
-    assert!(rects.contains(&(299, 321, 685 - 295 - 8, 4)), "{rects:?}");
+    assert!(rects.contains(&(295, 321, 685 - 295, 4)), "{rects:?}");
     assert!(!rects.iter().any(|r| r.0 == du(3332 - 10)), "{rects:?}");
 }
 
@@ -2927,19 +2922,29 @@ fn paints_the_dot_that_a_top_line_loses_in_the_fills_color_after_it_on_a_target_
 }
 
 #[test]
-fn puts_a_cells_fill_top_and_bottom_on_the_nearest_dots() {
-    // Two gray cells under a line of 0.5 pt: each fill starts 0.5 pt below the row's top, between
-    // two dots of 1/600 inch, and its top and bottom move to the nearest dots.
-    use crate::quirks::CellFillRows::WholeDots;
+fn puts_a_cells_fill_top_and_bottom_on_the_nearest_dots_on_a_target_that_does() {
+    // Two gray cells under a line of 0.5 pt: each fill starts 0.5 pt below the row's top,
+    // between two dots of 1/600 inch. With `WholeDots`, its top and bottom move to the nearest
+    // dots, each by half a dot or less; with `Exact`, its top lies between them.
+    use crate::quirks::CellFillRows::{Exact, WholeDots};
     let body = own_lines_table(4, &[2000, 2000]);
     let dot = DOT / 2;
-    let dots = fill_rows(&body, WholeDots);
-    assert_eq!(dots.len(), 2, "{dots:?}");
+    let on_dot = |y: i64| y % dot == 0;
+    let (exact, dots) = (fill_rows(&body, Exact), fill_rows(&body, WholeDots));
+    assert_eq!((exact.len(), dots.len()), (2, 2), "{exact:?} {dots:?}");
+    assert!(exact.iter().all(|&(top, _)| !on_dot(top)), "{exact:?}");
     assert!(
         dots.iter()
-            .all(|&(top, bottom)| top % dot == 0 && bottom % dot == 0),
+            .all(|&(top, bottom)| on_dot(top) && on_dot(bottom)),
         "{dots:?}"
     );
+    let near = |a: i64, b: i64| 2 * (a - b).abs() <= dot;
+    for (&(top, bottom), &(dot_top, dot_bottom)) in exact.iter().zip(&dots) {
+        assert!(
+            near(top, dot_top) && near(bottom, dot_bottom),
+            "{exact:?} {dots:?}"
+        );
+    }
 }
 
 #[test]

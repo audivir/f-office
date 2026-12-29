@@ -47,7 +47,7 @@ pub(in crate::layout) struct LineBox {
     /// The ascent and the descent of the box whose rules of single spacing place its baseline,
     /// which then depend on the paragraph's own space before on the first line (see
     /// [`rested_boxed_baseline`]): its text's, with the room below the text in the descent
-    /// (`SingleBoxRoom`), or on a line
+    /// where the device's `SingleBoxRoom` holds it ([`Device::single_box_room`]), or on a line
     /// whose height a taller inline object sets, the object's height and the text's descent
     /// ([`Layout::tall_object_box`]). `None` where other rules place it.
     pub(in crate::layout) single: Option<(Length, Length)>,
@@ -493,8 +493,7 @@ impl Layout<'_> {
     fn box_after(&self, props: &ParaProps, after: Length, border: Length, spaced: bool) -> Length {
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         if matches!(rule, LineSpacing::Exact(_)) {
-            // quirk: ExactSpacedBottom::PartsRounded (src/quirks.rs)
-            return after;
+            return self.device.spaced_exact_bottom(after).unwrap_or(border);
         }
         let held = self.device.held_after(
             props.space_after() + border,
@@ -542,14 +541,14 @@ impl Layout<'_> {
         );
         let turned_descent = descent - descent_before_turn;
         let (mut ascent, rise, whole_single, lifted) =
-            Self::object_rise(line, rule, (ascent, descent), (m.rise, whole_single));
+            self.object_rise(line, rule, (ascent, descent), (m.rise, whole_single));
         let text = ascent + descent;
-        let (face_room, whole_face_room) = Self::face_room_once(rule, m.face_room);
+        let (face_room, whole_face_room) = self.face_room_once(rule, m.face_room);
         let note_drop = matches!(rule, LineSpacing::Auto(n) if n != LINE)
             .then_some(m.note_drop)
             .unwrap_or(Length::ZERO);
         let rise =
-            rise + note_drop + Self::room_once(rule, m.shift_room) + face_room + centered_once;
+            rise + note_drop + self.room_once(rule, m.shift_room) + face_room + centered_once;
         let excess = self.object_excess(line, rule, ascent, descent);
         let room = self.device.held_box_room(below_text(rule, excess, m.drop));
         let (height, baseline) = line_box(
@@ -1119,8 +1118,10 @@ impl Layout<'_> {
     ) -> FromBottom {
         match FromBottom::of(rule, excess, text) {
             FromBottom::AtLeast if self.grid_pitch.is_some() => FromBottom::No,
-            // quirk: ExactSpacedBottom::PartsRounded (src/quirks.rs)
-            FromBottom::Exact if spaced && self.column.cell.is_none() => FromBottom::ExactSpaced,
+            FromBottom::Exact if spaced && self.column.cell.is_none() => self
+                .device
+                .spaced_exact_bottom(FromBottom::ExactSpaced)
+                .unwrap_or(FromBottom::Exact),
             kind => kind,
         }
     }
@@ -1862,9 +1863,10 @@ impl Layout<'_> {
     /// label's rise does. A taller part grows the line as an object taller than the single line
     /// does ([`Layout::object_excess`]). Applies to automatic and `atLeast` spacing on any line
     /// holding non-whitespace text (for lowered, unshifted, or raised objects), and to automatic
-    /// spacing for a lowered object alone on its line; exact spacing and unlowered objects alone on
-    /// their line keep theirs.
+    /// spacing for a lowered object alone on its line; exact spacing, unlowered objects alone on
+    /// their line, and `ObjectAscent::SingleLine` keep theirs.
     fn object_rise(
+        &self,
         line: &Line,
         rule: LineSpacing,
         (ascent, descent): (Length, Length),
@@ -1875,38 +1877,39 @@ impl Layout<'_> {
             return kept;
         }
         let text = holds_glyph_besides_white_space(line);
-        // quirk: ObjectAscent::Ascent (src/quirks.rs)
-        let above = line
-            .placed
-            .iter()
-            .filter_map(|p| match p.piece {
-                Piece::Object {
-                    height,
-                    raised,
-                    label,
-                    ..
-                } if text
-                    || label
-                    || (raised < Length::ZERO && matches!(rule, LineSpacing::Auto(_))) =>
-                {
-                    Some(height + raised)
-                }
-                _ => None,
+        decisions::object_ascent(&self.context.quirks, || {
+            let above = line
+                .placed
+                .iter()
+                .filter_map(|p| match p.piece {
+                    Piece::Object {
+                        height,
+                        raised,
+                        label,
+                        ..
+                    } if text
+                        || label
+                        || (raised < Length::ZERO && matches!(rule, LineSpacing::Auto(_))) =>
+                    {
+                        Some(height + raised)
+                    }
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(Length::ZERO);
+            (above > ascent && above <= ascent + descent).then(|| {
+                let extra = above - ascent;
+                // Only rise above text or a lowered body inline object stays unscaled under
+                // multiple spacing; an empty picture-bullet paragraph scales its full single line.
+                let new_rise = if text || Self::holds_body_object(line) {
+                    rise + extra
+                } else {
+                    rise
+                };
+                (above, new_rise, None, extra)
             })
-            .max()
-            .unwrap_or(Length::ZERO);
-        if above <= ascent || above > ascent + descent {
-            return kept;
-        }
-        let extra = above - ascent;
-        // Only rise above text or a lowered body inline object stays unscaled under multiple
-        // spacing; an empty picture-bullet paragraph scales its full single line.
-        let new_rise = if text || Self::holds_body_object(line) {
-            rise + extra
-        } else {
-            rise
-        };
-        (above, new_rise, None, extra)
+        })
+        .unwrap_or(kept)
     }
 
     /// The part of a line of spacing `rule` that comes on top of it unscaled, as a list label's
@@ -1914,10 +1917,14 @@ impl Layout<'_> {
     /// whole parts: on a target whose variant is `FaceRoomSpacing::Once`, in automatic multiple
     /// spacing above single spacing, all of it, so that the spacing scales only the largest
     /// single line of one face and the baseline stays at the line's ascent; otherwise none.
-    fn face_room_once(rule: LineSpacing, room: (Length, Option<i64>)) -> (Length, Option<i64>) {
-        // quirk: FaceRoomSpacing::Once (src/quirks.rs)
+    fn face_room_once(
+        &self,
+        rule: LineSpacing,
+        room: (Length, Option<i64>),
+    ) -> (Length, Option<i64>) {
         matches!(rule, LineSpacing::Auto(n) if n > LINE)
-            .then_some(room)
+            .then(|| decisions::face_room_once(&self.context.quirks, room))
+            .flatten()
             .unwrap_or((Length::ZERO, Some(0)))
     }
 
@@ -1926,10 +1933,10 @@ impl Layout<'_> {
     /// whose variant is `RaisedRunSpacing::Once`, in automatic multiple spacing above single
     /// spacing, all of it, so that the spacing scales only the single line without the shifts
     /// and the baseline stays at the line's ascent; otherwise none.
-    fn room_once(rule: LineSpacing, shift_room: Length) -> Length {
-        // quirk: RaisedRunSpacing::Once (src/quirks.rs)
+    fn room_once(&self, rule: LineSpacing, shift_room: Length) -> Length {
         matches!(rule, LineSpacing::Auto(n) if n > LINE)
-            .then_some(shift_room)
+            .then(|| decisions::raised_room_once(&self.context.quirks, shift_room))
+            .flatten()
             .unwrap_or(Length::ZERO)
     }
 
@@ -1988,11 +1995,13 @@ impl Layout<'_> {
                 // with their text.
                 let (leading, shift) = match face.math.room {
                     // quirk: InkRoomShift::Exact (src/quirks.rs)
-                    MathRoom::Ink { leading } => (leading, face.raised + face.math.shift_rest),
+                    MathRoom::Ink { leading } => (
+                        leading,
+                        face.raised + self.device.ink_room_rest(face.math.shift_rest),
+                    ),
                     MathRoom::LinesAndInk { leading } => (
                         leading,
-                        // quirk: InkRoomShift::Exact (src/quirks.rs)
-                        face.rise + face.math.shift_rest,
+                        face.rise + self.device.ink_room_rest(face.math.shift_rest),
                     ),
                     MathRoom::Lines | MathRoom::InkBelow => return None,
                 };
@@ -2048,7 +2057,7 @@ impl Layout<'_> {
     /// draws an underline below it. On an object-alone line taller than its font line, Word keeps
     /// room below the baseline for that underline.
     fn tallest_object_underlined(&self, line: &Line, rule: LineSpacing) -> bool {
-        let anchored = self.anchor_line(rule);
+        let anchored = self.anchor_line(line, rule);
         line.placed
             .iter()
             .filter_map(|p| match p.piece {
@@ -2137,7 +2146,9 @@ impl Layout<'_> {
         // added to any multiple-spacing leading above single spacing, and reserved under AtLeast
         // when the tall object sizes the line above the minimum.
         // quirk: UnderlinedObjectRoom::FontDescent (src/quirks.rs)
-        if self.tallest_object_underlined(line, rule) {
+        if decisions::underlined_object_room(&self.context.quirks)
+            && self.tallest_object_underlined(line, rule)
+        {
             match rule {
                 LineSpacing::Auto(_) => height += descent,
                 LineSpacing::AtLeast(_) => height = height.max(baseline + descent),
@@ -2182,7 +2193,7 @@ impl Layout<'_> {
     /// The height (including raising) of the tallest real inline object (`picture` or `drawing`,
     /// excluding zero-height legacy list spacers) on `line`, or `None` when `line` holds none.
     fn tallest_real_object_room(&self, line: &Line, rule: LineSpacing) -> Option<Length> {
-        let anchored = self.anchor_line(rule);
+        let anchored = self.anchor_line(line, rule);
         line.placed
             .iter()
             .filter_map(|p| match p.piece {
@@ -2329,8 +2340,7 @@ impl Layout<'_> {
         // The room below the text joins the descent of the box in which the baseline rounds
         // where the device says so.
         .then(|| {
-            // quirk: SingleBoxRoom::RoomBelow (src/quirks.rs)
-            let room = below_text(rule, excess, drop);
+            let room = self.device.single_box_room(below_text(rule, excess, drop));
             (ascent, descent + room)
         })
         .or_else(|| self.tall_object_box(line, rule, (excess, spaced, depth), (height, baseline)));
@@ -2693,7 +2703,7 @@ impl Layout<'_> {
         (excess, spaced, depth): (Length, bool, Length),
         baseline: Length,
     ) -> Option<WholeDots> {
-        decisions::tall_object_ascent(&self.device, baseline, || {
+        decisions::tall_object_ascent(&self.context.quirks, &self.device, baseline, || {
             matches!(rule, LineSpacing::Auto(n) if n > LINE || (n == LINE && spaced))
                 && excess > Length::ZERO
                 && depth <= Length::ZERO
@@ -2780,7 +2790,8 @@ impl Layout<'_> {
     /// Whether a line's tall inline object stands alone without text or an underline that keeps
     /// the font's descent below the baseline.
     fn object_alone_no_descent(&self, line: &Line, rule: LineSpacing) -> bool {
-        let underlined = self.tallest_object_underlined(line, rule);
+        let underlined = decisions::underlined_object_room(&self.context.quirks)
+            && self.tallest_object_underlined(line, rule);
         !Self::keeps_text_below_object(line) && !underlined
     }
 }

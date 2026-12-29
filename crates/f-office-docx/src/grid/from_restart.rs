@@ -134,6 +134,7 @@ mod tests {
                 })
                 .last()
         };
+        assert_eq!(last(RestartCount::RoundedAdvances), Some(1_014 * dot));
         assert_eq!(last(RestartCount::EdgeCheckPlaces), Some(1_013 * dot));
     }
 
@@ -156,6 +157,7 @@ mod tests {
                 })
                 .last()
         };
+        assert_eq!(last(RestartCount::RoundedAdvances), Some(1_014 * dot));
         assert_eq!(last(RestartCount::EdgeCheckPlaces), Some(1_013 * dot));
     }
 

@@ -1006,8 +1006,8 @@ fn warns_of_the_run_properties_that_show_what_it_does_not_draw() {
             r#"<w:outline w:val="0"/><w:shadow w:val="false"/><w:emboss w:val="off"/><w:imprint w:val="none"/>"#,
             vec![],
         ),
-        // A double strike and a single strike are drawn.
-        ("<w:dstrike/>", vec![]),
+        // A double strike that is on; one that is off, and a single strike, are drawn.
+        ("<w:dstrike/>", vec!["double-strike-not-supported"]),
         (r#"<w:dstrike w:val="0"/><w:strike/>"#, vec![]),
         // Inline character borders are drawn (no unsupported warning).
         (
@@ -1228,11 +1228,12 @@ fn reads_vertical_alignment_and_hidden_text() {
     assert_eq!(props.kern, Some(0));
 }
 
-/// The counts of the warnings `value-not-supported` and of unsupported properties that the run
-/// properties `xml` give.
-fn underline_warnings(xml: &str) -> (usize, usize) {
+/// The counts of the warnings `value-not-supported` and `double-strike-not-supported` that the
+/// run properties `xml` give on a target whose underline forms are `forms`.
+fn underline_warnings(xml: &str, forms: crate::quirks::UnderlineForms) -> (usize, usize) {
     let doc = parse(xml);
-    let mut reader = PartReader::new(&doc);
+    let kinds = crate::reader::settings::LineKinds::with_forms(forms);
+    let mut reader = PartReader::new(&doc).with_line_kinds(kinds);
     let run = RunProps::read(&mut reader, doc.root().unwrap());
     (
         reader.unsupported_values().len(),
@@ -1241,19 +1242,28 @@ fn underline_warnings(xml: &str) -> (usize, usize) {
 }
 
 #[test]
-fn warns_of_no_kind_of_underline_and_of_no_double_strike() {
-    for xml in [
-        r#"<w:u w:val="double"/>"#,
-        r#"<w:u w:val="dotDash"/>"#,
-        r#"<w:u w:val="wave"/>"#,
-        r#"<w:u w:val="wavyHeavy"/>"#,
-        r#"<w:u w:val="wavyDouble"/>"#,
-        r#"<w:u w:val="single"/>"#,
-        r#"<w:u w:val="none"/>"#,
-        "<w:dstrike/>",
-    ] {
-        assert_eq!(underline_warnings(xml), (0, 0), "{xml}");
-    }
+fn warns_of_an_underline_or_a_double_strike_only_where_the_target_draws_another_form() {
+    use crate::quirks::UnderlineForms::{AllSingle, ByKind};
+    let double = r#"<w:u w:val="double"/>"#;
+    let cases = [
+        // A target that draws each kind in its own form draws a double underline, dashed kinds,
+        // waves and a double strike as they are.
+        (double, ByKind, (0, 0)),
+        (r#"<w:u w:val="dotDash"/>"#, ByKind, (0, 0)),
+        (r#"<w:u w:val="wave"/>"#, ByKind, (0, 0)),
+        (r#"<w:u w:val="wavyHeavy"/>"#, ByKind, (0, 0)),
+        (r#"<w:u w:val="wavyDouble"/>"#, ByKind, (0, 0)),
+        ("<w:dstrike/>", ByKind, (0, 0)),
+        // A target that draws every line as a single one warns of each other kind and of the
+        // double strike, and of neither a single underline nor none.
+        (double, AllSingle, (1, 0)),
+        (r#"<w:u w:val="wave"/>"#, AllSingle, (1, 0)),
+        (r#"<w:u w:val="single"/>"#, AllSingle, (0, 0)),
+        (r#"<w:u w:val="none"/>"#, AllSingle, (0, 0)),
+        ("<w:dstrike/>", AllSingle, (0, 1)),
+    ];
+    let warned = cases.map(|(xml, forms, _)| underline_warnings(xml, forms));
+    assert_eq!(warned, cases.map(|(_, _, expected)| expected));
 }
 
 #[test]
@@ -1263,8 +1273,9 @@ fn reads_each_kind_of_underline_and_text_as_missing() {
     let mut reader = PartReader::new(&doc);
     let run = RunProps::read(&mut reader, doc.root().unwrap());
     assert_eq!(run.underline, Some(Underline::Double));
-    // A double underline is drawn in its own form.
-    assert_eq!(reader.unsupported_values().len(), 0);
+    // A reader without a target draws every kind as a single underline, so a double one reads
+    // as drawn as another value.
+    assert_eq!(reader.unsupported_values().len(), 1);
     let underline = |value: &str| {
         let doc = parse(&format!(r#"<w:u w:val="{value}"/>"#));
         RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).underline
