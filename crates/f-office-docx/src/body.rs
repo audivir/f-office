@@ -1236,6 +1236,7 @@ impl Run {
             Cow::Owned(RunProps {
                 underline: None,
                 strike: None,
+                double_strike: None,
                 highlight: None,
                 ..props.into_owned()
             })

@@ -87,7 +87,7 @@ impl KernRun {
             spacing: props.spacing.unwrap_or(Length::ZERO),
             scale: props.scale.unwrap_or(f_office_units::scale::PERCENT),
             underline: props.underline.unwrap_or(Underline::None),
-            strike: props.strike.unwrap_or(Strike::None),
+            strike: props.resolved_strike().unwrap_or(Strike::None),
             no_proof: props.no_proof.unwrap_or(false),
         }
     }
@@ -3673,7 +3673,7 @@ impl<'a> Shaper<'a> {
             single_line: self.single_line_for(chosen.font),
             color: f_office_paint::Rgb::BLACK,
             lines: crate::text::ShaperSettings::run_lines(
-                (props.underline, props.strike),
+                (props.underline, props.resolved_strike()),
                 props.changed.unwrap_or(false),
             ),
             background: background(props, &self.settings),

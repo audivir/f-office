@@ -6,7 +6,7 @@ use f_office_units::Length;
 use super::{Description, Side, list_words, paragraph_words, run_words};
 use crate::numbering::{Format, LabelAlign, Level};
 use crate::props::{
-    Alignment, Color, FontRef, LineSpacing, ParaProps, RunProps, Strike, TabKind, TabMark, TabStop,
+    Alignment, Color, FontRef, LineSpacing, ParaProps, RunProps, TabKind, TabMark, TabStop,
     Underline, VerticalAlign,
 };
 
@@ -162,7 +162,7 @@ fn words_of_colors_underlines_and_effects() {
         (run_with(|p| p.caps = Some(true)), "All caps"),
         (run_with(|p| p.small_caps = Some(true)), "Small caps"),
         (
-            run_with(|p| p.strike = Some(Strike::Double)),
+            run_with(|p| p.double_strike = Some(true)),
             "Double strikethrough",
         ),
         (

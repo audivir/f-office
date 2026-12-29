@@ -215,9 +215,10 @@ pub struct RunProps {
     /// The underline color (`w:u w:color`, `w:themeColor`, `w:themeTint`, `w:themeShade`).
     /// Cascades independently of [`Self::underline`]; [`Color::Auto`] uses the run's text color.
     pub underline_color: Option<Color>,
-    /// The line through the text: a single one (`w:strike`), a double one (`w:dstrike`), or
-    /// none.
-    pub strike: Option<Strike>,
+    /// Single strikethrough (`w:strike`, ECMA-376 Part 1, 17.3.2.37; toggle property).
+    pub strike: Option<bool>,
+    /// Double strikethrough (`w:dstrike`, ECMA-376 Part 1, 17.3.2.9; non-toggle boolean).
+    pub double_strike: Option<bool>,
     /// Whether the run belongs to a tracked change, which marks its lines in the margin: it
     /// lies in `w:ins` or `w:del`, or its `w:rPr` holds `w:rPrChange`.
     pub changed: Option<bool>,
@@ -1769,6 +1770,7 @@ impl RunProps {
             underline,
             underline_color,
             strike,
+            double_strike,
             changed,
             highlight,
             caps,
@@ -1839,10 +1841,24 @@ impl RunProps {
         self.east_asian_language.and_then(EastAsianLanguage::script)
     }
 
+    /// The resolved line through the text (`w:strike` and `w:dstrike`): double when `w:dstrike`
+    /// is on, else single when `w:strike` is on, else none (or `None` when neither is set).
+    #[must_use]
+    pub const fn resolved_strike(&self) -> Option<Strike> {
+        match (self.double_strike, self.strike) {
+            (Some(true), _) => Some(Strike::Double),
+            (_, Some(true)) => Some(Strike::Single),
+            (Some(false), _) | (_, Some(false)) => Some(Strike::None),
+            (None, None) => None,
+        }
+    }
+
     /// Overlays the resolved run properties of a style layer (`other`: table style, paragraph
     /// style, or character style) onto `self`, combining ECMA-376 Part 1, 17.7.3 toggle
-    /// properties with XOR when `defaults` does not turn the toggle on, and with normal overlay
-    /// otherwise.
+    /// properties (`w:b`, `w:bCs`, `w:i`, `w:iCs`, `w:caps`, `w:smallCaps`, `w:vanish`,
+    /// `w:shadow`, `w:outline`, `w:emboss`, `w:imprint`, `w:strike`) by flipping the running
+    /// state whenever `other` differs from `defaults`. `w:dstrike` is a non-toggle boolean and
+    /// overlays normally.
     pub(crate) fn apply_style_layer(&mut self, other: &Self, defaults: &Self) {
         let prev = (
             self.bold,
@@ -1856,6 +1872,7 @@ impl RunProps {
             self.legacy_outline,
             self.emboss,
             self.imprint,
+            self.strike,
         );
         self.apply(other);
         self.bold = combine_toggle(prev.0, other.bold, defaults.bold);
@@ -1869,16 +1886,17 @@ impl RunProps {
         self.legacy_outline = combine_toggle(prev.8, other.legacy_outline, defaults.legacy_outline);
         self.emboss = combine_toggle(prev.9, other.emboss, defaults.emboss);
         self.imprint = combine_toggle(prev.10, other.imprint, defaults.imprint);
+        self.strike = combine_toggle(prev.11, other.strike, defaults.strike);
     }
 }
 
-/// Combines one ECMA-376 Part 1, 17.7.3 toggle property across style layers: XOR when `default`
-/// does not turn the toggle on, normal overlay otherwise.
+/// Combines one ECMA-376 Part 1, 17.7.3 toggle property across style layers: flips `prev`
+/// whenever `layer` is explicitly set to the opposite of `default` (defaulting to `false`), and
+/// leaves `prev` unchanged otherwise.
 fn combine_toggle(prev: Option<bool>, layer: Option<bool>, default: Option<bool>) -> Option<bool> {
-    if default == Some(true) {
-        layer.or(prev)
-    } else if layer == Some(true) {
-        Some(!prev.unwrap_or(false))
+    let base = default.unwrap_or(false);
+    if layer.is_some_and(|value| value != base) {
+        Some(!prev.unwrap_or(base))
     } else {
         prev
     }
@@ -1980,6 +1998,10 @@ impl RunProps {
         } else {
             other.emphasis
         };
+        let same_strike = self.resolved_strike().unwrap_or(Strike::None)
+            == other.resolved_strike().unwrap_or(Strike::None);
+        let strike = pick(same_strike, self.strike, other.strike);
+        let double_strike = pick(same_strike, self.double_strike, other.double_strike);
         Self {
             bidi_class: self.bidi_class,
             east_asian_lang: self.east_asian_lang.clone(),
@@ -1990,6 +2012,8 @@ impl RunProps {
             snap_to_grid,
             east_asian_layout,
             emphasis,
+            strike,
+            double_strike,
             ..other.clone()
         }
     }
@@ -2032,6 +2056,7 @@ impl RunProps {
             underline: theirs.underline,
             underline_color: theirs.underline_color,
             strike: theirs.strike,
+            double_strike: theirs.double_strike,
             shading: theirs.shading,
             shading_pattern: theirs.shading_pattern,
             highlight: theirs.highlight,
@@ -2132,12 +2157,8 @@ impl RunProps {
             "sz" => self.size = reader.font_size(child, "val"),
             "color" => self.color = read_text_color(reader, child),
             "u" => self.read_underline(reader, child),
-            "strike" => {
-                self.strike = Some(Strike::of(Strike::Single, off_also_for_none(doc, child)));
-            }
-            "dstrike" => {
-                self.strike = Strike::with_double(self.strike, off_also_for_none(doc, child));
-            }
+            "strike" => self.strike = Some(off_also_for_none(doc, child)),
+            "dstrike" => self.double_strike = Some(off_also_for_none(doc, child)),
             // A tracked change of the formatting, and in a paragraph mark's properties an
             // inserted mark, mark the line in the margin.
             "rPrChange" | "ins" | "moveTo" => self.changed = Some(true),
@@ -2512,22 +2533,6 @@ impl Strike {
             Self::None => "none",
             Self::Single => "single",
             Self::Double => "double",
-        }
-    }
-
-    /// `kind` when the property is on, else no line.
-    const fn of(kind: Self, on: bool) -> Self {
-        if on { kind } else { Self::None }
-    }
-
-    /// The line through a run's text read so far, `read`, after a double strike that is `on`
-    /// or off: on, two lines; off, it takes back only a double strike of the same run, so that
-    /// it leaves a single strike, of the run or of its styles, as it is.
-    fn with_double(read: Option<Self>, on: bool) -> Option<Self> {
-        match read {
-            _ if on => Some(Self::Double),
-            Some(Self::Double) => Some(Self::None),
-            other => other,
         }
     }
 

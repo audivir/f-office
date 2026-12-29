@@ -65,7 +65,7 @@ fn reads_run_properties() {
         (props.underline, props.caps),
         (Some(super::Underline::Single), Some(true))
     );
-    assert_eq!(props.strike, Some(super::Strike::Single));
+    assert_eq!(props.resolved_strike(), Some(super::Strike::Single));
 }
 
 /// A theme's colors whose dark 2 is `44546A` and whose accent 1 is `4472C4`, and no others.
@@ -1353,24 +1353,38 @@ fn cascades_underline_color_independently_of_kind() {
 }
 
 #[test]
-fn reads_a_double_strike_as_two_lines_and_the_later_strike_property_wins() {
+fn reads_single_and_double_strike_independently_with_double_taking_precedence() {
     use super::Strike;
     let strike = |xml: &str| {
         let doc = parse(xml);
-        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).strike
+        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap()).resolved_strike()
     };
-    assert_eq!(strike("<w:dstrike/>"), Some(Strike::Double));
-    assert_eq!(strike("<w:strike/>"), Some(Strike::Single));
-    // A double strike that is off takes back a double strike, and leaves a single one.
+    let got = [
+        "<w:dstrike/>",
+        "<w:strike/>",
+        "<w:strike/><w:dstrike/>",
+        "<w:dstrike/><w:strike/>",
+        r#"<w:dstrike/><w:dstrike w:val="0"/>"#,
+        r#"<w:strike/><w:dstrike w:val="0"/>"#,
+        r#"<w:dstrike/><w:strike w:val="0"/>"#,
+        r#"<w:dstrike w:val="0"/>"#,
+        r#"<w:strike w:val="0"/>"#,
+    ]
+    .map(strike);
     assert_eq!(
-        strike(r#"<w:dstrike/><w:dstrike w:val="0"/>"#),
-        Some(Strike::None)
+        got,
+        [
+            Some(Strike::Double),
+            Some(Strike::Single),
+            Some(Strike::Double),
+            Some(Strike::Double),
+            Some(Strike::None),
+            Some(Strike::Single),
+            Some(Strike::Double),
+            Some(Strike::None),
+            Some(Strike::None),
+        ]
     );
-    assert_eq!(
-        strike(r#"<w:strike/><w:dstrike w:val="0"/>"#),
-        Some(Strike::Single)
-    );
-    assert_eq!(strike(r#"<w:dstrike w:val="0"/>"#), None);
 }
 
 #[test]

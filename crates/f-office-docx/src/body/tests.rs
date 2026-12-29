@@ -939,7 +939,7 @@ fn marks_tracked_changes_in_the_color_of_their_author() {
     let runs = &first_paragraph(&body.blocks).runs;
     let marks: Vec<_> = runs
         .iter()
-        .map(|r| (r.props.strike, r.props.underline, r.props.color))
+        .map(|r| (r.props.resolved_strike(), r.props.underline, r.props.color))
         .collect();
     assert_eq!(marks[0], (None, None, None));
     // The author's color wins over the run's own color.
@@ -3168,8 +3168,9 @@ fn gives_a_page_number_the_color_of_its_size_and_no_decorations_where_the_target
             })
             .unwrap();
         let props = run.direct_props(format == Format::CodeRun);
-        let decorated =
-            props.underline.is_some() || props.strike.is_some() || props.highlight.is_some();
+        let decorated = props.underline.is_some()
+            || props.resolved_strike().is_some()
+            || props.highlight.is_some();
         (props.color, decorated)
     };
     let win = Format::CodeRun;

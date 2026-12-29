@@ -4321,9 +4321,137 @@ mod tests {
         let (_, r2) = dd_styles.paragraph(Some("POff"), None);
         let (_, mut r3) = dd_styles.paragraph(None, None);
         dd_styles.apply_character(&mut r3, "COff");
+        let (_, mut r4) = dd_styles.paragraph(Some("POff"), None);
+        dd_styles.apply_character(&mut r4, "COn");
+        let (_, mut r5) = dd_styles.paragraph(Some("POff"), None);
+        dd_styles.apply_character(&mut r5, "COff");
         assert_eq!(
-            (r1.bold, r2.bold, r3.bold),
-            (Some(true), Some(false), Some(false))
+            (r1.bold, r2.bold, r3.bold, r4.bold, r5.bold),
+            (
+                Some(true),
+                Some(false),
+                Some(false),
+                Some(false),
+                Some(true)
+            )
+        );
+    }
+
+    #[test]
+    fn strike_toggles_and_dstrike_overlays_independently_across_layers() {
+        use crate::props::Strike;
+        let doc = parse(&format!(
+            concat!(
+                r#"<w:styles xmlns:w="{W}">"#,
+                r#"<w:style w:type="paragraph" w:styleId="PBase"/>"#,
+                r#"<w:style w:type="paragraph" w:styleId="PStrike"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="paragraph" w:styleId="PDStrike"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CStrikeOn"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CStrikeOff"><w:rPr><w:strike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CDStrikeOn"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CDStrikeOff"><w:rPr><w:dstrike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="table" w:styleId="TStrike"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="table" w:styleId="TDStrike"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"</w:styles>"#,
+            ),
+            W = W,
+        ));
+        let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
+        let ts = styles.table(Some("TStrike"));
+        let td = styles.table(Some("TDStrike"));
+        let resolve = |ps: &str, tbl: Option<&super::TableStyle>, cs: Option<&str>| {
+            let (_, mut run) = styles.paragraph(Some(ps), tbl);
+            if let Some(cs) = cs {
+                styles.apply_character(&mut run, cs);
+            }
+            run.resolved_strike().unwrap_or(Strike::None)
+        };
+        let layer_results = [
+            resolve("PStrike", None, Some("CStrikeOn")),
+            resolve("PStrike", None, Some("CStrikeOff")),
+            resolve("PStrike", Some(&ts), None),
+            resolve("PDStrike", None, Some("CDStrikeOn")),
+            resolve("PDStrike", None, Some("CDStrikeOff")),
+            resolve("PDStrike", Some(&td), None),
+        ];
+        assert_eq!(
+            layer_results,
+            [
+                Strike::None,
+                Strike::Single,
+                Strike::None,
+                Strike::Double,
+                Strike::None,
+                Strike::Double,
+            ]
+        );
+        // Independent channels: turning off dstrike directly exposes inherited single strike.
+        let (_, mut cross) = styles.paragraph(Some("PDStrike"), None);
+        styles.apply_character(&mut cross, "CStrikeOn");
+        let before_clear = cross.resolved_strike();
+        cross.double_strike = Some(false);
+        assert_eq!(
+            (before_clear, cross.resolved_strike()),
+            (Some(Strike::Double), Some(Strike::Single))
+        );
+    }
+
+    #[test]
+    fn strike_and_dstrike_resolve_differently_over_doc_defaults() {
+        use crate::props::Strike;
+        // w:docDefaults with <w:dstrike/> overridden by Normal <w:dstrike w:val="0"/>.
+        let double_default_doc = parse(&format!(
+            concat!(
+                r#"<w:styles xmlns:w="{W}">"#,
+                r#"<w:docDefaults><w:rPrDefault><w:rPr><w:dstrike/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+                r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:dstrike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="CDOn"><w:rPr><w:dstrike/></w:rPr></w:style>"#,
+                r#"</w:styles>"#,
+            ),
+            W = W,
+        ));
+        let double_styles = Styles::read(
+            &mut PartReader::new(&double_default_doc),
+            double_default_doc.root().unwrap(),
+        );
+        let (_, mut normal) = double_styles.paragraph(None, None);
+        let normal_only = normal.resolved_strike();
+        double_styles.apply_character(&mut normal, "CDOn");
+
+        // w:docDefaults with <w:strike/> flips on explicit w:val="0" and keeps on explicit w:val="1".
+        let single_default_doc = parse(&format!(
+            concat!(
+                r#"<w:styles xmlns:w="{W}">"#,
+                r#"<w:docDefaults><w:rPrDefault><w:rPr><w:strike/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+                r#"<w:style w:type="paragraph" w:styleId="POff"><w:rPr><w:strike w:val="0"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="COn"><w:rPr><w:strike/></w:rPr></w:style>"#,
+                r#"<w:style w:type="character" w:styleId="COff"><w:rPr><w:strike w:val="0"/></w:rPr></w:style>"#,
+                r#"</w:styles>"#,
+            ),
+            W = W,
+        ));
+        let single_styles = Styles::read(
+            &mut PartReader::new(&single_default_doc),
+            single_default_doc.root().unwrap(),
+        );
+        let (_, mut p_off_c_on) = single_styles.paragraph(Some("POff"), None);
+        single_styles.apply_character(&mut p_off_c_on, "COn");
+        let (_, mut p_off_c_off) = single_styles.paragraph(Some("POff"), None);
+        single_styles.apply_character(&mut p_off_c_off, "COff");
+
+        assert_eq!(
+            [
+                normal_only,
+                normal.resolved_strike(),
+                p_off_c_on.resolved_strike(),
+                p_off_c_off.resolved_strike(),
+            ],
+            [
+                Some(Strike::None),
+                Some(Strike::Double),
+                Some(Strike::None),
+                Some(Strike::Single),
+            ]
         );
     }
 

@@ -294,7 +294,7 @@ const fn underline(underline: Underline) -> Option<&'static str> {
 /// strikethrough, the capitals, the superscript and the spacing of its characters.
 fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &mut Description) {
     let mark = description.decimal_mark;
-    if let Some(after) = changed(sides, |p| p.strike, &Strike::None) {
+    if let Some(after) = changed(sides, RunProps::resolved_strike, &Strike::None) {
         description.note(match after {
             Strike::Single => Some("Strikethrough".to_owned()),
             Strike::Double => Some("Double strikethrough".to_owned()),

@@ -23,8 +23,7 @@ use crate::params::{
 };
 use crate::picture::Picture;
 use crate::props::{
-    Color, DisplayLineAlign, FontRef, ListRef, MathScript, ParaProps, RunProps, Strike, TabKind,
-    Underline,
+    Color, DisplayLineAlign, FontRef, ListRef, MathScript, ParaProps, RunProps, TabKind, Underline,
 };
 use crate::reader::PartReader;
 use crate::reader::settings::TextChild;
@@ -1323,8 +1322,11 @@ pub(crate) fn mark_change(props: &mut RunProps, mark: ChangeMark) {
     match mark.line {
         ChangeLine::Under => props.underline = Some(Underline::Single),
         ChangeLine::DoubleUnder => props.underline = Some(Underline::Double),
-        ChangeLine::Through => props.strike = Some(Strike::Single),
-        ChangeLine::DoubleThrough => props.strike = Some(Strike::Double),
+        ChangeLine::Through => {
+            props.strike = Some(true);
+            props.double_strike = Some(false);
+        }
+        ChangeLine::DoubleThrough => props.double_strike = Some(true),
     }
 }
 

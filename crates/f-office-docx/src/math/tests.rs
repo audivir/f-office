@@ -2359,7 +2359,13 @@ fn reads_the_runs_of_tracked_changes_in_an_equation_and_marks_them_as_the_body_d
     // Each run's mark: changed, struck through and underlined.
     let marks: Vec<_> = runs
         .iter()
-        .map(|run| (run.props.changed, run.props.strike, run.props.underline))
+        .map(|run| {
+            (
+                run.props.changed,
+                run.props.resolved_strike(),
+                run.props.underline,
+            )
+        })
         .collect();
     let added = (Some(true), None, Some(crate::props::Underline::Single));
     let removed = (Some(true), Some(crate::props::Strike::Single), None);

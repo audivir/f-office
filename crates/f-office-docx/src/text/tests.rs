@@ -10598,7 +10598,7 @@ fn assert_kern_boundary_cases(
 #[test]
 fn open_type_cross_run_kerning_boundaries() {
     use crate::mode::{CompatibilityMode, ModeRules};
-    use crate::props::{Strike, Underline};
+    use crate::props::Underline;
     use f_office_fonts::{NumberForm, NumberSpacing};
 
     let base = kern_boundary_base();
@@ -10662,7 +10662,7 @@ fn open_type_cross_run_kerning_boundaries() {
             (
                 "strike holds",
                 base.clone(),
-                with(|p| p.strike = Some(Strike::Single)),
+                with(|p| p.strike = Some(true)),
                 true,
             ),
             (
@@ -10678,7 +10678,7 @@ fn open_type_cross_run_kerning_boundaries() {
 #[test]
 fn legacy_cross_run_kerning_boundaries() {
     use crate::mode::{CompatibilityMode, ModeRules};
-    use crate::props::{Strike, Underline};
+    use crate::props::Underline;
     use f_office_fonts::NumberForm;
 
     let base = kern_boundary_base();
@@ -10742,7 +10742,7 @@ fn legacy_cross_run_kerning_boundaries() {
                 "strike breaks",
                 base.clone(),
                 RunProps {
-                    strike: Some(Strike::Single),
+                    strike: Some(true),
                     ..base.clone()
                 },
                 false,
