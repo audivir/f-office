@@ -293,7 +293,10 @@ mod tests {
         super::super::tests::measured(
             &xml,
             &FakeMath,
-            |p| p.with_variant(grown),
+            |p| {
+                p.with_variant(grown)
+                    .with_variant(crate::quirks::ScriptRoom::FontLines)
+            },
             |layout, pieces| {
                 pieces
                     .iter()
