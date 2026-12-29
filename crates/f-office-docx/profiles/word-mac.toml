@@ -2655,3 +2655,18 @@ no-such-style = "opens"
 "w:top/@w:themeShade" = "opens"
 "w:top/@w:w" = "opens"
 "w:trHeight/@w:val" = "opens"
+
+# Contextual spacing does not compare the paragraph after a table with the table's last row-end
+# mark. Not measured on Word for Mac.
+[quirks.ContextAfterTable]
+value = "Ignored"
+
+# A vertical line of a left-aligned table on exactly half a dot left of its column's edge takes the
+# dot above. Not measured on Word for Mac.
+[quirks.LeftTableHalves]
+value = "Up"
+
+# A mark that a paragraph does not hang joins the glyphs after it into one word. Not measured on
+# Word for Mac.
+[quirks.UnhungMarkCompound]
+value = "Joins"
