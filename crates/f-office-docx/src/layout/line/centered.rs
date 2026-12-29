@@ -16,17 +16,13 @@ use crate::text::{Face, FaceIndex, MathRoom};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CenteredAnchor {
     /// Pieces' win lines share one middle: the baseline of `face` moves by
-    /// `snap(tallest / 2 - top) + dots((ascent - descent + 1) / 2)` when pixel heights apply
-    /// (`whole_pixel_heights` on `exact` lines, `VDMX`-only on non-exact multi-height lines so
-    /// non-`VDMX` tallest pieces keep zero shift on the line baseline).
+    /// `snap(tallest / 2 - top) + dots(ceil((ascent - descent) / 2))`, with the face's whole pixel
+    /// heights.
     Middle {
         /// The tallest win line of the line's pieces (or the exact line's alignment box height).
         tallest: Length,
         /// The highest win top above the line's baseline (or the exact line's alignment box top).
         top: Length,
-        /// Whether this anchor comes from `LineSpacing::Exact` (where `tallest == top` is the
-        /// exact alignment box rather than the tallest piece's win box).
-        exact: bool,
     },
     /// Pieces' win tops share one line `top` above the line's baseline: the baseline of `face`
     /// moves by `dots(ascent) - snap(top)`.
@@ -82,31 +78,17 @@ impl Layout<'_> {
         let pels = self.device.count(face.line_size, Rounding::HalfUp);
         let pels_u16 = u16::try_from(pels).ok();
         match middle.anchor {
-            CenteredAnchor::Middle {
-                tallest,
-                top,
-                exact,
-            } => {
-                let pixels = pels_u16.and_then(|pels| {
-                    if exact || self.is_east_asian_upright_frame() {
-                        self.shaper.whole_pixel_heights(index, pels)
-                    } else {
-                        self.shaper
-                            .pixel_heights(index, pels)
-                            .map(|(y_max, y_min)| (i64::from(y_max), -i64::from(y_min)))
-                    }
-                });
-                match pixels {
-                    Some((ascent, descent)) => {
-                        self.device.snap(tallest.div_round(2) - top)
-                            + self.device.dots((ascent - descent + 1).div_euclid(2))
-                    }
-                    None => self.device.snap(
-                        (tallest + face.line_win_top() - face.line_win_descent()).div_round(2)
-                            - top,
-                    ),
+            CenteredAnchor::Middle { tallest, top } => match pels_u16
+                .and_then(|pels| self.shaper.whole_pixel_heights(index, pels))
+            {
+                Some((ascent, descent)) => {
+                    self.device.snap(tallest.div_round(2) - top)
+                        + self.device.dots((ascent - descent + 1).div_euclid(2))
                 }
-            }
+                None => self.device.snap(
+                    (tallest + face.line_win_top() - face.line_win_descent()).div_round(2) - top,
+                ),
+            },
             CenteredAnchor::Top { top } => {
                 let pixels = pels_u16.and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
                 match pixels {
@@ -136,7 +118,7 @@ impl Layout<'_> {
         height: Length,
     ) -> Length {
         match middle.anchor {
-            CenteredAnchor::Middle { tallest, top, .. } => {
+            CenteredAnchor::Middle { tallest, top } => {
                 self.device.snap((tallest + height).div_round(2) - top)
             }
             CenteredAnchor::Top { top } => self.device.snap(height - top),
@@ -158,6 +140,10 @@ pub(in crate::layout) struct Centered {
     /// non-label piece higher or lower (`max(descent + shift)`). `None` when the line keeps its
     /// unaligned descent (including all exact-height lines and lines with structured equations).
     pub(in crate::layout) descent: Option<Length>,
+    /// Where the middle that the pieces of a `center` line of text share lies in the line's box,
+    /// which the page rounds. `None` under another alignment and on a line of another height rule
+    /// or with a piece that is not unshifted text.
+    pub(in crate::layout) face: Option<CenteredFace>,
 }
 
 /// The face of a centered line of automatic multiple spacing above single spacing whose pieces
@@ -196,6 +182,9 @@ struct AlignedPiece {
     /// When the piece is plain unshifted non-equation text, its `(win_top, line_descent)` key so
     /// single-face `center` lines defer to [`Layout::centered_face`].
     plain_key: Option<(Length, Length)>,
+    /// Whether this piece is text on the line's baseline ([`unshifted_text`]): no object, no
+    /// equation, and neither raised, lowered nor a row of two lines in one.
+    unshifted: bool,
 }
 
 impl AlignedPiece {
@@ -215,7 +204,7 @@ impl AlignedPiece {
         }
         match middle.anchor {
             CenteredAnchor::Top { top } => self.win_top - top,
-            CenteredAnchor::Middle { tallest, top, .. } => {
+            CenteredAnchor::Middle { tallest, top } => {
                 (tallest + self.win_top - self.win_descent).div_round(2) - top
             }
             CenteredAnchor::Bottom { bottom } => bottom - self.bottom,
@@ -232,7 +221,7 @@ impl AlignedPiece {
             return self.line_descent;
         }
         match middle.anchor {
-            CenteredAnchor::Middle { tallest, top, .. } if at_least => {
+            CenteredAnchor::Middle { tallest, top } if at_least => {
                 let s = device.snap(tallest.div_round(2) - top);
                 device.snap(self.win_height().div_round(2)) + s + self.east_asian_extra()
             }
@@ -353,11 +342,7 @@ impl Layout<'_> {
             Length::ZERO
         };
         let anchor = match alignment {
-            TextAlignment::Center => CenteredAnchor::Middle {
-                tallest: top,
-                top,
-                exact: true,
-            },
+            TextAlignment::Center => CenteredAnchor::Middle { tallest: top, top },
             TextAlignment::Top => CenteredAnchor::Top { top },
             TextAlignment::Bottom => CenteredAnchor::Bottom {
                 bottom: Length::ZERO,
@@ -368,6 +353,7 @@ impl Layout<'_> {
             middle: CenteredMiddle { anchor, lock_math },
             ascent_delta: Length::ZERO,
             descent: None,
+            face: None,
         })
     }
 
@@ -404,6 +390,7 @@ impl Layout<'_> {
             label: glyph.label,
             math: true,
             plain_key: None,
+            unshifted: false,
         }
     }
 
@@ -433,6 +420,7 @@ impl Layout<'_> {
                     label: glyph.label,
                     math: false,
                     plain_key: Some((win_top, line_descent)),
+                    unshifted: unshifted_text(face),
                 })
             }
             Piece::Object { height, raised, .. } => {
@@ -447,6 +435,7 @@ impl Layout<'_> {
                     label: false,
                     math: false,
                     plain_key: None,
+                    unshifted: false,
                 })
             }
             Piece::Vinculum {
@@ -473,6 +462,7 @@ impl Layout<'_> {
                     label: false,
                     math: true,
                     plain_key: None,
+                    unshifted: false,
                 })
             }
             _ => None,
@@ -506,6 +496,7 @@ impl Layout<'_> {
                 label: false,
                 math: true,
                 plain_key: None,
+                unshifted: false,
             });
         }
         pieces
@@ -577,11 +568,7 @@ impl Layout<'_> {
             .map(|p| p.bottom)?;
         let anchor = match alignment {
             TextAlignment::Top => CenteredAnchor::Top { top },
-            TextAlignment::Center => CenteredAnchor::Middle {
-                tallest,
-                top,
-                exact: false,
-            },
+            TextAlignment::Center => CenteredAnchor::Middle { tallest, top },
             TextAlignment::Bottom => CenteredAnchor::Bottom {
                 bottom: tallest_bottom,
             },
@@ -589,10 +576,27 @@ impl Layout<'_> {
         };
         let middle = CenteredMiddle { anchor, lock_math };
         let (ascent_delta, descent) = self.aligned_box_deltas(&pieces, middle, rule);
+        let face = match anchor {
+            CenteredAnchor::Middle { tallest, top } if pieces.iter().all(|p| p.unshifted) => {
+                let below = descent.or_else(|| {
+                    let text = pieces.iter().filter(|p| !p.label);
+                    text.map(|p| p.line_descent).max()
+                });
+                let above = top - tallest.div_round(2);
+                below.map(|below| CenteredFace {
+                    middle: above,
+                    half: below + above,
+                    // The shift of each piece takes this off again (`centered_shift`).
+                    pixels: -self.device.snap(tallest.div_round(2) - top),
+                })
+            }
+            _ => None,
+        };
         Some(Centered {
             middle,
             ascent_delta,
             descent,
+            face,
         })
     }
 }
@@ -626,6 +630,12 @@ impl Layout<'_> {
             return None;
         }
         decisions::rounded_middle(&self.context.quirks, || {
+            if let Some(shared) = self.centered_line(line, props) {
+                return shared.face.map(|face| CenteredFace {
+                    half: face.half + turned_descent,
+                    ..face
+                });
+            }
             let mut found = None;
             for placed in line.placed.iter().filter(|p| !super::height::is_blank(p)) {
                 let Piece::Glyph(glyph) = placed.piece else {

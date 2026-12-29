@@ -4227,7 +4227,6 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
             "a flow in a turned box",
             axis_title(r#"<a:bodyPr rot="5400000" vert="vert"/>"#, run, "Amount"),
         ),
-        ("empty", axis_title(UPWARD_BODY, run, "")),
         (
             "no text",
             r#"<c:title><c:overlay val="0"/></c:title>"#.to_owned(),
@@ -4923,6 +4922,32 @@ fn reads_combo_chart_with_secondary_right_value_axis() {
             Err(ChartReason::Axes)
         );
     }
+}
+
+#[test]
+fn reads_columns_on_the_right_value_axis_with_lines_on_the_left_one() {
+    use crate::quirks::{ChartComboCharts, ChartStyleLook};
+
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_combo_charts(ChartComboCharts::SharedAxes)
+        .with_style_look(ChartStyleLook::StyleTwo);
+    let written = combo_secondary_xml("4", "1", "0", "");
+    let exchanged = written
+        .replace(
+            "<c:axId val=\"3\"/><c:axId val=\"4\"/>\n        </c:lineChart>",
+            "<c:axId val=\"1\"/><c:axId val=\"2\"/></c:lineChart>",
+        )
+        .replace(
+            "<c:axId val=\"1\"/><c:axId val=\"2\"/>\n        </c:barChart>",
+            "<c:axId val=\"3\"/><c:axId val=\"4\"/></c:barChart>",
+        );
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+            .map(|part| [0, 1].map(|series| part.columns.on_secondary_axis(series)))
+    };
+    assert_eq!(read(&written), Ok([false, true]));
+    assert_eq!(read(&exchanged), Ok([true, false]));
 }
 
 #[test]
@@ -6394,11 +6419,15 @@ fn reads_multiline_and_trailing_empty_axis_titles() {
     };
     assert_eq!(title.text.lines, vec!["No.", ""]);
 
-    // All-empty axis titles fail closed as AxisTitles::Other.
-    assert_eq!(
-        read_val_title("<a:p><a:endParaRPr/></a:p><a:p><a:endParaRPr/></a:p>"),
-        Ok(super::AxisTitles::Other)
-    );
+    // A title without a text keeps its lines, whose room it takes.
+    let empty = read_val_title("<a:p><a:endParaRPr/></a:p><a:p><a:endParaRPr/></a:p>").unwrap();
+    let super::AxisTitles::Drawn {
+        value: Some(title), ..
+    } = empty
+    else {
+        panic!("expected drawn empty value axis title");
+    };
+    assert_eq!(title.text.lines, vec!["", ""]);
 }
 
 #[test]
@@ -9736,6 +9765,12 @@ fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
     );
     let sec_combo = read_vary_chart(&format!("{bar}{}", area(3, 4)), &sec_axes, rules)
         .expect("bar+area secondary with gridlines");
+    let right_bar = bar.replace(
+        r#"<c:axId val="1"/><c:axId val="2"/>"#,
+        r#"<c:axId val="3"/><c:axId val="4"/>"#,
+    );
+    let sec_bar = read_vary_chart(&format!("{right_bar}{}", area(1, 2)), &sec_axes, rules)
+        .expect("bar secondary + area");
     let edge_axes = r#"<c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="high"/><c:crossAx val="2"/><c:crosses val="max"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="high"/><c:crossAx val="1"/><c:crossesAt val="10"/></c:valAx>"#;
     let edges = read_vary_chart(&bar, edge_axes, rules).expect("high labels + crossesAt");
     let first_flag = |p: &super::Part| {
@@ -9751,6 +9786,7 @@ fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
             }
         )
     };
+    assert!(first_flag(&sec_bar));
     let sec = sec_combo.columns.secondary_axis.as_ref().expect("sec axis");
     assert_eq!(
         (
@@ -9825,7 +9861,7 @@ fn reads_extended_scatter_charts() {
             super::BlankSpan::Span,
             super::ScatterCrossBetween {
                 x_between: true,
-                y_between: false,
+                ..super::ScatterCrossBetween::default()
             },
             2,
             3,
@@ -10560,4 +10596,139 @@ fn gives_round_chart_corners_a_fixed_radius() {
     );
     assert_eq!(Corners::Round.geometry(frame(0, 600)), Geometry::Rect);
     assert_eq!(Corners::Square.geometry(frame(432, 288)), Geometry::Rect);
+}
+
+/// How the series of the default chart invert their bars, with `content` after the first series'
+/// fill and `end` at its end, under the chart style look `look`.
+fn inversions_of(
+    (content, end): (&str, &str),
+    look: crate::quirks::ChartStyleLook,
+) -> Vec<Option<super::inversions::Inversions>> {
+    use crate::reader::settings::PlotRules;
+
+    let xml = default_chart("b", TITLE)
+        .replacen(FIRST_FILL, &format!("{FIRST_FILL}{content}"), 1)
+        .replacen("</c:ser>", &format!("{end}</c:ser>"), 1);
+    let doc = parse(&xml);
+    let rules = PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(look);
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+        .series_inversions
+}
+
+const INVERTS: &str = r#"<c:invertIfNegative val="1"/>"#;
+
+const KEEPS: &str = r#"<c:invertIfNegative val="0"/>"#;
+
+/// A point that keeps its look, and one that inverts a look of its own.
+const INVERTED_POINTS: &str = r#"<c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/></c:dPt><c:dPt><c:idx val="2"/><c:invertIfNegative val="1"/><c:spPr><a:ln w="28575"><a:noFill/></a:ln></c:spPr></c:dPt>"#;
+
+#[test]
+fn reads_which_bars_a_series_inverts() {
+    use crate::quirks::ChartStyleLook::{StyleTwo, Unknown};
+
+    let on = [0, 1, 2].map(|point| {
+        [INVERTS, KEEPS].map(|flag| {
+            let content = format!("{flag}{INVERTED_POINTS}");
+            let read = inversions_of((&content, ""), StyleTwo);
+            assert_eq!(read[1], None);
+            read[0].as_ref().unwrap().of_point(point).is_some()
+        })
+    });
+    // The point's own flag decides, in a series with the flag and in one without it.
+    assert_eq!(on, [[true, false], [false, false], [true, true]]);
+    assert_eq!(inversions_of((KEEPS, ""), StyleTwo), []);
+    assert_eq!(inversions_of((INVERTS, ""), Unknown), []);
+}
+
+#[test]
+fn reads_the_look_of_inverted_bars() {
+    use crate::quirks::ChartStyleLook::StyleTwo;
+    use f_office_drawingml::theme::ShapeTheme;
+    use f_office_paint::Rgb;
+
+    let end = r#"<c:extLst><c:ext xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:invertSolidFillFmt><c14:spPr><a:solidFill><a:srgbClr val="70AD47"/></a:solidFill></c14:spPr></c14:invertSolidFillFmt></c:ext></c:extLst>"#;
+    let content = format!("{INVERTS}{INVERTED_POINTS}");
+    let read = inversions_of((&content, end), StyleTwo);
+    let theme = ShapeTheme::default();
+    let look = |point: usize| {
+        let look = read[0].as_ref().unwrap().of_point(point).unwrap();
+        let color = look
+            .color
+            .as_ref()
+            .and_then(|color| color.resolve(&theme.colors));
+        (look.own, color.map(|(rgb, _)| rgb), look.width)
+    };
+    assert_eq!(look(0), (false, Rgb::from_hex("70AD47"), None));
+    // A point with properties of its own takes neither the color nor the line of its series.
+    let width = f_office_units::Length::from_emus(28_575);
+    assert_eq!(look(2), (true, None, width));
+}
+
+/// The scatter chart of one series over the axes `axes`, as its rules draw it.
+fn crossed_scatter(axes: &str) -> Part {
+    let points = r#"<c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt></c:numCache></c:numRef>"#;
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:xVal>{points}</c:xVal><c:yVal>{points}</c:yVal></c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>{axes}</c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let doc = parse(&xml);
+    let rules = xy_chart_rules()
+        .with_axis_crossings(crate::quirks::ChartAxisCrossings::Set)
+        .with_deleted_axis(crate::quirks::ChartDeletedAxis::PlotRoom)
+        .with_low_labels(crate::quirks::ChartLowLabels::BelowPlot);
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).expect("a scatter chart")
+}
+
+#[test]
+fn reads_where_each_axis_of_a_scatter_chart_crosses_the_other() {
+    use super::CategoryCrossing::{At, AutoZero, Max, Min};
+    let crossings = |x: &str, y: &str| {
+        let axes = xy_chart_axes("", "")
+            .replacen(r#"<c:crosses val="autoZero"/>"#, x, 1)
+            .replacen(r#"<c:crossAx val="1"/><c:crosses val="autoZero"/>"#, y, 1);
+        let columns = crossed_scatter(&axes).columns;
+        (
+            columns.category_crossing,
+            columns.scatter_cross_between.y_crossing,
+        )
+    };
+    let at = |value: &str| At(Decimal::parse(value).unwrap());
+    assert_eq!(
+        [
+            crossings("", ""),
+            crossings(r#"<c:crossesAt val="2"/>"#, r#"<c:crosses val="max"/>"#),
+            crossings(r#"<c:crosses val="min"/>"#, r#"<c:crossesAt val="0.01"/>"#),
+        ],
+        [
+            (Some(AutoZero), AutoZero),
+            (Some(at("2")), Max),
+            (Some(Min), at("0.01")),
+        ]
+    );
+}
+
+#[test]
+fn a_reversed_axis_exchanges_the_ends_that_the_other_axis_labels_name() {
+    let next_to = r#"<c:tickLblPos val="nextTo"/>"#;
+    let sides = |axes: &str| crossed_scatter(axes).columns.axis_forms;
+    // The first axis of the file is the x axis, and the last one the y axis.
+    let axes = xy_chart_axes("", "");
+    let y_high = axes.replace(
+        &format!(r#"<c:axPos val="l"/>{next_to}"#),
+        r#"<c:axPos val="l"/><c:tickLblPos val="high"/>"#,
+    );
+    let x_low = axes.replacen(next_to, r#"<c:tickLblPos val="low"/>"#, 1);
+    let (head, tail) = x_low.rsplit_once("minMax").unwrap();
+    let y_reversed = format!("{head}maxMin{tail}");
+    assert_eq!(sides(&y_high).value_labels, super::ValueLabels::High);
+    assert_eq!(
+        sides(&y_high.replacen("minMax", "maxMin", 1)).value_labels,
+        super::ValueLabels::Low
+    );
+    let level = [&x_low, &y_reversed].map(|axes| {
+        let forms = sides(axes);
+        (forms.low_labels, forms.high_labels)
+    });
+    assert_eq!(level, [(true, false), (false, true)]);
 }

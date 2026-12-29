@@ -82,7 +82,12 @@ fn gives_a_bookmark_of_a_moved_row_the_page_where_the_row_stands() {
     let cell = r#"<w:p><w:bookmarkStart w:id="0" w:name="mark"/><w:r><w:t>b</w:t></w:r><w:bookmarkEnd w:id="0"/></w:p>"#;
     let pass = pass_with_header(&moved_row(cell), NORMAL, None, None);
     assert_eq!(pages_of(&pass.list, 'b'), [1]);
-    assert_eq!(pass.bookmarks.get("mark").map(String::as_str), Some("2"));
+    assert_eq!(
+        pass.bookmarks
+            .get(&crate::bookmark::BookmarkKey::new("mark"))
+            .map(String::as_str),
+        Some("2")
+    );
 }
 
 #[test]

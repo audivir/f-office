@@ -17,9 +17,10 @@ mod round;
 mod stack;
 mod words;
 use super::decisions::{BracketBar, MarkupFit, WordsSteps};
-use crate::body::{Block, Content, ParagraphId, Run, RunRecord};
+use crate::body::{Block, Content, ParagraphId, Run};
 use crate::comments::Comments;
 use crate::grid::{DOT, Device, Rounding};
+use crate::item_sources::{ItemSource, walked};
 use crate::lines::CommentIndex;
 use crate::props::{FontRef, LineSpacing, RunProps};
 use crate::styles::Styles;
@@ -447,16 +448,21 @@ impl Transform {
         match fit {
             MarkupFit::PageInSteps => Self::in_steps(device, (width, height), span),
             // The span fills the form's width at the nearest whole step of the scale, from the
-            // paper's left edge, and the page is centered on the form's height.
+            // paper's left edge, and the page is centered on the form's height at the unrounded
+            // fit, as `PageInSteps` centers it.
             MarkupFit::FormWidth {
                 form: (across, down),
             } => {
                 let steps = div_round(across.units() * FORM_STEPS, span);
-                let page = Length::from_units(div_round(height.units() * steps, FORM_STEPS));
+                let top = div_round_i128(
+                    i128::from(down.units()) * i128::from(span)
+                        - i128::from(height.units()) * i128::from(across.units()),
+                    2 * i128::from(span),
+                );
                 Self {
                     scale: (steps, FORM_STEPS),
                     x0: Length::ZERO,
-                    y0: (down - page).div_round(2),
+                    y0: Length::from_units(i64::try_from(top).unwrap_or(0)),
                 }
             }
         }
@@ -532,12 +538,16 @@ fn bounded(units: i128) -> Length {
 }
 
 /// The items of a page's body with the fills `fills` of the comments' ranges before its first
-/// glyphs, so that the text and the drawings after it stand in front of them.
-fn with_fills(mut body: Vec<Item>, fills: Vec<Item>) -> Vec<Item> {
+/// glyphs, so that the text and the drawings after it stand in front of them; the fills take
+/// their places among the item sources `sources` of the items as decorations.
+fn with_fills(mut body: Vec<Item>, fills: Vec<Item>, sources: &mut Vec<ItemSource>) -> Vec<Item> {
     let at = body
         .iter()
         .position(|item| matches!(item, Item::Glyphs(_)))
         .unwrap_or(body.len());
+    let source_at = walked(body.get(..at).unwrap_or_default(), sources).min(sources.len());
+    let decorations = std::iter::repeat_n(ItemSource::Decoration, fills.len());
+    sources.splice(source_at..source_at, decorations);
     body.splice(at..at, fills);
     body
 }
@@ -620,11 +630,16 @@ impl Layout<'_> {
                 .collect();
             if fills.iter().any(|items| !items.is_empty()) {
                 let pages = std::mem::take(&mut self.output.pages);
+                let mut sources = std::mem::take(&mut self.output.page_sources);
+                sources.resize_with(pages.len(), Vec::new);
                 self.output.pages = pages
                     .into_iter()
-                    .zip(fills)
-                    .map(|(page, fills)| page.map_items(|body| with_fills(body, fills)))
+                    .zip(fills.into_iter().zip(&mut sources))
+                    .map(|(page, (fills, sources))| {
+                        page.map_items(|body| with_fills(body, fills, sources))
+                    })
                     .collect();
+                self.output.page_sources = sources;
             }
             return;
         }
@@ -681,17 +696,25 @@ impl Layout<'_> {
         self.scale_placed_lines(&fronts);
         // Each page keeps its exact size, with the markup area and the balloons behind its own
         // items, and all of them on the paper.
+        // The markup area and the balloons are decorations of the page.
         let pages = std::mem::take(&mut self.output.pages);
+        let mut sources = std::mem::take(&mut self.output.page_sources);
+        sources.resize_with(pages.len(), Vec::new);
         self.output.pages = pages
             .into_iter()
-            .zip(fronts.into_iter().zip(fills))
-            .map(|(page, ((mut items, t), fills))| {
+            .zip(fronts.into_iter().zip(fills).zip(&mut sources))
+            .map(|(page, (((mut items, t), fills), sources))| {
                 page.map_items(|body| {
-                    items.extend(with_fills(body, fills));
+                    let front = std::iter::repeat_n(ItemSource::Decoration, items.len());
+                    sources.splice(0..0, front);
+                    let mut body_sources = sources.split_off(items.len());
+                    items.extend(with_fills(body, fills, &mut body_sources));
+                    sources.append(&mut body_sources);
                     items.into_iter().map(|item| t.item(item)).collect()
                 })
             })
             .collect();
+        self.output.page_sources = sources;
     }
 
     fn scale_placed_lines(&mut self, fronts: &[(Vec<Item>, Transform)]) {
@@ -785,7 +808,7 @@ impl Layout<'_> {
         let mut found = Vec::with_capacity(balloons.len());
         let mut needs = Vec::with_capacity(balloons.len());
         let mut bottom: Option<Length> = None;
-        // the letters of a comment and of deleted text step as the body's do.
+        // the letters of a comment and of deleted text keep the dots of the page.
         let steps = |kind: BalloonKind| paper.filter(|_| kind.holds_words_only());
         for balloon in balloons {
             let anchor = balloon.anchor.top;
@@ -1041,7 +1064,13 @@ impl Layout<'_> {
         let steps = (paper.zip(self.balloon_size())).map(|(t, size)| {
             let per_em = self.paper_dots(size, t);
             let em = t.page_len(self.device.dots(per_em));
-            (per_em, div_round(em.units() * 1_000, size.units().max(1)))
+            (
+                per_em,
+                div_round(
+                    em.units() * f_office_units::scale::THOUSANDTHS,
+                    size.units().max(1),
+                ),
+            )
         });
         super::Story {
             list_start: None,
@@ -1228,23 +1257,9 @@ pub(crate) fn balloon_text_props(
 /// A run of a balloon's own text: `text` in the properties `props`.
 fn text_run(props: RunProps, text: String) -> Run {
     Run {
-        style: None,
         props,
         content: vec![Content::Text(text)],
-        revisions: Default::default(),
-        starts_buffer: false,
-        starts_object: false,
-        buffer_only: crate::body::BufferOnly::default(),
-        record: RunRecord::default(),
-        code_format: None,
-        links: Vec::new(),
-        display_align: None,
-        format_change: None,
-        deletion: None,
-        comments: Vec::new(),
-        label: false,
-        nested_paragraph: None,
-        source: crate::source_span::SourceSpan::NONE,
+        ..Run::default()
     }
 }
 
@@ -1286,8 +1301,6 @@ fn balloon_blocks(comment: &[Block], size: i64) -> Vec<Block> {
     blocks
 }
 
-/// The text column of a balloon whose left side is at `left`: a section of one column with
-/// its margins around the balloon's inside.
 /// The text column of a balloon whose left side is at `left`, `width` wide from
 /// `BALLOON_PADDING` inside that side.
 fn balloon_column(
@@ -1470,11 +1483,11 @@ mod tests {
     use super::{
         Anchor, AnchorLine, CellAnchor, CommentMarkup, MarkupFit, Transform, balloon_blocks,
     };
-    use crate::body::{Block, Content, Paragraph, Run, RunRecord};
+    use crate::body::{Block, Content, Paragraph, Run};
     use crate::comments::{Comment, Comments};
     use crate::grid::DOT;
     use crate::lines::CommentIndex;
-    use crate::props::{LineSpacing, RunProps};
+    use crate::props::LineSpacing;
     use crate::testing::WordParts;
     use f_office_paint::{Item, PathCommand, Rgb};
     use f_office_units::Length;
@@ -1527,14 +1540,13 @@ mod tests {
         let letter = on_form(12_240, 15_840, 1_440, (points(612), points(792)));
         assert_eq!(letter.scale, (455, 600));
         assert_eq!(letter.x0, Length::ZERO);
-        assert_eq!(letter.y0, points(792 * 145).div_round(1_200));
+        assert_eq!(letter.y0, Length::from_units(2_424_793));
         assert_eq!(on_form(11_906, 16_838, 1_440, a4).scale, (452, 600));
         assert_eq!(on_form(11_906, 16_838, 720, a4).scale, (433, 600));
-        // a page 6 by 11 inches on A4 is centered on A4's height.
+        // A page 6 by 11 inches on A4 is centered on A4's height at the unrounded fit.
         let narrow = on_form(8_640, 15_840, 1_440, a4);
-        let (steps, whole) = narrow.scale;
-        let drawn = (points(792) * steps).div_round(whole);
-        assert_eq!(narrow.y0, (mm(297) - drawn).div_round(2));
+        assert_eq!(narrow.scale, (570, 600));
+        assert_eq!(narrow.y0, Length::from_units(1_133_379));
     }
 
     #[test]
@@ -1636,23 +1648,8 @@ mod tests {
         let paragraph = |content: Vec<Content>| {
             Block::Paragraph(Paragraph {
                 runs: vec![Run {
-                    style: None,
-                    props: RunProps::default(),
                     content,
-                    revisions: Default::default(),
-                    starts_buffer: false,
-                    starts_object: false,
-                    buffer_only: crate::body::BufferOnly::default(),
-                    record: RunRecord::default(),
-                    code_format: None,
-                    links: Vec::new(),
-                    display_align: None,
-                    format_change: None,
-                    deletion: None,
-                    comments: Vec::new(),
-                    label: false,
-                    nested_paragraph: None,
-                    source: crate::source_span::SourceSpan::NONE,
+                    ..Run::default()
                 }],
                 ..Paragraph::empty()
             })
@@ -1690,23 +1687,8 @@ mod tests {
         let paragraph = |content: Vec<Content>| {
             Block::Paragraph(Paragraph {
                 runs: vec![Run {
-                    style: None,
-                    props: RunProps::default(),
                     content,
-                    revisions: Default::default(),
-                    starts_buffer: false,
-                    starts_object: false,
-                    buffer_only: crate::body::BufferOnly::default(),
-                    record: RunRecord::default(),
-                    code_format: None,
-                    links: Vec::new(),
-                    display_align: None,
-                    format_change: None,
-                    deletion: None,
-                    comments: Vec::new(),
-                    label: false,
-                    nested_paragraph: None,
-                    source: crate::source_span::SourceSpan::NONE,
+                    ..Run::default()
                 }],
                 ..Paragraph::empty()
             })

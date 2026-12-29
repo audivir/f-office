@@ -56,6 +56,8 @@ const INNER_SHADOW: u8 = 9;
 const PIXELS: u8 = 10;
 /// The kind of a 2-D beveled shape's scene.
 const BEVEL: u8 = 11;
+/// The kind of an isometric 3-D shape's scene.
+const ISO3D: u8 = 12;
 /// Bevel fill tags.
 const BEVEL_FILL_SOLID: u8 = 0;
 const BEVEL_FILL_GRADIENT: u8 = 1;
@@ -131,6 +133,7 @@ pub(crate) fn read_header(data: &[u8]) -> Option<(u32, u32, SceneKind)> {
         INNER_SHADOW => SceneKind::InnerShadow,
         PIXELS => SceneKind::Pixels,
         BEVEL => SceneKind::Bevel,
+        ISO3D => SceneKind::Iso3D,
         _ => return None,
     };
     Some((width, height, kind))
@@ -157,6 +160,7 @@ pub(crate) fn write(picture: &Picture) -> Vec<u8> {
             out.extend(given.rgba.iter().flatten());
         }
         Scene::Bevel(bevel) => write_bevel(bevel, &mut out),
+        Scene::Iso3D(iso) => write_iso3d(iso, &mut out),
     }
     out
 }
@@ -453,6 +457,9 @@ fn write_pie(pie: &Pie, out: &mut Vec<u8>) {
             None => out.push(0),
         }
     }
+    if pie.rim.0 != 0 {
+        out.extend(pie.rim.0.to_le_bytes());
+    }
 }
 
 /// Appends a length-prefixed list of [`GradientStop`]s to `out`.
@@ -573,6 +580,37 @@ fn write_bevel(bevel: &Bevel, out: &mut Vec<u8>) {
     out.extend(bevel.light_angle.0.to_le_bytes());
 }
 
+/// The kind and values of an [`crate::Iso3D`] scene, added to `out`.
+fn write_iso3d(iso: &crate::Iso3D, out: &mut Vec<u8>) {
+    out.push(ISO3D);
+    write_outline(&iso.outline, out);
+    out.extend(iso.fill);
+    out.push(match iso.camera {
+        crate::IsoCamera::TopUp => 0,
+        crate::IsoCamera::TopDown => 1,
+    });
+    out.extend(iso.extrusion_height.0.to_le_bytes());
+    match iso.bevel {
+        None => out.push(0),
+        Some((w, h, preset)) => {
+            out.push(1);
+            out.extend(w.0.to_le_bytes());
+            out.extend(h.0.to_le_bytes());
+            let code = BEVEL_PRESETS
+                .iter()
+                .find(|(_, kind)| *kind == preset)
+                .map_or(0, |(c, _)| *c);
+            out.push(code);
+        }
+    }
+    let rig_code = BEVEL_LIGHT_RIGS
+        .iter()
+        .find(|(_, kind)| *kind == iso.light_rig)
+        .map_or(0, |(c, _)| *c);
+    out.push(rig_code);
+    out.extend(iso.light_angle.0.to_le_bytes());
+}
+
 /// The kind and the values of `reflection`, added to `out`.
 fn write_reflection(reflection: &Reflection, out: &mut Vec<u8>) {
     out.push(REFLECTION);
@@ -680,6 +718,7 @@ fn read_scene(input: &mut Input, size: (u32, u32)) -> Option<Scene> {
         [STENCIL] => Scene::Stencil(read_stencil(input, size)?),
         [PIXELS] => Scene::Pixels(read_pixels(input, size)?),
         [BEVEL] => Scene::Bevel(read_bevel(input)?),
+        [ISO3D] => Scene::Iso3D(read_iso3d(input)?),
         _ => return None,
     };
     Some(scene)
@@ -719,12 +758,18 @@ fn read_pie(input: &mut Input) -> Option<Pie> {
     for _ in 0..count {
         slices.push(read_slice(input)?);
     }
+    let rim = if input.0.is_empty() {
+        Share(0)
+    } else {
+        Share(input.u32()?)
+    };
     Some(Pie {
         tilt: Angle(tilt?),
         angle_of_view: Angle(angle_of_view?),
         thickness: Share(thickness?),
         margin: Share(margin?),
         slices,
+        rim,
     })
 }
 
@@ -1241,6 +1286,47 @@ fn read_gradient(input: &mut Input) -> Option<Gradient> {
         kind,
         stops,
     })
+}
+
+/// The values of an isometric 3-D [`crate::Iso3D`] picture from `input`.
+fn read_iso3d(input: &mut Input) -> Option<crate::Iso3D> {
+    let outline = read_outline(input)?;
+    let fill = input.take::<4>()?;
+    let camera = match input.take::<1>()? {
+        [0] => crate::IsoCamera::TopUp,
+        [1] => crate::IsoCamera::TopDown,
+        _ => return None,
+    };
+    let extrusion_height = PixelLength(i64::from_le_bytes(input.take::<8>()?));
+    let bevel = match input.take::<1>()? {
+        [0] => None,
+        [1] => {
+            let w = PixelLength(i64::from_le_bytes(input.take::<8>()?));
+            let h = PixelLength(i64::from_le_bytes(input.take::<8>()?));
+            let code = input.take::<1>()?[0];
+            let preset = BEVEL_PRESETS
+                .iter()
+                .find(|(c, _)| *c == code)
+                .map(|(_, p)| *p)?;
+            Some((w, h, preset))
+        }
+        _ => return None,
+    };
+    let rig_code = input.take::<1>()?[0];
+    let light_rig = BEVEL_LIGHT_RIGS
+        .iter()
+        .find(|(c, _)| *c == rig_code)
+        .map(|(_, r)| *r)?;
+    let light_angle = Angle(i64::from_le_bytes(input.take::<8>()?));
+    Some(crate::Iso3D::new(
+        outline,
+        fill,
+        camera,
+        extrusion_height,
+        bevel,
+        light_rig,
+        light_angle,
+    ))
 }
 
 /// The values of a 2-D [`Bevel`] picture from `input`.

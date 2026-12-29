@@ -4,7 +4,7 @@
 //! and tracked-change author/date tables (`SttbfRMark`, `DTTM`).
 
 use crate::Error;
-use crate::bytes::{read_i16, read_u16, read_u32, slice};
+use crate::bytes::{read_i16, read_u16, read_u32, records_that_fit, slice};
 
 const ATRD_SIZE: usize = 30;
 const BKF_SIZE: usize = 4;
@@ -46,7 +46,8 @@ pub(crate) fn parse_sttbf_rmark(data: &[u8]) -> Result<Vec<String>, Error> {
         )
     };
 
-    let mut out = Vec::with_capacity(c_data);
+    // Each name takes at least its 2-byte `cch`.
+    let mut out = Vec::with_capacity(records_that_fit(c_data, data.len().saturating_sub(pos), 2));
     for _ in 0..c_data {
         if pos + 2 > data.len() {
             break;

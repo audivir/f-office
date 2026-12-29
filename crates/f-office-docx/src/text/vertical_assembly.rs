@@ -122,6 +122,7 @@ impl Shaper<'_> {
         glyph: &mut Glyph,
         f: &Face,
         stack: &Stack,
+        match_extent: Option<(Length, Length, Length)>,
         leading: Length,
     ) -> Vec<Glyph> {
         let em = i64::from(f.metrics.units_per_em.max(1));
@@ -133,13 +134,17 @@ impl Shaper<'_> {
         let (low, high) = ink.fold((i64::MAX, i64::MIN), |(low, high), (l, h)| {
             (low.min(l), high.max(h))
         });
-        let middle = if low <= high {
-            (f.size * (low + high)).div_round(2 * em * scale)
+        let (middle, delim_height) = if low <= high {
+            (
+                (f.size * (low + high)).div_round(2 * em * scale),
+                (f.size * (high - low)).div_round(em * scale),
+            )
         } else {
-            Length::ZERO
+            (Length::ZERO, Length::ZERO)
         };
+        let center_shift = super::match_center_shift(match_extent, delim_height);
         let (axis, axis_em) = params::MATH_AXIS_HEIGHT;
-        let by = (f.size * axis).div_round(axis_em) - middle;
+        let by = (f.size * axis).div_round(axis_em) + center_shift - middle;
         let original = *glyph;
         let mut parts = Vec::with_capacity(stack.parts.len().saturating_sub(1));
         for (k, &(id, at)) in stack.parts.iter().enumerate() {

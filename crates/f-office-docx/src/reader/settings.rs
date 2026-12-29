@@ -51,10 +51,11 @@ use crate::quirks::{
     ParagraphStyleReference, ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns,
     Quirks, RepeatedNoteId, RunStyleReference, SavedDateWithoutPicture, SectionEndFoot,
     ShadingOverride, SmallPageSides, SnapToCharsGrid, TemplateTheme, TocLinkStyle, UnderlineForms,
-    VerticalSection, VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
+    UnlistedEndnoteSeparator, VerticalSection, VmlPictureRoom, VmlPreviewRoom, VmlTextPath,
+    ZeroFontSize,
 };
 use crate::reader::PartReader;
-use crate::styles::{Styles, TemplateStyles, Theme};
+use crate::styles::{NoteSeparators, Styles, TemplateStyles, Theme};
 use crate::warnings::{ChartReason, Feature};
 
 /// The reader's settings of a target, made from its resolved quirks.
@@ -93,6 +94,7 @@ pub(crate) struct ReaderSettings {
     list_levels: ListLevels,
     plot_rules: PlotRules,
     own_separator_spacing: OwnSeparatorSpacing,
+    unlisted_endnote_separator: UnlistedEndnoteSeparator,
     saved_date_without_picture: SavedDateWithoutPicture,
     turned_pictures: TurnedPictures,
     nary_limits: NaryLimits,
@@ -151,6 +153,7 @@ impl ReaderSettings {
             list_levels: ListLevels::of(quirks),
             plot_rules: PlotRules::of(quirks),
             own_separator_spacing: quirks.own_separator_spacing,
+            unlisted_endnote_separator: quirks.unlisted_endnote_separator,
             saved_date_without_picture: quirks.saved_date_without_picture,
             turned_pictures: TurnedPictures::of(quirks),
             nary_limits: NaryLimits::of(quirks),
@@ -474,7 +477,7 @@ impl ReaderSettings {
         }
     }
 
-    /// The paragraph properties of the footnote separator that Word draws itself when the
+    /// The paragraph properties of the note separator that Word draws itself when the
     /// settings list no separators. Under `OwnSeparatorSpacing::Inherited` it has none of its
     /// own, so it takes all of `Normal` and the defaults; under `Plain` it has no space before
     /// or after and single lines, and takes the rest from them.
@@ -488,6 +491,18 @@ impl ReaderSettings {
                 line: Some(LineSpacing::SINGLE),
                 ..ParaProps::default()
             },
+        }
+    }
+
+    /// Which separators stand above the endnotes, where the settings list the special endnotes
+    /// or not (`listed`): the endnotes part's own where they list them; where they list none,
+    /// still the endnotes part's under `UnlistedEndnoteSeparator::Written`, and Word's own under
+    /// `Own`.
+    pub(crate) const fn endnote_separators(self, listed: NoteSeparators) -> NoteSeparators {
+        match self.unlisted_endnote_separator {
+            UnlistedEndnoteSeparator::Written => NoteSeparators::Listed,
+            // quirk: UnlistedEndnoteSeparator::Own (src/quirks.rs)
+            UnlistedEndnoteSeparator::Own => listed,
         }
     }
 
@@ -1434,7 +1449,7 @@ impl PlotRules {
     pub(crate) fn combo_group(
         self,
         (gap, overlap, stacking): (i64, i64, BarStacking),
-        bar_count: usize,
+        (bar_count, bars_on_secondary): (usize, bool),
         second: ComboSecond,
     ) -> Result<ChartGroup, ChartReason> {
         match self.combo_charts {
@@ -1446,6 +1461,7 @@ impl PlotRules {
                 stacking,
                 bar_count,
                 second,
+                bars_on_secondary,
             }),
         }
     }
@@ -1536,7 +1552,8 @@ impl PlotRules {
     /// Under `ChartLabelFormats::Codes`, with the machine's separators, General writes a value
     /// in the few characters of the label's place `place` ([`LabelFormat::general`]) and each
     /// other code that [`LabelFormat::code`] reads writes it as the code says, both in the digits
-    /// of the language that the code names ([`without_languages`]). Under `Unknown`,
+    /// of the language that the code names ([`without_languages`]). A code of the machine's own
+    /// time gives the time of its region ([`LabelFormat::region_time`]). Under `Unknown`,
     /// and without separators, only General is written, with every digit of the value.
     pub(crate) fn label_format(self, code: &str, place: LabelPlace) -> Option<LabelFormat> {
         let general = |code: &str| code.eq_ignore_ascii_case("General");
@@ -1544,6 +1561,9 @@ impl PlotRules {
             // quirk: ChartLabelFormats::Codes (src/quirks.rs)
             ChartLabelFormats::Codes => {
                 let separators = self.separators?;
+                if let Some(time) = LabelFormat::region_time(code, self.region) {
+                    return Some(time);
+                }
                 let (code, digits) = without_languages(code);
                 let format = if general(&code) {
                     LabelFormat::general(separators, place)

@@ -740,6 +740,11 @@ value = "CellFlow"
 [quirks.CellUpwardWraps]
 value = "FollowingText"
 
+# A floating table in a table cell placed down from the page or the margin stays in the cell's
+# flow; only one that hangs on the text floats there.
+[quirks.CellTableAnchors]
+value = "TextOnly"
+
 # Only a wrap that covers an inline table's top moves the table; a wrap that starts below its
 # top lies over it.
 [quirks.InlineTableWraps]
@@ -801,11 +806,37 @@ value = "EachRow"
 [quirks.SpanLeastWidth]
 value = "Spread"
 
+# Where every column of a cell over several columns asks for a percent and the cell's least width
+# passes what they ask for together, each takes its share in proportion to its percent, rounded
+# up; where it passes only their least widths, they take what they lack.
+[quirks.PercentSpanLeast]
+value = "WhatTheyLack"
+
 # The widest line of the text of a cell over several columns of a table of automatic layout grows
 # its columns where it passes what they ask for together, the columns that only such cells fill
 # in what they ask for.
 [quirks.SpanWidest]
 value = "Text"
+
+# Each column's share of the widest line of a cell over several columns beyond what the columns
+# ask for together is rounded to the nearest unit of the display list.
+[quirks.SpanShareRounding]
+value = "Unit"
+
+# The widest line of a cell over several columns counts in its columns before its least width.
+[quirks.SpanBoundsOrder]
+value = "WidestFirst"
+
+# The widest line of a cell over several columns that passes what its columns ask for together
+# grows them by any amount.
+[quirks.SpanWidestAllowance]
+value = "Spreads"
+
+# A table of automatic layout that stretches its columns' widest widths to its preferred width
+# cuts each column's share of the width down to whole twips and gives the twips left to the
+# largest fractions.
+[quirks.ColumnStretchShares]
+value = "LargestFractions"
 
 # A first-line indent counts in the least width of a paragraph in a cell in every mode.
 [quirks.FirstLineLeastWidth]
@@ -964,6 +995,11 @@ value = "Joins"
 # of the text layout.
 [quirks.MathBarDots]
 value = "Nearest"
+
+# The indents of a display equation in a right-to-left paragraph change sides as those of its
+# text do.
+[quirks.DisplayEquationIndents]
+value = "Mirrored"
 
 # The first glyph of an equation's math text after spaces of the equation steps from the glyph
 # before, as a glyph after spaces in other text does.
@@ -1327,6 +1363,11 @@ value = "RowBefore"
 [quirks.SplitPartBelowHeaders]
 value = "RowBefore"
 
+# A row with w:cantSplit that does not fit on a page that it starts splits there in every mode,
+# below the header rows that repeat there.
+[quirks.CantSplitPageRows]
+value = "SplitsBelowHeaders"
+
 [quirks.RowLineRoom]
 value = "FirstColumn"
 
@@ -1470,6 +1511,11 @@ value = "WholeLines"
 # A merged cell whose content is centered or at the bottom moves its content, laid out at its
 # top, down as one block by the shift rounded to the dot.
 [quirks.MergedCellLines]
+value = "MovedAsBlock"
+
+# A page whose section centers its body or puts it at the bottom moves down as one, laid out
+# from its top.
+[quirks.AlignedPageLines]
 value = "MovedAsBlock"
 
 [quirks.TableIndent]
@@ -1731,9 +1777,17 @@ value = "Unknown"
 [quirks.ChartAreaLine]
 value = "WithFill"
 
-# The PDF writer moves the rectangles of a chart as those of the page.
-[quirks.ChartRectangles]
+# A manual plot area stays where the file writes it, and labels turned inside it are cut short.
+[quirks.ChartManualPlotMoves]
+value = "Never"
+
+# The PDF writer moves the rectangles of a chart as those of the page, and not its text across.
+[quirks.ChartPlaces]
 value = "AsPage"
+
+# The glyphs of a chart's titles and data labels step by their advances.
+[quirks.ChartBoxSteps]
+value = "Advances"
 
 # An inline chart shows whole, also where it reaches past its line.
 [quirks.InlineChartClip]
@@ -2026,6 +2080,11 @@ value = "Exact"
 # The footnote separator that Word draws itself takes all of Normal and the document defaults.
 [quirks.OwnSeparatorSpacing]
 value = "Inherited"
+
+# The separators of the endnotes part stand above the endnotes, whether the settings list them
+# or not.
+[quirks.UnlistedEndnoteSeparator]
+value = "Written"
 
 # Widow control counts a paragraph's lines at the column's whole width, also beside a drawing.
 [quirks.WidowForecast]
@@ -2367,6 +2426,17 @@ value = "Advances"
 [quirks.StartMarkShare]
 value = "AllAfter"
 
+# Word makes the bold of a face itself only when the face's weight class and its PANOSE weight both
+# say that it is lighter than bold: the bold Arial Black of old fixtures, of the weight class 400,
+# gets no extra width.
+[quirks.SyntheticBoldFace]
+value = "BothWeights"
+
+# A link's box covers its drawn glyphs on their line, and a link goes to the start of its
+# target's line.
+[quirks.LinkBoxes]
+value = "GlyphEdges"
+
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of
 # its subject, else that of its kind; it is a warning when Word opens the file, and an error when
@@ -2609,3 +2679,18 @@ no-such-style = "opens"
 "w:top/@w:themeShade" = "opens"
 "w:top/@w:w" = "opens"
 "w:trHeight/@w:val" = "opens"
+
+# Contextual spacing does not compare the paragraph after a table with the table's last row-end
+# mark. Not measured on Word for Mac.
+[quirks.ContextAfterTable]
+value = "Ignored"
+
+# A vertical line of a left-aligned table on exactly half a dot left of its column's edge takes the
+# dot above. Not measured on Word for Mac.
+[quirks.LeftTableHalves]
+value = "Up"
+
+# A mark that a paragraph does not hang joins the glyphs after it into one word. Not measured on
+# Word for Mac.
+[quirks.UnhungMarkCompound]
+value = "Joins"

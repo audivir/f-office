@@ -1,6 +1,7 @@
 //! The paragraphs and runs of a story: run content, symbols, tracked changes, inline drawings
 //! and breaks.
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use f_office_units::{Edges, Length};
@@ -9,20 +10,20 @@ use f_office_xml::{Document, NodeId, NodeKind};
 
 use super::links::{Hyperlink, LinkMark};
 use super::{
-    Block, BufferOnly, Content, ElementBlocks, InlineDrawing, NoteId, Paragraph, RubyAlign,
-    RubyMark, Run, shown_branch,
+    Block, Bookmarked, BufferOnly, Content, ElementBlocks, InlineDrawing, NoteId, Paragraph,
+    RubyAlign, RubyMark, Run, shown_branch,
 };
 use crate::authors::{ChangeLine, ChangeMark, InlineChange};
 use crate::ns::{MC, R, W, W14, W16SE, WP, XML};
 use crate::numbers;
 use crate::on_off;
 use crate::params::{
-    HYPERLINK_FIELD_EXTRA_LENGTH, HYPERLINK_HISTORY_OFF_LENGTH, TEXT_BUFFER_MARK_LENGTH,
+    HYPERLINK_FIELD_EXTRA_LENGTH, HYPERLINK_HISTORY_OFF_LENGTH, MAX_REFERENCE_NODES,
+    TEXT_BUFFER_MARK_LENGTH,
 };
 use crate::picture::Picture;
 use crate::props::{
-    Color, DisplayLineAlign, FontRef, ListRef, MathScript, ParaProps, RunProps, Strike, TabKind,
-    Underline,
+    Color, DisplayLineAlign, FontRef, ListRef, MathScript, ParaProps, RunProps, TabKind, Underline,
 };
 use crate::reader::PartReader;
 use crate::reader::settings::TextChild;
@@ -240,68 +241,71 @@ fn collect_runs_with_autofit_deleted(
     runs: &mut Vec<Run>,
 ) {
     reader.with_xml_space(node, |reader| {
-        let doc = reader.doc;
         let mut alone_segments = None;
-        for (child_index, child) in doc.child_elements(node).enumerate() {
-            if doc
-                .attribute(child, Some(crate::ns::NOTE), "autofit_del")
-                .is_some()
-            {
-                collect_runs_with_autofit_deleted(
-                    reader,
-                    child,
-                    Equations::AsWritten { has_list: false },
-                    runs,
-                );
-                continue;
-            }
-            let local = doc.element(child).map_or("", |e| e.name.local);
-            if RunWrapper::of(local).is_some() {
-                collect_runs_with_autofit_deleted(
-                    reader,
-                    child,
-                    Equations::AsWritten { has_list: false },
-                    runs,
-                );
-                continue;
-            }
-            match local {
-                "r" => runs.extend(read_run(reader, child)),
-                "br" => runs.push(Run {
-                    content: vec![read_break(reader, child)],
-                    ..Run::default()
-                }),
-                "AlternateContent" if doc.is(child, MC, "AlternateContent") => {
-                    if let Some(branch) = shown_branch(reader, child) {
-                        collect_runs_with_autofit_deleted(
-                            reader,
-                            branch,
-                            Equations::AsWritten { has_list: false },
-                            runs,
-                        );
-                    }
-                }
-                "fldSimple" => {
-                    collect_runs_with_autofit_deleted(
-                        reader,
-                        child,
-                        Equations::AsWritten { has_list: false },
-                        runs,
-                    );
-                }
-                _ if read_math_child(
-                    reader,
-                    (node, child, child_index),
-                    local,
-                    equations,
-                    (false, None),
-                    &mut alone_segments,
-                    runs,
-                ) => {}
-                _ => {}
-            }
+        for (child_index, child) in reader.doc.child_elements(node).enumerate() {
+            collect_autofit_deleted_child(
+                reader,
+                (node, child, child_index),
+                equations,
+                &mut alone_segments,
+                runs,
+            );
         }
     });
+}
+
+fn collect_autofit_deleted_child(
+    reader: &mut PartReader,
+    (node, child, child_index): (NodeId, NodeId, usize),
+    equations: Equations,
+    alone_segments: &mut Option<Vec<bool>>,
+    runs: &mut Vec<Run>,
+) {
+    let doc = reader.doc;
+    let local = doc.element(child).map_or("", |e| e.name.local);
+    let recurse = doc
+        .attribute(child, Some(crate::ns::NOTE), "autofit_del")
+        .is_some()
+        || RunWrapper::of(local).is_some()
+        || local == "fldSimple";
+    if recurse {
+        collect_runs_with_autofit_deleted(
+            reader,
+            child,
+            Equations::AsWritten { has_list: false },
+            runs,
+        );
+        return;
+    }
+    match local {
+        "r" => runs.extend(read_run(reader, child)),
+        "ruby" if doc.is(child, W, "ruby") => runs.extend(read_bare_ruby(reader, child)),
+        "br" => runs.push(Run {
+            content: vec![read_break(reader, child)],
+            ..Run::default()
+        }),
+        "AlternateContent" if doc.is(child, MC, "AlternateContent") => {
+            if let Some(branch) = shown_branch(reader, child) {
+                collect_runs_with_autofit_deleted(
+                    reader,
+                    branch,
+                    Equations::AsWritten { has_list: false },
+                    runs,
+                );
+            }
+        }
+        _ => {
+            read_math_child(
+                reader,
+                (node, child, child_index),
+                local,
+                equations,
+                (false, None),
+                alone_segments,
+                runs,
+            );
+        }
+    }
 }
 
 fn read_math_child(
@@ -331,9 +335,6 @@ fn read_math_child(
 struct DeferredEquation {
     node: NodeId,
     script: MathScript,
-    /// Whether this equation is a single `m:oMath` (participates in adjacent-equation continuation)
-    /// rather than an `m:oMathPara` or a `w:br`-isolated display equation.
-    inline_equation: bool,
     /// Per-line display alignment when this equation stands alone on a `w:br`-delimited line
     /// inside a mixed paragraph.
     display_align: Option<DisplayLineAlign>,
@@ -423,7 +424,6 @@ fn deferred_equation(
     Some(DeferredEquation {
         node: child,
         script: equations.script(alone),
-        inline_equation: local == "oMath" && display_align.is_none(),
         display_align,
         changes: Vec::new(),
         control_depth: 0,
@@ -453,21 +453,21 @@ fn run_draws_content(run: &Run) -> bool {
     })
 }
 
-/// Computes the slot index of the immediately following adjacent inline `m:oMath` for each slot
-/// in `slots`, using [`run_draws_content`] as the single visibility predicate.
-fn next_inline_equations(slots: &ParagraphSlots) -> Vec<Option<usize>> {
+/// Computes the slot index of the equation that directly follows each slot in `slots`, using
+/// [`run_draws_content`] as the single visibility predicate.
+fn next_equations(slots: &ParagraphSlots) -> Vec<Option<usize>> {
     let mut next_rev = Vec::with_capacity(slots.len());
-    let mut next_inline = None;
+    let mut next_equation = None;
     for (index, slot) in slots.items.iter().enumerate().rev() {
         match slot {
-            ParagraphSlot::Equation(eq) => {
-                next_rev.push(eq.inline_equation.then_some(next_inline).flatten());
-                next_inline = eq.inline_equation.then_some(index);
+            ParagraphSlot::Equation(_) => {
+                next_rev.push(next_equation);
+                next_equation = Some(index);
             }
             ParagraphSlot::Run(run_index) => {
                 next_rev.push(None);
                 if slots.draws_run(*run_index) {
-                    next_inline = None;
+                    next_equation = None;
                 }
             }
         }
@@ -613,6 +613,265 @@ pub(super) fn bookmark_run(doc: &Document, node: NodeId) -> Option<Run> {
     })
 }
 
+/// Puts the bookmarks that start inside the equation `node` before it, where they leave the
+/// spacing of its parts as it is and a reference still finds them on its line.
+fn push_inner_bookmarks(reader: &mut PartReader, node: NodeId, slots: &mut ParagraphSlots) {
+    let doc = reader.doc;
+    for child in doc.child_elements(node) {
+        if doc.is(child, W, "bookmarkStart") {
+            slots.extend_runs(bookmark_run(doc, child));
+        } else {
+            push_inner_bookmarks(reader, child, slots);
+        }
+    }
+}
+
+/// Collects what the bookmarks named in `wanted` hold inside `root`, stopping once every wanted
+/// bookmark has been found.
+pub(super) fn collect_bookmarked(
+    reader: &mut PartReader,
+    root: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+) -> HashMap<crate::bookmark::BookmarkKey, Bookmarked> {
+    let mut out = HashMap::new();
+    collect_bookmarked_node(reader, root, wanted, &mut out);
+    out
+}
+
+/// Collects what the bookmarks named in `wanted` hold across the body children `nodes`.
+pub(super) fn collect_bookmarked_nodes(
+    reader: &mut PartReader,
+    nodes: &[NodeId],
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+) -> HashMap<crate::bookmark::BookmarkKey, Bookmarked> {
+    let mut out = HashMap::new();
+    for &node in nodes {
+        if out.len() == wanted.len() {
+            break;
+        }
+        collect_bookmarked_node(reader, node, wanted, &mut out);
+    }
+    out
+}
+
+/// Walks a block- or table-level element `node` collecting bookmarked runs for the names in
+/// `wanted`, skipping unchosen alternate-content branches and non-body stories such as textboxes.
+pub(super) fn collect_bookmarked_node(
+    reader: &mut PartReader,
+    node: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    if out.len() == wanted.len() {
+        return;
+    }
+    reader.with_xml_space(node, |reader| {
+        let doc = reader.doc;
+        if doc.is(node, W, "p") {
+            collect_bookmarked_slots(reader, node, wanted, out);
+        } else if doc.is(node, MC, "AlternateContent") {
+            if let Some(branch) = shown_branch(&mut reader.again(), node) {
+                collect_bookmarked_node(reader, branch, wanted, out);
+            }
+        } else if is_bookmarked_container(doc, node) {
+            for child in doc.child_elements(node) {
+                if out.len() == wanted.len() {
+                    break;
+                }
+                collect_bookmarked_node(reader, child, wanted, out);
+            }
+        }
+    });
+}
+
+fn is_bookmarked_container(doc: &Document, node: NodeId) -> bool {
+    ["body", "tbl", "tr", "tc", "sdt", "sdtContent", "customXml"]
+        .iter()
+        .any(|local| doc.is(node, W, local))
+}
+
+fn collect_bookmarked_slots(
+    reader: &mut PartReader,
+    node: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    if out.len() == wanted.len() {
+        return;
+    }
+    reader.with_xml_space(node, |reader| {
+        let doc = reader.doc;
+        let children: Vec<NodeId> = doc.child_elements(node).collect();
+        for (index, &child) in children.iter().enumerate() {
+            if out.len() == wanted.len() {
+                break;
+            }
+            if !is_autofit_deleted(doc, child) && !is_indent_deleted(doc, child) {
+                collect_bookmarked_slot_child(reader, (&children, child, index), wanted, out);
+            }
+        }
+    });
+}
+
+fn collect_bookmarked_slot_child(
+    reader: &mut PartReader,
+    (children, child, index): (&[NodeId], NodeId, usize),
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    let doc = reader.doc;
+    let local = doc.element(child).map_or("", |e| e.name.local);
+    if doc.is(child, W, "bookmarkStart") {
+        let after = children.get(index + 1..).unwrap_or(&[]);
+        record_wanted_bookmark(reader, child, after, wanted, out);
+    } else if doc.is(child, crate::ns::M, "oMath") || doc.is(child, crate::ns::M, "oMathPara") {
+        collect_bookmarked_equation(reader, child, wanted, out);
+    } else if doc.is(child, MC, "AlternateContent") {
+        if let Some(branch) = shown_branch(&mut reader.again(), child) {
+            collect_bookmarked_slots(reader, branch, wanted, out);
+        }
+    } else if RunWrapper::of(local).is_some()
+        || local == "fldSimple"
+        || is_bidi_control(doc, child, local)
+    {
+        collect_bookmarked_slots(reader, child, wanted, out);
+    }
+}
+
+/// Whether `node` (with local name `local`) is a WordprocessingML bidirectional control wrapper.
+fn is_bidi_control(doc: &Document, node: NodeId, local: &str) -> bool {
+    matches!(local, "dir" | "bdo") && doc.is(node, W, local)
+}
+
+fn collect_bookmarked_equation(
+    reader: &mut PartReader,
+    node: NodeId,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    let doc = reader.doc;
+    let children: Vec<NodeId> = doc.child_elements(node).collect();
+    for (index, &child) in children.iter().enumerate() {
+        if out.len() == wanted.len() {
+            break;
+        }
+        if doc.is(child, W, "bookmarkStart") {
+            let after = children.get(index + 1..).unwrap_or(&[]);
+            record_wanted_bookmark(reader, child, after, wanted, out);
+        } else {
+            collect_bookmarked_equation(reader, child, wanted, out);
+        }
+    }
+}
+
+fn record_wanted_bookmark(
+    reader: &mut PartReader,
+    node: NodeId,
+    after: &[NodeId],
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+    out: &mut HashMap<crate::bookmark::BookmarkKey, Bookmarked>,
+) {
+    let Some(name) = reader.doc.attribute(node, Some(W), "name") else {
+        return;
+    };
+    let key = crate::bookmark::BookmarkKey::new(name);
+    if !wanted.contains(&key) || out.contains_key(&key) {
+        return;
+    }
+    let held = bookmarked_runs(reader, node, after);
+    if !held.runs.is_empty() {
+        out.insert(key, held);
+    }
+}
+
+/// The text and the equation parts between the bookmark start `start` and its end among the nodes
+/// `after` it, as a reference to the bookmark shows them; none where the bookmark ends elsewhere,
+/// is empty or holds anything else.
+fn bookmarked_runs(reader: &mut PartReader, start: NodeId, after: &[NodeId]) -> Bookmarked {
+    let doc = reader.doc;
+    let id = doc.attribute(start, Some(W), "id");
+    let after = after.get(..MAX_REFERENCE_NODES).unwrap_or(after);
+    let Some(end) = after.iter().position(|&node| {
+        doc.is(node, W, "bookmarkEnd") && doc.attribute(node, Some(W), "id") == id
+    }) else {
+        return Bookmarked::default();
+    };
+    let held: Vec<NodeId> = (after.get(..end).unwrap_or(&[]).iter().copied())
+        .filter(|&node| {
+            !["bookmarkStart", "bookmarkEnd", "proofErr"]
+                .iter()
+                .any(|mark| doc.is(node, W, mark))
+        })
+        .collect();
+    if held.is_empty() {
+        return Bookmarked::default();
+    }
+    let (mut runs, letters) = read_bookmarked_nodes(reader, &held);
+    for run in &mut runs {
+        run.source = SourceSpan::NONE;
+        run.buffer_only = BufferOnly::default();
+    }
+    Bookmarked { runs, letters }
+}
+
+/// Reads `held` as either equation parts (plus plain letters when any part is a math structure)
+/// or plain text-only runs; returns empty runs when `held` contains anything else.
+fn read_bookmarked_nodes(reader: &mut PartReader, held: &[NodeId]) -> (Vec<Run>, Option<String>) {
+    let doc = reader.doc;
+    let in_equation = |node: &NodeId| {
+        doc.element(*node)
+            .is_some_and(|element| doc.is(*node, crate::ns::M, element.name.local))
+    };
+    let mut runs = Vec::new();
+    let mut letters = None;
+    if held.iter().all(in_equation) {
+        crate::math::read_parts(reader, held, MathScript::default(), &mut runs);
+        if held.iter().any(|&node| !doc.is(node, crate::ns::M, "r")) {
+            letters = Some(equation_letters(reader, held));
+        }
+    } else if held.iter().all(|&node| holds_only_text(doc, node)) {
+        for &node in held {
+            runs.extend(read_run(reader, node));
+        }
+    }
+    (runs, letters)
+}
+
+/// The text of the runs of the equation parts `nodes`, in the order of the file, without the signs
+/// that their structures draw, such as a radical sign or a fraction's slash.
+fn equation_letters(reader: &mut PartReader, nodes: &[NodeId]) -> String {
+    let doc = reader.doc;
+    let mut waiting: Vec<NodeId> = nodes.iter().rev().copied().collect();
+    let mut runs = Vec::new();
+    while let Some(node) = waiting.pop() {
+        if doc.is(node, crate::ns::M, "r") {
+            crate::math::read_parts(reader, &[node], MathScript::default(), &mut runs);
+        } else {
+            let children: Vec<NodeId> = doc.child_elements(node).collect();
+            waiting.extend(children.into_iter().rev());
+        }
+    }
+    text_of_runs(&runs)
+}
+
+/// The text of `runs`, without their other content.
+pub(super) fn text_of_runs(runs: &[Run]) -> String {
+    (runs.iter().flat_map(|run| &run.content))
+        .filter_map(|item| match item {
+            Content::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `node` is a run of text alone.
+fn holds_only_text(doc: &Document, node: NodeId) -> bool {
+    doc.is(node, W, "r")
+        && doc
+            .child_elements(node)
+            .all(|child| doc.is(child, W, "rPr") || doc.is(child, W, "t"))
+}
+
 /// How a paragraph sets the equations directly in it.
 #[derive(Clone, Copy)]
 enum Equations {
@@ -658,7 +917,7 @@ fn resolve_slots(reader: &mut PartReader, slots: ParagraphSlots) -> Vec<Run> {
     if slots.runs_in_order() {
         return slots.runs;
     }
-    let next_inline = next_inline_equations(&slots);
+    let next_equation = next_equations(&slots);
     let parsed: Vec<Option<Box<crate::math::ParsedEquation>>> = (slots.items.iter())
         .map(|slot| match slot {
             ParagraphSlot::Equation(eq) => {
@@ -670,7 +929,7 @@ fn resolve_slots(reader: &mut PartReader, slots: ParagraphSlots) -> Vec<Run> {
     let mut runs = Vec::with_capacity(slots.runs.len());
     let mut slot_runs: Vec<Option<Run>> = slots.runs.into_iter().map(Some).collect();
     let mut chain = crate::math::EquationChain::default();
-    for (slot_index, (slot, next_slot)) in slots.items.into_iter().zip(next_inline).enumerate() {
+    for (slot_index, (slot, next_slot)) in slots.items.into_iter().zip(next_equation).enumerate() {
         match slot {
             ParagraphSlot::Run(index) => {
                 if let Some(run) = slot_runs.get_mut(index).and_then(Option::take) {
@@ -686,9 +945,6 @@ fn resolve_slots(reader: &mut PartReader, slots: ParagraphSlots) -> Vec<Run> {
                     let start = runs.len();
                     crate::math::emit_equation(parsed_eq, &mut chain, next_eq, &mut runs);
                     apply_equation_wrappers(&eq, runs.get_mut(start..).unwrap_or_default());
-                }
-                if !eq.inline_equation {
-                    chain.reset();
                 }
             }
         }
@@ -752,17 +1008,19 @@ fn collect_slot_child(
         equations,
         alone_segments,
     ) {
+        push_inner_bookmarks(reader, child, slots);
         slots.push_equation(eq);
         return;
     }
     match local {
         "r" => {
             let runs = read_run(reader, child);
-            let comments = reader.open_comments();
-            slots.extend_runs(runs.into_iter().map(|mut run| {
-                run.comments = comments.to_vec();
-                run
-            }));
+            push_commented_runs(reader, runs, slots);
+        }
+        // Word also reads a phonetic guide placed directly under a paragraph or inline wrapper.
+        "ruby" if doc.is(child, W, "ruby") => {
+            let runs = read_bare_ruby(reader, child);
+            push_commented_runs(reader, runs, slots);
         }
         _ if super::is_comment_range_mark(doc, child) => reader.comment_range_mark(child),
         // A break outside a run still breaks the line.
@@ -780,9 +1038,11 @@ fn collect_slot_child(
                 );
             }
         }
-        "bookmarkStart" => slots.extend_runs(bookmark_run(doc, child)),
+        "bookmarkStart" => {
+            slots.extend_runs(bookmark_run(doc, child));
+        }
         "fldSimple" => collect_simple_field(reader, child, slots),
-        "dir" | "bdo" if doc.is(child, W, local) => {
+        _ if is_bidi_control(doc, child, local) => {
             collect_bidi_control(reader, (child, local), slots);
         }
         // The elements that draw nothing are left out: the properties of a paragraph and of
@@ -1079,8 +1339,11 @@ pub(crate) fn mark_change(props: &mut RunProps, mark: ChangeMark) {
     match mark.line {
         ChangeLine::Under => props.underline = Some(Underline::Single),
         ChangeLine::DoubleUnder => props.underline = Some(Underline::Double),
-        ChangeLine::Through => props.strike = Some(Strike::Single),
-        ChangeLine::DoubleThrough => props.strike = Some(Strike::Double),
+        ChangeLine::Through => {
+            props.strike = Some(true);
+            props.double_strike = Some(false);
+        }
+        ChangeLine::DoubleThrough => props.double_strike = Some(true),
     }
 }
 
@@ -1300,6 +1563,29 @@ fn read_run_child(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, r
     }
 }
 
+/// Attaches currently open comments to `runs` and appends them to `slots`.
+fn push_commented_runs(reader: &PartReader, runs: Vec<Run>, slots: &mut ParagraphSlots) {
+    let comments = reader.open_comments();
+    slots.extend_runs(runs.into_iter().map(|mut run| {
+        run.comments = comments.to_vec();
+        run
+    }));
+}
+
+/// Reads a phonetic guide (`w:ruby`) that stands directly under a paragraph or inline container
+/// rather than inside a run (`w:r`).
+fn read_bare_ruby(reader: &mut PartReader, node: NodeId) -> Vec<Run> {
+    reader.with_xml_space(node, |reader| {
+        let mut runs = Vec::new();
+        let mut carrier = Run {
+            source: SourceSpan::of(reader.doc, node),
+            ..Run::default()
+        };
+        read_ruby(reader, node, &mut runs, &mut carrier);
+        runs
+    })
+}
+
 /// Reads a phonetic guide (`w:ruby`) in `run` into runs of its own after the runs of `run`'s
 /// content so far, which go to `runs`: a mark of its start, the runs of its base text
 /// (`w:rubyBase`), a mark of its guide text, the runs of its guide text (`w:rt`), each raised by
@@ -1333,6 +1619,7 @@ fn read_ruby(reader: &mut PartReader, node: NodeId, runs: &mut Vec<Run>, run: &m
     runs.push(mark(RubyMark::Guide));
     for mut guide in ruby_text_runs(reader, doc.child(node, W, "rt")) {
         guide.props.ruby_raise = Some(raise);
+        guide.props.ignore_spacing_and_fit();
         if size.is_some() {
             guide.props.size = size;
             guide.props.size_cs = size;

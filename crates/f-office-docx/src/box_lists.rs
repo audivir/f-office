@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use crate::body::{Block, Content};
-use crate::floating::{BoxText, DrawingMarkup, Floating};
+use crate::floating::{DrawingMarkup, Floating};
 use crate::numbering::{ListCounters, Numbering};
 use crate::story_lists::ListCount;
 use crate::styles::Styles;
@@ -54,7 +54,7 @@ impl BoxLists {
                             }
                             Content::Drawing(inline)
                                 if inline.shape.written_in == markup
-                                    && holds_text(&inline.shape) =>
+                                    && inline.shape.holds_paragraph_box() =>
                             {
                                 self.drawing(&mut Rc::make_mut(inline).shape, styles);
                             }
@@ -73,7 +73,7 @@ impl BoxLists {
 
     /// Counts the text box of `drawing`, then those of the parts of its group.
     fn drawing(&mut self, drawing: &mut Floating, styles: &Styles) {
-        if drawing.box_text == BoxText::Paragraphs && !drawing.blocks.is_empty() {
+        if drawing.is_paragraph_box() {
             drawing.list_start = Some(self.0.reached());
             self.0.count(&drawing.blocks, styles);
         }
@@ -81,12 +81,6 @@ impl BoxLists {
             self.drawing(part, styles);
         }
     }
-}
-
-/// Whether `drawing` or a part of its group holds a text box of paragraphs.
-fn holds_text(drawing: &Floating) -> bool {
-    (drawing.box_text == BoxText::Paragraphs && !drawing.blocks.is_empty())
-        || drawing.parts.iter().any(|(_, _, part)| holds_text(part))
 }
 
 /// The counters with which each text box that `block` anchors starts, in the order of the text.

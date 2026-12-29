@@ -403,6 +403,11 @@ value = "ByKind"
 [quirks.MathBarDots]
 value = "SixtyFourths"
 
+# The indents of a display equation in a right-to-left paragraph keep their sides,
+# except in a table cell.
+[quirks.DisplayEquationIndents]
+value = "AsWritten"
+
 # The steps start again at the first glyph of an equation's math text after spaces of the
 # equation, such as the spaces around an operator: it goes to the dot nearest to its exact place.
 [quirks.EquationSpaceStarts]
@@ -611,6 +616,12 @@ value = "FromColumnEdge"
 # in fixed-point points, a half up. A floating or nested table keeps the dot below.
 [quirks.TableEdgeHalves]
 value = "FixedPoint"
+
+# A vertical line of a left-aligned table whose center lies on exactly half a dot left of the
+# dot of its column's edge takes the dot below, away from the edge; one on half a dot right of
+# it takes the dot above.
+[quirks.LeftTableHalves]
+value = "AwayFromEdge"
 
 # The text of a centered table's cells before mode 15 starts from the table's place with the
 # half twip of an odd free width dropped toward the left, and then rounds to the device as in
@@ -1220,6 +1231,12 @@ value = "LastHeader"
 [quirks.SplitPartBelowHeaders]
 value = "PageTop"
 
+# From mode 15 the header rows repeat above a row with w:cantSplit, or above a part of it on a
+# later page, only where the rest of the row fits below them; below mode 15 the row stays whole
+# where it starts and runs over the page's foot.
+[quirks.CantSplitPageRows]
+value = "HeadersGiveWay"
+
 [quirks.RowLineRoom]
 value = "CellsAbove"
 
@@ -1390,6 +1407,11 @@ value = "CornerSquares"
 # A merged cell whose content is centered or at the bottom lays its content out from its exact
 # aligned top once it ends, as a cell of one row does: each line takes its own dot.
 [quirks.MergedCellLines]
+value = "FromAlignedTop"
+
+# A page whose section centers its body or puts it at the bottom is laid out from its moved
+# top, as a centered table cell is: each line takes the dot of its own moved place.
+[quirks.AlignedPageLines]
 value = "FromAlignedTop"
 
 # A w:framePr of a paragraph in a table cell, other than a drop cap, makes no frame: the
@@ -1887,10 +1909,20 @@ value = "LineBox"
 [quirks.ChartAreaLine]
 value = "Last"
 
+# A manual plot area moves up for labels turned 45 degrees that hang from an axis inside it, and
+# shows them whole.
+[quirks.ChartManualPlotMoves]
+value = "ForTurnedLabels"
+
 # The PDF writer leaves the lines, the bars and the other rectangles of a chart where the chart's
-# layout puts them.
-[quirks.ChartRectangles]
-value = "InPlace"
+# layout puts them, and moves the start of each line of its text as that of the page's text.
+[quirks.ChartPlaces]
+value = "Written"
+
+# A title, an axis title and a data label of a chart step by whole dots, each word from the dot
+# nearest its own place, on a baseline whole dots below the line's top.
+[quirks.ChartBoxSteps]
+value = "WholeDots"
 
 # An inline chart, its area's line too, shows nothing above or below the box of its line, the
 # box that cuts an inline picture, outside a text box, a frame and a table cell.
@@ -2097,6 +2129,11 @@ value = "RowFlow"
 [quirks.CellUpwardWraps]
 value = "AnyPlace"
 
+# Word for Windows floats a table in a table cell placed down from the page or the margin as one
+# that hangs on the text, with its offset down counted from the top of the cell's text.
+[quirks.CellTableAnchors]
+value = "CellTop"
+
 # Word for Windows moves an inline table of the body for a square or top and bottom wrap that
 # starts inside the table's height too: before mode 15 the rows that it meets, from mode 15 the
 # whole table.
@@ -2171,12 +2208,51 @@ value = "OneBox"
 [quirks.SpanLeastWidth]
 value = "Allowance"
 
+# A cell over several columns of a table of automatic layout that all ask for a percent changes
+# them only when it is wider than they are after the earlier such cells, in the order of the rows,
+# whatever width it asks for. Such a cell raises no least width before the fit, but the twips that
+# the rounding of its shares leaves raise the columns that take them: one each from its first
+# column where it is not narrower than the columns' largest widths, otherwise the columns that can
+# still grow to their largest widths, each the twips divided by their number, rounded up. Then
+# each column under it widens to its share of the cell's least width, rounded down with its
+# leftover twips, paid by the columns after it in order and then by the columns before it in
+# equal parts.
+[quirks.PercentSpanLeast]
+value = "SharesPaidRightThenLeft"
+
 # A cell over several columns of a table of automatic layout counts toward its columns' widest
 # widths as a cell of one column does: a cell that asks for a width in twips counts that width,
 # and the widest line of its text grows none of its columns; a cell that asks for none counts the
 # widest line of its text, also in the columns that ask for a width.
 [quirks.SpanWidest]
 value = "AsCells"
+
+# Each column's share of the least width and of the widest line of a cell over several columns
+# of a table of automatic layout beyond what the columns ask for together, and of the twips that
+# the cell asks for where they widen columns that ask for a width, is rounded to the nearest
+# twip; the twips that the shares lack go one per column from the first, and twips that they
+# pass it by stay.
+[quirks.SpanShareRounding]
+value = "NearestTwip"
+
+# The cells over several columns of a table of automatic layout count in their columns one at a
+# time, in the order of the rows and from the left in a row: each cell's width in twips where
+# some of its columns ask for no width, then its least width, then the widest line of its text,
+# which is shared in proportion to the widths that the least width left.
+[quirks.SpanBoundsOrder]
+value = "InRowOrder"
+
+# The widest line of a cell over several columns of a table of automatic layout that passes
+# what its columns ask for together by no more than the allowance of its least width leaves the
+# columns as they are.
+[quirks.SpanWidestAllowance]
+value = "Allowance"
+
+# A table of automatic layout that stretches its columns' widest widths to its preferred width
+# gives each column its share of the width to the nearest twip; the twips that the shares lack
+# or pass the width by are given or taken back one per column from the first.
+[quirks.ColumnStretchShares]
+value = "NearestFromFirst"
 
 # Before mode 15, a first-line indent that starts the first line right of the left indent does
 # not count in the least width of a paragraph in a cell: its first word counts from the left
@@ -2420,6 +2496,11 @@ value = "KeptPastStart"
 # whatever Normal and the document defaults give; it takes their indent and run size.
 [quirks.OwnSeparatorSpacing]
 value = "Plain"
+
+# Where the settings list no special endnotes, Word draws its own separator and continuation
+# separator above the endnotes, as above such footnotes, and the written ones change nothing.
+[quirks.UnlistedEndnoteSeparator]
+value = "Own"
 
 # Widow control counts a paragraph's lines as the drawings beside it break them: when only the
 # last line would go to the next page, the line before it goes too, once.
@@ -2680,8 +2761,10 @@ value = "Shown"
 value = "Whole"
 
 # A print with markup draws each balloon with round corners and a line 0.48 pt wide, from 30.87 pt
-# right of the text column, and a dotted line from its anchor in the text to it; the gray markup
-# area starts 7.11 pt right of the text column.
+# right of the text column, a 224.00 pt text width, and a dotted line from its anchor in the text
+# to it; the gray markup area starts 7.11 pt right of the text column. Word's own words in a
+# balloon step by whole dots of the paper without external leading and with 600-DPI device line
+# heights.
 [quirks.BalloonShape]
 value = "Round"
 
@@ -2958,6 +3041,19 @@ value = "LikeLineStart"
 [quirks.EmDashCompound]
 value = "EndsWord"
 
+# Under compressPunctuation before mode 15 a mark that hangs in its script, drawn with the East Asian
+# font but not a full-width cell, such as a closing curly quote, ends its word also in a paragraph
+# that hangs no mark, such as one in a table cell, as where the paragraph hangs it: a line may end
+# after it before an opening curly quote.
+[quirks.UnhungMarkCompound]
+value = "EndsWord"
+
+# Contextual spacing compares the paragraph right after a table that does not float, in the body or
+# in a table cell, with the row-end mark of the table's last row, which has the default paragraph
+# style: such a paragraph of the default style loses its space before.
+[quirks.ContextAfterTable]
+value = "RowMark"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.
@@ -3011,6 +3107,17 @@ value = "Steps"
 # and the rest after it, as inside the line; the glyphs after it keep their places.
 [quirks.StartMarkShare]
 value = "HalfBefore"
+
+# Word for Windows makes the bold of every face whose weight class is below 600 itself, whatever its
+# PANOSE weight, such as Impact and the heavy Japanese HG faces.
+[quirks.SyntheticBoldFace]
+value = "WeightClass"
+
+# Word for Windows writes the box of a link 2.25 pt past the layout places of the linked text on
+# each side, over the space before on a paragraph's first line, and a link's destination at the
+# corner of its target's box in whole points.
+[quirks.LinkBoxes]
+value = "LayoutPlaces"
 
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a

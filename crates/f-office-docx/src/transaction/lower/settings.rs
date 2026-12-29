@@ -117,6 +117,41 @@ fn switch_markup(part: &XmlPart, root: NodeKey, namespace: &str) -> String {
     )
 }
 
+/// The edits that a protected document leaves to a reader (**Document protection**,
+/// `w:documentProtection`, ECMA-376 Part 1, 17.15.1.29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DocumentProtection {
+    /// None (`readOnly`).
+    ReadOnly,
+    /// Comments alone (`comments`).
+    Comments,
+    /// Edits that are written as tracked changes (`trackedChanges`).
+    TrackedChanges,
+    /// The content of form fields (`forms`).
+    Forms,
+}
+
+/// The protection that the settings part of the source whose other parts are `parts` enforces.
+pub(crate) fn parts_protection(parts: &SourceParts) -> Option<DocumentProtection> {
+    let name = parts.part_by_type(REL_SETTINGS)?;
+    let part = parts.xml(&name)?;
+    let node = part
+        .children(part.root_element().ok()?)
+        .find(|child| part.is(*child, W, "documentProtection"))?;
+    let enforced = part.attribute(node, Some(W), "enforcement");
+    if !enforced.is_some_and(|value| on_unless_off(Some(value))) {
+        return None;
+    }
+    match part.attribute(node, Some(W), "edit")? {
+        "readOnly" => Some(DocumentProtection::ReadOnly),
+        "comments" => Some(DocumentProtection::Comments),
+        "trackedChanges" => Some(DocumentProtection::TrackedChanges),
+        "forms" => Some(DocumentProtection::Forms),
+        _ => None,
+    }
+}
+
 /// Whether the settings part of the source whose other parts are `parts` turns tracked changes
 /// on.
 pub(crate) fn parts_track_revisions(parts: &SourceParts) -> bool {

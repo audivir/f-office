@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use f_office_editor::contract::EditorCommand;
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::view::EditorView;
 use gpui::{
     ClipboardItem, Entity, ExternalPaths, FileDropEvent, Image, ImageFormat, TestAppContext,
@@ -81,7 +81,7 @@ fn insert_image_draws_png_and_gif_pictures_at_once_and_the_written_file_keeps_th
     let bytes = view
         .read_with(cx, |view, _| view.doc().build_docx_bytes())
         .expect("the editor writes the document");
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let reopened =
         DocSession::open_docx_bytes(fonts, face_count, &bytes, None).expect("the file opens again");
     assert_eq!(reopened.flat_text().to_string(), edited);

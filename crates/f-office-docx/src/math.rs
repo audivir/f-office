@@ -10,9 +10,9 @@ use f_office_units::Length;
 
 use crate::body::{
     BarSide, BaseBox, BorderBoxFlags, CellJustification, ColumnSpacing, Content, DEFAULT_ACCENT,
-    DEFAULT_GROUP_CHR, GridKind, GroupChrPlacement, LimitSide, MatrixBase, MatrixSettings,
-    PhantomZeros, PreBaseBoxes, RowSpacing, Run, RunWrapper, ScriptMark, read_break,
-    read_symbol_char,
+    DEFAULT_GROUP_CHR, GridKind, GroupChrPlacement, LimitSide, MatrixBase, MatrixMark,
+    MatrixSettings, PhantomZeros, PreBaseBoxes, RowSpacing, Run, RunWrapper, ScriptMark,
+    read_break, read_symbol_char,
 };
 use crate::ns::{M, W};
 use crate::on_off;
@@ -29,7 +29,7 @@ mod classes;
 mod spacing;
 
 pub(crate) use atoms::ParsedEquation;
-pub(crate) use classes::ordinary;
+pub(crate) use classes::{drops_italic_correction, ordinary};
 pub(crate) use spacing::{EquationChain, emit_equation};
 
 use atoms::{
@@ -69,6 +69,9 @@ pub(crate) const EM_QUAD: char = '\u{2001}';
 /// the glyph of its script level.
 const PRIME: char = '\u{2032}';
 
+/// The sign that starts the equation number of a row of an equation array.
+pub(crate) const NUMBER_SIGN: char = '#';
+
 /// The fraction slash (`U+2044`) drawn between the numerator and the denominator of a linear or
 /// skewed fraction.
 const FRACTION_SLASH: &str = "\u{2044}";
@@ -103,6 +106,30 @@ pub(crate) fn read(
     let parsed = parse(reader, node, script);
     let mut chain = EquationChain::default();
     emit_equation(&parsed, &mut chain, None, runs);
+}
+
+/// Reads the parts `nodes` of an equation into `runs` as an equation of their own in a line of
+/// text.
+pub(crate) fn read_parts(
+    reader: &mut PartReader,
+    nodes: &[NodeId],
+    script: MathScript,
+    runs: &mut Vec<Run>,
+) {
+    let script = script
+        .with_small_frac(reader.small_frac())
+        .with_binary_break(reader.math_display().binary_break);
+    let size = first_math_child_size(reader, nodes);
+    let mut part = MathPart::default();
+    parse_children_into(reader, (nodes, size), (script, None, false), &mut part);
+    place_border_edges(&mut part);
+    apply_equation_style(&mut part);
+    let parsed = ParsedEquation {
+        kind: EquationKind::Inline,
+        script,
+        part,
+    };
+    emit_equation(&parsed, &mut EquationChain::default(), None, runs);
 }
 
 /// The justification of a single `m:oMathPara` (or `m:mathPr/m:defJc`, defaulting to
@@ -628,6 +655,21 @@ fn parse_part_into(
     } else {
         EquationSize::None
     };
+    parse_children_into(
+        reader,
+        (&children, eq_size),
+        (outer, enclosing, script_base),
+        part,
+    );
+}
+
+fn parse_children_into(
+    reader: &mut PartReader,
+    (children, eq_size): (&[NodeId], EquationSize),
+    (outer, enclosing, script_base): (MathScript, Option<Fences<'_>>, bool),
+    part: &mut MathPart,
+) {
+    let doc = reader.doc;
     for (index, &child) in children.iter().enumerate() {
         let local = doc.element(child).map_or("", |e| e.name.local);
         if !doc.is(child, M, local) {
@@ -637,7 +679,7 @@ fn parse_part_into(
         let script = entered(reader, (child, local, eq_size), outer);
         parse_math_child(
             reader,
-            (&children, index, child, local),
+            (children, index, child, local),
             (script, enclosing, script_base),
             part,
         );
@@ -994,16 +1036,25 @@ fn parse_radical(reader: &mut PartReader, node: NodeId, script: MathScript) -> S
     let control = make_control(reader, settings, script);
     let step = steps_in(reader, settings, script);
     let degree_script = step(MathStep::Degree);
-    let degree = if has_degree {
-        doc.child(node, M, "deg")
-            .map(|d| parse_part(reader, d, degree_script, None, false))
-    } else {
-        None
-    };
+    let degree_node = doc.child(node, M, "deg");
+    let degree = has_degree
+        .then_some(degree_node)
+        .flatten()
+        .map(|d| parse_part(reader, d, degree_script, None, false));
     let element_script = script.cramped();
-    let element = doc
-        .child(node, M, "e")
-        .map(|e| parse_part(reader, e, element_script, None, false));
+    let hidden_degree = (!has_degree).then_some(degree_node).flatten().filter(|_| {
+        reader
+            .nary_limits()
+            .hidden_content((false, true), false)
+            .1
+            .is_some()
+    });
+    let element = parse_part_after(
+        reader,
+        &[hidden_degree],
+        doc.child(node, M, "e"),
+        (element_script, false),
+    );
     StructureAtom {
         control,
         kind: StructureKind::Radical(RadicalAtom {
@@ -1079,6 +1130,10 @@ fn parse_delimiter(
     let larger = elem_script.style().script_level() != script.style().script_level();
     let base = !flag(doc, props, "grow").unwrap_or(true)
         || (!larger && element_nodes.iter().all(|&e| line_high(doc, e)) && !nests(doc, node));
+    let match_shape = props
+        .and_then(|p| doc.child(p, M, "shp"))
+        .and_then(|c| doc.attribute(c, Some(M), "val"))
+        == Some("match");
     let enclosing = (!base).then(|| fences(doc, node));
     let control = make_control(reader, props, script);
     let elements = element_nodes
@@ -1092,6 +1147,7 @@ fn parse_delimiter(
             separator,
             close,
             base,
+            match_shape,
             nested,
             elem_script,
             elements,
@@ -1523,6 +1579,7 @@ fn parse_matrix(reader: &mut PartReader, node: NodeId, script: MathScript) -> St
             placeholder_empty: true,
             aligned: false,
             rows,
+            numbers: Vec::new(),
         }),
     }
 }
@@ -1543,15 +1600,23 @@ fn parse_equation_array(
     let mut settings = matrix_settings(reader, settings_node);
     settings.kind = GridKind::EquationArray;
     settings.aligned = aligned;
-    let jc = if aligned {
-        CellJustification::Right
-    } else {
-        CellJustification::Center
-    };
-    let rows = row_nodes
+    settings.fills_column = flag(doc, settings_node, "maxDist").unwrap_or(false);
+    let (rows, numbers) = row_nodes
         .into_iter()
-        .map(|row| vec![(jc, parse_part(reader, row, script, None, false))])
-        .collect();
+        .map(|row| {
+            // a row without an alignment point stands in the middle of the first pair of columns.
+            let jc = if has_alignment_amp(doc, row) {
+                CellJustification::Right
+            } else {
+                CellJustification::Center
+            };
+            let mut part = parse_part(reader, row, script, None, false);
+            join_ampersands(&mut part);
+            hide_lone_normal_signs(&mut part);
+            let (equation, number) = split_at_number(part);
+            (vec![(jc, equation)], number)
+        })
+        .unzip();
     StructureAtom {
         control,
         kind: StructureKind::Grid(GridAtom {
@@ -1559,8 +1624,130 @@ fn parse_equation_array(
             placeholder_empty: false,
             aligned,
             rows,
+            numbers,
         }),
     }
+}
+
+/// Moves each `&` that ends a math run of a row of an equation array to the start of the math run
+/// after it, so that the operator after an alignment point has the spacing that it has when one
+/// run holds both. Runs with a tracked change among them stay as they are.
+fn join_ampersands(part: &mut MathPart) {
+    if !part.changes.is_empty() {
+        return;
+    }
+    let mut ampersands = String::new();
+    for index in 0..part.items.len() {
+        if let Some(MathItem::MathRun(run)) = part.items.get_mut(index) {
+            run.text.insert_str(0, &std::mem::take(&mut ampersands));
+        }
+        let Some([MathItem::MathRun(run), MathItem::MathRun(_)]) =
+            part.items.get_mut(index..index + 2)
+        else {
+            continue;
+        };
+        let kept = run.text.trim_end_matches('&').len();
+        ampersands = run.text.split_off(kept);
+    }
+    part.items
+        .retain(|item| !matches!(item, MathItem::MathRun(run) if run.text.is_empty()));
+}
+
+/// Hides each run of normal text (`m:nor`) of a row of an equation array that is a lone `#` or
+/// `&`, without normal text beside it, which is not drawn.
+fn hide_lone_normal_signs(part: &mut MathPart) {
+    let is_normal: Vec<bool> = (part.items.iter())
+        .map(|item| matches!(item, MathItem::NormalRun(_)))
+        .collect();
+    let normal = |index: Option<usize>| {
+        index.is_some_and(|index| is_normal.get(index).copied().unwrap_or(false))
+    };
+    for (index, item) in part.items.iter_mut().enumerate() {
+        if normal(index.checked_sub(1)) || normal(Some(index + 1)) {
+            continue;
+        }
+        let MathItem::NormalRun(run) = item else {
+            continue;
+        };
+        let sign = match spacing::run_text(run) {
+            Some("#") => '#',
+            Some("&") => '&',
+            _ => continue,
+        };
+        run.content = vec![Content::Matrix(MatrixMark::HiddenSign(sign))];
+    }
+}
+
+/// Splits a row of an equation array after its first `#` into the equation, which ends in the
+/// `#`, and the equation number, without any further `#`. A `#` of normal text (`m:nor`) splits
+/// nothing.
+fn split_at_number(part: MathPart) -> (MathPart, Option<MathPart>) {
+    let Some((at, before, after)) = (part.items.iter().enumerate()).find_map(|(at, item)| {
+        let MathItem::MathRun(run) = item else {
+            return None;
+        };
+        let (before, after) = run.text.split_at_checked(run.text.find(NUMBER_SIGN)? + 1)?;
+        Some((
+            at,
+            run_piece(run, before, true),
+            run_piece(run, after, false),
+        ))
+    }) else {
+        return (part, None);
+    };
+    let mut equation = part;
+    let cut = at + 1;
+    let pieces = 1 + usize::from(after.is_some());
+    equation
+        .items
+        .splice(at..=at, before.into_iter().chain(after));
+    let mut number = MathPart {
+        items: equation.items.split_off(cut),
+        changes: Vec::new(),
+    };
+    for item in &mut number.items {
+        if let MathItem::MathRun(run) = item {
+            run.text.retain(|ch| ch != NUMBER_SIGN);
+        }
+    }
+    // a change around the split run holds both of its pieces.
+    let moved = |index: usize| {
+        if index > at {
+            index + pieces - 1
+        } else {
+            index
+        }
+    };
+    for ChangeSpan { start, end, mark } in std::mem::take(&mut equation.changes) {
+        let (start, end) = (moved(start), moved(end));
+        for (part, start, end) in [
+            (&mut equation, start, end.min(cut)),
+            (
+                &mut number,
+                start.saturating_sub(cut),
+                end.saturating_sub(cut),
+            ),
+        ] {
+            if start < end {
+                part.changes.push(ChangeSpan { start, end, mark });
+            }
+        }
+    }
+    (equation, Some(number))
+}
+
+/// The part `text` of the math run `run`, at its start (`first`) or after it, unless it is empty.
+fn run_piece(run: &MathRunAtom, text: &str, first: bool) -> Option<MathItem> {
+    (!text.is_empty()).then(|| {
+        MathItem::MathRun(Box::new(MathRunAtom {
+            text: text.to_owned(),
+            letters: run.letters,
+            style: run.style.clone(),
+            props: run.props.clone(),
+            script: run.script,
+            unary_leading_sign: run.unary_leading_sign && first,
+        }))
+    })
 }
 
 fn is_normal_run(doc: &Document, run: NodeId) -> bool {
@@ -1640,6 +1827,7 @@ fn matrix_settings(reader: &mut PartReader, settings: Option<NodeId>) -> MatrixS
         columns,
         column_width,
         aligned: false,
+        fills_column: false,
     }
 }
 
@@ -1676,6 +1864,7 @@ fn parse_sub_superscript(
     let doc = reader.doc;
     let settings = doc.child(node, M, "sSubSupPr");
     let control = make_control(reader, settings, script);
+    let align_scripts = flag(doc, settings, "alnScr").unwrap_or(false);
     let step = steps_in(reader, settings, script);
     let start = base_box(doc, node).map(ScriptMark::BoxStart);
     let base = doc
@@ -1707,7 +1896,12 @@ fn parse_sub_superscript(
         control,
         kind: StructureKind::Script(ScriptAtom {
             box_start: start,
-            parts: ScriptParts::SubSup(Box::new(SubSupParts { base, sub, sup })),
+            parts: ScriptParts::SubSup(Box::new(SubSupParts {
+                base,
+                sub,
+                sup,
+                align_scripts,
+            })),
         }),
     }
 }

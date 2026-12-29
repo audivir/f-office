@@ -46,7 +46,6 @@ impl<P> Clone for Side<'_, P> {
 
 impl<P> Copy for Side<'_, P> {}
 
-/// Word's description of a change of formatting.
 /// The regional settings of the machine that prints, in which Word writes its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Wording {
@@ -91,6 +90,7 @@ impl Default for Wording {
     }
 }
 
+/// Word's description of a change of formatting.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Description {
     /// Whether Word counts it as a change, which a balloon shows.
@@ -150,10 +150,9 @@ const fn either(language: Wording, british: &'static str, american: &'static str
     }
 }
 
-/// A label and its value as Word writes them: a machine in the United States puts one more
-/// space between them.
-fn labeled(language: Wording, label: &str, value: &str) -> String {
-    format!("{label}{}{value}", either(language, " ", "  "))
+/// A label and its value as Word writes them, with two spaces between them.
+fn labeled(label: &str, value: &str) -> String {
+    format!("{label}  {value}")
 }
 
 /// A length as Word writes it, without trailing zeros: to the nearest hundredth of a
@@ -253,9 +252,8 @@ fn named_color(language: Wording, color: Color) -> Option<&'static str> {
         FormatWords::UnitedKingdom => &[],
         FormatWords::UnitedStates => &crate::params::FORMAT_WORD_COLORS_UNITED_STATES,
     };
-    crate::params::FORMAT_WORD_COLORS
-        .iter()
-        .chain(more)
+    more.iter()
+        .chain(&crate::params::FORMAT_WORD_COLORS)
         .find(|(named, _)| *named == rgb)
         .map(|(_, name)| *name)
 }
@@ -359,7 +357,7 @@ const fn underline(underline: Underline) -> Option<&'static str> {
 /// strikethrough, the capitals, the superscript and the spacing of its characters.
 fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &mut Description) {
     let language = description.language;
-    if let Some(after) = changed(sides, |p| p.strike, &Strike::None) {
+    if let Some(after) = changed(sides, RunProps::resolved_strike, &Strike::None) {
         description.note(match after {
             Strike::Single => Some("Strikethrough".to_owned()),
             Strike::Double => Some("Double strikethrough".to_owned()),
@@ -381,10 +379,8 @@ fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &m
         description.note((after == VerticalAlign::Superscript).then(|| "Superscript".to_owned()));
     }
     if let Some(after) = changed(sides, |p| p.spacing, &Length::ZERO) {
-        description.note(
-            (after > Length::ZERO)
-                .then(|| labeled(language, "Expanded by", &points(language, after))),
-        );
+        description
+            .note((after > Length::ZERO).then(|| labeled("Expanded by", &points(language, after))));
     }
 }
 
@@ -495,8 +491,7 @@ const fn alignment(language: Wording, alignment: Alignment) -> Option<&'static s
 /// the hanging indent, and the right indent on its own.
 fn indent_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mut Description) {
     let language = description.language;
-    let measured =
-        |label: &str, length: Length| labeled(language, label, &measure(language, length));
+    let measured = |label: &str, length: Length| labeled(label, &measure(language, length));
     let first = |p: &ParaProps| p.indent_first.unwrap_or(Length::ZERO);
     let set = |p: &ParaProps| p.indent_left.or(p.indent_first);
     // Word's left indent of a paragraph with a hanging indent is the start of its first line.
@@ -528,11 +523,7 @@ fn spacing_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description:
     let language = description.language;
     let before = changed(sides, |p| p.before, &Length::ZERO);
     if let Some(before) = before {
-        description.note(Some(labeled(
-            language,
-            "Space Before:",
-            &points(language, before),
-        )));
+        description.note(Some(labeled("Space Before:", &points(language, before))));
     }
     if let Some(after) = changed(sides, |p| p.after, &Length::ZERO) {
         // Word names the space once for both sides.
@@ -541,11 +532,10 @@ fn spacing_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description:
         } else {
             "Space After:"
         };
-        description.note(Some(labeled(language, label, &points(language, after))));
+        description.note(Some(labeled(label, &points(language, after))));
     }
     if let Some(after) = changed(sides, |p| p.line, &LineSpacing::SINGLE) {
         description.note(Some(labeled(
-            language,
             "Line spacing:",
             &line_spacing(language, after),
         )));
@@ -640,11 +630,7 @@ fn tab_words(sides: (Side<'_, ParaProps>, Side<'_, ParaProps>), description: &mu
         .iter()
         .filter(|stop| !after.iter().any(|s| s.position == stop.position))
     {
-        words.push(labeled(
-            language,
-            "Not at",
-            &measure(language, stop.position),
-        ));
+        words.push(labeled("Not at", &measure(language, stop.position)));
     }
     if words.is_empty() && known {
         return;
@@ -667,8 +653,7 @@ fn stop_words(language: Wording, stop: TabStop) -> Option<String> {
         Some(_) => return None,
     };
     Some(format!(
-        "{}{}, {kind}{leader}",
-        either(language, "", " "),
+        " {}, {kind}{leader}",
         measure(language, stop.position)
     ))
 }
@@ -681,8 +666,8 @@ pub(super) fn list_words(language: Wording, level: &Level, index: usize) -> Opti
     let first = level.para.indent_first.unwrap_or(Length::ZERO);
     let places = format!(
         "{} + {}",
-        labeled(language, "Aligned at:", &measure(language, left + first)),
-        labeled(language, "Indent at:", &measure(language, left))
+        labeled("Aligned at:", &measure(language, left + first)),
+        labeled("Indent at:", &measure(language, left))
     );
     let level_number = index + 1;
     match level.format {

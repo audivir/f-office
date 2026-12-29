@@ -243,7 +243,7 @@ mod tests {
         TestAppContext, VisualContext as _, VisualTestContext, point, px,
     };
 
-    use crate::doc::load_native_system_fonts;
+    use crate::doc::load_test_fonts;
     use crate::view::{EditorView, sample_editor};
 
     /// Layer 2 headless GPUI interaction test (`#[gpui::test]` + `TestAppContext` /
@@ -254,7 +254,7 @@ mod tests {
     fn layer2_selection_typing_japanese_ime_and_zoom(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
 
-        let (fonts, face_count) = load_native_system_fonts();
+        let (fonts, face_count) = load_test_fonts();
         assert!(face_count > 0, "expected host open-source system fonts");
         let (doc, viewport) =
             sample_editor(fonts, face_count).expect("sample DOCX lays out and rasterizes");

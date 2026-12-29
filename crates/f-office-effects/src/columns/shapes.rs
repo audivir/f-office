@@ -11,10 +11,10 @@
 //! the directions of the whole cone, and the cut has a top like a cylinder's. A pyramid is its
 //! faces that face the viewer, each one triangle, or two below its cut, and the cut's top.
 //!
-//! A corner of a curved side keeps a share of each channel of its fill, [`AMBIENT`] and
-//! [`DIFFUSE`] times the cosine of the angle between the surface's direction and the light, at
-//! most 255, and adds the white of a highlight where the light that the surface mirrors meets
-//! the viewer. A round column takes its light and its directions in its own space, where its
+//! A corner of a curved side keeps a share of each channel of its fill,
+//! [`COLUMN_CURVE_AMBIENT`] and [`COLUMN_CURVE_DIFFUSE`] times the cosine of the angle between
+//! the surface's direction and the light, at most 255, and adds the white of a
+//! highlight where the light that the surface mirrors meets the viewer. A round column takes its light and its directions in its own space, where its
 //! depth is as long as its width. The flat parts take the stepped light of a box column's
 //! faces: a cylinder's top and a cut cone's top in the column's own space, and a pyramid's faces
 //! and cut top as a box column's faces, with the directions of the faces in the chart.
@@ -22,35 +22,15 @@
 use super::light::{FlatLight, SIDE};
 use super::perspective::Camera;
 use super::{Faces, Projection, UP, Vector, dot, pixels, unit};
+use crate::params::{
+    COLUMN_CURVE_AMBIENT, COLUMN_CURVE_DIFFUSE, COLUMN_CURVE_HIGHLIGHT, COLUMN_CURVE_LIGHT_RISE,
+    COLUMN_CURVE_LIGHT_TURN, COLUMN_CURVE_SHININESS, COLUMN_FACET,
+};
 use crate::samples::{CornerLight, Triangle, TriangleFill};
 use crate::{Column, ColumnShape, DEGREE, trig};
 
-/// The share of each channel of a fill that a corner keeps without light.
-const AMBIENT: f64 = 0.3895;
-
-/// The share of each channel of a fill that the light adds where it meets the surface head on.
-const DIFFUSE: f64 = 0.7543;
-
-/// How far the direction toward the light turns to the right of the direction toward the
-/// viewer, in [`DEGREE`]s: 21.75 degrees.
-const LIGHT_TURN: i64 = 21 * DEGREE + 3 * DEGREE / 4;
-
-/// How far the direction toward the light rises above the direction toward the viewer, in
-/// [`DEGREE`]s: 29.5 degrees.
-const LIGHT_RISE: i64 = 29 * DEGREE + DEGREE / 2;
-
-/// The white of a highlight where the light that the surface mirrors meets the viewer head on,
-/// in levels of 0 to 255.
-const HIGHLIGHT: f64 = 56.29;
-
-/// The power of the cosine by which a highlight falls off away from its middle.
-const SHININESS: f64 = 8.1;
-
-/// The angle of one facet of a round column's side, in [`DEGREE`]s.
-const FACET: i64 = 10 * DEGREE;
-
 /// The facets of a round column's side on each side of its back: half of a full turn.
-const HALF_FACETS: i64 = 18;
+const HALF_FACETS: i64 = 180 * DEGREE / COLUMN_FACET;
 
 /// The surface of one triangle: its corners in the chart and the directions of the surface
 /// there.
@@ -252,7 +232,7 @@ impl Place {
         let seen = own_view(view, self.ratio());
         let mut out = Vec::new();
         for (from, to) in facets() {
-            if dot(self.cyl_normal(from + FACET / 2), seen) <= 0.0 {
+            if dot(self.cyl_normal(from + COLUMN_FACET / 2), seen) <= 0.0 {
                 continue;
             }
             let (normal_from, normal_to) = (self.cyl_normal(from), self.cyl_normal(to));
@@ -293,7 +273,7 @@ impl Place {
         let reach = self.reach(rise);
         let mut out = Vec::new();
         for (from, to) in facets() {
-            if dot(self.tip_normal(from + FACET / 2, rise), seen) <= 0.0 {
+            if dot(self.tip_normal(from + COLUMN_FACET / 2, rise), seen) <= 0.0 {
                 continue;
             }
             let (normal_from, normal_to) = (self.tip_normal(from, rise), self.tip_normal(to, rise));
@@ -419,7 +399,7 @@ impl Place {
 /// The angles of each facet of a round column's side, from its back round its front, in
 /// [`DEGREE`]s.
 fn facets() -> impl Iterator<Item = (i64, i64)> {
-    (-HALF_FACETS..HALF_FACETS).map(|k| (k * FACET, (k + 1) * FACET))
+    (-HALF_FACETS..HALF_FACETS).map(|k| (k * COLUMN_FACET, (k + 1) * COLUMN_FACET))
 }
 
 /// The direction toward the viewer of a round column whose depth is `ratio` of its width, in
@@ -465,8 +445,8 @@ impl Light {
     /// viewer is the direction of the projection with its depth divided by `ratio`, over the
     /// length of the direction of the projection.
     fn of(ratio: f64, (sin_turn, sin_tilt): (f64, f64)) -> Self {
-        let (sin_turn_light, cos_turn_light) = trig::sin_cos(LIGHT_TURN);
-        let (sin_rise, cos_rise) = trig::sin_cos(LIGHT_RISE);
+        let (sin_turn_light, cos_turn_light) = trig::sin_cos(COLUMN_CURVE_LIGHT_TURN);
+        let (sin_rise, cos_rise) = trig::sin_cos(COLUMN_CURVE_LIGHT_RISE);
         let toward_light = unit([
             sin_turn_light * cos_rise,
             sin_rise,
@@ -487,7 +467,7 @@ impl Light {
     /// The light of a corner of the fill `fill` whose surface faces `normal`.
     fn corner(&self, normal: Vector, fill: [u8; 3]) -> CornerLight {
         let lit = dot(normal, self.toward_light);
-        let share = AMBIENT + DIFFUSE * lit.max(0.0);
+        let share = COLUMN_CURVE_AMBIENT + COLUMN_CURVE_DIFFUSE * lit.max(0.0);
         let colored = fill.map(|channel| (f64::from(channel) * share).min(255.0));
         let white = if lit > 0.0 {
             let light = self.toward_light;
@@ -497,7 +477,8 @@ impl Light {
                 2.0 * lit * normal[2] - light[2],
             ];
             let facing = dot(mirror, self.toward_viewer).max(0.0);
-            (HIGHLIGHT * crate::math::pow_unit(facing, SHININESS)).min(255.0)
+            (COLUMN_CURVE_HIGHLIGHT * crate::math::pow_unit(facing, COLUMN_CURVE_SHININESS))
+                .min(255.0)
         } else {
             0.0
         };

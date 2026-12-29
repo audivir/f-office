@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Word for Mac and Word for the web targets**: the preview targets `word-mac` and `word-web` and the Cargo feature `preview-targets` are back.
 - **Formatting changes without balloons**: `format_balloons = false` (`--set format_balloons=false`) prints tracked changes of formatting without their "Formatted:" balloons, as Word does with "Show All Revisions Inline".
 - **Balloons in American English**: `format_words = "en-US"` words the balloons of formatting changes as Word does on a machine in the United States, in inches, and the balloons name more colors and line spacings in both languages.
 - **Regional settings in balloons**: the balloons of formatting changes write their numbers with the decimal mark of `number_separators`, and `format_unit = "cm"` or `"in"` chooses the unit of their lengths apart from the language of the words, as Word does on a machine with English words and other regional settings.
@@ -19,6 +20,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Balloons of Word for Mac**: on `word-mac`, tracked changes of formatting show balloons with round corners and dashed connectors, at Word's places, in Times New Roman.
 - **Order of a formatting change's words**: a balloon names the underline before the font color, as Word does.
 - **Deleted text in balloons**: `deletion_balloons = true` shows deleted text in balloons and leaves it out of the text, as Word does with "Show Revisions in Balloons".
+
+## [0.16.0] - 2026-12-29
+
+### Added
+
+- Inspect VBA macros in `.docm`, `.dotm`, `.xlsm`, and `.xlam` files with `foffice macros inspect` without executing them, and run Word macros in a sandboxed, file- and network-free environment with `foffice macros run` (supporting `--arg`, `--policy safe-read-only`, and `--dry-run`, plus Word `Document`, `Selection`, `Range`, `Paragraphs`, and `Font` bindings).
+- Tag exported PDFs by default with the document's structure tree and language (#10, thanks @RazorII).
+- Add clickable PDF links from footnote and endnote reference marks to their notes, along with internal bookmark destinations (#14, thanks @RazorII).
+- Support soft-masked transparency groups in the rasterizer and PDF writer, isometric 3-D camera extrusion and bevels on DrawingML shapes, and VML stroke dash presets and end caps.
+- Render scatter and bubble charts with non-zero axis crossings, radar value labels, and secondary-axis combination column charts.
+
+### Changed
+
+- Make collaborative CRDT support an optional `collab` Cargo feature in `f-office-wasm` (enabled by default) so render-only WebAssembly builds can omit it with `--no-default-features --features woff2` or `--no-collab` (#11, thanks @benben-user).
+- Increase the default macro execution time limit from 5 seconds to 30 seconds and allow host macros to exchange `Single`, 2-D arrays, and error values.
+- Treat `set_range_bold` on an empty range as a no-op, matching Word, and remove `UnsupportedRange::EmptyFormat`.
+
+### Fixed
+
+- Split table rows taller than a page cleanly after repeated header rows instead of running off the page (#13, thanks @RazorII).
+- Use the current section's header height when a split table row continues after a continuous section break (#19, thanks @feifei9606).
+- Fix Thai `SARA AM` text extraction so copying text from exported PDFs no longer doubles the vowel (#15, thanks @RazorII).
+- Shape SVG text with shared fonts so characters missing from a font fall back cleanly and nested `<svg>` and `<tspan>` elements stay in place (#17, thanks @Ancienttwo).
+- Hide default-ignorable characters such as `U+061C` (Arabic Letter Mark) instead of drawing missing-glyph boxes (#18, thanks @Abdullah1738).
+- Fix Word-for-Windows layout fidelity across tables, centered mixed-size lines, vertically aligned pages, character borders, wavy underlines, strikethrough toggle cascades, and floating tables (#12, thanks @audivir).
+- Prevent a stack overflow in compatibility mode 14 when a tall inline table row starts beside a header shape with top-and-bottom wrap.
+- Draw OpenType `cmap` format 14 variation-selector glyphs, center upright glyphs on ideograph frames, match localized installed font names, keep comments from altering line breaks or East Asian spacing, and refine Japanese and Chinese line breaking, fitted text, phonetic guides, and grid spacing (thanks @Ryujiyasu).
+- Improve equation spacing and placement for `m:nor` runs, `m:limLow`/`m:limUpp`, `m:func`, `m:nary`, `m:groupChr`, and hidden radical degrees, and preserve unbroken piece state when re-breaking lines around wraps and column changes.
 
 ## [0.15.0] - 2026-12-26
 
@@ -583,7 +612,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/f-hq/f-office/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/f-hq/f-office/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/f-hq/f-office/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/f-hq/f-office/compare/v0.13.1...v0.13.2

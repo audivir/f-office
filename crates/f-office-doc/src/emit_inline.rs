@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use f_office_xml::escaped;
 
-use crate::bytes::{read_u16, read_u32};
+use crate::bytes::{read_u16, read_u32, records_that_fit};
 use crate::emit::{DocModel, EmitState};
 use crate::emit_drawing::{emit_floating_anchor, emit_inline_picture, emit_inline_rule};
 use crate::fonts::FontTable;
@@ -734,7 +734,9 @@ fn read_hsttb_entries(data: &[u8], mut pos: usize) -> Option<Vec<String>> {
     let c_data = usize::from(read_u16(data, pos + 2, "hsttbDropList cData").ok()?);
     let cb_extra = usize::from(read_u16(data, pos + 4, "hsttbDropList cbExtra").ok()?);
     pos += 6;
-    let mut entries = Vec::with_capacity(c_data);
+    // Each entry takes at least its 2-byte `cch`.
+    let mut entries =
+        Vec::with_capacity(records_that_fit(c_data, data.len().saturating_sub(pos), 2));
     for _ in 0..c_data {
         let cch = usize::from(read_u16(data, pos, "dropList cch").ok()?);
         pos += 2;

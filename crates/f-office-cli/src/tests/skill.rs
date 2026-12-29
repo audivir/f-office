@@ -37,11 +37,15 @@ fn holds_each_command_argument_and_option_of_the_tree() {
         section(&ran.stdout, "Options of every command"),
         root.get_arguments(),
     );
-    let names: Vec<String> = commands(&root).map(heading).collect();
+    let names: Vec<String> = commands(&root).into_iter().map(heading).collect();
     let mut expected = vec![
         "new", "convert", "read", "edit", "redline", "check", "diff", "config", "skill", "report",
         "update", "desktop",
     ];
+    if cfg!(feature = "macros") {
+        expected.insert(6, "macros inspect");
+        expected.insert(7, "macros run");
+    }
     if cfg!(feature = "mcp") {
         expected.push("mcp");
     }

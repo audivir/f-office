@@ -5,30 +5,11 @@
 //! and the same length of the wall, from its top.
 
 use super::camera::Camera;
+use crate::params::{
+    PIE_TEXTURE_ACROSS, PIE_TEXTURE_BOX, PIE_TEXTURE_DOWN, PIE_TEXTURE_FIRST, PIE_TEXTURE_MIDDLE,
+    PIE_TEXTURE_PERIMETER, PIE_TILE,
+};
 use crate::{Angle, DEGREE, Slice, SliceTile, trig};
-
-/// The pixels of a tile's side in the texture: 6 pt at 200 pixels per inch.
-const TILE: f64 = 50.0 / 3.0;
-
-/// The longest box side in the picture, in pixels, that a texture of [`SMALL_ACROSS`] by
-/// [`SMALL_DOWN`] pixels serves. Twice the side takes twice the pixels.
-const SMALL_BOX: f64 = 320.5;
-
-/// The pixels across the texture of a box side up to [`SMALL_BOX`].
-const SMALL_ACROSS: f64 = 1_024.0;
-
-/// The pixels down the texture of a box side up to [`SMALL_BOX`].
-const SMALL_DOWN: f64 = 256.0;
-
-/// The perimeter of the circle of diameter 1 by which the texture passes the top face: that of
-/// 32 chords.
-const PERIMETER: f64 = 3.1365;
-
-/// Where the first whole tile starts in the texture, across and down, in pixels.
-const FIRST: [f64; 2] = [8.5, 13.2];
-
-/// The part of the texture across at which the middle of the slice's box lies on the top face.
-const MIDDLE: f64 = 0.159_16;
 
 /// A quarter turn.
 const QUARTER: i64 = 90 * DEGREE;
@@ -60,9 +41,9 @@ fn range(values: impl Iterator<Item = f64>, with_apex: bool) -> (f64, f64) {
 }
 
 /// The pixels of a texture side for a box side of `length` pixels in the picture, where one of up
-/// to [`SMALL_BOX`] takes `small`: the least power of two that serves it.
+/// to [`PIE_TEXTURE_BOX`] takes `small`: the least power of two that serves it.
 fn side(length: f64, small: f64) -> f64 {
-    let (mut pixels, mut serves) = (small, SMALL_BOX);
+    let (mut pixels, mut serves) = (small, PIE_TEXTURE_BOX);
     while serves < length {
         pixels *= 2.0;
         serves *= 2.0;
@@ -105,8 +86,8 @@ impl Texture {
             back,
             depth: back - front,
             sides: [
-                side(around / 4.0, SMALL_ACROSS),
-                side(down / 2.0, SMALL_DOWN),
+                side(around / 4.0, PIE_TEXTURE_ACROSS),
+                side(down / 2.0, PIE_TEXTURE_DOWN),
             ],
             end: Angle(end),
         }
@@ -115,7 +96,7 @@ impl Texture {
     /// The place in the texture, in pixels, of the point `(x, y)` of the top face.
     pub(super) fn on_top(&self, (x, y): (f64, f64)) -> [f64; 2] {
         self.at(
-            MIDDLE + (x - self.middle) / (self.width * PERIMETER),
+            PIE_TEXTURE_MIDDLE + (x - self.middle) / (self.width * PIE_TEXTURE_PERIMETER),
             (self.back - y) / self.depth,
         )
     }
@@ -154,7 +135,7 @@ pub(crate) fn color(tile: &SliceTile, [across, down]: [f64; 2]) -> [f64; 3] {
 }
 
 /// The pixel of the texture of `tile` in the column and the row `at`: the tile's own pixel that
-/// lies there when the tile is stretched to [`TILE`] pixels.
+/// lies there when the tile is stretched to [`PIE_TILE`] pixels.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -162,8 +143,11 @@ pub(crate) fn color(tile: &SliceTile, [across, down]: [f64; 2]) -> [f64; 3] {
 )]
 fn pixel(tile: &SliceTile, at: [f64; 2]) -> [u8; 3] {
     let side = f64::from(tile.side);
-    let own = |at: f64, first: f64| (((at - first) / TILE).rem_euclid(1.0) * side) as usize;
-    let (column, row) = (own(at[0], FIRST[0]), own(at[1], FIRST[1]));
+    let own = |at: f64, first: f64| (((at - first) / PIE_TILE).rem_euclid(1.0) * side) as usize;
+    let (column, row) = (
+        own(at[0], PIE_TEXTURE_FIRST[0]),
+        own(at[1], PIE_TEXTURE_FIRST[1]),
+    );
     let index = row * tile.side as usize + column;
     tile.pixels.get(index).copied().unwrap_or_default()
 }
@@ -175,7 +159,10 @@ mod tests {
     #[test]
     fn takes_the_next_power_of_two_past_each_limit() {
         for (length, pixels) in [(100.0, 512.0), (200.0, 1_024.0), (330.0, 2_048.0)] {
-            assert_eq!(side(length, SMALL_ACROSS).to_bits(), f64::to_bits(pixels));
+            assert_eq!(
+                side(length, PIE_TEXTURE_ACROSS).to_bits(),
+                f64::to_bits(pixels)
+            );
         }
     }
 

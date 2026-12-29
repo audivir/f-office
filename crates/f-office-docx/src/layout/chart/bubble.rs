@@ -19,8 +19,8 @@ use crate::fields_eval::mul_div_u128_round_half_away;
 use crate::layout::Layout;
 use crate::layout::decisions::{self, SolidPaint};
 use crate::params::{
-    CHART_BUBBLE_DIAMETER_SHARE, CHART_BUBBLE_FRAME_INSET, CHART_BUBBLE_NEG_OUTLINE_WIDTH,
-    CHART_DATA_LABEL_GAP, CHART_LINE_DATA_LABEL_MARKER_MIN, CHART_PLOT_RIGHT,
+    CHART_BUBBLE_DIAMETER_SHARE, CHART_BUBBLE_FRAME_INSET, CHART_DATA_LABEL_GAP,
+    CHART_LINE_DATA_LABEL_MARKER_MIN, CHART_NEGATIVE_OUTLINE_WIDTH, CHART_PLOT_RIGHT,
 };
 
 /// Returns `[min - pad, max + pad]` for a bubble chart's axis values where
@@ -218,7 +218,7 @@ impl Layout<'_> {
                 if sz_val.digits.is_negative() {
                     let neg_edge = (
                         SolidPaint::opaque(Rgb::BLACK),
-                        CHART_BUBBLE_NEG_OUTLINE_WIDTH.div_toward_zero(2),
+                        CHART_NEGATIVE_OUTLINE_WIDTH.div_toward_zero(2),
                     );
                     items.extend(circle_items(
                         center,

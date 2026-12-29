@@ -1,7 +1,7 @@
 //! `[MS-DOC]` Font Table (`SttbfFfn`, section 2.9.273 and `FFN`, section 2.9.80).
 
 use crate::Error;
-use crate::bytes::{read_u8, read_u16, read_u32, slice};
+use crate::bytes::{read_u8, read_u16, read_u32, records_that_fit, slice};
 
 /// Fixed header size inside an `FFN` record before `xszFfn` (`[MS-DOC]` section 2.9.80).
 /// Layout: `flags` (1) + `wWeight` (2) + `chs` (1) + `ixchSzAlt` (1) + `panose` (10) + `fs` (24) = 39 bytes.
@@ -61,7 +61,8 @@ impl FontTable {
         }
         let c_data = usize::from(read_u16(data, 0, "SttbfFfn cData")?);
         let mut pos = 4usize; // skip cData (u16) + cbExtra (u16)
-        let mut entries = Vec::with_capacity(c_data);
+        // Each `FFN` takes at least its 1-byte `cbFfnM1`.
+        let mut entries = Vec::with_capacity(records_that_fit(c_data, data.len() - pos, 1));
 
         for _ in 0..c_data {
             if pos >= data.len() {

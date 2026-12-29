@@ -9,6 +9,7 @@ use f_office_paint::{Item, Page};
 use f_office_units::Length;
 
 use crate::body::{ParagraphId, Section, Sections};
+use crate::item_sources::ItemSource;
 use crate::note_setup::NoteLabel;
 use crate::numbering::{NumberContext, Numbering};
 use crate::text::{Shaper, ShaperState};
@@ -66,8 +67,8 @@ pub(crate) struct LayoutState {
     frame_places: Vec<(usize, Length)>,
     same_baseline: Vec<floating::NarrowedPiece>,
     line_floor: Option<Length>,
-    behind: Vec<(u64, Item)>,
-    front: Vec<(u64, Item)>,
+    behind: Vec<(u64, Item, ItemSource)>,
+    front: Vec<(u64, Item, ItemSource)>,
     page_align: crate::body::PageAlign,
     align_blocks: Vec<super::pages::AlignBlock>,
     active_align_block: Option<super::pages::ActiveAlignBlock>,
@@ -91,7 +92,7 @@ pub(crate) struct LayoutState {
     row_flow: Option<super::table::RowFlow>,
     cell_sides: Option<(Length, Length)>,
     cell_prev_style: Option<String>,
-    cell_start: super::CellStart,
+    follows: super::Follows,
     table_prev_style: Option<String>,
     body_floatings: usize,
     cell_floatings: usize,
@@ -104,7 +105,7 @@ pub(crate) struct LayoutState {
     section_previous: Option<Previous>,
     table_chain: TableChain,
     page_from_break: Option<usize>,
-    break_numbers: (usize, (i64, usize)),
+    break_numbers: (usize, (i64, Option<usize>)),
     grid_pitch: Option<Length>,
     following_after: Option<Length>,
     kept_tail: Option<usize>,
@@ -125,7 +126,7 @@ pub(crate) struct LayoutState {
     section_first_page: usize,
     section_title_page: Option<usize>,
     number_start: i64,
-    pending: Option<usize>,
+    pending: Option<super::sections::PendingFrame>,
     table_number: usize,
     cell_place: Option<CellPlace>,
     east_asian_text: super::BodyEastAsian,
@@ -195,7 +196,7 @@ impl<'a> Layout<'a> {
             row_flow: self.row_flow,
             cell_sides: self.cell_sides,
             cell_prev_style: self.cell_prev_style,
-            cell_start: self.cell_start,
+            follows: self.follows,
             table_prev_style: self.table_prev_style,
             body_floatings: self.body_floatings,
             cell_floatings: self.cell_floatings,
@@ -323,7 +324,7 @@ impl<'a> Layout<'a> {
             row_flow: state.row_flow,
             cell_sides: state.cell_sides,
             cell_prev_style: state.cell_prev_style,
-            cell_start: state.cell_start,
+            follows: state.follows,
             table_prev_style: state.table_prev_style,
             body_floatings: state.body_floatings,
             cell_floatings: state.cell_floatings,
@@ -363,6 +364,7 @@ impl<'a> Layout<'a> {
             section_title_page: state.section_title_page,
             number_start: state.number_start,
             section_origin: None,
+            resumed_origin: None,
             pending: state.pending,
             table_number: state.table_number,
             // The incremental layout stops at no row start.
@@ -394,7 +396,7 @@ impl<'a> Layout<'a> {
     ) -> Option<(Page, Vec<PlacedLine>)> {
         let page = self.output.pages.get(index)?.clone();
         let (items, lines) = if self.output.blank_pages.contains(&index) {
-            (Vec::new(), Vec::new())
+            (super::page_items::SourcedItems::default(), Vec::new())
         } else {
             let saved_warnings = self.output.warnings.clone();
             let saved_story_warnings = self.output.story_warnings.clone();

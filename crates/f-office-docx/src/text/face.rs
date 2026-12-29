@@ -8,18 +8,16 @@ use f_office_units::Length;
 
 use super::SingleLine;
 use crate::FaceMetrics;
+use crate::item_sources::LanguageId;
 use crate::props::{
     BidiLanguageClass, EastAsianLanguage, EastAsianScript, ShadingFill, ShadingPattern, Strike,
     Underline,
 };
+use crate::table_slot::TableSlot;
 use f_office_units::div_round;
 
 /// One font face at one size with the run settings that painting needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each boolean is one independent property of the face that layout or painting reads"
-)]
 pub struct Face {
     /// The font in the database.
     pub font: FontId,
@@ -62,6 +60,8 @@ pub struct Face {
     /// paths at exact device coordinates (`GroupPlaces::Own`), without the text writer's page
     /// offsets or adjustments.
     pub(crate) outline_path_fill: Option<Rgb>,
+    /// What of a synthetic bold run the target draws with the outline of the bold itself.
+    pub(crate) bold_drawing: BoldDrawing,
     /// How each glyph's interior is filled (`w14:textFill`).
     pub text_fill: DrawnTextFill,
     /// Whether the run has an effect that F-Office does not draw, such as a reflection.
@@ -99,11 +99,11 @@ pub struct Face {
     pub(crate) border_spec: Option<RunBorderIndex>,
     /// Which unit balanced spaces and East Asian auto-space use for this face.
     pub(crate) balance_width: BalanceWidth,
-    /// Whether the face's font gives some hiragana an advance other than its em, as the
-    /// proportional faces such as `MS PGothic` do, so that a character grid gives its kana half
-    /// of its pitch and balanced character spacing gives them the spacing once
-    /// ([`super::Shaper::kana_grid_half`]).
-    pub(crate) proportional_kana: bool,
+    /// The advance of the corner bracket `「` in an East Asian face that has it, in font units:
+    /// the characters of this advance take a whole cell of a character grid and balanced
+    /// character spacing twice, and the kana and signs of another take half
+    /// ([`super::Shaper::takes_half_cell`]).
+    pub(crate) corner_bracket: Option<u16>,
     /// Layout units per em of the synthetic bold face (own face if synthetic bold, else the run's
     /// East Asian face if synthetic bold) whose half font unit widens half-em balanced spaces
     /// under `w:balanceSingleByteDoubleByteWidth`, or `None` when neither is synthetic bold.
@@ -174,6 +174,10 @@ pub(crate) struct DrawnEmphasis {
     /// Whether this mark expands line room below the baseline (`underDot` or `zh-CN`) rather
     /// than above.
     pub(crate) expands_below: bool,
+    /// Scaled `usWinAscent` (`script_top`) of [`Self::font`] at [`Self::size`].
+    pub(crate) win_top: Length,
+    /// Scaled `usWinDescent` (`descent`) of [`Self::font`] at [`Self::size`].
+    pub(crate) win_desc: Length,
 }
 
 /// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`) or a stacked
@@ -268,18 +272,17 @@ pub(crate) enum BalanceWidth {
 
 /// Index of an interned inline character border (`w:rPr/w:bdr`) in [`super::Shaper`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RunBorderIndex(NonZeroU16);
+pub(crate) struct RunBorderIndex(TableSlot);
 
 impl RunBorderIndex {
     /// Creates an index for slot `slot` (0-based), returning `None` if it exceeds `u16::MAX - 1`.
     pub(crate) fn from_slot(slot: usize) -> Option<Self> {
-        let one_based = u16::try_from(slot.checked_add(1)?).ok()?;
-        NonZeroU16::new(one_based).map(Self)
+        TableSlot::of(slot).map(Self)
     }
 
     /// The 0-based slot in [`super::Shaper`].
     pub(crate) const fn slot(self) -> usize {
-        (self.0.get() - 1) as usize
+        self.0.index()
     }
 }
 
@@ -358,6 +361,20 @@ pub struct DrawnShadow {
     pub color: Rgb,
     /// Whether the target draws it as filled paths or as an effect picture.
     pub form: ShadowForm,
+}
+
+/// What of a run the target draws with the outline of the bold that it makes itself, where it
+/// draws paths or pictures of the glyphs, and what as text with a line along the glyphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoldDrawing {
+    /// Nothing: the run is not of a synthetic bold face, or the target only strokes its text.
+    #[default]
+    Line,
+    /// The shadow, the glow and the reflection of the text, which itself keeps its line.
+    Effects,
+    /// Also the text: the run has a line of its own that the target draws as a path
+    /// (`w14:textOutline`), or a 3-D format that shows (`w14:props3d`).
+    TextToo,
 }
 
 /// Legacy WordprocessingML embossed or imprinted relief (`w:emboss`, `w:imprint`).
@@ -704,11 +721,13 @@ impl Face {
         Length::from_units(div_round(font_units.into() * size.units(), em))
     }
 
-    /// The single line height: the font's own line ([`Self::own_line`]), at the line size.
+    /// The single line height: the font's own line ([`Self::own_line`]), at the line size, or
+    /// its device pixel line height when the rule sizes lines on the device.
     #[must_use]
     pub fn line_height(&self) -> Length {
         self.single_line
-            .rounded(self.single_line.line_height(&self.metrics, self.line_size))
+            .device_line_height(&self.metrics, self.line_size)
+            .unwrap_or_else(|| self.single_line.line_height(&self.metrics, self.line_size))
     }
 
     /// The single line height at the face's own size, which a script or a fraction's part
@@ -784,6 +803,23 @@ impl Face {
         )
     }
 
+    /// The external leading of the face's single line in whole pixels at `pels` pixels per em:
+    /// what [`SingleLine::of_metrics`] adds beyond `script_top + descent`, rounded to the nearest
+    /// pixel (0 for East Asian fonts whose single line drops the `hhea` gap, fonts with
+    /// `USE_TYPO_METRICS`, and when `w:compat/w:noLeading` is active).
+    #[must_use]
+    pub(crate) fn external_leading_pixels(&self, pels: u16) -> i64 {
+        let win = i64::from(self.metrics.script_top) + i64::from(self.metrics.descent);
+        let extra = (self.own_line() - win).max(0);
+        if extra == 0 {
+            return 0;
+        }
+        div_round(
+            extra * i64::from(pels),
+            i64::from(self.metrics.units_per_em.max(1)),
+        )
+    }
+
     /// The face's win line at its size: the top of the font without a line gap
     /// ([`FaceMetrics::script_top`](crate::FaceMetrics::script_top)) and its descent, which
     /// is `usWinAscent` plus `usWinDescent` for a font that does not set `USE_TYPO_METRICS`.
@@ -843,13 +879,11 @@ impl Face {
     /// instead of half-EMUs, for a face whose units per em divide
     /// `params::WHOLE_HEIGHT_UNITS_PER_EM` (such as 256, 1,024 and 2,048) whose run is neither
     /// raised nor lowered and whose shadow takes no room; `None` for another face, or where the
-    /// parts are not whole, which a size in half points never gives, or where the line's height
-    /// rounds down to dots.
+    /// parts are not whole, which a size in half points never gives.
     #[must_use]
     pub fn whole_line(&self) -> Option<(i64, i64)> {
-        if self.single_line.rounds()
-            || !crate::params::WHOLE_HEIGHT_UNITS_PER_EM
-                .is_multiple_of(self.metrics.layout_units_per_em())
+        if !crate::params::WHOLE_HEIGHT_UNITS_PER_EM
+            .is_multiple_of(self.metrics.layout_units_per_em())
             || self.raised != Length::ZERO
             || !self.shadow_room.is_none()
         {
@@ -1105,7 +1139,7 @@ impl Glyph {
             punctuation_half: PunctuationHalf::Open,
             east_asian_language: None,
             unit_mirror: None,
-            trailing_italic: TrailingItalic::Pending,
+            math_marks: MathGlyphMarks::default(),
             math_italic: Length::ZERO,
             run_border: None,
             fit_text: None,
@@ -1132,9 +1166,10 @@ pub(crate) enum GlyphSource {
     /// It is a tatweel (U+0640) of a kashida, which a justified line adds to lengthen a letter
     /// joint. Word writes its text in a PDF as a space.
     Kashida,
-    /// It is an extra glyph produced when Arabic OpenType shaping decomposes a cluster into more
-    /// glyphs than characters (such as a detached dot mark of a ligature). Word writes its text in
-    /// a PDF as a space while layout keeps its cluster character.
+    /// It is an extra glyph produced when the shaping of Arabic or Thai text decomposes a cluster
+    /// into more glyphs than characters, such as a detached dot mark of an Arabic ligature or the
+    /// NIKHAHIT of a Thai SARA AM. Word writes its text in a PDF as a space while layout keeps its
+    /// cluster character.
     Decomposed,
 }
 
@@ -1143,7 +1178,8 @@ pub(crate) enum GlyphSource {
 pub struct Faces<'s>(pub(super) &'s [Face]);
 
 impl<'s> Faces<'s> {
-    /// An empty face table for callers or tests without face metrics.
+    /// An empty face table for unit tests without face metrics.
+    #[cfg(test)]
     pub(crate) const EMPTY: Self = Self(&[]);
 
     /// Wraps a slice of faces for unit tests.
@@ -1198,9 +1234,18 @@ pub enum SpaceKind {
     /// An en space (`U+2002`) inside a `FORMTEXT` form field result, Word's visible form blank:
     /// a fixed space that also sizes its line as any other glyph does.
     FormBlank,
-    /// A space widened under `w:balanceSingleByteDoubleByteWidth`: a line may break at it and
-    /// strip or hang it at line end, but a justified line neither stretches nor shrinks it.
+    /// A space widened under `w:balanceSingleByteDoubleByteWidth` that stands alone between two
+    /// East Asian characters (or in pre-mode-15): a line may break at it and strip or hang it at
+    /// line end, and a justified or distributed line treats it as an East Asian cell rather than a
+    /// word space (neither stretching nor shrinking it, nor excluding it from Mode-15 Phase-2.5
+    /// gap lead).
     Balanced,
+    /// A space widened under mode 15+ `w:balanceSingleByteDoubleByteWidth` that is not isolated
+    /// between two East Asian characters (such as consecutive spaces or a space adjacent to Latin
+    /// or digits): a line may break at it and strip or hang it at line end, and a justified line
+    /// neither stretches it in Phase 1 nor shrinks it, while Mode-15 distributed alignment
+    /// (`w:jc="distribute"`) still excludes it from Phase-2.5 gap lead as a word space.
+    BalancedWord,
     /// A native half-em East Asian space under mode 15+ `w:balanceSingleByteDoubleByteWidth`
     /// that is not isolated between two East Asian characters: a line may break at it and strip
     /// or hang it at line end, and a justified line stretches it when expanding (`spread > 0`),
@@ -1266,6 +1311,7 @@ impl SpaceKind {
             self,
             Self::Free
                 | Self::Balanced
+                | Self::BalancedWord
                 | Self::BalancedStretch
                 | Self::BalancedShrink
                 | Self::InlineEdge
@@ -1472,9 +1518,9 @@ pub struct Glyph {
     /// quirk: `MixedRunNumbers::UnitOrder` (src/quirks.rs)
     pub unit_mirror: Option<MirroredGlyph>,
     /// Whether this glyph has already received its trailing `MathItalicsCorrectionInfo` advance
-    /// (at the end of a math script), so cross-run and enclosing-structure passes do not add it
-    /// a second time.
-    pub(crate) trailing_italic: TrailingItalic,
+    /// (at the end of a math script), and whether it belongs to an `m:phant` element's content.
+    /// Packed into one byte so [`Glyph`] and `Piece` do not grow.
+    pub(crate) math_marks: MathGlyphMarks,
     /// The `MATH` table italic correction added to `advance` at the nominal size (for example
     /// after an italic letter before an upright delimiter or structure); zero when none was added.
     pub(crate) math_italic: Length,
@@ -1567,6 +1613,9 @@ pub(crate) enum EquationText {
     Outside,
     /// The glyph is text of an equation.
     Inside,
+    /// The glyph is a typed breakable math space (`U+0020`, `U+2009`, `U+200A`, `U+2000`,
+    /// `U+2001`) inside an equation.
+    TypedSpace,
 }
 
 /// Where a line of an equation may break at a slash `/` or a backslash `\` of its top level,
@@ -1719,6 +1768,73 @@ impl SeaLineBreak {
     }
 }
 
+/// Single-byte combination of a math glyph's trailing italic correction state and `m:phant` edge
+/// role, keeping `size_of::<Glyph>()` unchanged with no bit-mask literals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MathGlyphMarks {
+    #[default]
+    Pending,
+    PendingInside,
+    PendingEnter,
+    PendingExit,
+    PendingBoth,
+    Applied,
+    AppliedInside,
+    AppliedEnter,
+    AppliedExit,
+    AppliedBoth,
+}
+
+impl MathGlyphMarks {
+    pub(crate) const fn trailing_italic(self) -> TrailingItalic {
+        match self {
+            Self::Pending
+            | Self::PendingInside
+            | Self::PendingEnter
+            | Self::PendingExit
+            | Self::PendingBoth => TrailingItalic::Pending,
+            Self::Applied
+            | Self::AppliedInside
+            | Self::AppliedEnter
+            | Self::AppliedExit
+            | Self::AppliedBoth => TrailingItalic::Applied,
+        }
+    }
+
+    pub(crate) const fn set_trailing_applied(&mut self) {
+        *self = Self::from_parts(TrailingItalic::Applied, self.phantom_edge());
+    }
+
+    pub(crate) const fn phantom_edge(self) -> PhantomEdge {
+        match self {
+            Self::Pending | Self::Applied => PhantomEdge::None,
+            Self::PendingInside | Self::AppliedInside => PhantomEdge::Inside,
+            Self::PendingEnter | Self::AppliedEnter => PhantomEdge::Enter,
+            Self::PendingExit | Self::AppliedExit => PhantomEdge::Exit,
+            Self::PendingBoth | Self::AppliedBoth => PhantomEdge::Both,
+        }
+    }
+
+    pub(crate) const fn set_phantom_edge(&mut self, edge: PhantomEdge) {
+        *self = Self::from_parts(self.trailing_italic(), edge);
+    }
+
+    const fn from_parts(italic: TrailingItalic, edge: PhantomEdge) -> Self {
+        match (italic, edge) {
+            (TrailingItalic::Pending, PhantomEdge::None) => Self::Pending,
+            (TrailingItalic::Pending, PhantomEdge::Inside) => Self::PendingInside,
+            (TrailingItalic::Pending, PhantomEdge::Enter) => Self::PendingEnter,
+            (TrailingItalic::Pending, PhantomEdge::Exit) => Self::PendingExit,
+            (TrailingItalic::Pending, PhantomEdge::Both) => Self::PendingBoth,
+            (TrailingItalic::Applied, PhantomEdge::None) => Self::Applied,
+            (TrailingItalic::Applied, PhantomEdge::Inside) => Self::AppliedInside,
+            (TrailingItalic::Applied, PhantomEdge::Enter) => Self::AppliedEnter,
+            (TrailingItalic::Applied, PhantomEdge::Exit) => Self::AppliedExit,
+            (TrailingItalic::Applied, PhantomEdge::Both) => Self::AppliedBoth,
+        }
+    }
+}
+
 /// Whether a math glyph's trailing italic correction has already been applied to its advance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TrailingItalic {
@@ -1727,6 +1843,58 @@ pub(crate) enum TrailingItalic {
     Pending,
     /// Already applied by script layout; do not apply again.
     Applied,
+}
+
+/// Whether a glyph belongs to an `m:phant` element's content (and whether it starts or ends it).
+/// Empty-slot placeholders (`spacing.rs`) stay [`Self::None`], so only real `m:phant` glyphs are
+/// stepped when unshown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PhantomEdge {
+    #[default]
+    None,
+    /// Interior glyph inside an `m:phant` (neither first nor last).
+    Inside,
+    /// First glyph inside an `m:phant`: snaps directly to `snap(x + shift)` on entry.
+    Enter,
+    /// Last glyph inside an `m:phant`: clamps forward after stepping its italic correction on exit.
+    Exit,
+    /// Single-glyph `m:phant`: both enters and exits a phantom boundary.
+    Both,
+}
+
+impl PhantomEdge {
+    pub(crate) const fn in_phantom(self) -> bool {
+        matches!(self, Self::Inside | Self::Enter | Self::Exit | Self::Both)
+    }
+
+    pub(crate) const fn is_enter(self) -> bool {
+        matches!(self, Self::Enter | Self::Both)
+    }
+
+    pub(crate) const fn is_exit(self) -> bool {
+        matches!(self, Self::Exit | Self::Both)
+    }
+
+    pub(crate) const fn with_inside(self) -> Self {
+        match self {
+            Self::None => Self::Inside,
+            other => other,
+        }
+    }
+
+    pub(crate) const fn with_enter(self) -> Self {
+        match self {
+            Self::Exit | Self::Both => Self::Both,
+            Self::None | Self::Inside | Self::Enter => Self::Enter,
+        }
+    }
+
+    pub(crate) const fn with_exit(self) -> Self {
+        match self {
+            Self::Enter | Self::Both => Self::Both,
+            Self::None | Self::Inside | Self::Exit => Self::Exit,
+        }
+    }
 }
 
 /// The mirrored glyph that a bracket takes in place of its own.
@@ -1849,6 +2017,11 @@ pub struct TextPlace {
     /// The index of its run among the runs of its paragraph, from 0; none for a glyph of a list
     /// label. Only the text map reads it, to find where a hyperlink's text and a bookmark lie.
     pub run: Option<u32>,
+    /// The language that its run gives the character, in the layout's language table: the
+    /// run's language for the kind of the character (Latin, East Asian or complex script), or
+    /// the region's language where the run names none; none for a glyph that no run's text
+    /// gives.
+    pub language: Option<LanguageId>,
 }
 
 impl TextPlace {
@@ -1908,6 +2081,7 @@ impl Face {
             math: MathFace::default(),
             outline: None,
             outline_path_fill: None,
+            bold_drawing: BoldDrawing::Line,
             text_fill: DrawnTextFill::Solid,
             effect: false,
             shadow_room: ShadowRoom::default(),
@@ -1924,7 +2098,7 @@ impl Face {
             border_spec: None,
             emphasis: None,
             balance_width: BalanceWidth::AverageWidth,
-            proportional_kana: false,
+            corner_bracket: None,
             balance_bold_upm: None,
             math_symbol: None,
             color_emoji: ColorEmojiMode::Color,

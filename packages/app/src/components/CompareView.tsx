@@ -391,7 +391,7 @@ function ComparePage({
   const { t } = useAppI18n();
   if (!exists) {
     return (
-      <div className="grid h-full w-full place-items-center bg-white text-sm text-[#5a5d68]">
+      <div className="grid h-full w-full place-items-center bg-white text-sm text-[#6a6967]">
         {t("app.compare.noPage", { page: pageNum })}
       </div>
     );

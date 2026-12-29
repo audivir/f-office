@@ -298,7 +298,7 @@ struct BookmarkAllocator<'a> {
     /// The annotation numbers, found at the first bookmark: above those of the main document
     /// part and of the XML parts that its relationships name.
     numbers: Option<NextNumbers>,
-    names: HashSet<String>,
+    names: HashSet<crate::bookmark::BookmarkKey>,
     next_seq: u64,
     assigned_by_para: HashMap<usize, String>,
 }
@@ -312,7 +312,7 @@ impl<'a> BookmarkAllocator<'a> {
             if main_doc.is(node, W, "bookmarkStart")
                 && let Some(name) = main_doc.attribute(node, Some(W), "name")
             {
-                names.insert(name.to_owned());
+                names.insert(crate::bookmark::BookmarkKey::new(name));
             }
             stack.extend(main_doc.child_elements(node));
         }
@@ -357,7 +357,10 @@ impl<'a> BookmarkAllocator<'a> {
         loop {
             self.next_seq = self.next_seq.saturating_add(1);
             let candidate = format!("_Toc{}", TOC_BOOKMARK_BASE + self.next_seq);
-            if self.names.insert(candidate.clone()) {
+            if self
+                .names
+                .insert(crate::bookmark::BookmarkKey::new(&candidate))
+            {
                 return Ok((id, candidate));
             }
         }
@@ -728,10 +731,11 @@ fn resolve_page_text(bookmark: &str, target: &TargetParagraph, layout: &TocLayou
         .bookmark_pages
         .get(bookmark)
         .or_else(|| {
+            let wanted = crate::bookmark::BookmarkKey::new(bookmark);
             layout
                 .bookmark_pages
                 .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(bookmark))
+                .find(|(name, _)| crate::bookmark::BookmarkKey::new(name) == wanted)
                 .map(|(_, page)| page)
         })
         .or(target.page_text.as_ref())

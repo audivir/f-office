@@ -12,7 +12,9 @@ use crate::chart::{
     ChartGroup, Columns, Decimal, LabelFormat, LegendPlace, PlotPlace, SetScale, ValueLabels,
 };
 use crate::layout::Layout;
-use crate::params::{CHART_PLOT_RIGHT, CHART_SCATTER_CLIP_ROOM};
+use crate::params::{
+    CHART_BAR_BOX_END, CHART_LINES_OUTER_GAP, CHART_PLOT_RIGHT, CHART_SCATTER_CLIP_ROOM,
+};
 use crate::props::RunProps;
 
 /// The x values that an x axis runs over for the points' x values `x_values`, and its scale from
@@ -67,7 +69,8 @@ impl Layout<'_> {
             Some(scale) => ValueAxis::over_bubble(shown, x_scale, most, scale)?,
             None => ValueAxis::over(shown, x_scale, most)?,
         };
-        axis.apply_cross_between(chart.scatter_cross_between.y_between);
+        let crosses = chart.scatter_cross_between;
+        axis.cross(crosses.y_crossing, crosses.y_between);
         let right = self.scatter_plot_right(chart, &props, &axis, (frame, plot), manual_inner)?;
         let left = self.scatter_plot_left(chart, &props, &axis, (frame, plot), manual_inner)?;
         let set = x_scale.major_unit.is_some();
@@ -84,24 +87,118 @@ impl Layout<'_> {
         }
     }
 
-    fn scatter_left_chrome(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<Length> {
-        let value_title = self.left_axis_title_room(chart, false, frame)?;
+    /// The left edge of the plot area without value labels at its left, past the legend, and past
+    /// the y axis' title unless `turned` moves it to the right.
+    fn scatter_left_chrome(
+        &mut self,
+        chart: &Columns,
+        turned: bool,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let value_title = if turned {
+            Length::ZERO
+        } else {
+            self.left_axis_title_room(chart, false, frame)?
+        };
         Some(frame.left + CHART_PLOT_RIGHT + value_title + self.scatter_left_legend(chart, frame)?)
+    }
+
+    /// The room at the right of the plot area `plot` of the line chart twin that a y axis which
+    /// turns away ([`super::y_turns_away`]) takes beyond the twin's: that of its title, and of its
+    /// labels next to it, which the twin has at the left.
+    fn turned_right_room(
+        &mut self,
+        chart: &Columns,
+        plot: Edges<Length>,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        if chart.axis_forms.value_labels == ValueLabels::Shown {
+            return Some(plot.left - self.scatter_left_chrome(chart, true, frame)?);
+        }
+        self.turned_title_room(chart, frame)
+    }
+
+    /// The room that value labels at the right by `c:tickLblPos` take from the plot area `plot` of
+    /// the line chart twin, beyond the edge of a plot area without them.
+    fn value_labels_right_room(
+        &mut self,
+        chart: &Columns,
+        plot: Edges<Length>,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        if chart.axis_forms.value_labels != ValueLabels::High {
+            return Some(Length::ZERO);
+        }
+        let beside = matches!(
+            chart.legend,
+            Some(LegendPlace::Right | LegendPlace::TopRight)
+        );
+        let legend = if chart.legend_reserves_room() && beside {
+            let legend = self.legend_lines(chart)?;
+            self.side_legend(chart, legend, frame)?
+        } else {
+            Length::ZERO
+        };
+        let title = self.secondary_axis_title_room(chart, frame)?;
+        Some((frame.right - CHART_PLOT_RIGHT - title - legend - plot.right).max(Length::ZERO))
     }
 
     fn x_label_half_width(
         &mut self,
-        props: &crate::props::RunProps,
+        props: &RunProps,
         label: (&LabelFormat, Decimal),
     ) -> Option<Length> {
         let (written, _) = self.written_text(props, label)?;
         Some(written.room().div_toward_zero(2))
     }
 
+    /// The left and right edges `ends` of a scatter or bubble chart's plot area in `frame`, moved
+    /// for an `inner` box that the file places so that the last label of the x axis fits: its right
+    /// edge lies half that label and [`CHART_BAR_BOX_END`] inside the frame, as one of horizontal
+    /// bars does. The box keeps its width while the labels of the y axis fit at its left.
+    pub(super) fn placed_ends(
+        &mut self,
+        chart: &Columns,
+        (axis, x_axis): (&ValueAxis, &ValueAxis),
+        frame: Edges<Length>,
+        ends: (Length, Length),
+    ) -> Option<(Length, Length)> {
+        let placed = matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner);
+        if !placed || chart.axis_forms.category_hidden {
+            return Some(ends);
+        }
+        let props = category_props(chart, chart.label_size);
+        let last = self.last_x_label_half_width(chart, &props, x_axis)?;
+        let labels_left = super::vertical_value_label_side(chart)
+            == super::ValueLabelSide::LeftEdge
+            && (chart.axis_forms.value_labels == ValueLabels::Low || x_axis.crossing_at_start());
+        let first = if labels_left && !chart.axis_forms.value_labels.absent() {
+            frame.left + CHART_LINES_OUTER_GAP + self.left_labels_room(chart, axis)?
+        } else {
+            frame.left
+        };
+        super::clamp_span(ends, (first, frame.right - CHART_BAR_BOX_END - last))
+    }
+
+    /// Half the width of the label at the right end of the x axis `axis`.
+    fn last_x_label_half_width(
+        &mut self,
+        chart: &Columns,
+        props: &RunProps,
+        axis: &ValueAxis,
+    ) -> Option<Length> {
+        let last = if axis.reversed {
+            axis.low
+        } else {
+            axis.label(axis.steps)?
+        };
+        self.x_label_half_width(props, (&x_format(chart).of_end_room(), last))
+    }
+
     fn scatter_plot_right(
         &mut self,
         chart: &Columns,
-        props: &crate::props::RunProps,
+        props: &RunProps,
         axis: &ValueAxis,
         (frame, plot): (Edges<Length>, Edges<Length>),
         manual_inner: bool,
@@ -112,26 +209,22 @@ impl Layout<'_> {
         let x_half = if chart.axis_forms.category_hidden {
             Length::ZERO
         } else {
-            let right_val = if axis.reversed {
-                axis.low
-            } else {
-                axis.label(axis.steps)?
-            };
-            self.x_label_half_width(props, (&x_format(chart).of_end_room(), right_val))?
+            self.last_x_label_half_width(chart, props, axis)?
         };
-        let y_right =
-            if axis.crossing_at_end() && chart.axis_forms.value_labels == ValueLabels::Shown {
-                (plot.left - self.scatter_left_chrome(chart, frame)?).max(Length::ZERO)
-            } else {
-                Length::ZERO
-            };
-        Some(plot.right - x_half.max(y_right))
+        // Value labels at the right by `c:tickLblPos` already have their room in the twin.
+        let twin = self.value_labels_right_room(chart, plot, frame)?;
+        let turned = if super::y_turns_away(chart, axis) {
+            self.turned_right_room(chart, plot, frame)?
+        } else {
+            Length::ZERO
+        };
+        Some(plot.right - x_half.max(twin + turned) + twin)
     }
 
     fn scatter_plot_left(
         &mut self,
         chart: &Columns,
-        props: &crate::props::RunProps,
+        props: &RunProps,
         axis: &ValueAxis,
         (frame, plot): (Edges<Length>, Edges<Length>),
         manual_inner: bool,
@@ -151,7 +244,13 @@ impl Layout<'_> {
         };
         let label_left =
             frame.left + CHART_PLOT_RIGHT + self.scatter_left_legend(chart, frame)? + first_half;
-        let edge_left = self.scatter_left_chrome(chart, frame)?.max(label_left);
+        let turned = super::y_turns_away(chart, axis);
+        let edge_left = (self.scatter_left_chrome(chart, turned, frame)?).max(label_left);
+        if turned && chart.axis_forms.value_labels != ValueLabels::Shown {
+            // The twin has the title at the left.
+            let (title, _) = self.axis_title_rooms(chart, frame)?;
+            return Some((plot.left - title).max(edge_left));
+        }
         if !axis.crossing_at_start() && chart.axis_forms.value_labels == ValueLabels::Shown {
             Some(edge_left)
         } else {

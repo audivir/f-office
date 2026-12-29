@@ -6,106 +6,35 @@
 use crate::columns::dot;
 use crate::gradient::{parameter, pixel_center, sample_stops};
 use crate::math::pow_unit;
+use crate::params::{
+    BALANCED_RIG, CIRCLE_RADICAND_FLOOR, FLAT_RIG, RELAXED_INSET_INNER_SLOPE,
+    RELAXED_INSET_OUTER_RADIUS, RELAXED_INSET_RAMP_END, SOFT_ROUND_RADICAND_FLOOR,
+    SOFT_ROUND_SLOPE_SCALE, THREE_PT_LIGHTS,
+};
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels, rasterize_outline};
-use crate::trig::{sin_cos, sin_half_turn};
+use crate::trig::sin_cos;
 use crate::{Angle, Bevel, BevelFill, BevelPreset, DrawError, LightRig};
 
 /// Unrotated specification for one directional light in `+x right, +y up, +z viewer` coordinates.
-struct LightSpec {
-    dir: [f64; 3],
-    diffuse: f64,
-    specular: f64,
-    shininess: f64,
+pub(crate) struct LightSpec {
+    pub(crate) dir: [f64; 3],
+    pub(crate) diffuse: f64,
+    pub(crate) specular: f64,
+    pub(crate) shininess: f64,
 }
 
 /// Ambient and two-light Blinn-Phong specification for a [`LightRig`].
-struct RigSpec {
-    ambient: f64,
-    lights: [LightSpec; 2],
+pub(crate) struct RigSpec {
+    pub(crate) ambient: f64,
+    pub(crate) lights: [LightSpec; 2],
 }
 
-/// Three-point studio rig (`threePt`): key light slightly left of top and secondary fill below,
-/// matching the two-light Blinn-Phong response of `a:lightRig rig="threePt"`.
-const THREE_PT_RIG: RigSpec = RigSpec {
-    ambient: 0.2566,
-    lights: [
-        LightSpec {
-            dir: [-0.0031, 0.6762, 0.7001],
-            diffuse: 0.7709,
-            specular: 0.3014,
-            shininess: 33.3,
-        },
-        LightSpec {
-            dir: [-0.0050, -0.7528, 0.6170],
-            diffuse: 0.3752,
-            specular: 0.0517,
-            shininess: 33.3,
-        },
-    ],
-};
-
-/// Uniform diffuse rig (`flat`): near-unit ambient with gentle top-right and opposing specular
-/// highlights, matching `a:lightRig rig="flat"`.
-const FLAT_RIG: RigSpec = RigSpec {
-    ambient: 0.992,
-    lights: [
-        LightSpec {
-            dir: [0.45, 0.45, 0.77],
-            diffuse: 0.0,
-            specular: 0.07,
-            shininess: 48.0,
-        },
-        LightSpec {
-            dir: [-0.45, -0.45, 0.77],
-            diffuse: 0.0,
-            specular: 0.01,
-            shininess: 48.0,
-        },
-    ],
-};
-
-/// Balanced two-light studio rig (`balanced`): angled top-left key light and lower-right fill,
-/// matching `a:lightRig rig="balanced"`.
-const BALANCED_RIG: RigSpec = RigSpec {
-    ambient: 0.32,
-    lights: [
-        LightSpec {
-            dir: [-0.35, 0.65, 0.67],
-            diffuse: 0.68,
-            specular: 0.22,
-            shininess: 24.0,
-        },
-        LightSpec {
-            dir: [0.40, -0.55, 0.73],
-            diffuse: 0.30,
-            specular: 0.06,
-            shininess: 24.0,
-        },
-    ],
-};
-
-/// Minimum radicand `1 - (1 - u)^2` for `BevelPreset::Circle`, bounding the edge slope at `u = 0`.
-const CIRCLE_RADICAND_FLOOR: f64 = 0.02;
-
-/// Minimum radicand `1 - (1 - u)^2` for `BevelPreset::SoftRound`, bounding the edge slope at
-/// `u = 0`.
-const SOFT_ROUND_RADICAND_FLOOR: f64 = 0.015;
-
-/// Slope scale of `BevelPreset::SoftRound` relative to `BevelPreset::Circle`.
-const SOFT_ROUND_SLOPE_SCALE: f64 = 0.85;
-
-/// Normalized inward distance where the outer ramp of `BevelPreset::RelaxedInset` ends.
-const RELAXED_INSET_OUTER_END: f64 = 0.35;
-
-/// Slope factor of the outer ramp of `BevelPreset::RelaxedInset`.
-const RELAXED_INSET_OUTER_SLOPE: f64 = 1.2;
-
-/// Normalized inward distance where the flat shelf of `BevelPreset::RelaxedInset` ends and the
-/// inner groove begins.
-const RELAXED_INSET_SHELF_END: f64 = 0.50;
-
-/// Peak negative slope factor of the inner half-sine groove of `BevelPreset::RelaxedInset`.
-const RELAXED_INSET_GROOVE_SLOPE: f64 = 2.2;
+/// One directional Phong light in `+x right, +y up, +z out` coordinates.
+pub(crate) struct PhongLight {
+    pub(crate) dir: [f64; 3],
+    pub(crate) diffuse: f64,
+    pub(crate) specular: f64,
+}
 
 /// Slopes below this magnitude are treated as flat faces to avoid zero-length normal division.
 const FLAT_SLOPE_EPSILON: f64 = 1e-6;
@@ -115,7 +44,7 @@ const EDGE_NORMAL_EPSILON: f64 = 1e-9;
 
 /// Flattened boundary segment with an axis-aligned bounding box expanded by the bevel width for
 /// fast interior-pixel culling.
-struct BoundedEdge {
+pub(crate) struct BoundedEdge {
     ax: f64,
     ay: f64,
     bx: f64,
@@ -127,7 +56,7 @@ struct BoundedEdge {
 }
 
 impl BoundedEdge {
-    fn from_edge(((ax, ay), (bx, by)): Edge, margin: f64) -> Self {
+    pub(crate) fn from_edge(((ax, ay), (bx, by)): Edge, margin: f64) -> Self {
         Self {
             ax,
             ay,
@@ -140,12 +69,12 @@ impl BoundedEdge {
         }
     }
 
-    fn contains(&self, px: f64, py: f64) -> bool {
+    pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
         px >= self.min_x && px <= self.max_x && py >= self.min_y && py <= self.max_y
     }
 
     /// Returns `(squared_distance, closest_x, closest_y)` from `(px, py)` to this segment.
-    fn closest(&self, px: f64, py: f64) -> (f64, f64, f64) {
+    pub(crate) fn closest(&self, px: f64, py: f64) -> (f64, f64, f64) {
         let (dx, dy) = (self.bx - self.ax, self.by - self.ay);
         let len2 = dx * dx + dy * dy;
         let t = if len2 <= 0.0 {
@@ -160,7 +89,7 @@ impl BoundedEdge {
 }
 
 /// Precomputed directional light entry in `+x right, +y up, +z viewer` coordinates.
-struct Light {
+pub(crate) struct Light {
     dir: [f64; 3],
     half: [f64; 3],
     diffuse: f64,
@@ -169,18 +98,40 @@ struct Light {
 }
 
 /// Precomputed lighting parameters for a [`LightRig`] rotated by `light_angle`.
-struct RigLights {
-    ambient: f64,
-    lights: [Light; 2],
+pub(crate) enum RigLights {
+    /// Three-light Phong model shared by `LightRig::ThreePt` across 2-D and isometric 3-D shapes.
+    ThreePt {
+        lights: [PhongLight; 3],
+        view: [f64; 3],
+    },
+    /// Ambient and two-light Blinn-Phong model for `LightRig::Flat` and `LightRig::Balanced`.
+    BlinnPhong { ambient: f64, lights: [Light; 2] },
 }
 
 impl RigLights {
-    fn of(rig: LightRig, light_angle: Angle) -> Self {
+    /// Builds lighting parameters for a 2-D `orthographicFront` shape (`view = [0, 0, 1]`).
+    pub(crate) fn of(rig: LightRig, light_angle: Angle) -> Self {
+        Self::of_with_view(rig, light_angle, [0.0, 0.0, 1.0])
+    }
+
+    /// Builds lighting parameters with an explicit camera `view` unit vector (used for
+    /// shape-local `threePt` shading on isometric 3-D shapes).
+    pub(crate) fn of_with_view(rig: LightRig, light_angle: Angle, view: [f64; 3]) -> Self {
         let (sin_a, cos_a) = sin_cos(light_angle.0);
+        if rig == LightRig::ThreePt {
+            let lights = THREE_PT_LIGHTS.map(|light| {
+                let [lx, ly, lz] = light.dir;
+                PhongLight {
+                    dir: normalize([lx * cos_a - ly * sin_a, lx * sin_a + ly * cos_a, lz]),
+                    diffuse: light.diffuse,
+                    specular: light.specular,
+                }
+            });
+            return Self::ThreePt { lights, view };
+        }
         let spec = match rig {
-            LightRig::ThreePt => &THREE_PT_RIG,
             LightRig::Flat => &FLAT_RIG,
-            LightRig::Balanced => &BALANCED_RIG,
+            LightRig::Balanced | LightRig::ThreePt => &BALANCED_RIG,
         };
         let make = |light: &LightSpec| -> Light {
             let [lx, ly, lz] = light.dir;
@@ -194,25 +145,52 @@ impl RigLights {
                 shininess: light.shininess,
             }
         };
-        Self {
+        Self::BlinnPhong {
             ambient: spec.ambient,
             lights: [make(&spec.lights[0]), make(&spec.lights[1])],
         }
     }
 
     /// Evaluates `(diffuse_multiplier, specular_add_0_to_1)` for unit normal `normal`.
-    fn shade(&self, normal: [f64; 3]) -> (f64, f64) {
-        let mut diff = self.ambient;
-        let mut spec = 0.0;
-        for light in &self.lights {
-            let diffuse_dot = dot(normal, light.dir).max(0.0);
-            diff += light.diffuse * diffuse_dot;
-            if light.specular > 0.0 {
-                let half_dot = dot(normal, light.half).clamp(0.0, 1.0);
-                spec += light.specular * pow_unit(half_dot, light.shininess);
+    pub(crate) fn shade(&self, normal: [f64; 3]) -> (f64, f64) {
+        match self {
+            Self::ThreePt { lights, view } => {
+                let mut diff = 0.0;
+                let mut spec = 0.0;
+                for light in lights {
+                    let ndotl = dot(normal, light.dir);
+                    if ndotl > 0.0 {
+                        diff += light.diffuse * ndotl;
+                        let two_ndotl = 2.0 * ndotl;
+                        let reflect = [
+                            two_ndotl * normal[0] - light.dir[0],
+                            two_ndotl * normal[1] - light.dir[1],
+                            two_ndotl * normal[2] - light.dir[2],
+                        ];
+                        let rdotv = dot(reflect, *view);
+                        if rdotv > 0.0 {
+                            let r2 = rdotv * rdotv;
+                            let r4 = r2 * r2;
+                            spec += light.specular * (r4 * r4);
+                        }
+                    }
+                }
+                (diff, spec)
+            }
+            Self::BlinnPhong { ambient, lights } => {
+                let mut diff = *ambient;
+                let mut spec = 0.0;
+                for light in lights {
+                    let diffuse_dot = dot(normal, light.dir).max(0.0);
+                    diff += light.diffuse * diffuse_dot;
+                    if light.specular > 0.0 {
+                        let half_dot = dot(normal, light.half).clamp(0.0, 1.0);
+                        spec += light.specular * pow_unit(half_dot, light.shininess);
+                    }
+                }
+                (diff, spec)
             }
         }
-        (diff, spec)
     }
 }
 
@@ -274,7 +252,7 @@ fn shade_pixel(
         return flat_shade;
     };
     let u = (dist / w_px).clamp(0.0, 1.0);
-    let slope = profile_slope(preset, u, h_px / w_px);
+    let slope = BevelProfile::of(preset).slope(u, h_px / w_px);
     if slope.abs() <= FLAT_SLOPE_EPSILON {
         return flat_shade;
     }
@@ -290,7 +268,7 @@ fn shade_pixel(
 }
 
 /// Returns `(distance, closest_x, closest_y)` to the closest boundary edge within `max_dist`.
-fn nearest_edge(
+pub(crate) fn nearest_edge(
     (px, py): (f64, f64),
     bounded: &[BoundedEdge],
     max_dist: f64,
@@ -310,40 +288,89 @@ fn nearest_edge(
     best.map(|(cx, cy)| (best_d2.sqrt(), cx, cy))
 }
 
-/// Bevel height-profile slope `dz/dd` at normalized inward distance `u` in `0.0..=1.0`.
-fn profile_slope(preset: BevelPreset, u: f64, ratio: f64) -> f64 {
-    if u >= 1.0 {
-        return 0.0;
+/// Normalized cross-section profile of a [`BevelPreset`], keeping `height(u)` and `slope(u)`
+/// derived from the same formula so the slope is the exact derivative of the height.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BevelProfile(BevelPreset);
+
+impl BevelProfile {
+    pub(crate) const fn of(preset: BevelPreset) -> Self {
+        Self(preset)
     }
-    match preset {
-        BevelPreset::Circle => {
-            let one_minus = 1.0 - u;
-            let rad = (1.0 - one_minus * one_minus)
-                .max(CIRCLE_RADICAND_FLOOR)
-                .sqrt();
-            ratio * one_minus / rad
+
+    /// Normalized bevel height `z / h` in `0.0..=1.0` at normalized inward distance `u` in
+    /// `0.0..=1.0`. `Circle`, `Slope`, and `SoftRound` meet the interior top at `height(1.0) = 1.0`.
+    /// `RelaxedInset` rises on `[0, 0.5]` to a ridge crease and drops smoothly on `[0.5, 1.0]` to
+    /// its sunken flat interior face at `height(1.0)` (no inner vertical step).
+    pub(crate) fn height(self, u: f64) -> f64 {
+        let u = u.clamp(0.0, 1.0);
+        match self.0 {
+            BevelPreset::Circle => circle_height(u),
+            BevelPreset::Slope => u,
+            BevelPreset::SoftRound => 1.0 - SOFT_ROUND_SLOPE_SCALE * (1.0 - circle_height(u)),
+            BevelPreset::RelaxedInset => relaxed_inset_height(u),
         }
-        BevelPreset::Slope => ratio,
-        BevelPreset::RelaxedInset => {
-            if u < RELAXED_INSET_OUTER_END {
-                let s = (u / RELAXED_INSET_OUTER_END).clamp(0.0, 1.0);
-                ratio * (1.0 - s) * RELAXED_INSET_OUTER_SLOPE
-            } else if u < RELAXED_INSET_SHELF_END {
-                0.0
-            } else {
-                let s = ((u - RELAXED_INSET_SHELF_END) / (1.0 - RELAXED_INSET_SHELF_END))
-                    .clamp(0.0, 1.0);
-                -ratio * RELAXED_INSET_GROOVE_SLOPE * sin_half_turn(s)
+    }
+
+    /// Bevel height-profile slope `dz/dd` at normalized inward distance `u` in `0.0..=1.0`, the
+    /// exact derivative of [`Self::height`] scaled by `ratio = h / w`.
+    pub(crate) fn slope(self, u: f64, ratio: f64) -> f64 {
+        if u >= 1.0 {
+            return 0.0;
+        }
+        match self.0 {
+            BevelPreset::Circle => ratio * circle_slope(u, CIRCLE_RADICAND_FLOOR),
+            BevelPreset::Slope => ratio,
+            BevelPreset::SoftRound => {
+                ratio * SOFT_ROUND_SLOPE_SCALE * circle_slope(u, SOFT_ROUND_RADICAND_FLOOR)
             }
-        }
-        BevelPreset::SoftRound => {
-            let one_minus = 1.0 - u;
-            let rad = (1.0 - one_minus * one_minus)
-                .max(SOFT_ROUND_RADICAND_FLOOR)
-                .sqrt();
-            ratio * SOFT_ROUND_SLOPE_SCALE * one_minus / rad
+            BevelPreset::RelaxedInset => ratio * relaxed_inset_slope(u),
         }
     }
+}
+
+fn relaxed_inset_peak() -> f64 {
+    let t = 1.0 - 0.5 / RELAXED_INSET_OUTER_RADIUS;
+    (1.0 - t * t).max(0.0).sqrt()
+}
+
+fn relaxed_inset_height(u: f64) -> f64 {
+    if u < 0.5 {
+        let t = 1.0 - u / RELAXED_INSET_OUTER_RADIUS;
+        (1.0 - t * t).max(0.0).sqrt()
+    } else if u < RELAXED_INSET_RAMP_END {
+        relaxed_inset_peak() - RELAXED_INSET_INNER_SLOPE * (u - 0.5)
+    } else {
+        let ramp_span = 1.0 - RELAXED_INSET_RAMP_END;
+        let inner = relaxed_inset_peak()
+            - RELAXED_INSET_INNER_SLOPE * (RELAXED_INSET_RAMP_END - 0.5)
+            - 0.5 * RELAXED_INSET_INNER_SLOPE * ramp_span;
+        let s = (1.0 - u) / ramp_span;
+        inner + 0.5 * RELAXED_INSET_INNER_SLOPE * ramp_span * s * s
+    }
+}
+
+fn relaxed_inset_slope(u: f64) -> f64 {
+    if u < 0.5 {
+        let t = 1.0 - u / RELAXED_INSET_OUTER_RADIUS;
+        let rad = (1.0 - t * t).max(CIRCLE_RADICAND_FLOOR).sqrt();
+        t / (RELAXED_INSET_OUTER_RADIUS * rad)
+    } else if u < RELAXED_INSET_RAMP_END {
+        -RELAXED_INSET_INNER_SLOPE
+    } else {
+        -RELAXED_INSET_INNER_SLOPE * (1.0 - u) / (1.0 - RELAXED_INSET_RAMP_END)
+    }
+}
+
+fn circle_height(u: f64) -> f64 {
+    let one_minus = 1.0 - u;
+    (1.0 - one_minus * one_minus).max(0.0).sqrt()
+}
+
+fn circle_slope(u: f64, radicand_floor: f64) -> f64 {
+    let one_minus = 1.0 - u;
+    let rad = (1.0 - one_minus * one_minus).max(radicand_floor).sqrt();
+    one_minus / rad
 }
 
 /// Evaluates base RGBA of `fill` at picture pixel coordinate `(px, py)`.
@@ -361,14 +388,14 @@ fn eval_fill(fill: &BevelFill, point: (f64, f64), boundary: &[Edge]) -> [u8; 4] 
     clippy::cast_sign_loss,
     reason = "lit RGB and alpha channels are clamped to 0.0..=255.0"
 )]
-fn lit_pixel([r, g, b, a]: [u8; 4], (diff, spec): (f64, f64), cover: f64) -> [u8; 4] {
+pub(crate) fn lit_pixel([r, g, b, a]: [u8; 4], (diff, spec): (f64, f64), cover: f64) -> [u8; 4] {
     let add = spec * 255.0;
     let lit = |ch: u8| -> u8 { (f64::from(ch) * diff + add + 0.5).floor().clamp(0.0, 255.0) as u8 };
     let alpha = (f64::from(a) * cover + 0.5).floor().clamp(0.0, 255.0) as u8;
     [lit(r), lit(g), lit(b), alpha]
 }
 
-fn normalize([x, y, z]: [f64; 3]) -> [f64; 3] {
+pub(crate) fn normalize([x, y, z]: [f64; 3]) -> [f64; 3] {
     let len = (x * x + y * y + z * z).sqrt();
     if len <= 0.0 {
         [0.0, 0.0, 1.0]
@@ -391,23 +418,72 @@ mod tests {
                 let rotated = RigLights::of(rig_kind, angle);
                 let rad = f64::from(i32::try_from(deg).unwrap_or(0)).to_radians();
                 let (sin_a, cos_a) = rad.sin_cos();
-                for (got, orig) in rotated.lights.iter().zip(&base.lights) {
+                let check_dir = |got_dir: [f64; 3], orig_dir: [f64; 3]| {
                     let expected_dir = normalize([
-                        orig.dir[0] * cos_a - orig.dir[1] * sin_a,
-                        orig.dir[0] * sin_a + orig.dir[1] * cos_a,
-                        orig.dir[2],
+                        orig_dir[0] * cos_a - orig_dir[1] * sin_a,
+                        orig_dir[0] * sin_a + orig_dir[1] * cos_a,
+                        orig_dir[2],
                     ]);
                     for axis in 0..3 {
                         assert!(
-                            (got.dir[axis] - expected_dir[axis]).abs() <= 1e-12,
+                            (got_dir[axis] - expected_dir[axis]).abs() <= 1e-12,
                             "{rig_kind:?} {deg} deg axis {axis}"
                         );
                     }
-                    let len = dot(got.dir, got.dir).sqrt();
-                    assert!((len - 1.0).abs() <= 1e-14);
-                    let half_len = dot(got.half, got.half).sqrt();
-                    assert!((half_len - 1.0).abs() <= 1e-14);
+                    assert!((dot(got_dir, got_dir).sqrt() - 1.0).abs() <= 1e-14);
+                };
+                match (&rotated, &base) {
+                    (
+                        RigLights::ThreePt { lights: rot, .. },
+                        RigLights::ThreePt { lights: orig, .. },
+                    ) => {
+                        for (r, o) in rot.iter().zip(orig) {
+                            check_dir(r.dir, o.dir);
+                        }
+                    }
+                    (
+                        RigLights::BlinnPhong { lights: rot, .. },
+                        RigLights::BlinnPhong { lights: orig, .. },
+                    ) => {
+                        for (r, o) in rot.iter().zip(orig) {
+                            check_dir(r.dir, o.dir);
+                            assert!((dot(r.half, r.half).sqrt() - 1.0).abs() <= 1e-14);
+                        }
+                    }
+                    _ => panic!("mismatched RigLights variants"),
                 }
+            }
+        }
+    }
+
+    fn expected_shade(rig: &RigLights, normal: [f64; 3]) -> (f64, f64) {
+        match rig {
+            RigLights::ThreePt { lights, view } => {
+                let (mut d, mut s) = (0.0, 0.0);
+                for light in lights {
+                    let ndotl = dot(normal, light.dir);
+                    if ndotl > 0.0 {
+                        d += light.diffuse * ndotl;
+                        let reflect = [
+                            2.0 * ndotl * normal[0] - light.dir[0],
+                            2.0 * ndotl * normal[1] - light.dir[1],
+                            2.0 * ndotl * normal[2] - light.dir[2],
+                        ];
+                        s += light.specular * dot(reflect, *view).max(0.0).powf(8.0);
+                    }
+                }
+                (d, s)
+            }
+            RigLights::BlinnPhong { ambient, lights } => {
+                let (mut d, mut s) = (*ambient, 0.0);
+                for light in lights {
+                    d += light.diffuse * dot(normal, light.dir).max(0.0);
+                    if light.specular > 0.0 {
+                        let h = dot(normal, light.half).clamp(0.0, 1.0);
+                        s += light.specular * h.powf(light.shininess);
+                    }
+                }
+                (d, s)
             }
         }
     }
@@ -426,15 +502,7 @@ mod tests {
                 let rig = RigLights::of(rig_kind, Angle::from_sixty_thousandths(deg * DEGREE));
                 for normal in normals {
                     let (got_diff, got_spec) = rig.shade(normal);
-                    let mut exp_diff = rig.ambient;
-                    let mut exp_spec = 0.0;
-                    for light in &rig.lights {
-                        exp_diff += light.diffuse * dot(normal, light.dir).max(0.0);
-                        if light.specular > 0.0 {
-                            let h = dot(normal, light.half).clamp(0.0, 1.0);
-                            exp_spec += light.specular * h.powf(light.shininess);
-                        }
-                    }
+                    let (exp_diff, exp_spec) = expected_shade(&rig, normal);
                     assert!(
                         (got_diff - exp_diff).abs() <= 1e-15,
                         "{rig_kind:?} {deg} diff"
@@ -449,20 +517,98 @@ mod tests {
     }
 
     #[test]
-    fn relaxed_inset_profile_matches_platform_sin() {
-        for step in 0..=20 {
-            let u = 0.50 + 0.50 * f64::from(step) / 20.0;
-            let got = profile_slope(BevelPreset::RelaxedInset, u, 1.0);
-            let s = ((u - 0.50) / 0.50).clamp(0.0, 1.0);
-            let expected = if u >= 1.0 {
-                0.0
-            } else {
-                -RELAXED_INSET_GROOVE_SLOPE * (s * std::f64::consts::PI).sin()
-            };
+    fn three_pt_ortho_left_and_right_bevel_asymmetry() {
+        let rig = RigLights::of(LightRig::ThreePt, Angle::from_sixty_thousandths(0));
+        let gray = [128, 128, 128, 255];
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(lit_pixel(gray, rig.shade([0.0, 0.0, 1.0]), 1.0)[0], 136);
+        assert_eq!(lit_pixel(gray, rig.shade([-s, 0.0, s]), 1.0)[0], 109);
+        assert_eq!(lit_pixel(gray, rig.shade([s, 0.0, s]), 1.0)[0], 77);
+    }
+
+    #[test]
+    fn relaxed_inset_profile_is_continuous_at_ridge_and_sunken_face() {
+        let profile = BevelProfile::of(BevelPreset::RelaxedInset);
+        let eps = 1e-9;
+        let ridge_gap = (profile.height(0.5 - eps) - profile.height(0.5)).abs();
+        let height_gap = (profile.height(RELAXED_INSET_RAMP_END - eps)
+            - profile.height(RELAXED_INSET_RAMP_END))
+        .abs();
+        let slope_gap = (profile.slope(RELAXED_INSET_RAMP_END - eps, 1.0)
+            - profile.slope(RELAXED_INSET_RAMP_END, 1.0))
+        .abs();
+        assert!(profile.height(0.0).abs() <= 1e-14);
+        assert!(ridge_gap <= 1e-8 && (profile.height(0.5) - relaxed_inset_peak()).abs() <= 1e-14);
+        assert!(height_gap <= 1e-8 && slope_gap <= 1e-8);
+        assert!(profile.height(1.0) > 0.5 && profile.height(1.0) < profile.height(0.5));
+        assert!(profile.slope(1.0 - eps, 1.0).abs() <= 1e-6 && profile.slope(1.0, 1.0) == 0.0);
+    }
+
+    #[test]
+    fn bevel_profile_inner_edge_matches_flat_face_height() {
+        let eps = 1e-9;
+        for preset in [
+            BevelPreset::Circle,
+            BevelPreset::Slope,
+            BevelPreset::RelaxedInset,
+            BevelPreset::SoftRound,
+        ] {
+            let profile = BevelProfile::of(preset);
+            let inner = profile.height(1.0);
             assert!(
-                (got - expected).abs() <= 1e-14,
-                "u={u}: got {got}, expected {expected}"
+                (profile.height(1.0 - eps) - inner).abs() <= 1e-6,
+                "{preset:?}: inner edge discontinuity"
             );
+            if matches!(preset, BevelPreset::RelaxedInset) {
+                assert!(inner < 1.0, "RelaxedInset flat face sits below its ridge");
+            } else {
+                assert!((inner - 1.0).abs() <= 1e-14, "{preset:?}: expected 1.0");
+            }
+        }
+    }
+
+    fn check_preset_bounds(preset: BevelPreset) {
+        let profile = BevelProfile::of(preset);
+        for step in 0..=100 {
+            let u = f64::from(step) / 100.0;
+            let h = profile.height(u);
+            assert!(
+                (0.0..=1.0).contains(&h),
+                "{preset:?} u={u}: height {h} out of 0..=1"
+            );
+        }
+    }
+
+    fn check_preset_derivative(preset: BevelPreset) {
+        let eps = 1e-7;
+        let profile = BevelProfile::of(preset);
+        for step in 2..99 {
+            // RelaxedInset has a C0 ridge crease at u = 0.50 where the derivative jumps.
+            if matches!(preset, BevelPreset::RelaxedInset) && step == 50 {
+                continue;
+            }
+            let u = f64::from(step) / 100.0;
+            let num = (profile.height(u + eps) - profile.height(u - eps)) / (2.0 * eps);
+            let exact = profile.slope(u, 1.0);
+            assert!(
+                (num - exact).abs() <= 1e-6,
+                "{preset:?} u={u}: numerical {num} vs slope {exact}"
+            );
+            assert!((profile.slope(u, 0.5) - 0.5 * exact).abs() <= 1e-14);
+            assert!((profile.slope(u, 2.0) - 2.0 * exact).abs() <= 1e-14);
+        }
+    }
+
+    #[test]
+    fn bevel_profile_slope_matches_numerical_derivative_for_every_preset() {
+        for preset in [
+            BevelPreset::Circle,
+            BevelPreset::Slope,
+            BevelPreset::RelaxedInset,
+            BevelPreset::SoftRound,
+        ] {
+            check_preset_bounds(preset);
+            check_preset_derivative(preset);
         }
     }
 }

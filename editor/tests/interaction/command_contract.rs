@@ -28,7 +28,7 @@ use f_office_editor::contract::{
     HostAction, HostActionKind, HostCapabilities, LineSpacingPreset, MeasurementUnit,
     NumberingChoice, SyncStatus, ThemeMode, UiDialog, ZoomLevel,
 };
-use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::drive_window::SAVE_TO_DRIVE_ITEM_ID;
 use f_office_editor::host::desktop::platform::TempUpdateBehavior;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
@@ -358,7 +358,7 @@ fn every_command_table_row_has_real_observable_effect_in_shell(cx: &mut TestAppC
         EditorCommand::InsertTable { rows: 2, cols: 2 },
         typed("cell"),
     ]);
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let (rig, cx) = open_recorded_shell(cx, &prose_docx, &fonts, face_count);
 
     for row in rows() {
@@ -462,7 +462,7 @@ fn every_page_menu_item_and_shift_f10_work_in_real_shell(cx: &mut TestAppContext
     }
 
     // 2. Link menu items (OpenLink, CopyLink, EditLink, RemoveLink).
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let (rig, cx) = open_recorded_shell(
         cx,
         &linked("click here", 0..5, "https://example.com"),

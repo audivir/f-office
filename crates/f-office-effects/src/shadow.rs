@@ -3,6 +3,7 @@
 //! its rule. A pixel's cover, the share of its covered samples, is blurred by a Gaussian across
 //! and then down, and the opacity of the blurred cover is the pixel's alpha.
 
+use crate::params::{BLUR_REACH, MOST_BLUR_PIXELS, MOST_STROKE_PIXELS, SAMPLE_PARTS};
 use crate::samples::PLACES;
 use crate::{
     AlphaChannel, DrawError, FillRule, InnerShadow, MaskFormat, MaskSource, PictureMask, Place,
@@ -18,15 +19,6 @@ const MOST_CURVE_EDGES: u32 = 64;
 /// The length of a curve's control polygon, in pixels, for each straight edge that it is cut
 /// into, up to [`MOST_CURVE_EDGES`].
 const CURVE_EDGE_PIXELS: f64 = 2.0;
-
-/// How many standard deviations the blur reaches at each side.
-const BLUR_REACH: f64 = 3.0;
-
-/// The widest standard deviation of a blur, in pixels.
-pub(crate) const MOST_BLUR_PIXELS: f64 = 4_096.0;
-
-/// The widest stroke along an outline, in pixels.
-pub(crate) const MOST_STROKE_PIXELS: f64 = 4_096.0;
 
 /// The steps from no cover to full cover in which a blurred cover becomes an alpha.
 const COVER_STEPS: u64 = 1 << 16;
@@ -402,8 +394,8 @@ fn covers(
     let mut crossings = Vec::new();
     for (row, row_sums) in sums.chunks_mut(columns.max(1)).enumerate() {
         for (across, down) in PLACES {
-            let y = middle(row) + f64::from(down) / 16.0;
-            let offset = f64::from(across) / 16.0;
+            let y = middle(row) + f64::from(down) / SAMPLE_PARTS;
+            let offset = f64::from(across) / SAMPLE_PARTS;
             mark_outlines(outlines, (y, offset), &mut crossings, &mut covered);
             accumulate_row(row_sums, &covered, mask, (y, offset));
         }

@@ -48,7 +48,7 @@ mod text_path;
 
 pub(crate) use chart::chart_text_looks;
 pub(crate) use cursor::{Budget, LayoutCursor};
-pub(crate) use decisions::{break_texts, run_format, take_border_sides};
+pub(crate) use decisions::{run_format, take_border_sides, text_rules};
 #[cfg(test)]
 pub(crate) use edit_cache::Resume;
 pub(crate) use edit_cache::{
@@ -64,6 +64,7 @@ pub use line_text::{LineText, LineTextEnd, LineTurn, TextCluster};
 pub(crate) use measure::{label_space_props, list_label_props, mark_run_props};
 pub(crate) use metafile::metafile_props;
 pub use notes::NotePlaces;
+pub use pages::PageMoves;
 pub(crate) use shift_list::{Moved, Shift, ShiftList};
 pub(crate) use table::{CellItems, CellSlot};
 
@@ -76,6 +77,7 @@ use f_office_units::{Length, count_factor};
 use crate::body::{Block, Body, NoteId, Notes, ParagraphId, Section, SectionStart, Sections};
 use crate::comments::Comments;
 use crate::dates::DateTime;
+use crate::item_sources::ItemSource;
 use crate::note_setup::{ByNoteKind, NoteLabel, NoteSetup};
 use crate::numbering::{Label, NumberContext, Numbering};
 use crate::props::{ParaProps, RunProps};
@@ -203,6 +205,8 @@ pub struct EarlierPass {
     /// The height of the footnotes of each page, which the floating drawings of the body that
     /// count from the body's area keep above its end.
     pub note_heights: NoteHeights,
+    /// The move of each centered or bottom-aligned page, which this pass lays the page out at.
+    pub page_moves: PageMoves,
 }
 
 impl EarlierPass {
@@ -222,6 +226,7 @@ impl EarlierPass {
         Ok(Self {
             wraps: PageWraps::default(),
             note_heights: self.note_heights.seen_from_page(first),
+            page_moves: self.page_moves.seen_from_page(first),
             ..self.clone()
         })
     }
@@ -337,6 +342,7 @@ impl Stories {
 /// A paragraph's properties after the cascade, and its list label. Paragraphs whose cascade
 /// gives equal properties share them ([`ResolvedReuse`]): a change copies them first
 /// ([`Rc::make_mut`]).
+#[derive(Clone)]
 struct Resolved {
     props: Rc<ParaProps>,
     run: Rc<RunProps>,
@@ -346,6 +352,9 @@ struct Resolved {
     label_shift: Length,
     /// Whether the paragraph is a run-on lead or a run-on paragraph.
     run_on: paragraph::RunOn,
+    /// The language of the paragraph: its mark's Latin language, or the region's where the
+    /// mark names none.
+    language: Option<crate::item_sources::LanguageId>,
 }
 
 /// The properties that the cascade gave the last paragraph whose cascade another paragraph may
@@ -358,6 +367,7 @@ struct ResolvedReuse {
     line_pitch: Option<Length>,
     props: Rc<ParaProps>,
     run: Rc<RunProps>,
+    language: Option<crate::item_sources::LanguageId>,
 }
 
 impl ResolvedReuse {
@@ -379,11 +389,12 @@ impl ResolvedReuse {
     }
 }
 
-/// The page number text of each bookmark, by its name.
-pub type BookmarkPages = std::collections::HashMap<String, String>;
+/// The page number text of each bookmark, by its case-folded name.
+pub(crate) type BookmarkPages = std::collections::HashMap<crate::bookmark::BookmarkKey, String>;
 
-/// The number context of each bookmark's paragraph.
-pub type BookmarkNumbers = std::collections::HashMap<String, NumberContext>;
+/// The number context of each bookmark's paragraph, by its case-folded name.
+pub(crate) type BookmarkNumbers =
+    std::collections::HashMap<crate::bookmark::BookmarkKey, NumberContext>;
 
 /// A band that a `wrapTopAndBottom` floating drawing or `notBeside` frame keeps free of text,
 /// with its vertical extent (`top` to `bottom`) and horizontal extent (`left` to `right`).
@@ -902,19 +913,19 @@ impl CellFrame {
     }
 }
 
-/// Whether the next paragraph in a table cell sits at the true top of the cell or immediately
-/// after a nested table (where `previous` is also `None`).
+/// What the next paragraph follows in the document's stream: a table that ends right before it,
+/// in the body or in a table cell, or anything else, such as the top of a cell or a paragraph
+/// (where `previous` is `None` too after a table).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum CellStart {
+enum Follows {
+    /// Anything other than a table: the top of a story or a cell, a paragraph, a break.
     #[default]
-    Top,
-    AfterTable,
-}
-
-impl CellStart {
-    const fn after_table(in_cell: bool) -> Self {
-        if in_cell { Self::AfterTable } else { Self::Top }
-    }
+    Other,
+    /// A table that does not float, whose last row's row-end mark comes right before the
+    /// paragraph.
+    Table,
+    /// A floating table.
+    FloatingTable,
 }
 
 /// The widths of the grid columns that the layout gave one table of the body, nested tables
@@ -925,6 +936,29 @@ pub struct TableColumns {
     pub table: usize,
     /// The widths of its grid columns, from its leading edge.
     pub widths: Vec<Length>,
+}
+
+/// The cells of each row of one table of the body that the layout laid out, nested tables too,
+/// with what its look and its rows say of its first row and first column (**Table cells**).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TableCells {
+    /// The table's number, as [`CellPlace::table`] counts it.
+    pub table: usize,
+    /// The cell that holds the table, for a table in a table cell.
+    pub holder: Option<CellPlace>,
+    /// Whether the table's look (`w:tblLook`) gives its first row formatting of its own, as
+    /// the look of a table without one does.
+    pub first_row: bool,
+    /// Whether the table's look gives its first column formatting of its own, as the look of
+    /// a table without one does.
+    pub first_column: bool,
+    /// How many rows at the table's top repeat as headers at the top of each page
+    /// (`w:tblHeader`).
+    pub header_rows: usize,
+    /// The first grid column of each cell of each row that the layout shows, from the top row,
+    /// each as [`CellPlace::column`] counts it.
+    pub rows: Vec<Vec<usize>>,
 }
 
 /// Where the items of a placed line lie among the items of its page while the layout runs.
@@ -1132,6 +1166,7 @@ impl PlacedLine {
             for cluster in &mut self.text.clusters {
                 cluster.left += dx;
                 cluster.right += dx;
+                cluster.link = (cluster.link.0 + dx, cluster.link.1 + dx);
             }
         }
     }
@@ -1142,11 +1177,12 @@ impl PlacedLine {
     }
 }
 
-/// The last widths of each table number of `starts`, in the order of the numbers.
-fn last_columns(starts: Vec<TableColumns>) -> Vec<TableColumns> {
+/// The last record of each table of `starts`, in the order of the tables' numbers, which
+/// `number` gives for each record as [`CellPlace::table`] counts them.
+fn last_of_each<T>(starts: Vec<T>, number: impl Fn(&T) -> usize) -> Vec<T> {
     let mut last = std::collections::BTreeMap::new();
-    for columns in starts {
-        last.insert(columns.table, columns);
+    for record in starts {
+        last.insert(number(&record), record);
     }
     last.into_values().collect()
 }
@@ -1173,6 +1209,8 @@ pub struct Pass {
     pub later_anchors: LaterAnchors,
     /// The height of the footnotes of each page.
     pub note_heights: NoteHeights,
+    /// The move of each centered or bottom-aligned page that a next pass lays out at it.
+    pub page_moves: PageMoves,
     /// Whether a floating drawing of the body that counts from the body's area took other
     /// footnotes than its page holds, so that a next pass places it with those of this pass.
     pub notes_missed: bool,
@@ -1180,10 +1218,19 @@ pub struct Pass {
     pub lines: Vec<PlacedLine>,
     /// The widths of the grid columns of the body's tables, the last that the pass gave each.
     pub tables: Vec<TableColumns>,
+    /// The cells of the rows of the body's tables, the last that the pass gave each.
+    pub table_cells: Vec<TableCells>,
     /// The warnings of the pass and of its stories.
     pub warnings: crate::Warnings,
     /// The fonts that the pass and its stories drew in another way than the runs ask.
     pub font_notes: crate::text::FontNotes,
+    /// The item sources of each page, in the order of a walk through its items that goes into
+    /// each group whose source is [`ItemSource::Group`].
+    pub item_sources: Vec<Vec<ItemSource>>,
+    /// The language tags that the item sources name, in the order of their identifiers.
+    pub languages: Vec<String>,
+    /// The figures that the item sources name, in the order of their identifiers.
+    pub figures: Vec<crate::item_sources::Figure>,
 }
 
 /// How a line that holds nothing meets the floating drawings of its story.
@@ -1774,11 +1821,12 @@ pub struct Layout<'a> {
     /// The bottom of the first piece of such a line, below which the next line starts.
     line_floor: Option<Length>,
     /// The items of the floating drawings of the page being filled that lie behind the text,
-    /// each with its drawing's place in the stack ([`crate::floating::Floating::stack`]).
-    behind: Vec<(u64, Item)>,
+    /// each with its drawing's place in the stack ([`crate::floating::Floating::stack`]) and
+    /// its item source.
+    behind: Vec<(u64, Item, ItemSource)>,
     /// The items of the floating drawings of the page being filled that lie in front of the
-    /// text, each with its drawing's place in the stack.
-    front: Vec<(u64, Item)>,
+    /// text, each with its drawing's place in the stack and its item source.
+    front: Vec<(u64, Item, ItemSource)>,
     /// The effective vertical alignment of the page being filled, joined across continuous
     /// sections on the page (`pages::join_page_align`).
     page_align: crate::body::PageAlign,
@@ -1852,9 +1900,9 @@ pub struct Layout<'a> {
     /// the previous row's end-of-row mark as the default style, or the paragraph before the table
     /// for the first cell of its first row); `None` outside a cell.
     cell_prev_style: Option<String>,
-    /// Whether the next paragraph in the current table cell sits at the true top of the cell or
-    /// immediately after a nested table (where `previous` is also `None`).
-    cell_start: CellStart,
+    /// What the next paragraph follows: a table that ends right before it, in the body or in a
+    /// table cell, or anything else.
+    follows: Follows,
     /// While a table is laid out, the effective paragraph style ID of the paragraph immediately
     /// before the table (or the enclosing cell's predecessor style for a nested table at cell
     /// top); `None` when none preceded it.
@@ -1899,7 +1947,7 @@ pub struct Layout<'a> {
     /// The number of items that line numbers and the fills of empty paragraphs have put on the
     /// page that a page break began, while nothing else has come onto it, and the count of
     /// numbered lines at the break.
-    break_numbers: (usize, (i64, usize)),
+    break_numbers: (usize, (i64, Option<usize>)),
     /// The pitch of the document grid that the paragraph being laid out follows, if any.
     grid_pitch: Option<Length>,
     /// The space after the paragraph being laid out that the next paragraph leaves below its
@@ -1976,8 +2024,12 @@ pub struct Layout<'a> {
     /// Global origin of the active section when this layout resumed from a checkpoint past the
     /// section's first page; `None` when the section was adopted within this layout pass.
     section_origin: Option<SectionOrigin>,
-    /// A section that started on this page and takes over its size from the next page on.
-    pending: Option<usize>,
+    /// Global origin of the checkpoint-resumed starting section, kept across later `adopt()`
+    /// calls so `stamp_reflow_pages` still computes `story_fit_page` for pages in that section.
+    resumed_origin: Option<SectionOrigin>,
+    /// A continuous section that started on this page and takes over its size and its frame
+    /// from the next page on, with that frame.
+    pending: Option<sections::PendingFrame>,
     /// The number of the table whose rows the layout places, or 0 outside tables.
     table_number: usize,
     /// Where the layout stands with the pages that start between two rows of a table of the
@@ -2318,7 +2370,7 @@ impl<'a> Layout<'a> {
             row_flow: None,
             cell_sides: None,
             cell_prev_style: None,
-            cell_start: CellStart::Top,
+            follows: Follows::Other,
             table_prev_style: None,
             body_floatings: 0,
             cell_floatings: 0,
@@ -2333,7 +2385,7 @@ impl<'a> Layout<'a> {
             section_previous: None,
             table_chain: TableChain::Ends,
             page_from_break: None,
-            break_numbers: (0, (0, 0)),
+            break_numbers: (0, (0, None)),
             grid_pitch: None,
             following_after: None,
             kept_tail: None,
@@ -2357,6 +2409,7 @@ impl<'a> Layout<'a> {
             section_title_page: Some(0),
             number_start: section.first_page_number,
             section_origin: None,
+            resumed_origin: None,
             pending: None,
             table_number: 0,
             row_starts: table::RowStarts::default(),
@@ -2423,7 +2476,7 @@ impl<'a> Layout<'a> {
         let mut lines = Vec::new();
         for index in 0..page_len {
             if self.output.blank_pages.contains(&index) {
-                behind.push(Vec::new());
+                behind.push(page_items::SourcedItems::default());
                 continue;
             }
             let (items, page_lines) = self.headers_and_footers(index, count);
@@ -2431,17 +2484,22 @@ impl<'a> Layout<'a> {
             lines.extend(page_lines);
         }
         let pages = std::mem::take(&mut self.output.pages);
+        let mut body_sources = std::mem::take(&mut self.output.page_sources).into_iter();
         let page_color = self.settings.page_color;
-        let (pages, prefixes) = pages
-            .into_iter()
-            .zip(behind)
-            .map(|(page, items)| stamp_page(page, items, page_color))
-            .unzip();
-        StampedPages {
-            pages,
-            prefixes,
+        let mut stamped = StampedPages {
+            pages: Vec::with_capacity(page_len),
+            prefixes: Vec::with_capacity(page_len),
+            sources: Vec::with_capacity(page_len),
             lines,
+        };
+        for (page, chrome) in pages.into_iter().zip(behind) {
+            let (page, mut sources) = stamp_page(page, chrome, page_color);
+            stamped.prefixes.push(sources.len());
+            sources.extend(body_sources.next().unwrap_or_default());
+            stamped.pages.push(page);
+            stamped.sources.push(sources);
         }
+        stamped
     }
 
     /// Finalizes a body pass after all sections have flowed: ends the body's flow
@@ -2493,6 +2551,7 @@ impl<'a> Layout<'a> {
         let count = count_factor(self.output.pages.len());
         let stamped = self.stamp_pages_with_chrome(count);
         self.output.pages = stamped.pages;
+        self.output.page_sources = stamped.sources;
         if decisions::shape_shadow(&self.context.quirks, || ()).is_some() {
             shadow::trim_effect_pictures(&mut self.output.pages);
         }
@@ -2521,11 +2580,16 @@ impl<'a> Layout<'a> {
             note_places,
             later_anchors: LaterAnchors::found(&self.output.found_later),
             note_heights,
+            page_moves: PageMoves::of_pages(self.output.page_moves),
             notes_missed,
             lines: self.output.placed,
-            tables: last_columns(self.output.table_columns),
+            tables: last_of_each(self.output.table_columns, |columns| columns.table),
+            table_cells: last_of_each(self.output.table_cells, |cells| cells.table),
             warnings: self.output.warnings,
             font_notes: self.shaper.take_notes(),
+            item_sources: self.output.page_sources,
+            languages: self.shaper.language_tags(),
+            figures: self.output.figures,
         };
         (
             pass,
@@ -2579,17 +2643,20 @@ pub(super) struct StampedPages {
     /// How many items each page has before its body: its page color, and the items of its
     /// header and footer.
     pub(super) prefixes: Vec<usize>,
+    /// The item source of each item of each page.
+    pub(super) sources: Vec<Vec<ItemSource>>,
     /// The lines of the headers and footers, in the order of their pages.
     pub(super) lines: Vec<PlacedLine>,
 }
 
-/// Puts the items of the header and footer `items` and the page color `page_color` behind the
-/// body of `page`, and gives the page with how many items it has before its body.
-pub(super) fn stamp_page(
+/// Puts the items of the header and footer `chrome` and the page color `page_color` behind
+/// the body of `page`, and gives the page with the item sources of the items that it has
+/// before its body, as many as those items.
+fn stamp_page(
     page: f_office_paint::Page,
-    items: Vec<Item>,
+    chrome: page_items::SourcedItems,
     page_color: Option<[u8; 3]>,
-) -> (f_office_paint::Page, usize) {
+) -> (f_office_paint::Page, Vec<ItemSource>) {
     // The page color fills the whole page under the headers, the footers and the body.
     let color = page_color.map(|[r, g, b]| {
         Item::Rect(Rect {
@@ -2600,10 +2667,12 @@ pub(super) fn stamp_page(
             color: Rgb { r, g, b },
         })
     });
-    let prefix = usize::from(color.is_some()) + items.len();
+    let mut sources = Vec::with_capacity(usize::from(color.is_some()) + chrome.sources.len());
+    sources.extend(color.as_ref().map(|_| ItemSource::Decoration));
+    sources.extend(chrome.sources);
     let page = page.map_items(|mut body| {
-        body.splice(0..0, color.into_iter().chain(items));
+        body.splice(0..0, color.into_iter().chain(chrome.items));
         body
     });
-    (page, prefix)
+    (page, sources)
 }

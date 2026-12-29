@@ -10,6 +10,7 @@ mod authors;
 pub mod blank;
 mod block_formats;
 mod body;
+mod bookmark;
 mod box_lists;
 mod buffers;
 mod cascade;
@@ -18,6 +19,7 @@ mod chart;
 mod comments;
 pub mod configuration;
 mod dates;
+mod document_language;
 mod editable_layout;
 mod embedded_fonts;
 mod enumerations;
@@ -27,6 +29,7 @@ mod font_choice;
 mod grid;
 mod image_loader;
 mod incremental;
+mod item_sources;
 mod kinds;
 mod kinsoku;
 mod layout;
@@ -70,6 +73,7 @@ mod sources;
 mod story_lists;
 mod styles;
 mod table;
+mod table_slot;
 mod tabs;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -138,6 +142,8 @@ pub struct FaceMetrics {
     pub hhea_descender: i16,
     /// `hhea` line gap.
     pub hhea_line_gap: i16,
+    /// The typographic line gap: that of `OS/2`, or of `hhea` in a font without that table.
+    pub typo_line_gap: i16,
     /// The depth of a line below the baseline, positive: `OS/2` `usWinDescent`, or the typo
     /// descender when the font sets `USE_TYPO_METRICS` and that descender is smaller.
     pub descent: u16,
@@ -180,6 +186,9 @@ pub struct FaceMetrics {
     /// `units_per_em` (such as 2048 for 256- or 1024-upem East Asian fonts) stands in for it.
     /// `None` when the face's own `units_per_em` is the target's.
     pub target_units_per_em: Option<u16>,
+    /// The advance of each emoji in the target's font of emoji for which another font stands
+    /// in. `None` when the emoji keep the advances of the font that draws them.
+    pub emoji_advance: Option<u16>,
 }
 
 impl FaceMetrics {
@@ -254,6 +263,13 @@ pub enum OutlineCommand {
 pub trait Fonts {
     /// Returns the face for a family and style, if the caller has one.
     fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace>;
+    /// Returns a session-scoped in-memory SVG font database extended on demand with any font
+    /// families and characters referenced by one SVG's text (`needs`), or `None` when none is
+    /// provided.
+    fn svg_fonts(&self, needs: &f_office_svg::SvgTextNeeds) -> Option<f_office_svg::SvgFonts> {
+        let _ = needs;
+        None
+    }
     /// Returns the face for a family that stands for another font name, such as the first
     /// font of a name that lists fonts. Word lays out such a face with the font's own line
     /// metrics, so a caller that gives other line metrics for a family in `face` leaves them
@@ -316,6 +332,12 @@ pub trait Fonts {
     }
     /// Returns the glyph for a character.
     fn glyph(&self, font: FontId, ch: char) -> Option<u32>;
+    /// Returns the glyph that the font gives for `ch` followed by the variation selector
+    /// `selector`, when it has that variation sequence; else nothing.
+    fn variation_glyph(&self, font: FontId, ch: char, selector: char) -> Option<u32> {
+        let _ = (font, ch, selector);
+        None
+    }
     /// Returns the advance width of a glyph in font units.
     fn advance(&self, font: FontId, glyph: u32) -> Option<u16>;
     /// Returns the vertical origin Y coordinate of a glyph in font units above the horizontal
@@ -323,6 +345,13 @@ pub trait Fonts {
     /// metrics; else nothing.
     fn vertical_origin_y(&self, font: FontId, glyph: u32) -> Option<i16> {
         let _ = (font, glyph);
+        None
+    }
+    /// Returns the bottom and the top of the frame that the font's ideographs fill, in font units
+    /// above the baseline (the baselines `icfb` and `icft` of `BASE`), when the font gives both;
+    /// else nothing.
+    fn ideograph_frame(&self, font: FontId) -> Option<(i16, i16)> {
+        let _ = font;
         None
     }
     /// Returns the advance height of a glyph in font units (`vmtx`), when the font carries
@@ -693,11 +722,14 @@ pub use configuration::{
 pub use dates::DateTime;
 pub(crate) use font_choice::FontChoice;
 pub use grid::{EdgeCheck, FixedPlace, ObjectStart};
+pub use item_sources::{
+    Figure, FigureId, ItemSource, LanguageId, ListPlace, ParagraphPart, RunRange, ShownParagraph,
+};
 pub use layout::{
     AlignedParts, BaselineForm, CellEdgeParts, CellFrame, CellPlace, CheckpointDisabled,
     ContentKind, DrawnGlyph, FastPathBailout, FirstItem, LineArea, LineStory, LineText,
-    LineTextEnd, LineTurn, PlacedLine, ReflowReason, StepsStart, StoryPart, TableColumns,
-    TextCluster,
+    LineTextEnd, LineTurn, PlacedLine, ReflowReason, StepsStart, StoryPart, TableCells,
+    TableColumns, TextCluster,
 };
 pub use lines::{EndHyphen, Fit, Step};
 pub use props::{
@@ -713,7 +745,8 @@ pub use sources::{
 pub use table::Merge;
 pub use text_blocks::{Address, AddressError, AddressStep, TextBlock, TextBlockKind};
 pub use text_map::{
-    ParagraphHead, StoryBookmark, StoryLink, StoryParagraph, TextLine, TextMap, TextStory,
+    ParagraphHead, StoryBookmark, StoryLink, StoryNoteReference, StoryParagraph, TextLine, TextMap,
+    TextStory,
 };
 pub use text_source::{Affinity, SourcePosition, TextSourceMap};
 pub use warnings::{
@@ -821,6 +854,8 @@ pub struct LaidOut {
     pub text_map: TextMap,
     /// The widths of the grid columns that the last pass gave each table of the body.
     pub tables: Vec<TableColumns>,
+    /// The cells of the rows that the last pass gave each table of the body.
+    pub table_cells: Vec<TableCells>,
     /// The PDF writer of the configuration's target, which writes the pages.
     pub writer: f_office_paint::Writer,
     /// Deduplicated per-family font resolution records observed during layout.
@@ -837,6 +872,22 @@ pub struct LaidOut {
     pub page_numbers: Vec<String>,
     /// Formatted page number text recorded during layout for each bookmark.
     pub bookmark_pages: std::collections::BTreeMap<String, String>,
+    /// The item sources of each page of `list`, in the order of a walk through its items that
+    /// goes into each group: what each item shows of the document. Right after the source of a
+    /// group that is [`ItemSource::Group`] come the sources of the group's items.
+    pub item_sources: Vec<Vec<ItemSource>>,
+    /// The language tags that the item sources and their glyphs name by their
+    /// [`LanguageId`], in the order of the identifiers: each tag as the markup writes it, or
+    /// the tag of the region of Word's machine for text whose runs name none.
+    pub languages: Vec<String>,
+    /// The figures that the item sources name by their [`FigureId`], in the order of the
+    /// identifiers: the pictures and charts of the body's paragraphs, each with the text that
+    /// describes it.
+    pub figures: Vec<Figure>,
+    /// The document language: the language of the document's text that its styles name, as a
+    /// BCP 47 language tag in its canonical case, such as `en-US` (`w:lang` of the default
+    /// paragraph style over the document defaults); none when they name none.
+    pub language: Option<String>,
 }
 
 /// The first warnings of a package's layout: one for each entry that the package skips as
@@ -985,6 +1036,18 @@ pub(crate) struct ParsedDocx {
 }
 
 impl ParsedDocx {
+    /// The settings of the shaper that lays out the document for `profile`: those of its
+    /// settings part, its quirks and its device, with the profile's rule for breaking South East
+    /// Asian text, the run defaults of its template, and the machine region that gives text which
+    /// names no language its language. The cold layout, the editor's layouts and the scan of the
+    /// fonts that a document needs all take these, so that their pages agree.
+    pub(crate) fn shaper_settings(&self, profile: &profile::Profile) -> text::ShaperSettings {
+        text::ShaperSettings::of(&self.settings, &self.quirks, self.device.dot_size())
+            .with_sea_line_break(profile.sea_line_break())
+            .with_template_run_defaults(self.styles.template_run_defaults())
+            .with_region(self.reader.plot_rules().region())
+    }
+
     /// The text blocks of the body, in the order of the document, as a reader of the document
     /// lists them, without the pages of their lines.
     pub(crate) fn text_blocks(&self) -> Vec<text_blocks::TextBlock> {
@@ -1180,6 +1243,7 @@ fn lay_out_parsed(
     (fonts, art): (&dyn Fonts, &ArtPictures),
     profile: &profile::Profile,
 ) -> Result<Warned<LaidOut>, Error> {
+    let shaper_settings = parsed.shaper_settings(profile);
     let ParsedDocx {
         reader,
         quirks,
@@ -1215,9 +1279,6 @@ fn lay_out_parsed(
         metafile_inspections: _,
         image_loader: _,
     } = parsed;
-    let shaper_settings = text::ShaperSettings::of(&settings, &quirks, device.dot_size())
-        .with_sea_line_break(profile.sea_line_break())
-        .with_template_run_defaults(styles.template_run_defaults());
     let shaper = Shaper::new(fonts, &theme, &table, &shaper_settings);
     let html_divs = web_settings::HtmlDivs::of_part(package, web_part, (&paragraph_ids, reader));
     let context = Context {
@@ -1251,11 +1312,11 @@ fn lay_out_parsed(
         (&context.notes, &context.endnotes),
     );
     let markup_mode = reader.effective_markup_mode();
-    let breaks = layout::break_texts(&context.quirks);
+    let rules = layout::text_rules(&context.quirks);
     let pass = run_passes(context, (&sections, shaper), &body);
     LaidOut::of(
         pass,
-        (&body, &styles, (paragraphs, breaks)),
+        (&body, &styles, (paragraphs, rules)),
         (html_divs, fonts, profile.writer()),
         (revisions, raw_comments, markup_mode),
         warnings,
@@ -1265,7 +1326,7 @@ fn lay_out_parsed(
 impl LaidOut {
     /// The pages and the placed lines of the last pass, with the text blocks of the blocks of
     /// `body` under `styles`, the text map with the addresses, hyperlinks and bookmarks of the
-    /// `paragraphs` of every story and with page and column breaks shown as `breaks` says, the
+    /// `paragraphs` of every story, whose text and links follow the target's rules `rules`, the
     /// PDF writer `writer`, and the warnings of the reading before it with those of the pass, of
     /// the web settings part (`html_divs`) and of the fonts.
     ///
@@ -1274,10 +1335,10 @@ impl LaidOut {
     /// When the web settings part did not read, as [`web_settings::HtmlDivs::finish`] says.
     fn of(
         mut pass: Pass,
-        (body, styles, (paragraphs, breaks)): (
+        (body, styles, (paragraphs, rules)): (
             &body::Body,
             &Styles,
-            (text_addresses::StoryParagraphs, text_map::BreakTexts),
+            (text_addresses::StoryParagraphs, text_map::TextRules),
         ),
         (html_divs, fonts, writer): (
             web_settings::HtmlDivs<'_>,
@@ -1301,17 +1362,22 @@ impl LaidOut {
         let (lines, turned) = text_map::turned_apart(pass.lines);
         let toc = body.table_of_contents.as_ref();
         let text_blocks = text_blocks::text_blocks(&body.blocks, &lines, (styles, toc));
-        let text_map = TextMap::new(paragraphs, breaks, &lines, turned);
+        let text_map = TextMap::new(paragraphs, rules, &lines, turned);
         let revisions = revisions::resolve(raw_revisions, &text_blocks, &text_map, markup_mode);
         let comments = comments::resolve(raw_comments, &text_blocks, &text_map);
         let list = pass.list;
-        let bookmark_pages = pass.bookmarks.into_iter().collect();
+        let bookmark_pages = pass
+            .bookmarks
+            .into_iter()
+            .map(|(key, page)| (key.into_original(), page))
+            .collect();
         let laid_out = Self {
             text_blocks,
             text_map,
             list,
             lines,
             tables: pass.tables,
+            table_cells: pass.table_cells,
             writer,
             font_records,
             fonts: f_office_fonts::FontDb::default(),
@@ -1319,6 +1385,10 @@ impl LaidOut {
             comments,
             page_numbers: pass.page_numbers,
             bookmark_pages,
+            item_sources: pass.item_sources,
+            languages: pass.languages,
+            figures: pass.figures,
+            language: styles.document_language(),
         };
         Ok(Warned::new(laid_out, warnings))
     }
@@ -2309,13 +2379,21 @@ fn read_footnotes_and_endnotes(
         parts,
         reading,
     )?;
-    // The written separator counts only when the settings list it.
-    let notes = match settings.footnote_separators {
+    // The written separator counts only when the settings list it, and for endnotes only where
+    // the target draws its own separator without the list.
+    let separated = |notes: body::Notes, separators| match separators {
         styles::NoteSeparators::Listed => notes,
         styles::NoteSeparators::Own => {
             notes.with_own_separator(reading.ids, &reading.settings.own_separator_props())
         }
     };
+    let notes = separated(notes, settings.footnote_separators);
+    let endnotes = separated(
+        endnotes,
+        reading
+            .settings
+            .endnote_separators(settings.endnote_separators),
+    );
     // The parts read after the notes check each note reference against them.
     reading.notes = Some(note_setup::ByNoteKind {
         footnotes: notes.ids(),

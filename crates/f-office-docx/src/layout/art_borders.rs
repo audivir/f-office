@@ -110,6 +110,7 @@ pub(super) fn art_items(
             clip: None,
             places: GroupPlaces::Points,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         }));
     }
     missing
@@ -374,6 +375,7 @@ fn push_stroked(items: &mut Vec<Item>, rect: Rect, width: Length) {
         clip: None,
         places,
         opacity: f_office_paint::Opacity::FULL,
+        mask: None,
     }));
 }
 
@@ -394,6 +396,7 @@ fn end_clip(open: &mut Vec<(GroupClip, Vec<Item>)>, items: &mut Vec<Item>) {
             clip: Some(clip),
             places: GroupPlaces::Points,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         }));
     }
 }

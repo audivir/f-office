@@ -10,11 +10,13 @@ use f_office_units::scale::THOUSANDTHS;
 
 use super::Origin;
 use super::aligned_tabs::TabTexts;
+use super::bold_outline::BoldOutline;
 use super::rules;
 use super::shadow_path::{self, DevicePlace};
 use super::shift::{inner_mark_shrink_leading, inner_mark_shrink_trailing};
 use crate::character_class::CharacterClass;
 use crate::grid::{self, Device, Exact, Rounding};
+use crate::item_sources::{Figure, ItemSource, LanguageId, RunRange};
 use crate::layout::floating::Size;
 use crate::layout::horizontal_runs::{self, HorizontalPlace};
 use crate::layout::metafile::PictureCut;
@@ -23,13 +25,16 @@ use crate::layout::{CellGlyphs, Layout, TurnedGlyphs, Within, decisions};
 use crate::lines::{Line, Piece, Placed, Step, is_space, is_trailing_space};
 use crate::params;
 use crate::props::TabKind;
+use crate::text::BoldDrawing;
 use crate::text::{
     DrawnTextFill, Face, FaceIndex, FontSide, HorizontalPart, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
     TextRelief,
 };
 
+mod language_parts;
 mod split;
 
+use language_parts::LanguageParts;
 use split::{SplitEdge, SplitRuns};
 
 /// The visual order of a line's pieces as [`crate::layout::bidi::visual`] produced it, along
@@ -167,12 +172,12 @@ impl Layout<'_> {
         self.step_equation_space(edge_steps, glyph);
     }
 
-    /// Tells the device's steps how `glyph` steps when it is a glyph of an equation's math text
-    /// after another glyph of the equation's run (`Device::in_equation_run`), and keeps in
-    /// `edge_steps` where the glyph stands in the run. A run starts at a glyph of an equation's
-    /// math text after other text, after a space of the equation, at the line's first glyph or
-    /// where the steps start again; the whole dots, a half up, by which its first glyph lies
-    /// from its exact place give the frame of its later glyphs.
+    /// Tells the device's steps how `glyph` steps when it is a glyph of an equation (math text or
+    /// `m:nor`) after another glyph of the equation's run (`Device::in_equation_run`), and keeps
+    /// in `edge_steps` where the glyph stands in the run. A run starts at an equation glyph after
+    /// other text, after a space of the equation, at the line's first glyph or where the steps
+    /// start again; the whole dots, a half up, by which its first glyph lies from its exact place
+    /// give the frame of its later glyphs.
     fn step_equation_run(&self, edge_steps: &mut EdgeGlyphs, glyph: &crate::text::Glyph) {
         if edge_steps.run == EquationRun::First
             && let Some((exact, at)) = edge_steps.edge.last_placed()
@@ -180,7 +185,11 @@ impl Layout<'_> {
             let shift = self.device.count(at - exact, crate::grid::Rounding::HalfUp);
             edge_steps.run = EquationRun::After(self.device.dots(shift));
         }
-        let in_equation = self.drawn_kind(glyph) == DrawnBefore::Equation;
+        let kind = self.drawn_kind(glyph);
+        let in_equation = matches!(
+            kind,
+            DrawnBefore::Equation | DrawnBefore::NormalMath | DrawnBefore::EquationTypedSpace
+        );
         let cur_delimiter = if in_equation {
             self.shaper
                 .faces()
@@ -192,6 +201,16 @@ impl Layout<'_> {
             crate::props::MathDelimiter::None
         };
         let prev_delimiter = std::mem::replace(&mut edge_steps.prev_math_delimiter, cur_delimiter);
+        let prev_phantom_exit = std::mem::replace(
+            &mut edge_steps.prev_phantom_edge,
+            if in_equation {
+                glyph.math_marks.phantom_edge()
+            } else {
+                crate::text::PhantomEdge::None
+            },
+        )
+        .is_exit();
+        let cur_phantom_enter = in_equation && glyph.math_marks.phantom_edge().is_enter();
         let prev_italic = std::mem::replace(
             &mut edge_steps.prev_math_italic,
             if in_equation {
@@ -201,16 +220,29 @@ impl Layout<'_> {
             },
         );
         edge_steps.run = match (in_equation, edge_steps.before, edge_steps.run) {
-            (true, DrawnBefore::Equation, EquationRun::After(shift)) => {
-                let clamp_forward = cur_delimiter == crate::props::MathDelimiter::Open
-                    || prev_delimiter == crate::props::MathDelimiter::Close;
+            (
+                true,
+                DrawnBefore::Equation | DrawnBefore::NormalMath | DrawnBefore::EquationTypedSpace,
+                EquationRun::After(shift),
+            ) => {
+                let entering_typed_space = kind == DrawnBefore::EquationTypedSpace
+                    && edge_steps.before != DrawnBefore::EquationTypedSpace;
+                let leaving_typed_space = kind != DrawnBefore::EquationTypedSpace
+                    && edge_steps.before == DrawnBefore::EquationTypedSpace;
+                let boundary = Self::equation_boundary(
+                    (prev_delimiter, cur_delimiter),
+                    (entering_typed_space, leaving_typed_space),
+                    (cur_phantom_enter, prev_phantom_exit),
+                );
+                let script_lead = edge_steps.take_script_lead();
                 self.device.in_equation_run(
                     &mut edge_steps.edge,
                     crate::grid::EquationRunStep {
                         shift,
                         prev_delimiter: prev_delimiter != crate::props::MathDelimiter::None,
                         prev_italic,
-                        clamp_forward,
+                        boundary,
+                        script_lead,
                     },
                 );
                 EquationRun::After(shift)
@@ -218,6 +250,31 @@ impl Layout<'_> {
             (true, _, _) => EquationRun::First,
             (false, _, _) => EquationRun::Outside,
         };
+    }
+
+    /// Selects the boundary rule for stepping between `prev_delimiter` and `cur_delimiter`
+    /// across typed-space and phantom transitions inside an equation run.
+    fn equation_boundary(
+        (prev_delimiter, cur_delimiter): (crate::props::MathDelimiter, crate::props::MathDelimiter),
+        (entering_typed_space, leaving_typed_space): (bool, bool),
+        (cur_phantom_enter, prev_phantom_exit): (bool, bool),
+    ) -> crate::grid::EquationBoundary {
+        use crate::grid::EquationBoundary;
+        use crate::props::MathDelimiter;
+        if cur_delimiter == MathDelimiter::FuncOpen || cur_phantom_enter {
+            EquationBoundary::SnapExact
+        } else if entering_typed_space {
+            EquationBoundary::ClampOrSnapItalic
+        } else if cur_delimiter.is_open()
+            || prev_delimiter == MathDelimiter::Close
+            || leaving_typed_space
+        {
+            EquationBoundary::ClampForward
+        } else if prev_phantom_exit {
+            EquationBoundary::ClampAfterItalic
+        } else {
+            EquationBoundary::None
+        }
     }
 
     /// Snaps the next glyph to the nearest exact device dot when entering a `w:fitText` span
@@ -229,19 +286,25 @@ impl Layout<'_> {
         edge_steps.fit_text = current;
     }
 
-    /// Tells the device's steps where `glyph` goes when it is the first glyph of an equation's
-    /// math text after spaces of the equation (`Device::after_equation_spaces`) or after other
-    /// text (`Device::after_text`), and keeps in `edge_steps` what `glyph` is.
+    /// Tells the device's steps where `glyph` goes when it is the first glyph of an equation
+    /// (math text or `m:nor`) after spaces of the equation (`Device::after_equation_spaces`) or
+    /// after other text (`Device::after_text`), and keeps in `edge_steps` what `glyph` is.
     fn step_equation_space(&self, edge_steps: &mut EdgeGlyphs, glyph: &crate::text::Glyph) {
         let drawn = self.drawn_kind(glyph);
         let edge = &mut edge_steps.edge;
         match (std::mem::replace(&mut edge_steps.before, drawn), drawn) {
-            (DrawnBefore::EquationSpace, DrawnBefore::Equation) => {
+            (
+                DrawnBefore::EquationAutoSpace,
+                DrawnBefore::Equation | DrawnBefore::NormalMath | DrawnBefore::EquationTypedSpace,
+            ) => {
                 self.device.after_equation_spaces(edge);
             }
             (
                 DrawnBefore::Text | DrawnBefore::Nothing,
-                DrawnBefore::Equation | DrawnBefore::EquationSpace,
+                DrawnBefore::Equation
+                | DrawnBefore::EquationAutoSpace
+                | DrawnBefore::EquationTypedSpace
+                | DrawnBefore::NormalMath,
             ) => {
                 edge_steps.equation = self.device.after_text(edge).map(|before| EquationSteps {
                     before,
@@ -252,11 +315,16 @@ impl Layout<'_> {
         }
     }
 
-    /// What `glyph` is for the steps around an equation: a glyph of an equation's math text, a
-    /// space of it, normal text (`m:nor`) inside an equation, or other text outside an equation.
+    /// What `glyph` is for the steps around an equation: a glyph of an equation's math text, an
+    /// automatic or typed breakable space of it, normal text (`m:nor`) inside an equation, or
+    /// other text outside an equation.
     fn drawn_kind(&self, glyph: &crate::text::Glyph) -> DrawnBefore {
         let math = self.shaper.faces().get(glyph.face).map(|face| face.math);
-        DrawnBefore::of(math, glyph.ch.is_whitespace())
+        DrawnBefore::of(
+            math,
+            glyph.ch.is_whitespace(),
+            glyph.equation_text == crate::text::EquationText::TypedSpace,
+        )
     }
 
     /// Ends the equation that the steps go across as one piece of whole dots
@@ -271,7 +339,10 @@ impl Layout<'_> {
         edge_steps.note_equation_start();
         if matches!(
             edge_steps.before,
-            DrawnBefore::Equation | DrawnBefore::EquationSpace | DrawnBefore::NormalMath
+            DrawnBefore::Equation
+                | DrawnBefore::EquationAutoSpace
+                | DrawnBefore::EquationTypedSpace
+                | DrawnBefore::NormalMath
         ) && self.drawn_kind(glyph) == DrawnBefore::Text
         {
             edge_steps.end_equation(&self.device, x);
@@ -310,109 +381,172 @@ impl Layout<'_> {
         self.east_asian_axis = self.east_asian_axis(line);
         // A run's fill and lines span the glyphs before the spaces at the line's visual end.
         let spanned = line.written();
-        let (mut run, mut drawn): (Option<RunBuilder>, Option<Drawn>) = (None, None);
-        let mut objects = grid::TextObjects::default();
+        let (run, drawn): (Option<RunBuilder>, Option<Drawn>) = (None, None);
+        let objects = grid::TextObjects::default();
         let mut edge_steps = self.edge_glyphs_for_line(line, order, origin, tabs);
-        let (mut steps, mut parts) = (Steps::default(), LigatureParts::default());
+        let (steps, parts) = (Steps::default(), LigatureParts::default());
         let departures = self.width_departures(line, order, origin.space_extra);
         let exact = self.line_exact_places(line, order, origin, &departures);
-        let mut line_marks = self.open_line_marks(line, &exact, origin);
+        let line_marks = self.open_line_marks(line, &exact, origin);
         edge_steps.left_ends = self.left_end_spaces(line, (order, &exact), origin, &edge_steps);
         let trailing = self.trailing_space(line, (&exact, rtl), origin);
         let stretches = self.right_to_left_stretches(line, &exact, order, origin.mark);
-        let mut device_stretches =
+        let device_stretches =
             self.ltr_device_stretches(line, order, origin, &exact, (&edge_steps, &stretches));
         let marks = self.object_marks(line, (rtl, &stretches), origin, &edge_steps);
-        let mut stretches = stretches.into_iter().peekable();
-        let mut from_right = RightToLeftPlaces::of(line.placed.len());
+        let stretches = stretches.into_iter().peekable();
+        let from_right = RightToLeftPlaces::of(line.placed.len());
         self.glyph_places.clear();
         // Whether the glyph before lies in right-to-left text, and whether it starts a run or
         // a piece of the text.
-        let mut before: Option<(bool, bool)> = None;
+        let before: Option<(bool, bool)> = None;
         // A run that waits for the place of the next run's first glyph ([`Self::end_run`]).
         let to_next = decisions::run_marks_follow_steps(&self.context.quirks, rtl.contains(&true));
-        let mut ended_before: Option<RunBuilder> = None;
+        let ended_before: Option<RunBuilder> = None;
+        let ctx = LineEmitCtx {
+            line,
+            order,
+            origin,
+            exact: exact.as_slice(),
+            written,
+            spanned,
+            to_next,
+            trailing,
+            marks: &marks,
+        };
+        let mut st = LineEmitState {
+            edge_steps,
+            steps,
+            objects,
+            device_stretches,
+            stretches,
+            from_right,
+            parts,
+            run,
+            drawn,
+            line_marks,
+            before,
+            ended_before,
+        };
         for (index, (placed, &(x, stretch))) in line.placed.iter().zip(&exact).enumerate() {
-            device_stretches.note_piece(&placed.piece);
-            let adjusted = origin.space_extra != Length::ZERO
-                && order.is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO);
-            steps.piece(placed, adjusted);
-            let Some(glyph) = self.emit_piece_prefix(
-                (index, placed, x),
-                origin,
-                (&mut edge_steps, &mut steps, &mut objects),
-                (&mut run, &mut drawn, &mut line_marks),
-            ) else {
-                continue;
-            };
-            edge_steps.at_label(glyph.label, run.as_mut());
-            let in_rtl = rtl.get(index) == Some(&true);
-            if parts.take(&glyph, in_rtl, run.as_mut()) {
-                continue;
-            }
-            let marks_of = (&mut edge_steps, &mut line_marks, &mut ended_before);
-            let ends = (&glyph, in_rtl, to_next && index < spanned);
-            if self.end_run(&mut run, ends, origin, marks_of) {
-                drawn = None;
-            }
-            let (size, em, stand_in) = self.face_numbers(&glyph);
-            // quirk: GridAdvances (src/quirks.rs), whose variant the device carries.
-            // In a face that stands in for the named font, a size off the grid keeps its exact
-            // places: there Word's places drift from the exact ones in a way that is still open.
-            let off_grid = self.device.snap(size) != size;
-            let text_start = self.starts_text(&glyph, origin.text_from);
-            let right_to_left = edge_steps.numbers.is_some() && in_rtl;
-            let starts = run.is_none() || visual_start(text_start, right_to_left, before);
-            before = Some((right_to_left, text_start));
-            marks.tell(index, &mut objects, &mut edge_steps.objects);
-            self.step_equation_end(&mut edge_steps, &glyph, x);
-            // The writer starts each text object at its first glyph's exact place.
-            if self.starts_object(&mut objects, &mut steps, &glyph, (starts, run.is_none())) {
-                drawn = None;
-            }
-            if let Some(stretch) =
-                stretches.next_if(|s| s.glyphs.first().is_some_and(|g| g.piece == index))
-            {
-                edge_steps.place_stretch(&self.device, &stretch, &mut from_right);
-            }
-            let previous = drawn.filter(|_| !stand_in || !off_grid);
-            let stepped = edge_steps.numbers.is_some() && from_right.place(index).is_none();
-            let pdf_steps = drawn_x(&self.device, previous, (x, placed.advance), (size, em));
-            let at = self.place_line_glyph(
-                (line, origin, index, placed, &glyph),
-                (x, size, stretch, starts, &marks, right_to_left),
-                (
-                    &mut edge_steps,
-                    &mut steps,
-                    &mut device_stretches,
-                    &from_right,
-                    trailing,
-                    &parts,
-                ),
-                run.as_mut(),
-                pdf_steps.at,
-            );
-            let next = (line, exact.as_slice(), index, at);
-            self.flush_to_step(ended_before.take(), next, origin, &mut line_marks);
-            let records = edge_steps.records(stepped, from_right.take_check(index));
-            drawn = Some(Drawn { at, ..pdf_steps });
-            if stepped {
-                steps.placed(edge_steps.edge.started(), glyph.ch.is_whitespace());
-            }
-            steps.glyph(&glyph, (x, at), records);
-            self.write_glyph(
-                (line, index, placed, &glyph),
-                (at, size, right_to_left),
-                (index >= written, index >= spanned),
-                (&mut run, &mut parts, &mut edge_steps),
-            );
-            let split = ((&glyph, in_rtl), (at, placed.advance));
-            self.note_split(split, &mut run, origin, (&mut edge_steps, &mut line_marks));
+            self.emit_placed_piece(&ctx, &mut st, (index, placed, x, stretch));
         }
-        let close = (steps, edge_steps, line_marks);
-        let closed = self.close_line(line, &exact, run, close, origin, written);
+        let close = (st.steps, st.edge_steps, st.line_marks);
+        let closed = self.close_line(line, &exact, st.run, close, origin, written);
         self.east_asian_axis = None;
         closed
+    }
+
+    /// Emits one placed piece of a line, stepping unshown `m:phant` glyphs without drawing ink.
+    fn emit_placed_piece(
+        &mut self,
+        ctx: &LineEmitCtx<'_>,
+        st: &mut LineEmitState,
+        (index, placed, x, stretch): (usize, &Placed, Length, Length),
+    ) {
+        let rtl = ctx.order.rtl;
+        st.device_stretches.note_piece(&placed.piece);
+        let adjusted = ctx.origin.space_extra != Length::ZERO
+            && ctx
+                .order
+                .is_adjusted(&placed.piece, index, ctx.origin.space_extra < Length::ZERO);
+        st.steps.piece(placed, adjusted);
+        let st_next = (
+            &mut st.edge_steps,
+            &mut st.steps,
+            &mut st.objects,
+            &mut st.device_stretches,
+        );
+        let ro_next = (&st.from_right, ctx.trailing, &st.parts, ctx.marks);
+        let out_next = (&mut st.run, &mut st.drawn, &mut st.line_marks);
+        let Some(glyph) = self.next_drawn_glyph(
+            (ctx.line, ctx.origin, index, placed, x, stretch),
+            st_next,
+            ro_next,
+            out_next,
+        ) else {
+            return;
+        };
+        st.edge_steps.at_label(glyph.label, st.run.as_mut());
+        let in_rtl = rtl.get(index) == Some(&true);
+        if st.parts.take(&glyph, in_rtl, st.run.as_mut()) {
+            return;
+        }
+        let marks_of = (&mut st.edge_steps, &mut st.line_marks, &mut st.ended_before);
+        let ends = (&glyph, in_rtl, ctx.to_next && index < ctx.spanned);
+        if self.end_run(&mut st.run, ends, ctx.origin, marks_of) {
+            st.drawn = None;
+        }
+        let (size, em, stand_in) = self.face_numbers(&glyph);
+        // quirk: GridAdvances (src/quirks.rs), whose variant the device carries.
+        // In a face that stands in for the named font, a size off the grid keeps its exact places.
+        let off_grid = self.device.snap(size) != size;
+        let text_start = self.starts_text(&glyph, ctx.origin.text_from);
+        let right_to_left = st.edge_steps.numbers.is_some() && in_rtl;
+        // The writer ends a text object where the language of the text changes.
+        let starts = (st.run.as_ref())
+            .is_none_or(|run| run.languages.changes(glyph.place.language))
+            || visual_start(text_start, right_to_left, st.before);
+        st.before = Some((right_to_left, text_start));
+        ctx.marks
+            .tell(index, &mut st.objects, &mut st.edge_steps.objects);
+        self.step_equation_end(&mut st.edge_steps, &glyph, x);
+        let first_in_run = (starts, st.run.is_none());
+        if self.starts_object(&mut st.objects, &mut st.steps, &glyph, first_in_run) {
+            st.drawn = None;
+        }
+        if let Some(s) = st
+            .stretches
+            .next_if(|s| s.glyphs.first().is_some_and(|g| g.piece == index))
+        {
+            st.edge_steps
+                .place_stretch(&self.device, &s, &mut st.from_right);
+        }
+        let previous = st.drawn.filter(|_| !stand_in || !off_grid);
+        let stepped = st.edge_steps.numbers.is_some() && st.from_right.place(index).is_none();
+        let pdf_steps = drawn_x(&self.device, previous, (x, placed.advance), (size, em));
+        let place_ctx = (ctx.line, ctx.origin, index, placed, &glyph);
+        let place_flags = (x, size, stretch, starts, ctx.marks, right_to_left);
+        let place_st = (
+            &mut st.edge_steps,
+            &mut st.steps,
+            &mut st.device_stretches,
+            &st.from_right,
+            ctx.trailing,
+            &st.parts,
+        );
+        let at = self.place_line_glyph(
+            place_ctx,
+            place_flags,
+            place_st,
+            st.run.as_mut(),
+            pdf_steps.at,
+        );
+        let flags = (index >= ctx.written, index >= ctx.spanned);
+        let info = (
+            x,
+            at,
+            size,
+            in_rtl,
+            right_to_left,
+            stepped,
+            pdf_steps,
+            flags,
+        );
+        let fin_st = (
+            &mut st.edge_steps,
+            &mut st.steps,
+            &mut st.parts,
+            &mut st.run,
+            &mut st.drawn,
+            &mut st.line_marks,
+        );
+        self.finish_drawn_glyph(
+            (ctx.line, ctx.exact, ctx.origin, index, placed, &glyph),
+            info,
+            (st.from_right.take_check(index), st.ended_before.take()),
+            fin_st,
+        );
     }
 
     /// Ends `run` before `glyph`, which lies in text that reads from the right when `in_rtl`,
@@ -468,6 +602,15 @@ impl Layout<'_> {
         }
     }
 
+    /// Whether `placed` ends an active equation span before the piece is handled.
+    fn ends_equation_at(placed: &Placed, edge_steps: &EdgeGlyphs) -> bool {
+        let keeps_script_cursor = matches!(edge_steps.script_shift, ScriptShiftState::Pending(_))
+            && matches!(placed.piece, Piece::Shift(_));
+        placed.advance != Length::ZERO
+            && !matches!(placed.piece, Piece::Glyph(_))
+            && !keeps_script_cursor
+    }
+
     /// Handles tabs, inline objects, rules, and non-glyph gaps for `placed` at `(index, x)`,
     /// returning `Some(glyph)` when the piece is a drawn glyph that the caller should emit.
     fn emit_piece_prefix(
@@ -481,7 +624,7 @@ impl Layout<'_> {
             &mut rules::LineMarks,
         ),
     ) -> Option<crate::text::Glyph> {
-        if placed.advance != Length::ZERO && !matches!(placed.piece, Piece::Glyph(_)) {
+        if Self::ends_equation_at(placed, edge_steps) {
             edge_steps.note_equation_start();
             edge_steps.end_equation(&self.device, x);
         }
@@ -493,22 +636,33 @@ impl Layout<'_> {
             line_marks,
         );
         let glyph = self.drawn_glyph(&placed.piece);
+        let is_hidden_phantom = self.hidden_phantom_glyph(&placed.piece).is_some();
         if glyph.is_none() && !handled_tab && placed.advance != Length::ZERO {
             if run.is_some() {
                 edge_steps.finish(run.as_mut());
             }
             self.flush_at_text_end(run.take(), origin, (edge_steps, line_marks));
-            if !matches!(placed.piece, Piece::Object { .. }) {
-                line_marks.break_all();
+            match placed.piece {
+                Piece::Object { .. } => {}
+                Piece::BorderPad(_) => {
+                    // Keep the character border open across its closing pad before trailing
+                    // spaces so `w:ulTrailSpace` extends the same box over them; distinct
+                    // borders or unbordered runs still break it.
+                    line_marks.break_background();
+                    line_marks.break_underline();
+                }
+                _ => line_marks.break_all(),
             }
         }
         self.draw_object_and_lines(&placed.piece, x, origin, edge_steps, line_marks);
-        if glyph.is_none() {
+        if glyph.is_none() && !is_hidden_phantom {
             edge_steps.note_object_start(&self.device, (index, placed, x));
             *drawn = None;
             objects.restart();
             let step = self.object_step(placed);
             edge_steps.gap(&self.device, (index, placed, origin), step, run.as_mut());
+        } else if is_hidden_phantom {
+            objects.restart();
         }
         glyph
     }
@@ -556,6 +710,8 @@ impl Layout<'_> {
         }
         .or_else(|| self.check_box_end(line, exact, written));
         steps.drawn.edges = piece_edges(line, exact, std::mem::take(&mut self.glyph_places));
+        steps.drawn.link_edges = decisions::link_box_pad(&self.context.quirks)
+            .map_or_else(Vec::new, |pad| piece_link_edges(line, exact, pad));
         (steps.drawn, end, edge_steps.tabs)
     }
 
@@ -620,6 +776,7 @@ impl Layout<'_> {
             split: (edge_steps.split.take_left(), None),
             ..RunBuilder::new(glyph.face)
         });
+        builder.note_language(glyph.place.language);
         edge_steps
             .left_ends
             .write_before(index, (line, placed), builder);
@@ -649,6 +806,8 @@ impl Layout<'_> {
             None => {}
         }
         let id = self.shaper.drawn_id(glyph).0;
+        builder.note_label(glyph.label);
+        builder.note_run(glyph.place.run);
         if blank_mark {
             builder.push_with_text((glyph.ch, ' ', id, Some(index)), at, placed, trailing);
         } else {
@@ -747,7 +906,8 @@ impl Layout<'_> {
         let doubled_pitch = glyph.grid_pitch != Length::ZERO
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
             && !glyph.punctuation_half.is_shortened()
-            && self.shaper.is_full_width_cell(glyph);
+            && self.shaper.is_full_width_cell(glyph)
+            && !self.shaper.takes_half_cell(glyph);
         let extra = extra.with_cell_sides((glyph.cell_lead, glyph.cell_trail));
         if doubled_pitch {
             extra.with_doubled_grid_pitch(glyph.grid_pitch)
@@ -985,7 +1145,7 @@ impl Layout<'_> {
             &mut Steps,
             &mut DeviceStretchCursor,
             &RightToLeftPlaces,
-            Option<(usize, TrailingSpace)>,
+            Option<(usize, TrailingEnd)>,
             &LigatureParts,
         ),
         run: Option<&mut RunBuilder>,
@@ -1190,50 +1350,90 @@ impl Layout<'_> {
         }
     }
 
-    /// The index of the line's last visible piece and the space after it, by which the device
-    /// draws that piece's glyph (`AlignedEnds::OnDots`, or
-    /// `SpacedLastGlyph::EdgeLimit` after stretched spaces): on a target with one of those
-    /// variants, on a filled justified line of left-to-right text, where a drawn space follows
-    /// the last visible glyph (whether or not it carries character spacing). `exact` holds the
-    /// exact places of the line's pieces, and `rtl` says for each whether it lies in
-    /// right-to-left text. What comes right before the glyph decides which rule moves it
-    /// ([`Steps::trailing`]).
+    /// The index of the line's last visible piece and what moves its glyph at the line's right
+    /// edge: either the trailing space after it (`AlignedEnds::OnDots`, or
+    /// `SpacedLastGlyph::EdgeLimit` after stretched spaces) on a filled justified line with
+    /// stretched spaces, or the line's snapped right edge dot (`AlignedEnds::OnDots`) on a filled
+    /// justified East Asian line without stretched spaces. `exact` holds the exact places of the
+    /// line's pieces, and `rtl` says for each whether it lies in right-to-left text. What comes
+    /// right before the glyph decides which rule moves it ([`Steps::trailing`]).
     fn trailing_space(
         &self,
         line: &Line,
         (exact, rtl): (&[(Length, Length)], &[bool]),
         origin: &Origin,
-    ) -> Option<(usize, TrailingSpace)> {
-        let justified = origin.space_extra != Length::ZERO
-            && origin.right_to_left.is_none()
+    ) -> Option<(usize, TrailingEnd)> {
+        let ltr_justified = origin.right_to_left.is_none()
             && origin.narrowing.is_none()
             && origin.line_steps != super::LineSteps::WordStartsDeviceSpaces;
-        let index = self
-            .device
-            .last_glyph_to_move(line.last_visible())
-            .filter(|_| justified)?;
         let in_rtl = |at: usize| rtl.get(at) == Some(&true);
-        let last = line
-            .placed
-            .get(index)
-            .filter(|_| !in_rtl(index) && !in_rtl(index + 1))?;
+        if origin.space_extra != Length::ZERO {
+            let index = self
+                .device
+                .last_glyph_to_move(line.last_visible())
+                .filter(|_| ltr_justified)?;
+            let last = line
+                .placed
+                .get(index)
+                .filter(|_| !in_rtl(index) && !in_rtl(index + 1))?;
+            self.drawn_glyph(&last.piece)?;
+            let next = line.placed.get(index + 1).filter(|p| is_space(&p.piece))?;
+            let space = self.drawn_glyph(&next.piece).filter(|space| !space.part)?;
+            let &(x, _) = exact.get(index + 1)?;
+            let step = self.device_step(&space, self.size_of(&space));
+            return Some((
+                index,
+                TrailingEnd::Space(TrailingSpace {
+                    x,
+                    end: x + origin.space_rest + (line.fit_width() - line.width()),
+                    edge: origin.edge,
+                    advance: next.advance,
+                    spacing: space.spacing,
+                    grid_pitch: space.grid_pitch,
+                    step,
+                }),
+            ));
+        }
+        let east_asian_filled = origin.gap_extra.width > Length::ZERO
+            || (origin.alignment == super::OriginAlignment::Justified
+                && !origin.mark_shrink.is_zero());
+        if !ltr_justified
+            || !self.device.aligns_on_dots()
+            || !east_asian_filled
+            || origin.gap_extra.shares_thai_gaps()
+        {
+            return None;
+        }
+        let index = line.last_visible()?;
+        let last = line.placed.get(index).filter(|_| !in_rtl(index))?;
         self.drawn_glyph(&last.piece)?;
-        let next = line.placed.get(index + 1).filter(|p| is_space(&p.piece))?;
-        let space = self.drawn_glyph(&next.piece).filter(|space| !space.part)?;
-        let &(x, _) = exact.get(index + 1)?;
-        let step = self.device_step(&space, self.size_of(&space));
-        Some((
-            index,
-            TrailingSpace {
-                x,
-                end: x + origin.space_rest + (line.fit_width() - line.width()),
-                edge: origin.edge,
-                advance: next.advance,
-                spacing: space.spacing,
-                grid_pitch: space.grid_pitch,
-                step,
-            },
-        ))
+        let end = origin.room_right - origin.grid_shift;
+        let end_dot = origin.edge + self.device.snap(self.device.line_start(end - origin.edge));
+        let hang = Self::east_asian_end_hang(
+            line.hung,
+            last.advance,
+            super::end_mark_blank(line, self.mark_sides()),
+            origin.x + line.fit_width() - end,
+        );
+        Some((index, TrailingEnd::EastAsianEnd(end_dot + hang)))
+    }
+
+    /// How much of the final glyph's advance hangs past the line's room on a justified East Asian
+    /// line: the full advance when the line already hangs or overflows past the mark's blank right
+    /// half, the blank right half when only that half overflows, and zero otherwise.
+    const fn east_asian_end_hang(
+        hung: bool,
+        advance: Length,
+        blank: Length,
+        over: Length,
+    ) -> Length {
+        if hung || (blank.units() > 0 && over.units() > blank.units()) {
+            advance
+        } else if blank.units() > 0 && over.units() > 0 {
+            blank
+        } else {
+            Length::ZERO
+        }
     }
 
     /// The spaces at the end of `line`, of a right-to-left paragraph drawn from `origin`, that
@@ -1448,6 +1648,7 @@ impl Layout<'_> {
                             side: self.device.writer_side(glyph.side),
                             right_to_left,
                             text_start: self.starts_text(&glyph, origin.text_from),
+                            language: glyph.place.language,
                             equation: self.writer_equation_kind(&glyph),
                             off: (self.device).object_per_glyph(
                                 glyph.offset.1,
@@ -1622,6 +1823,153 @@ impl Layout<'_> {
         started
     }
 
+    /// Flushes waiting run marks, records stepping results, writes `glyph`, and notes splits.
+    fn finish_drawn_glyph(
+        &mut self,
+        (line, exact, origin, index, placed, glyph): (
+            &Line,
+            &[(Length, Length)],
+            &Origin,
+            usize,
+            &Placed,
+            &crate::text::Glyph,
+        ),
+        (x, at, size, in_rtl, right_to_left, stepped, pdf_steps, flags): (
+            Length,
+            Length,
+            Length,
+            bool,
+            bool,
+            bool,
+            Drawn,
+            (bool, bool),
+        ),
+        (check, ended_before): (Option<grid::EdgeCheck>, Option<RunBuilder>),
+        (edge_steps, steps, parts, run, drawn, line_marks): (
+            &mut EdgeGlyphs,
+            &mut Steps,
+            &mut LigatureParts,
+            &mut Option<RunBuilder>,
+            &mut Option<Drawn>,
+            &mut rules::LineMarks,
+        ),
+    ) {
+        self.flush_to_step(ended_before, (line, exact, index, at), origin, line_marks);
+        let records = edge_steps.records(stepped, check);
+        *drawn = Some(Drawn { at, ..pdf_steps });
+        if stepped {
+            steps.placed(edge_steps.edge.started(), glyph.ch.is_whitespace());
+        }
+        steps.glyph(glyph, (x, at), records);
+        self.write_glyph(
+            (line, index, placed, glyph),
+            (at, size, right_to_left),
+            flags,
+            (run, parts, edge_steps),
+        );
+        let split = ((glyph, in_rtl), (at, placed.advance));
+        self.note_split(split, run, origin, (edge_steps, line_marks));
+    }
+
+    /// Emits any non-glyph prefix for `placed`, stepping unshown `m:phant` glyphs without ink,
+    /// and returns `Some(glyph)` when the piece should be drawn.
+    fn next_drawn_glyph(
+        &mut self,
+        (line, origin, index, placed, x, stretch): (&Line, &Origin, usize, &Placed, Length, Length),
+        (edge_steps, steps, objects, device_stretches): (
+            &mut EdgeGlyphs,
+            &mut Steps,
+            &mut grid::TextObjects,
+            &mut DeviceStretchCursor,
+        ),
+        (from_right, trailing, parts, marks): (
+            &RightToLeftPlaces,
+            Option<(usize, TrailingEnd)>,
+            &LigatureParts,
+            &ObjectMarks,
+        ),
+        (run, drawn, line_marks): (
+            &mut Option<RunBuilder>,
+            &mut Option<Drawn>,
+            &mut rules::LineMarks,
+        ),
+    ) -> Option<crate::text::Glyph> {
+        if let Some(glyph) = self.emit_piece_prefix(
+            (index, placed, x),
+            origin,
+            (edge_steps, steps, objects),
+            (run, drawn, line_marks),
+        ) {
+            return Some(glyph);
+        }
+        self.step_hidden_phantom(
+            (line, origin, index, placed, x, stretch),
+            marks,
+            (
+                edge_steps,
+                steps,
+                device_stretches,
+                from_right,
+                trailing,
+                parts,
+            ),
+        );
+        None
+    }
+
+    /// Steps an unshown `m:phant` glyph through device edge tracking without emitting ink.
+    fn step_hidden_phantom(
+        &self,
+        (line, origin, index, placed, x, stretch): (&Line, &Origin, usize, &Placed, Length, Length),
+        marks: &ObjectMarks,
+        (edge_steps, steps, device_stretches, from_right, trailing, parts): (
+            &mut EdgeGlyphs,
+            &mut Steps,
+            &mut DeviceStretchCursor,
+            &RightToLeftPlaces,
+            Option<(usize, TrailingEnd)>,
+            &LigatureParts,
+        ),
+    ) {
+        let Some(phantom) = self.hidden_phantom_glyph(&placed.piece) else {
+            return;
+        };
+        let (size, _, _) = self.face_numbers(&phantom);
+        self.step_equation_end(edge_steps, &phantom, x);
+        self.place_line_glyph(
+            (line, origin, index, placed, &phantom),
+            (x, size, stretch, false, marks, false),
+            (
+                edge_steps,
+                steps,
+                device_stretches,
+                from_right,
+                trailing,
+                parts,
+            ),
+            None,
+            x,
+        );
+    }
+
+    /// The glyph of a piece, when it belongs to an unshown equation phantom (`m:phant` with
+    /// `m:show` off): the line draws no ink for it, yet still steps its device edge as Word does.
+    /// Empty-slot placeholders (`PhantomEdge::None`) are excluded.
+    fn hidden_phantom_glyph(&self, piece: &Piece) -> Option<crate::text::Glyph> {
+        let Piece::Glyph(glyph) = *piece else {
+            return None;
+        };
+        if !glyph.math_marks.phantom_edge().in_phantom() {
+            return None;
+        }
+        let phantom = self
+            .shaper
+            .faces()
+            .get(glyph.face)
+            .is_some_and(|face| face.math.phantom);
+        phantom.then_some(glyph)
+    }
+
     /// The glyph of a piece, when the line draws it. The text of a phantom of an equation that
     /// is not shown takes its room and draws nothing.
     fn drawn_glyph(&self, piece: &Piece) -> Option<crate::text::Glyph> {
@@ -1645,6 +1993,7 @@ impl Layout<'_> {
             raised,
             picture: Some(index),
             run_face,
+            label,
             ..
         } = *piece
         else {
@@ -1708,6 +2057,7 @@ impl Layout<'_> {
             && box_cut.is_none()
             && !in_cell
             && decisions::inline_picture_cut(&self.context.quirks, || Some(())).is_some();
+        let shown = self.show_figure(picture.figure().filter(|_| !label));
         let base = self.items.len();
         let (items, pending) = match upright {
             Some(turn) => (
@@ -1743,9 +2093,21 @@ impl Layout<'_> {
         } else {
             self.items.extend(items);
         }
+        if let Some(shown) = shown {
+            self.items.set_source(shown);
+        }
         if let Some(clip) = pending {
             self.items.push_paragraph_picture(clip);
         }
+    }
+
+    /// Makes the items that come next show the figure `figure` of the paragraph whose items
+    /// the layout adds, when there is one and the items are a paragraph's, and gives the item
+    /// source that it replaces, which the caller sets back after the figure's items.
+    fn show_figure(&mut self, figure: Option<Figure>) -> Option<ItemSource> {
+        let figure = figure.filter(|_| self.items.shows_paragraph())?;
+        let id = self.output.add_figure(figure)?;
+        Some(self.items.show_figure(id))
     }
 
     /// Builds a deferred paragraph-band clip (plus optional multi-column gutter forwarding) for a
@@ -1979,7 +2341,13 @@ impl Layout<'_> {
                 }
                 return;
             }
-            Piece::Shift(_) | Piece::Diagonal { .. } | Piece::Strut(_) => return,
+            Piece::Shift(_)
+            | Piece::ScriptPart(_)
+            | Piece::Diagonal { .. }
+            | Piece::Strut(_)
+            | Piece::MathStrut(_) => {
+                return;
+            }
             _ => {
                 self.flush_outer_equation_mark(active, band, marks);
                 return;
@@ -2063,6 +2431,7 @@ impl Layout<'_> {
                     id,
                     border,
                     span: (mark.start, mark.end),
+                    has_visible: true,
                     top: band.0,
                     bottom: band.1,
                     horiz_pad,
@@ -2276,9 +2645,13 @@ impl Layout<'_> {
             (exact_x + drawing.left, top, size)
         };
         let items = self.draw_sized((&drawing.shape, size), left, top);
+        let shown = self.show_figure(drawing.shape.figure());
         match self.chart_drawn_bounds((&drawing.shape, size), left, top) {
             Some(bounds) if self.cuts_inline_chart() => self.inline_chart(items, bounds),
             _ => self.items.extend(items),
+        }
+        if let Some(shown) = shown {
+            self.items.set_source(shown);
         }
     }
 
@@ -2303,6 +2676,7 @@ impl Layout<'_> {
             clip: None,
             places: GroupPlaces::Page,
             opacity: f_office_paint::Opacity::FULL,
+            mask: None,
         }));
         self.items
             .push_paragraph_picture(crate::layout::page_items::ParagraphPictureClip {
@@ -2489,6 +2863,12 @@ impl Layout<'_> {
             return;
         };
         run.step_edges.0 = origin.lead_end;
+        // A run of the label alone shows that part of its paragraph, and any other run the
+        // characters of its paragraph's runs; its fills and lines show the language that its
+        // text starts with, and its glyphs each their own.
+        let label = run.shows_label_alone();
+        let shown = (self.items).show_part(label, (run.runs, run.languages.first_language()));
+        let languages = std::mem::take(&mut run.languages);
         // On a centered line whose pieces' middles lie on one line, each run moves to its
         // face's place, in whole dots of the device.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -2526,6 +2906,8 @@ impl Layout<'_> {
         if let Some((places, size, turn)) = outline_inputs.as_ref() {
             self.emit_run_effects(&face, (*size, *turn), baseline, places);
         }
+        let bold_outline = (face.bold_drawing == BoldDrawing::TextToo)
+            .then(|| BoldOutline::of(self.device.snap(face.size)));
         let (filled, emit_glyphs) =
             self.emit_special_text_fill(&face, span, baseline, outline_inputs.as_ref());
         if face.outline_path_fill.is_some() {
@@ -2542,12 +2924,65 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            let emphasis_marks = face.emphasis.map_or_default(|em| {
-                build_emphasis_marks(&self.device, &face, em, &glyphs, &advances)
-            });
-            self.emit_glyph_run(&face, glyphs, &horizontal, &upright_places, pushed);
+            let emphasis_marks = face
+                .emphasis
+                .map_or_default(|em| self.build_emphasis_marks(&face, em, &glyphs, &advances));
+            // A horizontal run that stands upright is drawn as a whole.
+            let languages = if horizontal.is_empty() {
+                languages
+            } else {
+                LanguageParts::default()
+            };
+            self.emit_languages(
+                &face,
+                glyphs,
+                (&languages, label, shown),
+                (&horizontal, &upright_places, pushed, bold_outline),
+            );
             self.items.extend(emphasis_marks);
         }
+        self.items.set_source(shown);
+    }
+
+    /// Emits `glyphs`, the finished glyphs of a run of `face`, as an item for each of their
+    /// parts in one language that `languages` holds ([`LanguageParts::cut`]), as the writer ends
+    /// a text object where the language of the text changes: each shows the characters of its
+    /// part in its language, or the label of their paragraph alone where `label` holds, as a part
+    /// of `outside`, the item source outside the run. A run that stays whole keeps the source
+    /// that the layout set for it, and so do the items after it. Each item is drawn with
+    /// `horizontal`, its glyphs' places of `upright_places`, `pushed` and `bold_outline`
+    /// ([`Self::emit_glyph_run`]).
+    fn emit_languages(
+        &mut self,
+        face: &Face,
+        glyphs: GlyphRun,
+        (languages, label, outside): (&LanguageParts, bool, ItemSource),
+        (horizontal, upright_places, pushed, bold_outline): (
+            &[HorizontalPlace],
+            &[Length],
+            Length,
+            Option<BoldOutline>,
+        ),
+    ) {
+        let whole = self.items.set_source(outside);
+        for piece in languages.cut(glyphs) {
+            let upright = if let Some(part) = piece.part {
+                self.items.show_part(label, (part.runs, part.language));
+                upright_places.get(piece.glyphs).unwrap_or_default()
+            } else {
+                self.items.set_source(whole);
+                upright_places
+            };
+            let runs = match bold_outline {
+                Some(form) => form.runs(piece.run, face),
+                None => vec![piece.run],
+            };
+            for run in runs {
+                self.emit_glyph_run(face, run, horizontal, upright, pushed);
+            }
+            self.items.set_source(outside);
+        }
+        self.items.set_source(whole);
     }
 
     /// Emits a finished glyph run onto the page, handling turned frames, color emoji expansion,
@@ -2627,6 +3062,7 @@ impl Layout<'_> {
                 clip: None,
                 places: GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             }));
         } else {
             self.items.extend(items);
@@ -2653,7 +3089,11 @@ impl Layout<'_> {
         let fonts = self.shaper.fonts();
         let quirks = &self.context.quirks;
         let device = &self.device;
-        let across = decisions::upright_across(quirks, device, (glyphs.size, axis));
+        let middle = fonts.ideograph_frame(face.font).map(|(bottom, top)| {
+            face.scale(i64::from(bottom) + i64::from(top))
+                .div_toward_zero(2)
+        });
+        let across = decisions::upright_across(quirks, device, (glyphs.size, axis, middle));
         let shift = kind.shift();
         upright_east_asian(glyphs, across, turn, |glyph, index| {
             let drawn = decisions::upright_form(quirks, fonts, (face.font, glyph.id));
@@ -2712,6 +3152,56 @@ impl Layout<'_> {
         }
     }
 
+    /// The horizontal span of `run`'s character border together with whether the run carries any
+    /// non-trailing glyph: `run.span()` when trailing-space marking is off, or extended over
+    /// trailing spaces (`run.lined_span()`) up to `origin.room_right - horiz_pad` when
+    /// `w:ulTrailSpace` is active on the target ([`decisions::trailing_space_underline`]).
+    fn run_border_span(
+        &self,
+        run: &RunBuilder,
+        origin: &Origin,
+        horiz_pad: Length,
+    ) -> Option<((Length, Length), bool)> {
+        let visible = run.span();
+        if !decisions::trailing_space_underline(&self.context.quirks, self.settings.ul_trail_space)
+        {
+            return visible.map(|span| (span, true));
+        }
+        let Some((first, last)) = run.lined_span() else {
+            return visible.map(|span| (span, true));
+        };
+        if let Some((start, vis_end)) = visible {
+            // When trailing spaces stay in the same run (e.g. hairline `horiz_pad == 0`),
+            // `last` is unshifted; clamp its outer right edge to `origin.room_right`.
+            let end = last.min(origin.room_right - horiz_pad);
+            Some(((start, vis_end.max(end)), true))
+        } else {
+            // Trailing spaces after the closing `Piece::BorderPad(horiz_pad)` are already
+            // shifted right by `horiz_pad`, so `last` is the box's outer right edge.
+            let start = first - horiz_pad;
+            let end = last.min(origin.room_right) - horiz_pad;
+            (self.device.snap(end) > self.device.snap(start)).then_some(((start, end), false))
+        }
+    }
+
+    /// The unclamped inner `(ascent, descent)` of a non-equation character border in whole device
+    /// dots at `face.line_size`: `whole_pixel_heights` (VDMX when present, else rounded win
+    /// heights) plus `external_leading_pixels` above and `east_asian_pixel_room` on both sides.
+    fn run_border_heights(&self, index: FaceIndex, face: &Face) -> Option<(Length, Length)> {
+        let pels = u16::try_from(
+            self.device
+                .count(face.line_size, crate::grid::Rounding::HalfUp),
+        )
+        .ok()?;
+        let (height, depth) = self.shaper.whole_pixel_heights(index, pels)?;
+        let leading = face.external_leading_pixels(pels);
+        let ea_room = face.east_asian_pixel_room(height + depth);
+        Some((
+            self.device.dots(height + leading + ea_room),
+            self.device.dots(depth + ea_room),
+        ))
+    }
+
     /// Records `run`'s background fill and underline segments over `marked`, the span of its
     /// fills and lines ([`Self::marked_span`]), and its border over its extent into `marks`.
     fn record_run_marks(
@@ -2728,13 +3218,12 @@ impl Layout<'_> {
         };
         let band = self.run_background_band(Some(run), origin, baseline, face);
         marks.push_background(face.background_fill(), marked, band);
-        if let Some(span) = run.span()
-            && face.math.outer != crate::props::EquationOuter::FirstBorder
+        if face.math.outer != crate::props::EquationOuter::FirstBorder
             && let Some(id) = face.border_spec
             && let Some(border) = self.shaper.run_border(id)
         {
-            let seg =
-                if face.math.outer.in_equation() {
+            let seg = if face.math.outer.in_equation() {
+                run.span().map(|span| {
                     let horiz_pad = self.device.snap(
                         crate::layout::paragraph::box_corners::math_run_border_pad(border),
                     );
@@ -2745,41 +3234,56 @@ impl Layout<'_> {
                         id,
                         border,
                         span,
+                        has_visible: true,
                         top,
                         bottom,
                         horiz_pad,
                         vert_pad: Length::ZERO,
                         clamp: None,
                     }
-                } else {
-                    let descent = self.device.ceil(face.descent());
-                    let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
-                    let raised = if face.ruby_guide.is_guide() {
-                        self.device.dots(
-                            self.device
-                                .count(face.raised, crate::grid::Rounding::TowardZero),
-                        )
-                    } else {
-                        self.device.shift_dots(face.raised)
-                    };
-                    let above = (ascent + raised + self.device.snap(face.shadow_room.above))
-                        .max(Length::ZERO);
-                    let below = (descent - raised + self.device.snap(face.shadow_room.below))
-                        .max(Length::ZERO);
-                    let pad =
-                        crate::layout::paragraph::box_corners::run_border_pad(&self.device, border);
-                    rules::RunBorderSeg {
-                        id,
-                        border,
-                        span,
-                        top: baseline - above,
-                        bottom: baseline + below,
-                        horiz_pad: pad,
-                        vert_pad: pad,
-                        clamp: origin.highlight_band,
-                    }
-                };
-            marks.push_run_border(seg);
+                })
+            } else {
+                let pad =
+                    crate::layout::paragraph::box_corners::run_border_pad(&self.device, border);
+                self.run_border_span(run, origin, pad)
+                    .map(|(span, has_visible)| {
+                        let (ascent, descent) =
+                            self.run_border_heights(run.face, face).unwrap_or_else(|| {
+                                let descent = self.device.ceil(face.descent());
+                                let ascent = (self.device.snap(face.line_height()) - descent)
+                                    .max(Length::ZERO);
+                                (ascent, descent)
+                            });
+                        let raised = if face.ruby_guide.is_guide() {
+                            self.device.dots(
+                                self.device
+                                    .count(face.raised, crate::grid::Rounding::TowardZero),
+                            )
+                        } else {
+                            self.device.shift_dots(face.raised)
+                        };
+                        let above = (ascent + raised + self.device.snap(face.shadow_room.above))
+                            .max(Length::ZERO);
+                        let below = (descent - raised + self.device.snap(face.shadow_room.below))
+                            .max(Length::ZERO);
+                        rules::RunBorderSeg {
+                            id,
+                            border,
+                            span,
+                            has_visible,
+                            top: baseline - above,
+                            bottom: baseline + below,
+                            horiz_pad: pad,
+                            vert_pad: pad,
+                            clamp: origin.highlight_band,
+                        }
+                    })
+            };
+            if let Some(seg) = seg {
+                marks.push_run_border(seg);
+            } else {
+                marks.break_run_border();
+            }
         } else {
             marks.break_run_border();
         }
@@ -2826,25 +3330,43 @@ impl Layout<'_> {
         baseline: Length,
         places: &[DevicePlace],
     ) {
+        let bold = (face.bold_drawing != BoldDrawing::Line).then(|| BoldOutline::of(size));
+        let moved: Vec<DevicePlace>;
+        let (places, size, line) = match bold {
+            Some(form) => {
+                moved = places.iter().map(|&place| form.place(place)).collect();
+                (moved.as_slice(), form.size, form.line)
+            }
+            None => (places, size, Length::ZERO),
+        };
         let glyphs = (self.shaper.fonts(), face, size, turn);
         if let Some(reflection) = face.reflection {
             let y = baseline - self.device.face_rise(face);
-            self.items
-                .extend(shadow_path::reflection_item(glyphs, reflection, y, places));
+            self.items.extend(shadow_path::reflection_item(
+                glyphs,
+                reflection,
+                (y, line),
+                places,
+            ));
         }
         match (face.shadow, face.glow) {
             (Some(shadow), Some(glow)) => {
+                self.items.extend(shadow_path::shadow_with_glow(
+                    glyphs,
+                    (shadow, line),
+                    glow,
+                    places,
+                ));
                 self.items
-                    .extend(shadow_path::shadow_with_glow(glyphs, shadow, glow, places));
-                self.items
-                    .extend(shadow_path::glow_item(glyphs, glow, places));
+                    .extend(shadow_path::glow_item(glyphs, (glow, line), places));
             }
             (Some(shadow), None) => {
-                self.items.extend(shadow_path::item(glyphs, shadow, places));
+                self.items
+                    .extend(shadow_path::item(glyphs, (shadow, line), places));
             }
             (None, Some(glow)) => {
                 self.items
-                    .extend(shadow_path::glow_item(glyphs, glow, places));
+                    .extend(shadow_path::glow_item(glyphs, (glow, line), places));
             }
             (None, None) => {}
         }
@@ -3003,56 +3525,145 @@ impl Layout<'_> {
         });
         Some((top - bottom).div_toward_zero(2))
     }
+    /// Builds one regular emphasis-mark [`Item::Glyphs`] per non-whitespace glyph in `run`
+    /// for a face carrying `<w:em>` (`DrawnEmphasis`), standing East Asian marks upright with
+    /// vertical forms in `EastAsianUpright` turned frames.
+    fn build_emphasis_marks(
+        &self,
+        face: &Face,
+        em: crate::text::DrawnEmphasis,
+        run: &GlyphRun,
+        advances: &[Length],
+    ) -> Vec<Item> {
+        let size = self.device.snap(em.size);
+        let pels = self.device.count(em.size, crate::grid::Rounding::HalfUp);
+        let (glyph_id, off_x, dy, mark_turn, top) =
+            if let (Some(axis), Within::TurnedFrame(_, turn, kind)) =
+                (self.east_asian_axis, self.column.within)
+            {
+                let upright_axis = if self.centered_middle.is_some() {
+                    let descent = face.scale(i64::from(face.metrics.descent));
+                    (face.win_top() - descent).div_toward_zero(2)
+                } else {
+                    axis
+                };
+                self.vertical_emphasis_geometry(em, pels, (upright_axis, turn, kind))
+            } else {
+                let ((x_num, x_den), (y_num, y_den)) = em.style.offsets();
+                let off_x = self
+                    .device
+                    .dots(f_office_units::div_round(pels * x_num, x_den));
+                let dy = self
+                    .device
+                    .dots(f_office_units::div_round(pels * y_num, y_den));
+                (em.glyph, off_x, dy, None, Length::ZERO)
+            };
+        let text = em.ch.to_string();
+        let text_end = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        run.glyphs
+            .iter()
+            .zip(advances)
+            .filter(|(glyph, _)| {
+                run.glyph_text(glyph)
+                    .is_some_and(|slice| !slice.chars().all(char::is_whitespace))
+            })
+            .map(|(glyph, &adv)| {
+                let x = glyph.x + self.device.snap(adv.div_toward_zero(2)) - off_x + top;
+                let y = glyph.y + dy;
+                Item::Glyphs(GlyphRun {
+                    font: em.font,
+                    size,
+                    color: face.color,
+                    text: text.clone(),
+                    glyphs: vec![PaintGlyph {
+                        id: glyph_id,
+                        x,
+                        y,
+                        text_start: 0,
+                        text_end,
+                    }],
+                    outline: None,
+                    filled: true,
+                    effect: false,
+                    turn: mark_turn,
+                })
+            })
+            .collect()
+    }
+
+    /// Resolves `(glyph_id, along_offset, across_offset, turn, vertical_origin)` for an emphasis
+    /// mark in an `EastAsianUpright` turned frame (`tbRl` sections and `eaVert` textboxes).
+    ///
+    /// Placement derives directly from the mark font's `OS/2` Windows metrics (`win_top`,
+    /// `win_desc`), the line's upright column edge (`across`), the horizontal ink-center offset,
+    /// and the `1 / EMPHASIS_LINE_ROOM_PARTS` (`1/4`) emphasis-room share:
+    /// - Upright East Asian marks (`@Font` vertical form) also receive the unrounded `win_desc`
+    ///   across-line shift and `upright_along` vertical origin from `win_top`.
+    /// - `Batang` and `MingLiU` (no `vert` form) sit at `across - win_top` before the upright
+    ///   `+win_desc` shift (`MingLiU` `U+3002`), with along-line offset `horiz_off_x - win_desc`
+    ///   (`Batang`) and `win_top - win_desc` (`MingLiU`).
+    /// - `MS Mincho` and `SimSun` (`vert` form) keep their horizontal along-line ink center and
+    ///   sit at `-(1/4 + win_desc)` (right of column) and `+(3/4 + win_desc)` (left of column).
+    fn vertical_emphasis_geometry(
+        &self,
+        em: crate::text::DrawnEmphasis,
+        pels: i64,
+        (axis, turn, kind): (Length, Turn, TurnedGlyphs),
+    ) -> (u32, Length, Length, Option<Turn>, Length) {
+        use crate::text::EmphasisStyle;
+        let upright = CharacterClass::EastAsianFont.contains(em.ch);
+        let across =
+            decisions::upright_across(&self.context.quirks, &self.device, (em.size, axis, None));
+        let ((hx_num, hx_den), _) = em.style.offsets();
+        let horiz_off_x = self
+            .device
+            .dots(f_office_units::div_round(pels * hx_num, hx_den));
+        let room_parts = params::EMPHASIS_LINE_ROOM_PARTS;
+        let off_x = match em.style {
+            EmphasisStyle::SimSunBelow | EmphasisStyle::MsMinchoAbove => horiz_off_x,
+            EmphasisStyle::BatangAbove => horiz_off_x - self.device.snap(em.win_desc),
+            EmphasisStyle::MingLiuAbove => self.device.snap(em.win_top - em.win_desc),
+        };
+        let dy = match (em.style, upright) {
+            (EmphasisStyle::SimSunBelow, _) => {
+                let left_room = self.device.dots(f_office_units::div_round(
+                    pels * (room_parts - 1),
+                    room_parts,
+                ));
+                across + left_room + em.win_desc
+            }
+            (EmphasisStyle::MsMinchoAbove, _) => {
+                let right_room = self
+                    .device
+                    .dots(f_office_units::div_round(pels, room_parts));
+                across - right_room - em.win_desc
+            }
+            (EmphasisStyle::BatangAbove, _) | (EmphasisStyle::MingLiuAbove, false) => {
+                across - self.device.snap(em.win_top)
+            }
+            (EmphasisStyle::MingLiuAbove, true) => {
+                across - self.device.snap(em.win_top) + em.win_desc
+            }
+        };
+        if !upright {
+            return (em.glyph, off_x, dy, None, Length::ZERO);
+        }
+        let drawn = decisions::upright_form(
+            &self.context.quirks,
+            self.shaper.fonts(),
+            (em.font, em.glyph),
+        );
+        let top = decisions::upright_along(
+            &self.context.quirks,
+            &self.device,
+            (em.size, em.win_top, Length::ZERO),
+            (Length::ZERO, Length::ZERO, kind.shift()),
+        );
+        (drawn, off_x, dy, Some(stood_turn(None, turn)), top)
+    }
 }
 
 /// Shifts a run's main glyphs by `(-d, -d)` for `w:emboss` or `(+d, +d)` for `w:imprint`.
-/// Builds one upright, regular emphasis-mark [`Item::Glyphs`] per non-whitespace glyph in `run`
-/// for a face carrying `<w:em>` (`DrawnEmphasis`).
-fn build_emphasis_marks(
-    device: &Device,
-    face: &Face,
-    em: crate::text::DrawnEmphasis,
-    run: &GlyphRun,
-    advances: &[Length],
-) -> Vec<Item> {
-    let size = device.snap(em.size);
-    let pels = device.count(em.size, crate::grid::Rounding::HalfUp);
-    let ((x_num, x_den), (y_num, y_den)) = em.style.offsets();
-    let off_x = device.dots(f_office_units::div_round(pels * x_num, x_den));
-    let dy = device.dots(f_office_units::div_round(pels * y_num, y_den));
-    let text = em.ch.to_string();
-    let text_end = u32::try_from(text.len()).unwrap_or(u32::MAX);
-    run.glyphs
-        .iter()
-        .zip(advances)
-        .filter(|(glyph, _)| {
-            run.glyph_text(glyph)
-                .is_some_and(|slice| !slice.chars().all(char::is_whitespace))
-        })
-        .map(|(glyph, &adv)| {
-            let x = glyph.x + device.snap(adv.div_toward_zero(2)) - off_x;
-            let y = glyph.y + dy;
-            Item::Glyphs(GlyphRun {
-                font: em.font,
-                size,
-                color: face.color,
-                text: text.clone(),
-                glyphs: vec![PaintGlyph {
-                    id: em.glyph,
-                    x,
-                    y,
-                    text_start: 0,
-                    text_end,
-                }],
-                outline: None,
-                filled: true,
-                effect: false,
-                turn: None,
-            })
-        })
-        .collect()
-}
-
 fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
     let Some(relief) = face.relief else {
         return;
@@ -3219,6 +3830,17 @@ fn piece_edges(
         .collect()
 }
 
+/// The edges of the box of a link over each piece of `line`, in the order of drawing, where the
+/// target's PDF writer widens a link's box past the layout places of its characters: from the
+/// piece's exact place in `exact` less `pad` to the end of its advance and stretch there and
+/// `pad` more.
+fn piece_link_edges(line: &Line, exact: &[(Length, Length)], pad: Length) -> Vec<(Length, Length)> {
+    (line.placed.iter())
+        .zip(exact)
+        .map(|(placed, &(x, stretch))| (x - pad, x + placed.advance + stretch + pad))
+        .collect()
+}
+
 /// What lies before each glyph that a line draws, and what the line records of the glyph, in
 /// the order of drawing.
 #[derive(Clone, Debug, Default)]
@@ -3230,6 +3852,9 @@ pub(in crate::layout) struct DrawnSteps {
     /// The exact left and right edge on the page of each piece of the line, in the order of
     /// drawing.
     pub(in crate::layout) edges: Vec<(Length, Length)>,
+    /// The left and right edge of the box of a link over each piece of the line, in the order
+    /// of drawing; empty where they are the piece's edges in `edges`.
+    pub(in crate::layout) link_edges: Vec<(Length, Length)>,
     /// For each piece in the order of drawing, its index in the line's own order; empty when
     /// the two orders are the same.
     pub(in crate::layout) order: Vec<usize>,
@@ -3341,19 +3966,22 @@ impl Steps {
     }
 
     /// How the device draws the line's last visible glyph, from `trailing`, its piece's index
-    /// and the space after it ([`Layout::trailing_space`]), when `glyph`, the piece `index`, is
-    /// that glyph: by the space, when it comes right after the glyph before it, and by its own
-    /// exact place, when stretched spaces come right before it.
+    /// and trailing-end rule ([`Layout::trailing_space`]), when `glyph`, the piece `index`, is
+    /// that glyph: by the trailing space, when it comes right after a glyph or stretched spaces;
+    /// or by the line's right edge dot, on a justified East Asian line without stretched spaces.
     fn trailing(
         &self,
         glyph: &crate::text::Glyph,
         index: usize,
-        trailing: Option<(usize, TrailingSpace)>,
+        trailing: Option<(usize, TrailingEnd)>,
     ) -> Option<LastGlyph> {
-        let (_, space) = trailing.filter(|&(at, _)| at == index)?;
-        match self.next_step(glyph) {
-            Step::Glyph => Some(LastGlyph::AfterGlyph(space)),
-            Step::Stretched => Some(LastGlyph::AfterStretched(space)),
+        let (_, end) = trailing.filter(|&(at, _)| at == index)?;
+        match (end, self.next_step(glyph)) {
+            (TrailingEnd::Space(space), Step::Glyph) => Some(LastGlyph::AfterGlyph(space)),
+            (TrailingEnd::Space(space), Step::Stretched) => Some(LastGlyph::AfterStretched(space)),
+            (TrailingEnd::EastAsianEnd(end_dot), Step::Glyph) => {
+                Some(LastGlyph::EastAsianEnd(end_dot))
+            }
             _ => None,
         }
     }
@@ -3707,11 +4335,23 @@ struct RunBuilder {
     /// cell of its last glyph, at the line's next glyph or past it, at which they end, in place
     /// of the end of its last glyph.
     step_edges: (Option<Length>, Option<Length>),
+    /// Whether each glyph of the line's pieces that it wrote shows the label of its
+    /// paragraph's list level; none before the first.
+    labels: Option<bool>,
+    /// The runs of its paragraph whose characters the glyphs of the line's pieces that it
+    /// wrote show; none before the first glyph of a run.
+    runs: Option<RunRange>,
+    /// Its glyphs by the language of their text, each language an item of its own once it is
+    /// drawn.
+    languages: LanguageParts,
 }
 
 impl RunBuilder {
     fn new(face: FaceIndex) -> Self {
         Self {
+            labels: None,
+            runs: None,
+            languages: LanguageParts::default(),
             face,
             text: String::new(),
             glyphs: Vec::new(),
@@ -3729,6 +4369,34 @@ impl RunBuilder {
             split: (None, None),
             step_edges: (None, None),
         }
+    }
+
+    /// Notes whether the next glyph of the line's pieces that it writes shows the label of its
+    /// paragraph's list level (`label`).
+    const fn note_label(&mut self, label: bool) {
+        self.labels = Some(label && !matches!(self.labels, Some(false)));
+    }
+
+    /// Whether it wrote glyphs of the line's pieces and each of them shows the label of its
+    /// paragraph's list level.
+    const fn shows_label_alone(&self) -> bool {
+        matches!(self.labels, Some(true))
+    }
+
+    /// Notes that the next glyph of the line's pieces that it writes shows a character of the
+    /// run `run` of its paragraph, when it shows one of a run and not of the list label.
+    fn note_run(&mut self, run: Option<u32>) {
+        if let Some(run) = run {
+            self.runs = Some(self.runs.map_or(RunRange::one(run), |runs| runs.with(run)));
+            self.languages.note_run(run);
+        }
+    }
+
+    /// Notes that what it writes next for a glyph of the line's pieces, the glyph and the
+    /// spaces and marks that the writer puts before it, has the language `language`, when it
+    /// has one.
+    fn note_language(&mut self, language: Option<LanguageId>) {
+        self.languages.note_language(self.glyphs.len(), language);
     }
 
     /// Whether an edge of its fill and lines lies inside a split cluster whose width on the
@@ -4460,8 +5128,8 @@ impl DeviceStep {
     }
 }
 
-/// What comes right before the last visible glyph of a filled justified line with a space after
-/// it, which says how the device draws the glyph.
+/// What comes right before the last visible glyph of a filled justified line, which says how
+/// the device draws the glyph.
 #[derive(Clone, Copy)]
 enum LastGlyph {
     /// The glyph before it, so that the space after it moves it
@@ -4470,6 +5138,19 @@ enum LastGlyph {
     /// Stretched spaces, so that the space after it moves it under
     /// `SpacedLastGlyph::EdgeLimit`.
     AfterStretched(TrailingSpace),
+    /// No stretched spaces on an East Asian justified line: the line's right edge dot moves the
+    /// glyph left by one dot when its segment-counted exact right edge exceeds it by more than
+    /// the edge-check limit (`AlignedEnds::OnDots`).
+    EastAsianEnd(Length),
+}
+
+/// How the last visible glyph of a filled justified line is adjusted at the line's right edge.
+#[derive(Clone, Copy)]
+enum TrailingEnd {
+    /// A drawn space follows the last visible glyph on a line with stretched spaces.
+    Space(TrailingSpace),
+    /// No stretched spaces on an East Asian justified line; holds the snapped right edge dot.
+    EastAsianEnd(Length),
 }
 
 /// A space after the last visible glyph of a filled justified line: its exact place, which is
@@ -4902,6 +5583,35 @@ impl WordSteps {
     }
 }
 
+/// Immutable context shared across every piece emitted in one line pass.
+struct LineEmitCtx<'a> {
+    line: &'a Line,
+    order: VisualOrder<'a>,
+    origin: &'a Origin,
+    exact: &'a [(Length, Length)],
+    written: usize,
+    spanned: usize,
+    to_next: bool,
+    trailing: Option<(usize, TrailingEnd)>,
+    marks: &'a ObjectMarks,
+}
+
+/// Mutable cursors carried across every piece emitted in one line pass.
+struct LineEmitState {
+    edge_steps: EdgeGlyphs,
+    steps: Steps,
+    objects: grid::TextObjects,
+    device_stretches: DeviceStretchCursor,
+    stretches: std::iter::Peekable<std::vec::IntoIter<Stretch>>,
+    from_right: RightToLeftPlaces,
+    parts: LigatureParts,
+    run: Option<RunBuilder>,
+    drawn: Option<Drawn>,
+    line_marks: rules::LineMarks,
+    before: Option<(bool, bool)>,
+    ended_before: Option<RunBuilder>,
+}
+
 #[derive(Default)]
 struct EdgeGlyphs {
     /// The bias, the limit and the segment of the device's steps, or `None` when the target
@@ -4958,6 +5668,8 @@ struct EdgeGlyphs {
     run: EquationRun,
     /// Delimiter character role of the previous equation glyph ([`Layout::step_equation_run`]).
     prev_math_delimiter: crate::props::MathDelimiter,
+    /// `m:phant` edge role of the previous equation glyph.
+    prev_phantom_edge: crate::text::PhantomEdge,
     /// `MATH` italic correction carried by the previous equation glyph.
     prev_math_italic: Length,
     /// The line's spaces at its end that the writer writes at its left
@@ -4974,6 +5686,34 @@ struct EdgeGlyphs {
     /// The last inline object with a width that the line drew after a glyph: its piece's index
     /// and the dot where the written text before it ends on the device's steps.
     object_start: Option<(usize, Length)>,
+    /// Saved base cursors for active stacked scripts (`m:sSubSup`).
+    script_bases: Vec<ScriptBaseCursor>,
+    /// Transition state carrying the base glyph's `MATH` italic correction across the lead
+    /// `Piece::Shift` of a stacked script part to its first glyph.
+    script_shift: ScriptShiftState,
+}
+
+/// Transition state between a `Piece::ScriptPart` marker, its lead `Piece::Shift`, and the first
+/// glyph of the stacked script part.
+#[derive(Clone, Copy, Default)]
+enum ScriptShiftState {
+    #[default]
+    None,
+    /// Waiting for the lead `Piece::Shift`; holds the base glyph's `MATH` italic correction (`0`
+    /// for `m:sub`).
+    Pending(Length),
+    /// Lead `Piece::Shift` consumed; holds `(lead, base_italic)` for the next glyph.
+    Lead(Length, Length),
+}
+
+/// Cursor state saved right before a stacked script's subscript and restored before its
+/// superscript so both scripts step from the base's last placed glyph.
+#[derive(Clone, Copy)]
+struct ScriptBaseCursor {
+    edge: crate::grid::EdgeSteps,
+    before: DrawnBefore,
+    run: EquationRun,
+    prev_math_delimiter: crate::props::MathDelimiter,
 }
 
 /// Candidate for a leading space glyph at the visual-left start of a right-to-left text object.
@@ -5232,23 +5972,28 @@ enum DrawnBefore {
     NormalMath,
     /// A glyph of an equation's math text that is not a space.
     Equation,
-    /// A space of an equation's math text.
-    EquationSpace,
+    /// An automatic space (or typed `U+00A0`) of an equation's math text.
+    EquationAutoSpace,
+    /// A typed breakable space (`U+0020`, `U+2009`, `U+200A`, `U+2000`, `U+2001`) of an
+    /// equation's math text.
+    EquationTypedSpace,
 }
 
 impl DrawnBefore {
-    /// Classifies a glyph for the steps around an equation from its face's math metadata and
-    /// whether it is whitespace.
-    fn of(math: Option<crate::text::MathFace>, whitespace: bool) -> Self {
+    /// Classifies a glyph for the steps around an equation from its face's math metadata,
+    /// whether it is whitespace, and whether it is a typed breakable math space.
+    fn of(math: Option<crate::text::MathFace>, whitespace: bool, typed_space: bool) -> Self {
         match (
             math.is_some_and(crate::text::MathFace::is_equation),
             math.is_some_and(|m| m.outer != crate::props::EquationOuter::Outside),
             whitespace,
+            typed_space,
         ) {
-            (true, _, true) => Self::EquationSpace,
-            (true, _, false) => Self::Equation,
-            (false, true, _) => Self::NormalMath,
-            (false, false, _) => Self::Text,
+            (true, _, _, true) => Self::EquationTypedSpace,
+            (true, _, true, false) => Self::EquationAutoSpace,
+            (true, _, false, false) => Self::Equation,
+            (false, true, _, _) => Self::NormalMath,
+            (false, false, _, _) => Self::Text,
         }
     }
 }
@@ -5277,8 +6022,9 @@ impl EdgeGlyphs {
         edge_steps.rtl_far_edge = origin.rtl_far_edge;
         edge_steps.rtl_tab_anchor = origin.rtl_tab_anchor;
         edge_steps.word_steps = WordSteps::of(origin.line_steps, origin.right_to_left.is_none());
-        edge_steps.trailing_space_on_dot =
-            device.ends_right_to_left_before_trailing_space_on_dot(origin.centered);
+        edge_steps.trailing_space_on_dot = device.ends_right_to_left_before_trailing_space_on_dot(
+            origin.alignment == super::OriginAlignment::Center,
+        );
         edge_steps.edge.hands_on_start(origin.starts_at_indent);
         if origin.line_steps != super::LineSteps::Checked {
             // A limit and a segment as long as the longest length of a file: no glyph of the
@@ -5459,26 +6205,13 @@ impl EdgeGlyphs {
         object_step: Option<Length>,
         run: Option<&mut RunBuilder>,
     ) {
+        let mut run = run;
+        if self.handle_script_gap(device, placed, run.as_deref_mut()) {
+            return;
+        }
         self.tabs.at_piece(&placed.piece, device, &self.edge);
         if placed.advance != Length::ZERO {
-            let label = std::mem::take(&mut self.after_label);
-            self.after_tab = label
-                || matches!(
-                    placed.piece,
-                    Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
-                );
-            if self.after_tab {
-                self.edge.tab();
-                self.edge.with_stop_nudge(
-                    stop_nudge(device, (origin.start, origin.own), placed) + origin.segment_rest,
-                );
-            } else {
-                self.step_non_tab_gap(device, &placed.piece, object_step);
-            }
-            self.word_steps.clear_space();
-            self.objects.restart();
-            self.finish(run);
-            self.tabs.after_gap(index, placed);
+            self.step_gap(device, (index, placed, origin), object_step, run);
         } else if matches!(
             placed.piece,
             Piece::NoteMarkEnd(_) | Piece::EndnoteMarkEnd(_)
@@ -5488,6 +6221,107 @@ impl EdgeGlyphs {
             self.edge.after_drop_down(device);
             self.objects.restart();
             self.finish(run);
+        }
+    }
+
+    /// Updates stepping and tab state across a non-glyph piece with a nonzero advance.
+    fn step_gap(
+        &mut self,
+        device: &Device,
+        (index, placed, origin): (usize, &Placed, &Origin),
+        object_step: Option<Length>,
+        run: Option<&mut RunBuilder>,
+    ) {
+        let label = std::mem::take(&mut self.after_label);
+        self.after_tab = label
+            || matches!(
+                placed.piece,
+                Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
+            );
+        if self.after_tab {
+            self.edge.tab();
+            self.edge.with_stop_nudge(
+                stop_nudge(device, (origin.start, origin.own), placed) + origin.segment_rest,
+            );
+        } else {
+            self.step_non_tab_gap(device, &placed.piece, object_step);
+        }
+        self.word_steps.clear_space();
+        self.objects.restart();
+        self.finish(run);
+        self.tabs.after_gap(index, placed);
+    }
+
+    /// Takes the pending `(lead, base_italic)` carried into the first glyph of a stacked script.
+    fn take_script_lead(&mut self) -> Option<(Length, Length)> {
+        match std::mem::take(&mut self.script_shift) {
+            ScriptShiftState::Lead(lead, italic) => Some((lead, italic)),
+            other => {
+                self.script_shift = other;
+                None
+            }
+        }
+    }
+
+    /// Consumes a `Piece::ScriptPart` marker or its immediately following lead `Piece::Shift`,
+    /// returning `true` when the caller should skip normal gap resetting.
+    fn handle_script_gap(
+        &mut self,
+        device: &Device,
+        placed: &Placed,
+        run: Option<&mut RunBuilder>,
+    ) -> bool {
+        if let Piece::ScriptPart(part) = placed.piece {
+            match part {
+                crate::lines::ScriptPart::Lead(italic) => {
+                    self.script_shift = ScriptShiftState::Pending(italic);
+                }
+                _ => device.on_equation_run(|| self.at_script_part(part)),
+            }
+            return true;
+        }
+        if let (ScriptShiftState::Pending(italic), Piece::Shift(lead)) =
+            (self.script_shift, placed.piece)
+        {
+            self.script_shift = ScriptShiftState::Lead(lead, italic);
+            if placed.advance != Length::ZERO {
+                self.objects.restart();
+                self.finish(run);
+            }
+            return true;
+        }
+        self.script_shift = ScriptShiftState::None;
+        false
+    }
+
+    /// Saves, restores, or pops the base cursor across the shifts of a stacked script
+    /// (`m:sSubSup`).
+    fn at_script_part(&mut self, part: crate::lines::ScriptPart) {
+        match part {
+            crate::lines::ScriptPart::Save => {
+                self.script_bases.push(ScriptBaseCursor {
+                    edge: self.edge,
+                    before: self.before,
+                    run: self.run,
+                    prev_math_delimiter: self.prev_math_delimiter,
+                });
+                self.script_shift = ScriptShiftState::Pending(Length::ZERO);
+            }
+            crate::lines::ScriptPart::Restore(italic) => {
+                if let Some(saved) = self.script_bases.last().copied() {
+                    self.edge = saved.edge;
+                    self.before = saved.before;
+                    self.run = saved.run;
+                    self.prev_math_delimiter = saved.prev_math_delimiter;
+                    self.prev_math_italic = italic;
+                }
+                self.script_shift = ScriptShiftState::Pending(italic);
+            }
+            crate::lines::ScriptPart::End => {
+                let _ = self.script_bases.pop();
+                self.script_shift = ScriptShiftState::None;
+            }
+            crate::lines::ScriptPart::Lead(_) => {}
         }
     }
 
@@ -5567,7 +6401,7 @@ impl EdgeGlyphs {
             if extra != crate::grid::GlyphExtra::NONE {
                 self.edge.after_extra(extra);
             }
-            place + self.end_move(device, numbers, last)
+            place + self.last_glyph_move(device, numbers, last, (x, advance + stretch))
         } + self.shift
             + self
                 .narrowing
@@ -5651,6 +6485,42 @@ impl EdgeGlyphs {
         });
     }
 
+    /// How far the device draws the last visible glyph of a filled justified line from its
+    /// steps' place, dispatching between the East Asian counted-right-edge rule and the
+    /// trailing-space rule.
+    fn last_glyph_move(
+        &self,
+        device: &Device,
+        numbers: (Length, Length, Length),
+        last: Option<LastGlyph>,
+        (x, advance): (Length, Length),
+    ) -> Length {
+        match last {
+            Some(LastGlyph::EastAsianEnd(end_dot)) => {
+                self.east_asian_end_move(device, numbers.1, end_dot, (x, advance))
+            }
+            other => self.end_move(device, numbers, other),
+        }
+    }
+
+    /// Moves the last visible glyph of a filled justified East Asian line without stretched
+    /// spaces one dot left when its segment-counted exact right edge lies more than `limit`
+    /// past the line's snapped right edge `end_dot`.
+    fn east_asian_end_move(
+        &self,
+        device: &Device,
+        limit: Length,
+        end_dot: Length,
+        (x, advance): (Length, Length),
+    ) -> Length {
+        let (exact_end, per) = self.edge.counted_right_edge(device, x, advance);
+        if exact_end - i128::from(end_dot.units()) * per > i128::from(limit.units()) * per {
+            -device.dots(1)
+        } else {
+            Length::ZERO
+        }
+    }
+
     /// How far the device draws the glyph that the steps placed last from its steps' place,
     /// when `last` holds the space after it on a filled justified line: the steps place the
     /// space from the glyph as they will, on a copy of them, and the device moves the glyph by
@@ -5665,7 +6535,7 @@ impl EdgeGlyphs {
         let (space, after_stretched) = match last {
             Some(LastGlyph::AfterGlyph(space)) => (space, false),
             Some(LastGlyph::AfterStretched(space)) => (space, true),
-            None => return Length::ZERO,
+            Some(LastGlyph::EastAsianEnd(_)) | None => return Length::ZERO,
         };
         let at = || {
             let mut ahead = self.edge;
@@ -6204,6 +7074,8 @@ struct ObjectGlyph {
     right_to_left: bool,
     /// Whether the glyph starts a run of the document or a text piece.
     text_start: bool,
+    /// The language of the glyph's text, when it has one.
+    language: Option<LanguageId>,
     /// The glyph's equation kind ([`Device::writer_equation_kind`]).
     equation: grid::EquationKind,
     /// Whether the writer writes the glyph's object glyph by glyph because of it
@@ -6211,24 +7083,48 @@ struct ObjectGlyph {
     off: bool,
 }
 
+/// The run of the line that the count of text objects of [`off_baseline_marks`] keeps open:
+/// its face, which a tab or another face ends, and the language of its text, where the writer
+/// ends a text object when it changes, as the line's drawing does.
+#[derive(Clone, Copy, Debug, Default)]
+struct OpenRun {
+    face: Option<FaceIndex>,
+    language: Option<LanguageId>,
+}
+
+impl OpenRun {
+    /// Takes `glyph` into the run, and says whether it starts a run of the line, at another
+    /// face than the run's, or the text of another language.
+    fn take(&mut self, glyph: &ObjectGlyph) -> bool {
+        let same_face = self.face == Some(glyph.face);
+        let starts = !same_face || language_parts::changes(self.language, glyph.language);
+        self.language = if same_face {
+            glyph.language.or(self.language)
+        } else {
+            glyph.language
+        };
+        self.face = Some(glyph.face);
+        starts
+    }
+}
+
 /// For each of a line's `pieces`, whether it lies in a text object that the writer writes
 /// glyph by glyph because one of its glyphs is `off`: the objects that the writer starts
 /// otherwise, as the line's drawing starts them ([`grid::TextObjects::starts`]), where
 /// `rtl_marks` supplies reading-order full-object and leading-space starts. A glyph starts a
-/// run of the document or of the line at the line's start, after a tab, at another face, and
-/// where [`visual_start`] says so.
+/// run of the document or of the line at the line's start, after a tab, at another face, at
+/// another language, and where [`visual_start`] says so.
 fn off_baseline_marks(pieces: &[ObjectPiece], rtl_marks: &RtlObjectMarks) -> Vec<bool> {
     let mut marks = vec![false; pieces.len()];
     let mut objects = grid::TextObjects::default();
     let mut object: Vec<usize> = Vec::new();
     let mut off = false;
-    // The face of the line's open run, which a tab or another face ends.
-    let mut face = None;
+    let mut open = OpenRun::default();
     let mut before: Option<(bool, bool)> = None;
     for (index, piece) in pieces.iter().enumerate() {
         let glyph = match *piece {
             ObjectPiece::Tab => {
-                face = None;
+                open = OpenRun::default();
                 objects.restart();
                 continue;
             }
@@ -6236,23 +7132,20 @@ fn off_baseline_marks(pieces: &[ObjectPiece], rtl_marks: &RtlObjectMarks) -> Vec
                 objects.restart();
                 continue;
             }
-            ObjectPiece::Part { in_rtl, glyph } if in_rtl || face.is_some() => {
+            ObjectPiece::Part { in_rtl, glyph } if in_rtl || open.face.is_some() => {
                 off |= glyph.off;
                 continue;
             }
             ObjectPiece::Glyph(glyph) | ObjectPiece::Part { glyph, .. } => glyph,
         };
-        if face.is_some_and(|open| open != glyph.face) {
-            face = None;
-        }
-        let starts = face.is_none() || visual_start(glyph.text_start, glyph.right_to_left, before);
+        let starts =
+            open.take(&glyph) || visual_start(glyph.text_start, glyph.right_to_left, before);
         before = Some((glyph.right_to_left, glyph.text_start));
         rtl_marks.tell(index, &mut objects);
         objects.equation_kind(glyph.equation);
         if objects.starts(glyph.ch, glyph.side, starts) {
             mark_object(&mut marks, &mut object, std::mem::take(&mut off));
         }
-        face = Some(glyph.face);
         object.push(index);
         off |= glyph.off;
     }
@@ -6848,6 +7741,65 @@ mod tests {
     }
 
     #[test]
+    fn moves_an_east_asian_justified_last_glyph_when_counted_end_passes_limit() {
+        let (device, numbers, _) = end_move_device();
+        let dot = device.dots(1);
+        let limit = numbers.1;
+        let advance = Length::from_units(355_600);
+        let mut glyphs = super::EdgeGlyphs::new(&device);
+        let x0 = dot * 709;
+        glyphs.edge.place(&device, numbers, x0, advance);
+
+        // Derive the exact counted right edge so the boundary test checks `== limit` and
+        // `== limit + 1` (including `device.exact_scale()`).
+        let (exact_end, per) = glyphs.edge.counted_right_edge(&device, x0, advance);
+        let counted_units = i64::try_from((exact_end + per - 1).div_euclid(per)).unwrap();
+        let end_at_limit = Length::from_units(counted_units) - limit;
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_at_limit, (x0, advance)),
+            Length::ZERO
+        );
+        // Strictly past end_dot + limit: shifts one dot left.
+        let end_past = end_at_limit - Length::from_units(1);
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_past, (x0, advance)),
+            -dot
+        );
+        // Far short of end_dot - limit: never shifts right.
+        let end_far_right = Length::from_units(counted_units) + limit + dot;
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_far_right, (x0, advance)),
+            Length::ZERO
+        );
+        // Device without AlignedEnds::OnDots does not report aligns_on_dots().
+        let exact = end_move_device_with(|p| p.with_variant(crate::quirks::AlignedEnds::Exact)).0;
+        assert!(!exact.aligns_on_dots());
+    }
+
+    #[test]
+    fn adds_trailing_hang_allowance_to_east_asian_justified_end_dot() {
+        let u = Length::from_units;
+        let adv = u(355_600);
+        let blank = u(177_800);
+        let cases = [
+            (false, blank, u(0), Length::ZERO),
+            (false, blank, u(-1_000), Length::ZERO),
+            (false, Length::ZERO, u(10_000), Length::ZERO),
+            (false, blank, u(1), blank),
+            (false, blank, blank, blank),
+            (false, blank, blank + u(1), adv),
+            (true, Length::ZERO, u(-10_000), adv),
+            (true, blank, u(1), adv),
+        ];
+        for (hung, mark_blank, over, expected) in cases {
+            assert_eq!(
+                super::Layout::east_asian_end_hang(hung, adv, mark_blank, over),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn moves_a_justified_last_glyph_with_character_spacing_by_its_trailing_space() {
         use crate::grid::GlyphExtra;
         let u = Length::from_units;
@@ -6988,6 +7940,7 @@ mod tests {
                 side: crate::text::FontSide::Open,
                 right_to_left: true,
                 text_start,
+                language: None,
                 equation: crate::grid::EquationKind::Open,
                 off,
             })
@@ -7215,7 +8168,7 @@ mod tests {
             mark: false,
             right_to_left: None,
             starts_at_indent: false,
-            centered: false,
+            alignment: super::super::OriginAlignment::Other,
             segment_rest: Length::ZERO,
             line_steps: super::super::LineSteps::Checked,
             rtl_far_edge: None,
@@ -8878,24 +9831,152 @@ mod tests {
             ..MathFace::default()
         };
 
-        assert_eq!(DrawnBefore::of(None, false), DrawnBefore::Text);
-        assert_eq!(DrawnBefore::of(Some(outside), false), DrawnBefore::Text);
-        assert_eq!(DrawnBefore::of(Some(outside), true), DrawnBefore::Text);
-        assert_eq!(
-            DrawnBefore::of(Some(normal_math), false),
-            DrawnBefore::NormalMath
+        // Sentinels for typed Unicode math spaces (other than U+00A0) have `whitespace = false`
+        // under `char::is_whitespace` yet still classify as `EquationTypedSpace`.
+        for (math, whitespace, typed, expected) in [
+            (None, false, false, DrawnBefore::Text),
+            (Some(outside), false, false, DrawnBefore::Text),
+            (Some(outside), true, true, DrawnBefore::Text),
+            (Some(normal_math), false, false, DrawnBefore::NormalMath),
+            (Some(normal_math), true, true, DrawnBefore::NormalMath),
+            (Some(equation), false, false, DrawnBefore::Equation),
+            (Some(equation), true, false, DrawnBefore::EquationAutoSpace),
+            (Some(equation), true, true, DrawnBefore::EquationTypedSpace),
+            (Some(equation), false, true, DrawnBefore::EquationTypedSpace),
+        ] {
+            assert_eq!(DrawnBefore::of(math, whitespace, typed), expected);
+        }
+    }
+
+    /// Proportional East Asian test font: ideographs and `「` are 1000 UPM while `の` (`U+306E`)
+    /// is 900 UPM, so `takes_half_cell` is true for `の` and false for ideographs (`漢`).
+    struct ProportionalEa;
+
+    impl crate::Fonts for ProportionalEa {
+        fn face(
+            &self,
+            family: &f_office_fonts::FamilyName,
+            bold: bool,
+            italic: bool,
+        ) -> Option<crate::ChosenFace> {
+            let mut chosen = crate::layout::testing::Fake.face(family, bold, italic)?;
+            chosen.metrics.east_asian = true;
+            Some(chosen)
+        }
+        fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            match char::from_u32(glyph) {
+                Some('\u{306E}') => Some(900),
+                Some(ch) if ch > '\u{00FF}' => Some(1000),
+                _ => Some(500),
+            }
+        }
+    }
+
+    #[test]
+    fn half_cell_proportional_kana_steps_grid_pitch_once_not_doubled() {
+        use crate::body::Body;
+        use crate::grid::{Advances, Device};
+        use crate::layout::testing::{NORMAL, base_context, on_base_with, parse, sections_of};
+        use crate::layout::{Context, Layout, Stories};
+        use crate::mode::{CompatibilityMode, ModeRules};
+        use crate::ns::W;
+        use crate::quirks::DeviceAdvance;
+        use crate::reader::PartReader;
+        use crate::styles::{FontTable, FullWidthSpacing, Settings, Styles, Theme};
+        use crate::text::{Shaper, ShaperSettings};
+        use f_office_paint::{Item, WriterOffset};
+
+        let (base_device, quirks) =
+            on_base_with(|p| p.with_variant(DeviceAdvance::ExtrasOnTheirOwn));
+        let device =
+            Device::per_inch_with(600, |p| p.with_variant(DeviceAdvance::ExtrasOnTheirOwn))
+                .with_advances(Advances::RightEdge {
+                    bias: Length::ZERO,
+                    limit: Length::from_units(Length::FILE_LIMIT),
+                    segment: base_device.dots(1_024),
+                    point_steps: None,
+                    start: WriterOffset::NONE,
+                });
+        let dot = device.dots(1);
+        let mode_rules = ModeRules::of(CompatibilityMode::read(Some(15)));
+        let settings = Settings {
+            mode_rules,
+            full_width_spacing: FullWidthSpacing::Twice,
+            ..Settings::default()
+        };
+        let shaper_settings = ShaperSettings::of(&settings, &quirks, device.dot_size());
+        let styles_doc = parse(&format!(
+            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
+        ));
+        let styles = Styles::read(
+            &mut PartReader::new(&styles_doc),
+            styles_doc.root().unwrap(),
         );
-        assert_eq!(
-            DrawnBefore::of(Some(normal_math), true),
-            DrawnBefore::NormalMath
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(equation), false),
-            DrawnBefore::Equation
-        );
-        assert_eq!(
-            DrawnBefore::of(Some(equation), true),
-            DrawnBefore::EquationSpace
-        );
+        let (theme, table) = (Theme::default(), FontTable::default());
+
+        let first_step = |text: &str, char_space: i32| -> i64 {
+            let body_doc = parse(&format!(
+                concat!(
+                    r#"<w:body xmlns:w="{W}">"#,
+                    r#"<w:p><w:pPr><w:snapToGrid w:val="0"/><w:jc w:val="left"/></w:pPr>"#,
+                    r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#,
+                    r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+                    r#"<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/>"#,
+                    r#"<w:docGrid w:type="linesAndChars" w:linePitch="286" w:charSpace="{char_space}"/>"#,
+                    r#"</w:sectPr></w:body>"#,
+                ),
+                W = W,
+                text = text,
+                char_space = char_space
+            ));
+            let body = Body::read(
+                &mut PartReader::new(&body_doc),
+                body_doc.root().unwrap(),
+                (
+                    crate::reader::settings::ReaderSettings::of(&quirks),
+                    mode_rules,
+                ),
+            );
+            let sections = sections_of(&body, &Stories::default());
+            let context = Context {
+                device,
+                quirks,
+                ..base_context(&styles, &settings)
+            };
+            let stories = context.for_stories();
+            let list = Layout::new(
+                (&context, &stories),
+                &sections,
+                Shaper::new(&ProportionalEa, &theme, &table, &shaper_settings),
+            )
+            .run_with_wraps(&body)
+            .list;
+            let xs: Vec<Length> = list.pages()[0]
+                .items()
+                .iter()
+                .flat_map(|item| match item {
+                    Item::Glyphs(run) => run.glyphs.iter().map(|g| g.x).collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            assert_eq!(xs.len(), 2);
+            (xs[1] - xs[0]).units() / dot.units()
+        };
+
+        // 10 pt at 600 DPI: 漢 = 83.33d (own step 83d), の = 75.00d (own step 75d).
+        // charSpace = +3686 (+0.90 pt = +7.50d full, +0.45 pt = +3.75d half):
+        //   の (half cell, single):  75 + trunc(3.75)     = 78d (not 75 + 2*trunc(1.875) = 77d!)
+        //   漢 (full cell, doubled): 83 + 2 * trunc(3.75) = 89d
+        assert_eq!(first_step("のの", 3686), 78);
+        assert_eq!(first_step("漢の", 3686), 89);
+
+        // charSpace = -1434 (-0.35 pt = -2.92d full, -0.175 pt = -1.46d half):
+        //   の (half cell, single):  75 + trunc(-1.46)     = 74d (not 75 + 2*trunc(-0.73) = 75d!)
+        //   漢 (full cell, doubled): 83 + 2 * trunc(-1.46) = 81d
+        assert_eq!(first_step("のの", -1434), 74);
+        assert_eq!(first_step("漢の", -1434), 81);
     }
 }

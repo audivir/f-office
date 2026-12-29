@@ -409,7 +409,7 @@ impl Layout<'_> {
             (None, Some((_, after))) => after == self.numbering.counters(),
             (None, None) => false,
         };
-        let (taken, places) = self.items.take();
+        let (taken, places, _) = self.items.take();
         let grouped = places.cell_places(&flat) == Some(0..taken.len());
         Some(CellAlone {
             items: taken,

@@ -21,7 +21,7 @@ pub enum LinkTarget {
 }
 
 /// A hyperlink of the text, as the reader reads it (**Hyperlink**): a `w:hyperlink`, or a field
-/// that links (`HYPERLINK`, and `REF` or `PAGEREF` with `\h`).
+/// that links (`HYPERLINK`, and `REF`, `PAGEREF` or `NOTEREF` with `\h`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Hyperlink {
     /// The relationship of the part that names its external address (`r:id`), which

@@ -416,16 +416,24 @@ pub(crate) fn complex_script(ch: char) -> bool {
 }
 
 /// The kinds of the characters that F-Office takes as invisible, which the target's
-/// `InvisibleCharacters` treats apart.
+/// `InvisibleCharacters` treats apart. They are default-ignorable characters of Unicode; the
+/// other default-ignorable characters, such as the isolates, the Hangul fillers and the tags,
+/// have no kind and are drawn as any other character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InvisibleKind {
     /// The zero width space, joiners and marks, the bidirectional controls and the byte order
     /// mark: U+200B to U+200F, U+202A to U+202E and U+FEFF.
     Format,
+    /// The Arabic letter mark and the combining grapheme joiner, U+061C and U+034F, which a
+    /// target may draw as a blank glyph of the face that the character takes.
+    Blank,
     /// The word joiner and the invisible operators: U+2060 to U+2064.
     Operator,
-    /// The variation selectors: U+FE00 to U+FE0F.
+    /// The variation selectors: U+FE00 to U+FE0F and U+E0100 to U+E01EF.
     Selector,
+    /// The Mongolian free variation selectors, U+180B to U+180D, which join the character
+    /// before them as the variation selectors do.
+    FreeSelector,
 }
 
 /// The kind of an invisible character, or `None` for any other character.
@@ -434,10 +442,22 @@ pub(crate) const fn invisible_kind(ch: char) -> Option<InvisibleKind> {
         '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{FEFF}' => {
             Some(InvisibleKind::Format)
         }
+        '\u{034F}' | '\u{061C}' => Some(InvisibleKind::Blank),
         '\u{2060}'..='\u{2064}' => Some(InvisibleKind::Operator),
-        '\u{FE00}'..='\u{FE0F}' => Some(InvisibleKind::Selector),
+        '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => Some(InvisibleKind::Selector),
+        '\u{180B}'..='\u{180D}' => Some(InvisibleKind::FreeSelector),
         _ => None,
     }
+}
+
+/// Whether `ch` takes no face of its own, so that no substitute face draws it where its face
+/// lacks it: a format character, which no target draws, and a variation selector, which joins
+/// the character before it.
+pub(crate) const fn takes_no_face(ch: char) -> bool {
+    matches!(
+        invisible_kind(ch),
+        Some(InvisibleKind::Format | InvisibleKind::Selector | InvisibleKind::FreeSelector)
+    )
 }
 
 pub(super) fn upper(ch: char, caps: bool) -> Vec<char> {

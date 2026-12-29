@@ -5,6 +5,7 @@
 use f_office_fonts::AssemblyPart;
 use f_office_units::Length;
 
+use super::face::MathSizeMatch;
 use super::{Glyph, MathRoom, Shaper, SpaceKind};
 use crate::params;
 use crate::props::RunProps;
@@ -177,11 +178,13 @@ impl Shaper<'_> {
     }
 
     /// The top accent attachment of a base's only glyph from its origin: the font's `MATH`
-    /// table's, or else half its advance.
+    /// table's, or else half its advance, as for a glyph of a math run whose full size differs
+    /// from the equation's outermost control size.
     pub fn top_accent_attachment(&self, glyph: &Glyph) -> Length {
         let units = self
             .faces()
             .get(glyph.face)
+            .filter(|face| face.math.size_match == MathSizeMatch::Matched)
             .and_then(|face| Some((face, self.fonts.top_accent_attachment(face.font, glyph.id)?)));
         units.map_or(glyph.advance.div_toward_zero(2), |(face, units)| {
             face.scale(i64::from(units))

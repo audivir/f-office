@@ -20,7 +20,7 @@ pub(crate) use runs::{
 pub(crate) use section::first_column_width;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -285,6 +285,12 @@ pub enum StackMark {
         /// starts where the wider one starts, as a script does.
         centered: bool,
     },
+    /// The start of a fraction with a bar, with the gap minimum of its parts, one of whose parts
+    /// is another fraction with a bar alone: its bar runs past its wider part on both sides.
+    StartAroundFraction(GapMinimum),
+    /// The start of a fraction without a bar, with the gap minimum that its parts keep from each
+    /// other.
+    StartWithoutBar(GapMinimum),
     /// The start of the stack of the limits beside an n-ary operator that a display draws with
     /// the larger variant of its glyph, with the operator's character: the first part, the
     /// lower limit, starts the italic correction of that glyph left of the second, and the
@@ -306,6 +312,12 @@ pub enum StackMark {
 pub enum GrownMark {
     /// The start of the delimiter, before its opening character.
     Start,
+    /// The start of a delimiter whose shape matches its content's ink height (`m:shp="match"`),
+    /// scaled proportionally about the math axis.
+    StartMatch,
+    /// The start of a non-grown delimiter (`m:grow="0"` or line-high content) with
+    /// `m:shp="match"`, keeping its base glyph while shifting proportionally about the math axis.
+    StartMatchBase,
     /// A character of the delimiter, its opening or closing character or a separator, whose
     /// glyph comes next.
     Character(char),
@@ -617,6 +629,9 @@ pub enum MathBoxMark {
     /// A zero-width math structure-box boundary (`m:box`, `m:sSub`/`m:sSup`/`m:sSubSup` base
     /// entry) where a preceding slanted math glyph receives its `MATH` italic correction.
     BoxEdge,
+    /// The end of a structure in no other structure, which gives its line the room of a line at
+    /// the structure's own size, whatever the size of the letters in it.
+    LineRoom,
 }
 
 /// A place in a phantom of an equation (`m:phant`), as [`crate::math`] reads it: the layout
@@ -651,6 +666,10 @@ pub enum MatrixMark {
     Start(MatrixSettings),
     /// The start of a cell, with its column's justification.
     Cell(CellJustification),
+    /// A `#` or `&` of a row of an equation array, which is not drawn.
+    HiddenSign(char),
+    /// The start of the equation number that ends a row, after the `#` of an equation array.
+    Number,
     /// The start of a row after the first.
     Row,
     /// The end of the matrix.
@@ -685,6 +704,9 @@ pub struct MatrixSettings {
     /// Whether columns touch with no inter-column gap (`m:eqArr` `&` alignment columns) rather
     /// than standing an em apart (`m:m` matrices).
     pub aligned: bool,
+    /// Whether an equation array takes the whole width of its column (`m:maxDist`), its columns
+    /// spread over it and its equation numbers at the right edge.
+    pub fills_column: bool,
 }
 
 /// Where a matrix of an equation stands on its line (`m:baseJc`).
@@ -762,6 +784,9 @@ pub enum ScriptMark {
         /// Whether the base is a box, which [`ScriptMark::BoxStart`] started: the scripts keep
         /// the math font's drops from it.
         boxed: bool,
+        /// Whether the subscript and superscript of a stacked sub-superscript align their left
+        /// edges (`m:sSubSupPr/m:alnScr="1"`).
+        aligned: bool,
     },
     /// The start of a base that is a box, or may be one, whose scripts keep the math font's drops
     /// from its top and its bottom.
@@ -1248,6 +1273,7 @@ impl Run {
             Cow::Owned(RunProps {
                 underline: None,
                 strike: None,
+                double_strike: None,
                 highlight: None,
                 ..props.into_owned()
             })
@@ -1255,6 +1281,16 @@ impl Run {
             props
         }
     }
+}
+
+/// What a bookmark holds, as an updated reference to it shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Bookmarked {
+    /// The text and the equation parts; none where the bookmark holds anything else.
+    pub(crate) runs: Vec<Run>,
+    /// The text of the equation's runs alone where a part of it has a structure, such as a
+    /// fraction or a pair of parentheses, whose own signs are not among them.
+    pub(crate) letters: Option<String>,
 }
 
 /// The on/off children of a run's `w:rPr` (`CT_OnOff` in `CT_RPr`, ECMA-376 Part 1, 17.3.2),
@@ -1679,7 +1715,14 @@ impl Body {
         let ends = out.sections.iter().map(|p| (p.end, p.start, &p.section));
         keep_section_ends(&mut out.blocks, ends, (settings, mode), 0..count);
         out.table_of_contents = toc::read(&out.blocks);
-        resolve_fields(reader, &mut out.blocks, settings.body_updates());
+        let updates = settings.body_updates();
+        let wanted = fields::referenced_bookmarks(&out.blocks, updates);
+        let bookmarked = if wanted.is_empty() {
+            HashMap::new()
+        } else {
+            runs::collect_bookmarked(reader, body, &wanted)
+        };
+        fields::resolve_fields_with(reader, &mut out.blocks, updates, &bookmarked);
         fields::keep_stored_properties(&mut out.blocks);
         if settings.deletions_in_balloons() {
             take_deletions(&mut out.blocks);
@@ -1746,6 +1789,20 @@ impl Body {
         } = children;
         out.finish_streamed_sections(parts);
 
+        let updates = settings.body_updates();
+        let wanted = fields::referenced_bookmarks(&out.blocks, updates);
+        let bookmarked = if wanted.is_empty() {
+            HashMap::new()
+        } else {
+            collect_streamed_bookmarked(
+                main_bytes,
+                streamed,
+                (main_part, xml_limits),
+                reading,
+                &wanted,
+            )?
+        };
+
         // Emit VML text-column warnings and resolve body-level fields using a minimal empty XML
         // document (neither step inspects XML nodes).
         let empty = Document::parse(b"<r/>", xml_limits).map_err(crate::Error::Xml)?;
@@ -1761,7 +1818,7 @@ impl Body {
                 let ends = out.sections.iter().map(|p| (p.end, p.start, &p.section));
                 keep_section_ends(&mut out.blocks, ends, (settings, mode), all);
                 out.table_of_contents = toc::read(&out.blocks);
-                resolve_fields(part_reader, &mut out.blocks, settings.body_updates());
+                fields::resolve_fields_with(part_reader, &mut out.blocks, updates, &bookmarked);
                 fields::keep_stored_properties(&mut out.blocks);
                 if settings.deletions_in_balloons() {
                     take_deletions(&mut out.blocks);
@@ -2030,10 +2087,18 @@ impl ChildBlocks {
     pub(crate) fn resolve_fields(
         &mut self,
         reader: &mut PartReader,
+        nodes: &[NodeId],
         settings: ReaderSettings,
     ) -> bool {
         let blocks = &mut self.body.blocks;
-        let asked = fields::resolve_fields_asking(reader, blocks, settings.body_updates());
+        let updates = settings.body_updates();
+        let wanted = fields::referenced_bookmarks(blocks, updates);
+        let bookmarked = if wanted.is_empty() {
+            HashMap::new()
+        } else {
+            runs::collect_bookmarked_nodes(reader, nodes, &wanted)
+        };
+        let asked = fields::resolve_fields_asking(reader, blocks, updates, &bookmarked);
         fields::keep_stored_properties(blocks);
         if settings.deletions_in_balloons() {
             take_deletions(blocks);
@@ -2361,6 +2426,50 @@ pub(crate) fn read_block(reader: &mut PartReader, node: NodeId) -> Option<Elemen
     } else {
         None
     }
+}
+
+/// Re-reads only the streamed body children that contain a `bookmarkStart` marker to gather the
+/// bookmarked runs of the `REF` targets in `wanted`.
+fn collect_streamed_bookmarked(
+    main_bytes: &[u8],
+    streamed: &f_office_xml::StreamedBody,
+    (main_part, xml_limits): (&str, &f_office_xml::Limits),
+    reading: &mut crate::parts::Reading<'_>,
+    wanted: &HashSet<crate::bookmark::BookmarkKey>,
+) -> Result<HashMap<crate::bookmark::BookmarkKey, Bookmarked>, crate::Error> {
+    let mut texts = HashMap::new();
+    for range in &streamed.children {
+        if texts.len() == wanted.len() {
+            break;
+        }
+        let Some(slice) = main_bytes.get(range.clone()).filter(|s| {
+            s.windows(b"bookmarkStart".len())
+                .any(|w| w == b"bookmarkStart")
+        }) else {
+            continue;
+        };
+        let mut frag = Document::parse_fragment_with_aliases_at(
+            slice,
+            &streamed.in_scope,
+            crate::ns::STRICT_ALIASES,
+            u64::try_from(range.start).unwrap_or(u64::MAX),
+            xml_limits,
+        )
+        .map_err(crate::Error::Xml)?;
+        frag.document_mut()
+            .strip_namespace_attributes(crate::ns::NOTE);
+        if let Some(&child) = frag.nodes().first() {
+            crate::parts::read_with(
+                frag.document(),
+                (main_part, child),
+                reading,
+                |part_reader, root_node| {
+                    runs::collect_bookmarked_node(part_reader, root_node, wanted, &mut texts);
+                },
+            );
+        }
+    }
+    Ok(texts)
 }
 
 /// Reads the paragraphs and tables of a story, such as a note or a text box.
@@ -2696,9 +2805,9 @@ impl Notes {
         out
     }
 
-    /// The notes with the separator that Word draws when the settings list no special
-    /// footnotes: not the written one, but a paragraph of the properties `props` that holds the
-    /// rule. Each of the two paragraphs takes an ID from `ids`.
+    /// The notes with the separators that Word draws when the settings list no special notes
+    /// of their kind: not the written ones, but paragraphs of the properties `props` that hold
+    /// the rules. Each of the two paragraphs takes an ID from `ids`.
     #[must_use]
     pub fn with_own_separator(mut self, ids: &ParagraphIds, props: &ParaProps) -> Self {
         let holds = |rule: Content| {

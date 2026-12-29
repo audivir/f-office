@@ -4,8 +4,9 @@
 //! style, and reads their metrics and glyph outlines. Loading from a folder is a helper for
 //! native builds only, because a WASM build has no file system: it reads the names, style and
 //! metrics of each face at once, and the bytes of a file at the first choice of one of its
-//! faces ([`FontDb::load`]). The rules that choose a font for a piece of text belong to the
-//! format crates, because each Office app has its own.
+//! faces ([`FontDb::load`]). So is the search of the system's font folders for font files
+//! ([`system_font_folders`], [`FontFiles`]). The rules that choose a font for a piece of text
+//! belong to the format crates, because each Office app has its own.
 //!
 //! Every value is in font units, as the font stores it, so that the format crates decide how to
 //! scale and round.
@@ -20,6 +21,8 @@ mod family_name;
 mod file;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
+#[cfg(not(target_arch = "wasm32"))]
+mod font_folders;
 mod form;
 mod glyph;
 mod hdmx;
@@ -58,6 +61,10 @@ pub use crate::file::{FaceOrigin, FileNotRead, FontBytes, NotReadCause};
 use crate::file::{FaceSource, LoadedFile};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::folder::{FileNotAdded, NotAddedCause, is_font_file};
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::font_folders::{
+    FOLDER_DEPTH_LIMIT, FONT_FILE_LIMIT, FolderProblem, FontFiles, system_font_folders,
+};
 pub use crate::glyph::{GlyphBox, OutlineError, PathCommand, Point};
 pub use crate::kerning::KerningSource;
 pub use crate::layout_values::{
@@ -343,6 +350,14 @@ impl FontDb {
     pub fn data(&self, id: FontId) -> Option<(&FontBytes, u32)> {
         let face = self.face(id)?;
         Some((face.data()?, face.index))
+    }
+
+    /// Returns the bytes of the font file that holds `id` if it is already loaded in memory
+    /// (without reading a folder file from disk), with the index of the face in it.
+    #[must_use]
+    pub fn loaded_data(&self, id: FontId) -> Option<(&FontBytes, u32)> {
+        let face = self.face(id)?;
+        Some((&face.source.already_loaded()?.data, face.index))
     }
 
     /// Returns the SHA-256 of the font file that holds a face: of the bytes that

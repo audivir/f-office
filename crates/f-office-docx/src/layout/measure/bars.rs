@@ -5,7 +5,7 @@
 use f_office_units::Length;
 
 use super::gap_minimums;
-use super::structures::last_italic_correction;
+use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{BarMark, BarSide};
 use crate::grid::Device;
 use crate::layout::decisions;
@@ -41,6 +41,7 @@ pub(in crate::layout) fn mark(
 ) -> Option<(usize, BarSide)> {
     match mark {
         BarMark::Start(side) => {
+            close_italic_box(shaper, pieces);
             let lengths = shaper.bar_lengths(props, side);
             let face = shaper.face(props, true);
             let bar = match (face, lengths) {

@@ -3,13 +3,9 @@
 //! a Euclidean disk of radius `erode`, blurs the eroded mask with a separable Gaussian of standard
 //! deviation `blur`, and scales each pixel's alpha channel by the blurred mask.
 
-use crate::shadow::{
-    MOST_BLUR_PIXELS, MOST_STROKE_PIXELS, bilinear_axis, blur, pixels, rasterize_outline,
-};
+use crate::params::{FAR_DISTANCE_SQUARED, MOST_BLUR_PIXELS, MOST_STROKE_PIXELS};
+use crate::shadow::{bilinear_axis, blur, pixels, rasterize_outline};
 use crate::{DrawError, MaskFormat, Rgba, SoftEdge, WHOLE};
-
-/// Squared distance sentinel larger than any possible squared pixel distance in a valid picture.
-const INF_DIST_SQ: f64 = 1e18;
 
 /// Draws `soft_edge` into straight RGBA pixels of size `(width, height)`.
 pub(crate) fn draw<F>(
@@ -182,7 +178,7 @@ pub(crate) fn dilate_mask(
     if columns == 0 || rows == 0 {
         return Vec::new();
     }
-    let mut dist = vec![INF_DIST_SQ; columns * rows];
+    let mut dist = vec![FAR_DISTANCE_SQUARED; columns * rows];
     for (cell, &cover) in dist.iter_mut().zip(covers) {
         if cover >= 0.5 {
             *cell = 0.0;
@@ -217,7 +213,7 @@ fn eroded_mask(rgba: &[u8], (columns, rows): (usize, usize), erode_px: f64) -> V
             if alpha > 0
                 && let Some(cell) = dist.get_mut((y + 1) * pw + (x + 1))
             {
-                *cell = INF_DIST_SQ;
+                *cell = FAR_DISTANCE_SQUARED;
             }
         }
     }
@@ -304,10 +300,10 @@ fn dt1d_envelope(input: &[f64], roots: &mut [usize], bounds: &mut [f64]) {
         *first_root = 0;
     }
     if let Some(first_bound) = bounds.first_mut() {
-        *first_bound = -INF_DIST_SQ;
+        *first_bound = -FAR_DISTANCE_SQUARED;
     }
     if let Some(second_bound) = bounds.get_mut(1) {
-        *second_bound = INF_DIST_SQ;
+        *second_bound = FAR_DISTANCE_SQUARED;
     }
     for (pos, &val) in input.iter().enumerate().skip(1) {
         last = push_parabola(input, (pos, val), last, roots, bounds);
@@ -348,7 +344,7 @@ fn push_parabola(
             *slot = split;
         }
         if let Some(slot) = bounds.get_mut(last + 1) {
-            *slot = INF_DIST_SQ;
+            *slot = FAR_DISTANCE_SQUARED;
         }
         return last;
     }
@@ -363,7 +359,7 @@ fn dt1d_sample(input: &[f64], output: &mut [f64], roots: &[usize], bounds: &[f64
     let mut idx = 0_usize;
     for (pos, dst) in output.iter_mut().enumerate().take(input.len()) {
         let pos_f = pos as f64;
-        while bounds.get(idx + 1).copied().unwrap_or(INF_DIST_SQ) < pos_f {
+        while bounds.get(idx + 1).copied().unwrap_or(FAR_DISTANCE_SQUARED) < pos_f {
             idx += 1;
         }
         let root = roots.get(idx).copied().unwrap_or(0);

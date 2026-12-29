@@ -231,6 +231,34 @@ impl Fonts for Gapped {
     }
 }
 
+/// [`FakeMath`] fonts with a typographic line gap of 100 of the em's 1000 units, which the `hhea`
+/// table lacks.
+pub(super) struct TypoGapped;
+
+impl Fonts for TypoGapped {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
+        let mut face = FakeMath.face(family, bold, italic)?;
+        face.metrics.typo_line_gap = 100;
+        Some(face)
+    }
+
+    fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+        FakeMath.glyph(font, ch)
+    }
+
+    fn advance(&self, font: FontId, glyph: u32) -> Option<u16> {
+        FakeMath.advance(font, glyph)
+    }
+
+    fn ink(&self, font: FontId, glyph: u32) -> Result<Option<(i32, i32)>, OutlineError> {
+        FakeMath.ink(font, glyph)
+    }
+
+    fn math_limits(&self, font: FontId) -> Option<MathLimits> {
+        FakeMath.math_limits(font)
+    }
+}
+
 impl Fonts for Fake {
     fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
         Some(ChosenFace {
@@ -240,6 +268,7 @@ impl Fonts for Fake {
                 hhea_ascender: 800,
                 hhea_descender: -200,
                 hhea_line_gap: 0,
+                typo_line_gap: 0,
                 descent: 200,
                 underline_position: -100,
                 underline_thickness: 50,
@@ -254,6 +283,7 @@ impl Fonts for Fake {
                 east_asian: family.is(EAST_ASIAN_FAKE),
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: false,
             synthetic_italic: false,
@@ -263,6 +293,11 @@ impl Fonts for Fake {
 
     fn glyph(&self, _font: FontId, ch: char) -> Option<u32> {
         Some(u32::from(ch))
+    }
+
+    /// Only "a" followed by U+E0100 has a glyph of its own, the one of "b".
+    fn variation_glyph(&self, _font: FontId, ch: char, selector: char) -> Option<u32> {
+        ((ch, selector) == ('a', '\u{E0100}')).then_some(u32::from('b'))
     }
 
     fn advance(&self, font: FontId, _glyph: u32) -> Option<u16> {
@@ -502,6 +537,14 @@ impl Fonts for FakeScripts {
         })
     }
 
+    fn math_accent(&self, _font: FontId) -> Option<f_office_fonts::MathAccent> {
+        Some(f_office_fonts::MathAccent {
+            accent_base_height: 450,
+            flattened_accent_base_height: 600,
+            min_connector_overlap: 20,
+        })
+    }
+
     fn vertical_variant(&self, font: FontId, glyph: u32, least: i32) -> Option<(u32, bool)> {
         FakeMath.vertical_variant(font, glyph, least)
     }
@@ -521,6 +564,10 @@ impl Fonts for FakeScripts {
 
     fn space_after_script(&self, _font: FontId) -> Option<i32> {
         Some(200)
+    }
+
+    fn top_accent_attachment(&self, _font: FontId, glyph: u32) -> Option<i32> {
+        (glyph == u32::from(MATH_X)).then_some(100)
     }
 }
 
@@ -954,19 +1001,25 @@ pub(super) fn passes_mode_on(
                 wraps: first.wraps,
                 later_anchors: first.later_anchors,
                 note_heights: first.note_heights,
+                page_moves: first.page_moves,
                 ..EarlierPass::default()
             };
             let mut last = pass(&earlier);
             for _ in 0..params::FURTHER_PASSES {
                 let moved = earlier.wraps.after(&last.wraps);
                 let grew = earlier.later_anchors.join(&last.later_anchors);
-                if moved.is_none() && !grew && !last.notes_missed {
+                if moved.is_none()
+                    && !grew
+                    && !last.notes_missed
+                    && last.page_moves == earlier.page_moves
+                {
                     break;
                 }
                 if let Some(next) = moved {
                     earlier.wraps = next;
                 }
                 earlier.note_heights.clone_from(&last.note_heights);
+                earlier.page_moves.clone_from(&last.page_moves);
                 last = pass(&earlier);
             }
             last

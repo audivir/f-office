@@ -435,6 +435,13 @@ impl ModeRules {
         self.holds_from(params::PLACED_ROW_SPLITS_MODE)
     }
 
+    /// Whether a row with `w:cantSplit` that does not fit on a page that it starts splits there,
+    /// where the target lets the header rows give way to it (`CANT_SPLIT_PAGE_ROWS_MODE`).
+    #[must_use]
+    pub fn splits_cant_split_page_rows(self) -> bool {
+        self.holds_from(params::CANT_SPLIT_PAGE_ROWS_MODE)
+    }
+
     /// Whether the first part of a floating table placed from the page or the margin that
     /// breaks across pages stays in the body: it ends above the body's end, and it starts on the
     /// next page where its rows break in the flow below a line of its page
@@ -486,6 +493,13 @@ impl ModeRules {
     #[must_use]
     pub fn drops_space_after_page_break(self) -> bool {
         self.holds_from(params::PAGE_BREAK_SPACE_MODE)
+    }
+
+    /// Whether a line that ends in a page break or a column break is aligned as its paragraph's
+    /// last line, and not justified (`BREAK_LINE_ALIGNMENT_MODE`).
+    #[must_use]
+    pub fn aligns_break_lines_as_last(self) -> bool {
+        self.holds_from(params::BREAK_LINE_ALIGNMENT_MODE)
     }
 
     /// Whether each footnote of a section of more than one text column stands at the foot of
@@ -547,6 +561,18 @@ impl ModeRules {
             OpenTypeKerning::PreMode15
         } else {
             OpenTypeKerning::Legacy
+        }
+    }
+
+    /// The regime of [`Self::open_type_kerning`] for a run of a face that stands in for a missing
+    /// font without OpenType features (`legacy_face`), which is [`OpenTypeKerning::Legacy`] in
+    /// every mode, or of another face.
+    #[must_use]
+    pub fn open_type_kerning_of(self, legacy_face: bool) -> OpenTypeKerning {
+        if legacy_face {
+            OpenTypeKerning::Legacy
+        } else {
+            self.open_type_kerning()
         }
     }
 

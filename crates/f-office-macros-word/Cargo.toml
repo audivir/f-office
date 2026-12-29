@@ -1,0 +1,22 @@
+[package]
+name = "f-office-macros-word"
+description = "Word's object model for the macros of a document: the objects that a macro sees, on a document that a program edits without a view."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+f-office-docs = { version = "0.16.0", path = "../f-office-docs", default-features = false }
+f-office-macros = { version = "0.16.0", path = "../f-office-macros" }
+
+[dev-dependencies]
+serde_json = "1.0.154"
+# The DOCX package builder of the tests.
+f-office-docx = { path = "../f-office-docx", features = ["testing"] }

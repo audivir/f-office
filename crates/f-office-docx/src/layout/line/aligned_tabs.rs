@@ -247,9 +247,11 @@ impl TabTexts {
             | Piece::NoteMarkEnd(_)
             | Piece::EndnoteMarkEnd(_)
             | Piece::DropDownEnd(_)
+            | Piece::ScriptPart(_)
             | Piece::Comment(_)
             | Piece::Anchor(_)
-            | Piece::DisplayLine(_) => {}
+            | Piece::DisplayLine(_)
+            | Piece::MathStrut(_) => {}
             Piece::Tab(_)
             | Piece::LabelTab(_)
             | Piece::PositionTab(..)

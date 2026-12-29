@@ -27,7 +27,7 @@ use std::fmt;
 use std::time::Duration;
 
 use f_office_editor::contract::{EditorCommand, FindQuery, ZoomLevel};
-use f_office_editor::doc::{load_native_system_fonts, pixmap_to_render_image};
+use f_office_editor::doc::{load_test_fonts, pixmap_to_render_image};
 use f_office_editor::export::DocxExportJob;
 use f_office_editor::view::EditorView;
 use f_office_editor::viewport::SCROLL_SETTLE_MS;
@@ -184,8 +184,7 @@ const CELL_STEPS: [(&str, Step); 4] = [
 const OUTLINE: &str = "the outline finds the page of each heading by a walk of the body's lines";
 
 /// The layout from a page checkpoint searches every checkpoint of the document in order, for the
-/// one to start from and for the place where the new pages meet the old ones (the cause of the
-/// same growth in the tests of the engine's work, `properties/tests/latency_tiers.rs`).
+/// one to start from and for the place where the new pages meet the old ones.
 const CHECKPOINTS: &str = "the layout searches every page checkpoint in order";
 
 /// The growths of today's editor that the test knows: the anchor, the step's name, the counter
@@ -205,7 +204,7 @@ const KNOWN_VIOLATIONS: &[(&str, &str, &str, &str)] = &[
 /// The fonts of the tests: the system's open fonts, whose faces draw the Chinese and the Arabic
 /// of the stress documents, and Carlito, the font of the synthetic documents.
 fn fonts() -> (FontDb, usize) {
-    let (mut fonts, faces) = load_native_system_fonts();
+    let (mut fonts, faces) = load_test_fonts();
     let added = fonts.add_font(CARLITO.to_vec()).expect("Carlito loads");
     (fonts, faces + added.len())
 }

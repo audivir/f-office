@@ -4,7 +4,8 @@
 use f_office_units::Length;
 
 use super::gap_minimums;
-use crate::body::AccentMark;
+use super::structures::{close_italic_box, last_italic_correction};
+use crate::body::{AccentMark, BarSide};
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
 use crate::props::RunProps;
@@ -31,13 +32,17 @@ pub(in crate::layout) fn mark(
     (open, pieces): (&mut Vec<OpenAccent>, &mut Vec<Piece>),
     mark: AccentMark,
     props: &RunProps,
-) {
+) -> Option<(usize, BarSide)> {
     match mark {
-        AccentMark::Start => open.push(OpenAccent {
-            lengths: shaper.accent_lengths(props),
-            base: pieces.len(),
-            character: None,
-        }),
+        AccentMark::Start => {
+            close_italic_box(shaper, pieces);
+            open.push(OpenAccent {
+                lengths: shaper.accent_lengths(props),
+                base: pieces.len(),
+                character: None,
+            });
+            None
+        }
         // A shift keeps the character's glyph apart from the base, which takes no italic
         // correction or kerning from it.
         AccentMark::Character => {
@@ -45,12 +50,11 @@ pub(in crate::layout) fn mark(
                 accent.character = Some(pieces.len());
                 pieces.push(Piece::Shift(Length::ZERO));
             }
+            None
         }
-        AccentMark::End => {
-            if let Some(accent) = open.pop() {
-                end((shaper, device), pieces, &accent);
-            }
-        }
+        AccentMark::End => open
+            .pop()
+            .and_then(|accent| end((shaper, device), pieces, &accent)),
     }
 }
 
@@ -58,12 +62,14 @@ pub(in crate::layout) fn mark(
 /// the shift that keeps it apart from the base. The accent's glyphs then go before the base,
 /// with shifts that bring the line back to the base's start, so that the text after the accent
 /// follows the base's last glyph, as it follows a base alone.
-fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, accent: &OpenAccent) {
-    let (Some(lengths), Some(at)) = (accent.lengths, accent.character) else {
-        return;
-    };
+fn end(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut Vec<Piece>,
+    accent: &OpenAccent,
+) -> Option<(usize, BarSide)> {
+    let (lengths, at) = (accent.lengths?, accent.character?);
     let Some(&Piece::Glyph(glyph)) = pieces.get(at + 1) else {
-        return;
+        return None;
     };
     for piece in pieces.get_mut(accent.base..at).into_iter().flatten() {
         if let Piece::Glyph(glyph) = piece
@@ -99,9 +105,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, accent:
         attachment,
         top,
     };
-    let Some(drawn) = shaper.accent(&glyph, base, &lengths) else {
-        return;
-    };
+    let drawn = shaper.accent(&glyph, base, &lengths)?;
     pieces.truncate(at);
     let mut placed = Vec::with_capacity(2 * drawn.len() + 1);
     let mut pen = Length::ZERO;
@@ -112,4 +116,45 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, accent:
     }
     placed.push(Piece::Shift(-pen));
     pieces.splice(accent.base..accent.base, placed);
+    let correction = last_italic_correction(shaper, pieces);
+    if correction == Length::ZERO {
+        return None;
+    }
+    pieces.push(Piece::Shift(correction));
+    Some((pieces.len() - 1, BarSide::Bottom))
+}
+
+#[cfg(test)]
+mod tests {
+    use f_office_units::Length;
+
+    use crate::layout::testing::{FakeScripts, MATH_X};
+    use crate::lines::Piece;
+    use crate::ns::{M, W};
+
+    #[test]
+    fn an_accent_stands_over_the_middle_of_a_letter_of_another_size_than_its_equation() {
+        // where the accent attaches to the letter, and half the letter's advance.
+        let attachment = |size: &str| {
+            let xml = format!(
+                r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:acc><m:e><m:r>{size}<m:t>x</m:t></m:r></m:e></m:acc></m:oMath></w:p></w:hdr>"#
+            );
+            super::super::tests::measured(&xml, &FakeScripts, Clone::clone, |layout, pieces| {
+                pieces
+                    .iter()
+                    .find_map(|piece| match piece {
+                        Piece::Glyph(glyph) if glyph.ch == MATH_X => Some((
+                            layout.shaper.top_accent_attachment(glyph),
+                            glyph.advance.div_toward_zero(2),
+                        )),
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+        };
+        let (own, middle) = attachment("");
+        assert!(own > Length::ZERO && own != middle);
+        let (other, middle) = attachment(r#"<w:rPr><w:sz w:val="8"/></w:rPr>"#);
+        assert_eq!(other, middle);
+    }
 }

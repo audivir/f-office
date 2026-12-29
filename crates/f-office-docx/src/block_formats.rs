@@ -699,7 +699,7 @@ pub(crate) fn font_look(theme: &Theme, shaper: &ShaperSettings, props: &RunProps
         bold: props.bold.unwrap_or(false),
         italic: props.italic.unwrap_or(false),
         underline: props.underline.unwrap_or_default(),
-        strike: props.strike.unwrap_or_default(),
+        strike: props.resolved_strike().unwrap_or_default(),
         color: props.color.and_then(rgb),
         highlight: props.highlight.and_then(Highlight::color),
         vertical: props.vertical.unwrap_or(VerticalAlign::Baseline),

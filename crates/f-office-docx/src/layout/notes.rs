@@ -772,14 +772,15 @@ impl<'a> Layout<'a> {
         let Some(story) = self.note_story(number) else {
             return Length::ZERO;
         };
+        // The footnote's items keep the item sources of its paragraphs.
         if from == 0 && to.is_none() {
             let (items, _, lines) = self.placed_note(section, story, y, number);
-            self.items.extend(items);
+            self.add_story_items(items);
             self.output.placed.extend(lines);
             return Length::ZERO;
         }
         let (items, lines, cut) = self.note_lines(section, story, y, number, (from, to));
-        self.items.extend(items);
+        self.add_story_items(items);
         self.output.placed.extend(lines);
         cut
     }

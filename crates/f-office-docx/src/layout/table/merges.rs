@@ -6,6 +6,7 @@ use f_office_paint::{Item, Point};
 use f_office_units::Length;
 
 use super::clips::RegionClip;
+use super::part_records::PartRecords;
 use super::shape::Above;
 use super::split::Part;
 use super::{Diagonals, Shape, Slot, move_items_by};
@@ -116,8 +117,8 @@ pub(super) struct LaterPart {
 
 /// Where the content of a merged region breaks as the region's first row lays it out: the
 /// lowest bottom of a line of its part there, and the top that the part after it is laid out
-/// below. In a table in a cell of a row that splits (`in_cell`), the records of the lines of
-/// each part of the cell stand together, so the records of the lines that go on leave the
+/// below. In a table in a cell of a row that splits (`in_cell`), each part of the cell takes the
+/// records placed while the layout fills it, so the records of the lines that go on leave the
 /// records until their part is placed, which lays them out again; on the pages of the body,
 /// they wait in their place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,8 +149,9 @@ pub(super) struct Carried {
     /// The bottom of the content below `base`, with the bottom margin of the cell.
     pub(super) bottom: Length,
     /// The records of the lines that the first cell placed, of which those of the carried
-    /// lines wait for their page.
-    pub(super) records: Range<usize>,
+    /// lines wait for their page. They stand together after the records of the region's part
+    /// on the page before.
+    pub(super) records: PartRecords,
     /// Footnotes referenced by the carried part of the region.
     pub(super) notes: crate::layout::notes::PageNotes,
     /// The parts of the content for the pages after the next one, each at its place there with
@@ -170,6 +172,18 @@ pub(super) struct Merges {
     /// that repeat there, with what stands above it, whose top border the content that open
     /// regions carry there stands below.
     pub(super) page_start: Option<(usize, Above)>,
+    /// The row that starts a page that the table goes on to, with that page and the row's top
+    /// there, when nothing stands above it on the page but the header rows that repeat there:
+    /// the row is the first thing on its page, as a row on a page with no line is.
+    pub(super) page_top_row: Option<(usize, usize, Length)>,
+    /// The header rows that repeat above the row of `page_top_row`, where they may give way to
+    /// a row with `w:cantSplit` whose rest does not fit below them. None where no header row
+    /// repeats there, or where open regions carry content below them.
+    pub(super) repeated: Option<RepeatedHeaders>,
+    /// The page or column where the header rows gave way to a row with `w:cantSplit` or to its
+    /// part there, with their height: the content after the table keeps that room below the
+    /// table when the table ends there.
+    pub(super) headers_left_out: Option<((usize, usize), Length)>,
     /// The items of the content of each region that the last row laid out ended, with how far
     /// that content moved down for its alignment, so that the trial of a row that does not fit
     /// can move it back.
@@ -197,6 +211,26 @@ pub(super) struct Merges {
     /// For a table in a cell of a row that splits, the part of that cell that its rows fill
     /// now; none for a table whose rows fill pages.
     pub(super) holder: Option<HolderPart>,
+}
+
+/// The header rows that repeat at the top of a page above the row that starts it there: where
+/// the layout stood before them, to go back to when they give way to the row, and their height.
+pub(super) struct RepeatedHeaders {
+    /// The items and records before the header rows.
+    pub(super) mark: crate::layout::columns::RowMark,
+    /// The place down the page above the header rows, with its rests.
+    pub(super) top: (Length, i64, Option<i64>),
+    /// The height of the header rows.
+    pub(super) height: Length,
+}
+
+impl std::fmt::Debug for RepeatedHeaders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RepeatedHeaders")
+            .field("top", &self.top)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Whether the rows of a table go on past the end of the column or page where they start, as a
@@ -372,7 +406,7 @@ impl Layout<'_> {
             let mut items = here.items;
             move_items_by(&mut items, dx, dy);
             self.items.extend(items);
-            self.carried_records(here.records, (dx, dy));
+            self.carried_records(&here.records, (dx, dy));
             self.merge_page_notes(here.notes);
             if let Some(open) = merges.open.get_mut(at) {
                 open.bottom = here.bottom + exact;
@@ -389,13 +423,15 @@ impl Layout<'_> {
 
     /// Gives the records of `records` whose lines a region carried on their place on this
     /// page, `dx` right and `dy` below the place where they were laid out.
-    pub(super) fn carried_records(&mut self, records: Range<usize>, (dx, dy): (Length, Length)) {
+    pub(super) fn carried_records(&mut self, records: &PartRecords, (dx, dy): (Length, Length)) {
         let page = self.output.pages.len();
-        for line in self.output.placed.get_mut(records).into_iter().flatten() {
-            if line.item == FirstItem::Carried {
-                line.page = page;
-                line.move_right(dx);
-                line.move_down(dy);
+        for range in records.ranges() {
+            for line in self.output.placed.get_mut(range).into_iter().flatten() {
+                if line.item == FirstItem::Carried {
+                    line.page = page;
+                    line.move_right(dx);
+                    line.move_down(dy);
+                }
             }
         }
     }

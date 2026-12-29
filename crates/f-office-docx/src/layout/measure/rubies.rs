@@ -69,6 +69,16 @@ pub(in crate::layout) fn mark(
     }
 }
 
+/// Whether the piece at `index` is the first of one of `rubies`, whose indices count from
+/// `offset`, or of the guide text of one, or the first after one.
+pub(in crate::layout) fn meets_edge(rubies: &[Ruby], offset: usize, index: usize) -> bool {
+    index.checked_sub(offset).is_some_and(|at| {
+        rubies
+            .iter()
+            .any(|ruby| at == ruby.base || at == ruby.guide || at == ruby.end)
+    })
+}
+
 /// Puts the guide text of each of `rubies`, whose indices count from `offset` in `pieces`,
 /// over its base text ([`place`]), the last first, so that the indices of the others hold. A
 /// base text narrower than its guide text spreads as the target's `quirks` say: as the guide's

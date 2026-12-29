@@ -20,7 +20,7 @@ unwrap_used = "deny"
 
 [package]
 name = "f-office-editor"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -51,6 +51,10 @@ bench = ["dep:stats_alloc"]
 # the tests that bound the work of an edit in the view (`tests/view_latency.rs`). No shipped
 # build has them.
 work-counters = ["f-office-docx/work-counters", "f-office-opc/work-counters"]
+# The fixed fonts with which the tests lay out (`doc::load_test_fonts`), so that a test's pages do
+# not change with the fonts of the computer that runs it. Off by default: only the editor's own
+# dev-dependency below turns it on, for the crate of the integration tests. No shipped build has it.
+testing = []
 
 [dependencies]
 anyhow = "1.0"
@@ -152,6 +156,8 @@ sha2 = "0.11"
 nix = { version = "0.32", default-features = false, features = ["socket", "user"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The editor itself with its test fonts (`testing`), for the integration tests under `tests/`.
+f-office-editor = { path = ".", features = ["testing"] }
 # The engine's builders of small DOCX packages, for the interaction tests' documents.
 f-office-docx = { path = "../crates/f-office-docx", default-features = false, features = ["testing"] }
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "test-support"] }

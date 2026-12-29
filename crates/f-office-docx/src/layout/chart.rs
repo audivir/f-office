@@ -8,8 +8,10 @@ use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::pattern::PatternFill;
 use f_office_drawingml::shape::{CompoundLine, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
+use f_office_fonts::FontId;
 use f_office_paint::{
-    FillRule, Group, GroupClip, Item, Opacity, PathCommand, PathItem, Point, Rect, Rgb, stroke,
+    FillRule, Glyph, GlyphRun, Group, GroupClip, Item, Opacity, PathCommand, PathItem, Point, Rect,
+    Rgb, stroke,
 };
 use f_office_units::scale::{PERCENT, TENTHS, THOUSANDTHS};
 use f_office_units::{Edges, Length};
@@ -25,7 +27,7 @@ use crate::chart::{
     PlotRule, SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth, TickMark,
     ValueLabels, WrittenLabel,
 };
-use crate::grid::{Device, Rounding};
+use crate::grid::{Device, Rounding, TextObject};
 use crate::params::{
     CHART_AXIS_HEADROOM, CHART_AXIS_LABEL_ROOM, CHART_AXIS_NONZERO_RATIO, CHART_AXIS_SPARE_LINES,
     CHART_AXIS_STEP_LIMIT, CHART_AXIS_STEP_TOLERANCE, CHART_AXIS_STEPS, CHART_AXIS_UNITS,
@@ -36,11 +38,11 @@ use crate::params::{
     CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP, CHART_LINES_TITLE_LABEL_TOP,
     CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP, CHART_LINES_VALUE_BASELINE_DESCENTS,
     CHART_LINES_VALUE_BASELINE_PARTS, CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT,
-    CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE, CHART_SIDE_LEGEND_WIDEST,
-    CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
-    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
-    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
-    MAX_CHART_MINOR_GRIDLINES,
+    CHART_ROOM_END_LABELS, CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE,
+    CHART_SIDE_LEGEND_WIDEST, CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE,
+    CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT,
+    CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT,
+    MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -165,6 +167,13 @@ pub(super) struct ValueAxis {
     pub(super) reversed: bool,
 }
 
+/// How far `c:crossBetween val="between"` shifts an axis of a scatter or bubble chart along the
+/// axis that it crosses.
+const HALF_UNIT_BELOW: Decimal = Decimal {
+    digits: CHART_SCATTER_CROSS_BETWEEN_TENTHS,
+    exponent: -1,
+};
+
 /// The digits that [`ValueAxis::of`] adds below the lowest power of ten of the chart's numbers:
 /// those of a thousandth, the unit of [`CHART_AXIS_HEADROOM`], so that the headroom counts in
 /// whole units.
@@ -215,14 +224,10 @@ impl ValueAxis {
     /// series values.
     pub(super) fn for_chart(chart: &Columns, most: i64) -> Option<Self> {
         let mut axis = Self::unadjusted_for_chart(chart, most)?;
-        match chart.category_crossing {
-            Some(CategoryCrossing::AutoZero) | None => {
-                axis.apply_cross_between(chart.scatter_cross_between.x_between);
-            }
-            Some(CategoryCrossing::Min) => axis.crossing = axis.low,
-            Some(CategoryCrossing::Max) => axis.crossing = axis.high,
-            Some(CategoryCrossing::At(value)) => axis.crossing = value.clamp(axis.low, axis.high),
-        }
+        axis.cross(
+            chart.category_crossing.unwrap_or_default(),
+            chart.scatter_cross_between.x_between,
+        );
         Some(axis)
     }
 
@@ -254,13 +259,10 @@ impl ValueAxis {
                     (clamp_unit, !stacked),
                 );
             }
-            let clamp_unit = matches!(chart.group.stacking(), Some(BarStacking::PercentStacked));
-            let bar_vals = axis_bar_values(chart, stacked_bars)?;
-            return Self::over_with(
-                bar_vals.into_iter(),
-                chart.scale,
-                most,
-                (clamp_unit, !stacked_bars),
+            return Self::over_combo_group(
+                chart,
+                !chart.group.bars_on_secondary(),
+                (chart.scale, most),
             );
         }
         let stacked_lines = is_stacked(chart.group.line_stacking());
@@ -272,6 +274,28 @@ impl ValueAxis {
         let mut combined = axis_bar_values(chart, stacked_bars)?;
         combined.extend(axis_line_values(chart, stacked_lines)?);
         Self::over_with(combined.into_iter(), chart.scale, most, (clamp_unit, false))
+    }
+
+    /// The value axis over one group of the combination chart `chart`, its columns when `bars` is
+    /// set and its second group otherwise, with the set scale `scale` and at most `most` units.
+    fn over_combo_group(
+        chart: &Columns,
+        bars: bool,
+        (scale, most): (SetScale, i64),
+    ) -> Option<Self> {
+        let stacking = if bars {
+            chart.group.stacking()
+        } else {
+            chart.group.secondary_line_stacking()
+        };
+        let clamp_unit = stacking == Some(BarStacking::PercentStacked);
+        let stacked = clamp_unit || stacking == Some(BarStacking::Stacked);
+        let vals = if bars {
+            axis_bar_values(chart, stacked)?
+        } else {
+            axis_line_values(chart, stacked)?
+        };
+        Self::over_with(vals.into_iter(), scale, most, (clamp_unit, !stacked))
     }
 
     fn unstacked_for_chart(chart: &Columns, most: i64) -> Option<Self> {
@@ -300,19 +324,33 @@ impl ValueAxis {
         }
     }
 
-    /// Shifts the axis crossing to `clamp(-0.5, low, high)` when `between` is set on a linear
-    /// scatter or bubble axis whose minimum is negative.
-    pub(super) fn apply_cross_between(&mut self, between: bool) {
-        if self.log_base.is_none() && between && self.low.digits.is_negative() {
-            let half_neg = Decimal {
-                digits: CHART_SCATTER_CROSS_BETWEEN_TENTHS,
-                exponent: -1,
-            };
-            self.crossing = half_neg.clamp(self.low, self.high);
+    /// Lets the other axis cross at `crossing`, and an automatic crossing shift by `between`
+    /// ([`Self::apply_cross_between`]). A crossing at a set value shifts as far.
+    pub(super) fn cross(&mut self, crossing: CategoryCrossing, between: bool) {
+        match crossing {
+            CategoryCrossing::AutoZero => self.apply_cross_between(between),
+            CategoryCrossing::Min => self.crossing = self.low,
+            CategoryCrossing::Max => self.crossing = self.high,
+            CategoryCrossing::At(value) => {
+                let place = if between && self.log_base.is_none() {
+                    sum(value, HALF_UNIT_BELOW).unwrap_or(value)
+                } else {
+                    value
+                };
+                self.crossing = place.clamp(self.low, self.high);
+            }
         }
     }
 
-    /// Computes the secondary right value axis over `chart`'s secondary line series.
+    /// Shifts the axis crossing to `clamp(-0.5, low, high)` when `between` is set on a linear
+    /// scatter or bubble axis whose minimum is negative.
+    fn apply_cross_between(&mut self, between: bool) {
+        if self.log_base.is_none() && between && self.low.digits.is_negative() {
+            self.crossing = HALF_UNIT_BELOW.clamp(self.low, self.high);
+        }
+    }
+
+    /// Computes the secondary right value axis over the series of `chart` that stand on it.
     fn for_secondary(chart: &Columns, sec: &SecondaryValueAxis, most: i64) -> Option<Self> {
         if let ChartGroup::Lines {
             secondary: Some((start, stacking)),
@@ -329,22 +367,9 @@ impl ValueAxis {
             )?;
             return Self::over_with(vals.into_iter(), sec.scale, most, (clamp_unit, !stacked));
         }
-        let stacked = matches!(
-            chart.group.secondary_line_stacking(),
-            Some(BarStacking::Stacked | BarStacking::PercentStacked)
-        );
-        let clamp_unit = matches!(
-            chart.group.secondary_line_stacking(),
-            Some(BarStacking::PercentStacked)
-        );
-        let vals = axis_line_values(chart, stacked)?;
-        let mut axis = Self::over_with(vals.into_iter(), sec.scale, most, (clamp_unit, !stacked))?;
-        match sec.category_crossing {
-            CategoryCrossing::AutoZero => {}
-            CategoryCrossing::Min => axis.crossing = axis.low,
-            CategoryCrossing::Max => axis.crossing = axis.high,
-            CategoryCrossing::At(value) => axis.crossing = value.clamp(axis.low, axis.high),
-        }
+        let mut axis =
+            Self::over_combo_group(chart, chart.group.bars_on_secondary(), (sec.scale, most))?;
+        axis.cross(sec.category_crossing, false);
         Some(axis)
     }
 
@@ -867,8 +892,12 @@ pub(super) const fn vertical_value_label_side(chart: &Columns) -> ValueLabelSide
 /// Whether the category labels of `chart`, when its category axis crosses inside the plot area,
 /// hang from that axis: those of a flat chart of vertical values with an automatic plot area.
 fn hangs_inside(chart: &Columns) -> bool {
-    chart.plot_place == PlotPlace::Automatic
-        && !chart.axis_forms.category_hidden
+    chart.plot_place == PlotPlace::Automatic && hangs_in_flat_chart(chart)
+}
+
+/// Whether `chart` is flat, with vertical values and category labels that no data table holds.
+fn hangs_in_flat_chart(chart: &Columns) -> bool {
+    !chart.axis_forms.category_hidden
         && chart.category_names.is_some()
         && chart.data_table.is_none()
         && !chart.group.is_3d()
@@ -876,8 +905,8 @@ fn hangs_inside(chart: &Columns) -> bool {
         && !chart.group.is_horizontal_bars()
 }
 
-/// Whether a title of its category axis stands below the plot area of `chart` while the labels of
-/// that axis hang inside. The plot area then keeps [`CHART_LINES_UNTITLED_LABEL_TOP`] beyond the
+/// Whether a title of the axis across the bottom stands below the plot area of `chart`, a flat one
+/// of vertical values with an automatic plot area, while the labels of that axis hang inside. The plot area then keeps [`CHART_LINES_UNTITLED_LABEL_TOP`] beyond the
 /// title's room, without half a line of the value labels.
 fn titled_below_inner_labels(chart: &Columns) -> bool {
     let titled = chart
@@ -886,7 +915,10 @@ fn titled_below_inner_labels(chart: &Columns) -> bool {
         .and_then(|(_, bottom)| bottom)
         .is_some_and(|title| !title.overlay);
     titled
-        && hangs_inside(chart)
+        && (hangs_inside(chart)
+            || (chart.group.is_xy_values()
+                && chart.plot_place == PlotPlace::Automatic
+                && !chart.axis_forms.category_hidden))
         && !chart.axis_forms.high_labels
         && chart.category_crossing != Some(CategoryCrossing::Max)
 }
@@ -928,14 +960,22 @@ pub(super) fn turns_away_at_end(chart: &Columns, axis: &ValueAxis) -> bool {
         && (axis.reversed || chart.category_crossing == Some(CategoryCrossing::Max))
 }
 
+/// Whether the y axis of the scatter or bubble chart `chart` turns its labels, ticks and title to
+/// the right of the plot area, at the far end of the x axis `x_axis`: where the file crosses the
+/// axes at the maximum, or a reversed x axis at its lowest value, as [`turns_away_at_end`] says of
+/// the other axis.
+pub(super) fn y_turns_away(chart: &Columns, x_axis: &ValueAxis) -> bool {
+    x_axis.crossing_at_end()
+        && (x_axis.reversed || chart.scatter_cross_between.y_crossing == CategoryCrossing::Max)
+}
+
 /// Whether a vertical 2-D chart's category labels stand above `plot.top` (`catAx crosses="max"`
 /// with `nextTo` labels, or `catAx tickLblPos="high"`).
 pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
     chart.data_table.is_none()
         && !chart.axis_forms.category_hidden
         && !chart.axis_forms.low_labels
-        && ((!chart.group.is_xy_values() && chart.axis_forms.high_labels)
-            || turns_away_at_end(chart, axis))
+        && (chart.axis_forms.high_labels || turns_away_at_end(chart, axis))
 }
 
 /// Exact position of the primary value axis line along the category run of `plot`.
@@ -1111,7 +1151,7 @@ enum BarPaint<'a> {
     /// The gradient of a series of a gradient fill.
     Gradient(Cow<'a, LinearGradient>),
     /// A preset 8x8 pattern fill (`<a:pattFill>`).
-    Pattern(&'a PatternFill),
+    Pattern(Cow<'a, PatternFill>),
 }
 
 /// Resolves `fill` for `category` into a [`BarPaint`] against `theme`, a solid color as the
@@ -1135,13 +1175,15 @@ fn bar_paint_styled<'a>(
     let color = match fill {
         SeriesFill::Color(color) => color,
         SeriesFill::Gradient(gradient) => return Some(BarPaint::Gradient(Cow::Borrowed(gradient))),
-        SeriesFill::Pattern(pattern) => return Some(BarPaint::Pattern(pattern)),
+        SeriesFill::Pattern(pattern) => return Some(BarPaint::Pattern(Cow::Borrowed(pattern))),
         SeriesFill::None => return None,
         SeriesFill::Points(colors) => colors.get(usize::try_from(category).ok()?)?,
         SeriesFill::BarPoints { points, .. } => {
             match points.get(usize::try_from(category).ok()?)? {
                 BarPointFill::Color(color) => color,
-                BarPointFill::Pattern(pattern) => return Some(BarPaint::Pattern(pattern)),
+                BarPointFill::Pattern(pattern) => {
+                    return Some(BarPaint::Pattern(Cow::Borrowed(pattern)));
+                }
                 BarPointFill::None => return None,
             }
         }
@@ -1200,7 +1242,7 @@ fn bar_paint_item(
             .map(Item::Gradient),
         BarPaint::Pattern(pattern) => pattern_item(
             rect_commands(&direction.rect(run, values, Rgb::WHITE))?,
-            pattern,
+            &pattern,
             theme,
         ),
     }
@@ -1416,28 +1458,93 @@ pub(super) fn pattern_item(
     ))
 }
 
-/// The items `items` of a chart with each filled rectangle as a path of the same outline: a
-/// target's PDF writer moves the rectangles of a page, such as borders, and not its paths.
-pub(super) fn in_place(items: Vec<Item>) -> Vec<Item> {
-    let path = |rect: Rect| match rect_commands(&rect) {
-        Some(commands) => Item::Path(PathItem {
-            commands,
-            color: rect.color,
-            fill_rule: FillRule::NonZero,
-        }),
-        None => Item::Rect(rect),
-    };
+/// The items `items` of a chart as Word for Windows writes them: each filled rectangle as a path
+/// of the same outline, since the PDF writer moves the rectangles of a page and not its paths,
+/// and each glyph run moved across by the offset of a text object of the page that starts at its
+/// first glyph ([`TextObject::written_start_of`]). A run turned by another angle than quarter
+/// turns stays, since Word writes its glyphs as outlines.
+pub(super) fn written(items: Vec<Item>, writer: &ChartWriter<'_>) -> Vec<Item> {
     items
         .into_iter()
         .map(|item| match item {
-            Item::Rect(rect) => path(rect),
+            Item::Rect(rect) => match rect_commands(&rect) {
+                Some(commands) => Item::Path(PathItem {
+                    commands,
+                    color: rect.color,
+                    fill_rule: FillRule::NonZero,
+                }),
+                None => Item::Rect(rect),
+            },
+            Item::Glyphs(mut run) => {
+                write_run(&mut run, writer);
+                Item::Glyphs(run)
+            }
             Item::Group(mut group) => {
-                group.items = in_place(group.items);
+                group.items = written(group.items, writer);
                 Item::Group(group)
             }
             other => other,
         })
         .collect()
+}
+
+/// What writes the text of a chart as text objects of the page.
+pub(super) struct ChartWriter<'a> {
+    /// The layout device.
+    pub(super) device: &'a Device,
+    /// The width of a glyph of a font in whole thousandths of an em, as the writer has it.
+    pub(super) width: &'a dyn Fn(FontId, u32) -> Option<u16>,
+}
+
+/// Moves the glyphs of the level or quarter-turned `run` to where the writer draws them, as one
+/// text object: each on the dot nearest to its place from the first glyph, and from there by the
+/// writer's own corrections ([`TextObject::draw`]). A level run whose glyphs stand on the writer's
+/// steps already, as those of the chart's title do, keeps them there, and one turned by another
+/// angle than quarter turns keeps its places.
+fn write_run(run: &mut GlyphRun, writer: &ChartWriter<'_>) {
+    let level = run.turn.is_none_or(|turn| turn.yx == 0);
+    let upright = run.turn.is_some_and(|turn| turn.xx == 0);
+    let Some(&Glyph { x, y, .. }) = run.glyphs.first() else {
+        return;
+    };
+    if !level && !upright {
+        return;
+    }
+    let page = TextObject::of(writer.device);
+    // The writer counts along the line, which an upright text runs up or down the page.
+    let mut object = if level {
+        page.clone()
+    } else {
+        page.clone().without_start_offset()
+    };
+    let up = run.glyphs.last().is_some_and(|last| last.y < y);
+    let along = |glyph: &Glyph| match (level, up) {
+        (true, _) => glyph.x - x,
+        (false, true) => y - glyph.y,
+        (false, false) => glyph.y - y,
+    };
+    let from = if level { x } else { Length::ZERO };
+    let stepped = level && run.glyphs.iter().all(|glyph| page.on_steps(along(glyph)));
+    for glyph in &run.glyphs {
+        let width = (writer.width)(run.font, glyph.id);
+        let reach = along(glyph);
+        let reach = if stepped {
+            reach
+        } else {
+            writer.device.snap(reach)
+        };
+        object.push_at(from + reach, Length::ZERO, (run.size, run.size), width);
+    }
+    let across = page.written_start_between(x);
+    let drawn = object.draw();
+    let first = drawn.first().copied().unwrap_or(from);
+    for (glyph, place) in run.glyphs.iter_mut().zip(drawn) {
+        (glyph.x, glyph.y) = match (level, up) {
+            (true, _) => (across + (place - first), glyph.y),
+            (false, true) => (across, y - place),
+            (false, false) => (across, y + place),
+        };
+    }
 }
 
 /// The outline of the rectangle `rect`, or `None` when it has no area.
@@ -1856,6 +1963,20 @@ fn line_slice_axis_values(
         .collect();
     vals.extend(error_bars::error_bar_axis_values(series, error_bars));
     Some(vals)
+}
+
+/// The value axes of the columns and of the second group of the combination chart `chart`, whose
+/// axes are `primary` and `secondary`.
+fn combo_axes<'a>(
+    chart: &Columns,
+    (primary, secondary): (&'a ValueAxis, Option<&'a ValueAxis>),
+) -> (&'a ValueAxis, &'a ValueAxis) {
+    let secondary = secondary.unwrap_or(primary);
+    if chart.group.bars_on_secondary() {
+        (secondary, primary)
+    } else {
+        (primary, secondary)
+    }
 }
 
 /// Selects the value axis for line series `index` (`secondary` for the second `<c:lineChart>`
@@ -2921,7 +3042,7 @@ impl Layout<'_> {
             PlotRule::FontLines => self.font_line_axes_and_plot(chart, frame)?,
         };
         let legend_plot = self.legend_plot_for(chart, (&axis, secondary.as_ref()), plot, frame)?;
-        let across = self.axis_across(chart, frame, &mut plot)?;
+        let across = self.axis_across(chart, (&axis, frame), &mut plot)?;
         if plot.right <= plot.left || plot.bottom <= plot.top {
             return None;
         }
@@ -3167,7 +3288,7 @@ impl Layout<'_> {
                 chart,
                 (*gap, *overlap, *bar_count, second),
                 (axis, secondary, across),
-                (plot, frame, crossing, axis_line),
+                (plot, frame, axis_line),
             ),
         }
     }
@@ -3251,16 +3372,18 @@ impl Layout<'_> {
         chart: &Columns,
         (gap, overlap, bar_count, second): (i64, i64, usize, &crate::chart::ComboSecond),
         (axis, secondary, across): (&ValueAxis, Option<&ValueAxis>, Across<'_>),
-        (plot, frame, crossing, axis_line): (Edges<Length>, Edges<Length>, Length, Vec<Item>),
+        (plot, frame, axis_line): (Edges<Length>, Edges<Length>, Vec<Item>),
     ) -> Option<(Vec<Item>, Option<Vec<Item>>)> {
-        let up = (axis, BarDirection::Up);
+        let (bar_axis, second_axis) = combo_axes(chart, (axis, secondary));
+        let bar_crossing = self.place(bar_axis, (plot.bottom, plot.top), bar_axis.crossing)?;
+        let up = (bar_axis, BarDirection::Up);
         let mut items = Vec::new();
         match second {
             crate::chart::ComboSecond::Lines { looks, extras, .. } => {
-                let line_axis = secondary.unwrap_or(axis);
+                let line_axis = second_axis;
                 let line_crossing =
                     self.place(line_axis, (plot.bottom, plot.top), line_axis.crossing)?;
-                items.extend(self.bars(chart, (gap, overlap), up, (plot, crossing)));
+                items.extend(self.bars(chart, (gap, overlap), up, (plot, bar_crossing)));
                 items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
@@ -3301,7 +3424,7 @@ impl Layout<'_> {
                 drop_lines,
                 ..
             } => {
-                let area_axis = secondary.unwrap_or(axis);
+                let area_axis = second_axis;
                 let area_crossing =
                     self.place(area_axis, BarDirection::Up.values(plot), area_axis.crossing)?;
                 let cross = chart.category_cross();
@@ -3310,12 +3433,12 @@ impl Layout<'_> {
                     (area_axis, plot, area_crossing),
                     (bar_count, *stacking, cross, outlines, drop_lines.as_deref()),
                 )?);
-                items.extend(self.bars(chart, (gap, overlap), up, (plot, crossing)));
+                items.extend(self.bars(chart, (gap, overlap), up, (plot, bar_crossing)));
                 items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
                 if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
                     items.extend(self.secondary_value_axis(sec, sec_axis, plot));
                 }
-                items.extend(self.value_axis(chart, up, plot));
+                items.extend(self.value_axis(chart, (axis, BarDirection::Up), plot));
                 items.extend(axis_line);
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
@@ -3356,11 +3479,12 @@ impl Layout<'_> {
 
     /// What stands across the bottom of the plot area `plot` of a chart in its frame `frame`:
     /// the bands of its categories, or a scatter/bubble chart's x axis ([`Self::x_axis`]),
-    /// adjusting `plot.left` and `plot.right` for outer X labels and interior Y labels.
+    /// adjusting `plot.left` and `plot.right` for outer X labels and interior Y labels beside the
+    /// value axis `axis`.
     fn axis_across<'a>(
         &mut self,
         chart: &'a Columns,
-        frame: Edges<Length>,
+        (axis, frame): (&ValueAxis, Edges<Length>),
         plot: &mut Edges<Length>,
     ) -> Option<Across<'a>> {
         match &chart.group {
@@ -3369,8 +3493,8 @@ impl Layout<'_> {
             } => {
                 let (x_axis, left, right) =
                     self.x_axis(chart, (x_values, *x_scale, None), (frame, *plot))?;
-                plot.left = left;
-                plot.right = right;
+                let ends = (left, right);
+                (plot.left, plot.right) = self.placed_ends(chart, (axis, &x_axis), frame, ends)?;
                 Some(Across::Values(x_axis, x_values))
             }
             ChartGroup::Bubble(b) => {
@@ -3379,8 +3503,8 @@ impl Layout<'_> {
                     (&b.x_values, b.x_scale, Some(b.bubble_scale)),
                     (frame, *plot),
                 )?;
-                plot.left = left;
-                plot.right = right;
+                let ends = (left, right);
+                (plot.left, plot.right) = self.placed_ends(chart, (axis, &x_axis), frame, ends)?;
                 Some(Across::Values(x_axis, &b.x_values))
             }
             ChartGroup::Columns { .. }
@@ -3414,7 +3538,8 @@ impl Layout<'_> {
         let title = chart.title.as_ref().filter(|title| !title.overlay)?;
         let size = chart.label_size;
         let value_size = chart.value_label_size;
-        let widest = self.widest_label(chart, axis)?;
+        let widths = self.label_widths(axis, value_label_look(chart)?)?;
+        let widest = widths.into_iter().max()?;
         let left = frame.left
             + CHART_VALUE_LABEL_LEFT
             + widest
@@ -3593,7 +3718,7 @@ impl Layout<'_> {
             return Some(RightLabels::Absent);
         }
         let sec_lines = self.lines_of(&styled_props(&sec.font, sec.label_size, sec.style))?;
-        let widest = self.widest_formatted_label(
+        let widest = self.end_label_width(
             sec_axis,
             (&sec.format, &sec.font, sec.label_size, sec.style),
         )?;
@@ -3642,6 +3767,7 @@ impl Layout<'_> {
             (labels_below, below),
             frame,
         )?;
+        self.move_category_title(chart, (axis, labels_below), frame, &mut plot)?;
         if labels_above {
             self.apply_top_category_room(chart, right_room.is_some(), frame, &mut plot)?;
         } else if below == BelowLines::Drawn && !labels_below && hangs_inside(chart) {
@@ -3649,8 +3775,113 @@ impl Layout<'_> {
             let lines = self.label_lines(chart)?;
             let edge = self.plot_side_lines(chart, lines)?.untitled_edge();
             plot.bottom = bottom_for_inner_labels(axis, plot, (full.bottom, edge), frame)?;
+        } else if below == BelowLines::Drawn && !labels_below {
+            return self.moved_manual_plot(chart, axis, plot, frame);
         }
         Some(plot)
+    }
+
+    /// The plot area `plot` of an `inner` manual layout in `frame`, moved for category labels turned
+    /// 45 degrees that hang from the category axis inside it, on a target that moves it
+    /// ([`decisions::chart_manual_plot_moves`]). With the part `r` of the plot area below the
+    /// axis and `h` its height, the labels as they are cut for the plot area
+    /// ([`Self::below_form_at`]) hang `o = room - r × h` below it, and its bottom lies at least
+    /// `o / (1 - r)` above the frame's bottom. Where the file puts it lower, the plot area moves up
+    /// with its height, but its top at most to half a line of the value labels below the frame's.
+    /// Its new top stays, and the bottom goes where the whole labels
+    /// ([`Self::whole_diagonal_form`]) end at the frame's bottom ([`bottom_for_inner_labels`], with
+    /// half a line of the value labels as the pad), but at most to that half line above it.
+    /// Reversed categories, for which Word moves the left and the right edge too, keep the written
+    /// place.
+    fn moved_manual_plot(
+        &mut self,
+        chart: &Columns,
+        axis: &ValueAxis,
+        plot: Edges<Length>,
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
+        let manual = matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner);
+        if !manual
+            || !hangs_in_flat_chart(chart)
+            || chart.axis_forms.is_reversed()
+            || !decisions::chart_manual_plot_moves(&self.context.quirks)
+        {
+            return Some(plot);
+        }
+        let (height, span) = (plot.bottom - plot.top, plot.right - plot.left);
+        let anchor = axis.along((plot.bottom, plot.top), axis.crossing)?;
+        let (depth, above) = (plot.bottom - anchor, anchor - plot.top);
+        let cut = self.below_form_at(chart, span, frame, Some(anchor));
+        let Some(cut) = cut.and_then(|cut| self.diagonal_room(chart, &cut)) else {
+            return Some(plot);
+        };
+        if above <= Length::ZERO || depth <= Length::ZERO {
+            return Some(plot);
+        }
+        let beyond = (cut - depth)
+            .checked_mul(height.units())?
+            .checked_div_round(above.units())?;
+        let up = plot.bottom - (frame.bottom - beyond);
+        if up <= Length::ZERO {
+            return Some(plot);
+        }
+        let lines = self.label_lines(chart)?;
+        let half_line = self.plot_side_lines(chart, lines)?.left_half_line();
+        let edge = CHART_LINES_UNTITLED_LABEL_TOP + half_line;
+        let top = (plot.top - up).max(frame.top + half_line);
+        let Some((whole, _)) = self.whole_diagonal_form(chart, (top, span), frame) else {
+            return Some(plot);
+        };
+        let whole = frame.bottom - self.diagonal_room(chart, &whole)?;
+        let lowest = Edges {
+            top,
+            bottom: frame.bottom - half_line,
+            ..plot
+        };
+        let bottom = bottom_for_inner_labels(axis, lowest, (whole, edge), frame)?;
+        let moved = Edges { bottom, ..lowest };
+        Some(moved)
+    }
+
+    /// Moves the room of the category axis' title in the automatic plot area `plot` from below it
+    /// to above it for an axis whose title stands there ([`axis_title::category_title_above`]), and
+    /// with it the bottom edge of a plot area without a title or labels below, `labels_below`.
+    fn move_category_title(
+        &mut self,
+        chart: &Columns,
+        (axis, labels_below): (&ValueAxis, bool),
+        frame: Edges<Length>,
+        plot: &mut Edges<Length>,
+    ) -> Option<()> {
+        if chart.plot_place == PlotPlace::Automatic && axis_title::category_title_above(chart, axis)
+        {
+            let (_, below) = self.axis_title_rooms(chart, frame)?;
+            plot.bottom += below;
+            if !labels_below && titled_below_inner_labels(chart) {
+                let lines = self.label_lines(chart)?;
+                let edge = self.plot_side_lines(chart, lines)?.untitled_edge();
+                plot.bottom -= edge - CHART_LINES_UNTITLED_LABEL_TOP;
+            }
+            plot.top += self.above_axis_title_room(chart, frame)?;
+        }
+        Some(())
+    }
+
+    /// How far a chart title and a legend at the top of `chart` push down what stands below them in
+    /// `frame`.
+    pub(super) fn top_beyond_axis_title(
+        &mut self,
+        chart: &Columns,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let lines = self.label_lines(chart)?;
+        let sides = self.plot_side_lines(chart, lines)?;
+        let title = self.title_room(chart, sides, frame)? - sides.untitled_edge();
+        if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Top) {
+            let legend = self.legend_lines(chart)?;
+            return Some(title + self.horizontal_legend_room(chart, legend, frame)?);
+        }
+        Some(title)
     }
 
     fn side_label_rooms(
@@ -4191,38 +4422,32 @@ impl Layout<'_> {
         }
     }
 
-    /// The width of the widest value label in the chart's label format, or `None` when the
-    /// target does not write a label in it.
+    /// The width that the value labels of `chart` take beside a plot area of
+    /// `ChartPlotArea::FontLines` ([`Self::end_label_width`]), or `None` when the target does not
+    /// write a label in the chart's label format.
     fn widest_label(&mut self, chart: &Columns, axis: &ValueAxis) -> Option<Length> {
-        let format = chart.value_format.as_ref()?;
-        self.widest_formatted_label(
-            axis,
-            (
-                format,
-                &chart.font,
-                chart.value_label_size,
-                chart.axis_styles.value,
-            ),
-        )
+        self.end_label_width(axis, value_label_look(chart)?)
     }
 
-    /// The width of the widest label of `axis` in `format` with `font`, `size`, and `style`.
-    fn widest_formatted_label(
+    /// The width of the widest of the labels at the ends of `axis` ([`CHART_ROOM_END_LABELS`]) in
+    /// the look `look`.
+    fn end_label_width(&mut self, axis: &ValueAxis, look: ValueLabelLook<'_>) -> Option<Length> {
+        let widths = self.label_widths(axis, look)?;
+        let last = widths.iter().rev().take(CHART_ROOM_END_LABELS);
+        let ends = widths.iter().take(CHART_ROOM_END_LABELS).chain(last);
+        ends.max().copied()
+    }
+
+    /// The width of each label of `axis`, from the lowest, in the look `look`.
+    fn label_widths(
         &mut self,
         axis: &ValueAxis,
-        (format, font, size, style): (
-            &LabelFormat,
-            &crate::props::FontRef,
-            Length,
-            crate::chart::AxisTextStyle,
-        ),
-    ) -> Option<Length> {
+        (format, font, size, style): ValueLabelLook<'_>,
+    ) -> Option<Vec<Length>> {
         let props = styled_props(font, size, style);
-        let widths = axis
-            .labels()
+        axis.labels()
             .map(|value| Some(self.written_width(&props, &format.write(value)?)))
-            .collect::<Option<Vec<_>>>()?;
-        widths.into_iter().max()
+            .collect()
     }
 
     /// The room of the written label `written` in the look `props`: its text pieces together
@@ -4350,6 +4575,7 @@ impl Layout<'_> {
                 items,
                 places: f_office_paint::GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             }));
         } else {
             drawn.extend(items);
@@ -4441,6 +4667,7 @@ impl Layout<'_> {
                     items: shadow_items,
                     places: f_office_paint::GroupPlaces::Own,
                     opacity: Opacity::FULL,
+                    mask: None,
                 }));
             }
         }
@@ -4474,6 +4701,7 @@ impl Layout<'_> {
                 items: shadows,
                 places: f_office_paint::GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             }));
         }
         for &(item_idx, slot, cat_idx) in bevels {
@@ -4518,10 +4746,16 @@ impl Layout<'_> {
                 category,
                 (theme, &self.context.quirks),
             );
+            let inversion = (slot.zip(usize::try_from(category).ok()))
+                .and_then(|place| inverted::of_bar(chart, place, value));
+            let (paint, outline) = match inversion {
+                Some(inversion) => inverted::paint_and_line(inversion, (paint, outline), theme),
+                None => (paint, outline),
+            };
             if paint.is_none() && outline.is_none() {
                 continue;
             }
-            let exact = matches!(paint, Some(BarPaint::Gradient(_)));
+            let exact = inversion.is_some() || matches!(paint, Some(BarPaint::Gradient(_)));
             let Some((run, values)) = self.bar_bounds(
                 (clusters, spans),
                 (axis, direction, plot, crossing),
@@ -4556,7 +4790,8 @@ impl Layout<'_> {
     }
 
     /// The `(run, values)` bounds of one bar of series `index` at `category`, or `None` when empty
-    /// or out of bounds. When `exact` is true (gradient fill), coordinates stay unsnapped.
+    /// or out of bounds. When `exact` is true (a gradient fill or an inverted bar), coordinates stay
+    /// unsnapped, also at the category axis.
     fn bar_bounds(
         &self,
         (clusters, spans): (&Clusters, &bars::BarSpans),
@@ -4571,7 +4806,7 @@ impl Layout<'_> {
         }
         let span = direction.values(plot);
         let snap = |at: Length| if exact { at } else { self.device.snap(at) };
-        let from_px = if from_val == axis.crossing {
+        let from_px = if from_val == axis.crossing && !exact {
             crossing
         } else {
             snap(axis.along(span, from_val)?)
@@ -4711,6 +4946,7 @@ impl Layout<'_> {
                 items: shadows,
                 places: f_office_paint::GroupPlaces::Own,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             })
         })
     }
@@ -5347,7 +5583,7 @@ impl Layout<'_> {
     ) -> Vec<Item> {
         let base_reversed = match direction {
             BarDirection::Up => {
-                primary_value_at_right(chart) || x_axis.is_some_and(ValueAxis::crossing_at_end)
+                primary_value_at_right(chart) || x_axis.is_some_and(|x| y_turns_away(chart, x))
             }
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };
@@ -5699,7 +5935,8 @@ impl Layout<'_> {
     /// a text of Arabic or Hebrew letters in the faces that draw its pieces
     /// ([`Self::chart_text`]).
     fn text_width(&mut self, props: &RunProps, text: &str) -> Length {
-        if order::holds_right_to_left(text) {
+        let counted = decisions::chart_boxes_on_dots(&self.context.quirks);
+        if counted || order::holds_right_to_left(text) {
             return self
                 .chart_text(props, text)
                 .map_or(Length::ZERO, |shaped| shaped.width());
@@ -5803,10 +6040,16 @@ impl Layout<'_> {
         let device = self.device;
         let face = self.shaper.face(props, true)?;
         let face = self.shaper.faces().get(face)?;
+        let (top, descent) = (face.win_top(), face.win_line() - face.win_top());
+        let (top, descent) = if decisions::chart_boxes_on_dots(&self.context.quirks) {
+            (labels::whole_units(top), labels::whole_units(descent))
+        } else {
+            (top, descent)
+        };
         Some(LabelLines {
             size: face.size,
-            line: face.win_line(),
-            top: face.win_top(),
+            line: top + descent,
+            top,
             dot_top: device.snap(face.win_top()),
             single_top: face.ascent(),
             single_line: face.line_height(),
@@ -6266,6 +6509,21 @@ fn written_looks(
     }
 }
 
+/// The number format, the font, the size and the style of the labels of a value axis.
+type ValueLabelLook<'a> = (
+    &'a LabelFormat,
+    &'a crate::props::FontRef,
+    Length,
+    crate::chart::AxisTextStyle,
+);
+
+/// The look of the value labels of `chart`, or `None` when the target does not write its format.
+fn value_label_look(chart: &Columns) -> Option<ValueLabelLook<'_>> {
+    let format = chart.value_format.as_ref()?;
+    let style = chart.axis_styles.value;
+    Some((format, &chart.font, chart.value_label_size, style))
+}
+
 /// Run properties with `font`, the size `size`, and axis emphasis and capitals `style`.
 fn styled_props(
     font: &crate::props::FontRef,
@@ -6361,6 +6619,7 @@ mod columns_3d;
 mod data_table;
 mod downward;
 mod error_bars;
+mod inverted;
 mod labels;
 mod leaders;
 mod legend;

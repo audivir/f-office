@@ -3,6 +3,8 @@
 //! the mean color of a pixel's covered samples, and an alpha that says how many of the 8 the
 //! triangles cover.
 
+use crate::params::{SAMPLE_PARTS, SAMPLE_REACH};
+
 /// A point of the picture in pixels from its top left corner, with its distance from the
 /// camera along the camera's axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,9 +89,6 @@ pub(crate) const PLACES: [(i8, i8); 8] = [
     (3, 7),
     (7, -7),
 ];
-
-/// How far the samples of a pixel lie from its center up or down at most, in pixels.
-const REACH: f64 = 7.0 / 16.0;
 
 /// The alpha of a pixel by how many of its samples the triangles cover.
 const ALPHA: [u8; 9] = [0, 32, 64, 96, 127, 159, 191, 223, 255];
@@ -300,8 +299,8 @@ fn edge(from: Projected, to: Projected, (x, y): (f64, f64)) -> f64 {
 )]
 fn at((column, row): (usize, usize), (x, y): (i8, i8)) -> (f64, f64) {
     (
-        column as f64 + 0.5 + f64::from(x) / 16.0,
-        row as f64 + 0.5 + f64::from(y) / 16.0,
+        column as f64 + 0.5 + f64::from(x) / SAMPLE_PARTS,
+        row as f64 + 0.5 + f64::from(y) / SAMPLE_PARTS,
     )
 }
 
@@ -356,7 +355,7 @@ fn row_columns(
     (left, right): (usize, usize),
 ) -> Option<(usize, usize)> {
     let middle = row as f64 + 0.5;
-    let (top, bottom) = (middle - REACH, middle + REACH);
+    let (top, bottom) = (middle - SAMPLE_REACH, middle + SAMPLE_REACH);
     let mut xs = corners
         .iter()
         .filter(|p| (top..=bottom).contains(&p.y))

@@ -52,7 +52,7 @@ fn two_pages() -> String {
 }
 
 /// Writes a DOCX file of the body `body` into `folder` as `name` and returns its path.
-fn write_docx(folder: &Path, name: &str, body: &str) -> PathBuf {
+pub(crate) fn write_docx(folder: &Path, name: &str, body: &str) -> PathBuf {
     let bytes = testing::docx(body).plain_styles().zip().unwrap();
     let path = folder.join(name);
     std::fs::write(&path, bytes).unwrap();
@@ -72,14 +72,14 @@ fn write_checked_docx(folder: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 /// What a run gave: the exit code, stdout and stderr.
-struct Ran {
-    code: u8,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Ran {
+    pub(crate) code: u8,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 /// Runs `foffice` with `args` in `environment`.
-fn run_with(environment: &Environment, args: &[&str]) -> Ran {
+pub(crate) fn run_with(environment: &Environment, args: &[&str]) -> Ran {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let all = std::iter::once("foffice").chain(args.iter().copied());
     let code = run(all, environment, &mut stdout, &mut stderr);
@@ -103,7 +103,7 @@ fn text(path: &Path) -> &str {
 
 /// Checks that `output` holds `part`, and shows `output` when it does not.
 #[track_caller]
-fn has(output: &str, part: &str) {
+pub(crate) fn has(output: &str, part: &str) {
     assert!(output.contains(part), "{part:?} is not in:\n{output}");
 }
 
@@ -644,7 +644,7 @@ fn warns_of_each_font_file_that_does_not_load_and_of_deep_folders() {
     let file = write_docx(dir.path(), "doc.docx", &paragraph("", "x"));
     let fonts = dir.path().join("fonts");
     let mut deep = fonts.clone();
-    for level in 0..=super::fonts::FOLDER_DEPTH_LIMIT {
+    for level in 0..=f_office_fonts::FOLDER_DEPTH_LIMIT {
         deep.push(format!("d{level}"));
     }
     std::fs::create_dir_all(&deep).unwrap();
@@ -1018,21 +1018,6 @@ fn reads_an_agent_from_each_agent_variable_that_has_a_value() {
     }
     let other = Environment::of_variables(&|name| (name == "TERM").then(|| "xterm".into()));
     assert!(!other.agent);
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-#[test]
-fn finds_the_users_font_folders_before_the_systems() {
-    let var = |name: &str| (name == "HOME").then(|| std::ffi::OsString::from("/home/u"));
-    let folders = super::fonts::system_folders(&var);
-    let expected = [
-        "/home/u/.local/share/fonts",
-        "/home/u/.fonts",
-        "/usr/local/share/fonts",
-        "/usr/share/fonts",
-    ]
-    .map(PathBuf::from);
-    assert_eq!(folders, expected);
 }
 
 #[test]

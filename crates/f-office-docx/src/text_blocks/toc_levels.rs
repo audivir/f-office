@@ -42,13 +42,16 @@ fn stored_levels(
     for paragraph in paragraphs {
         for content in paragraph.runs.iter().flat_map(|run| &run.content) {
             if let Content::Bookmark(name) = content {
-                bookmarks.entry(name.to_lowercase()).or_insert(paragraph.id);
+                bookmarks
+                    .entry(crate::bookmark::BookmarkKey::new(name))
+                    .or_insert(paragraph.id);
             }
         }
     }
     let mut out = HashMap::new();
     for entry in entries {
-        if let Some(paragraph) = bookmarks.get(&entry.bookmark.to_lowercase()) {
+        if let Some(paragraph) = bookmarks.get(&crate::bookmark::BookmarkKey::new(&entry.bookmark))
+        {
             let level = entry_level(styles, entry.style.as_deref());
             out.entry(*paragraph).or_insert(level);
         }

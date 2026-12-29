@@ -11,6 +11,7 @@ use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
+use std::ops::Range;
 
 use crate::Fonts;
 use crate::body::{BarSide, Content, RubyAlign, Run};
@@ -19,7 +20,8 @@ use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark,
-    LoneMarkStart, OpeningWithoutHalf, Piece, UnhungMarkLead, VinculumOf,
+    LoneMarkStart, OpeningWithoutHalf, Piece, SplitStart, UnhungMarkLead, UnhungMarkWord,
+    VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -29,8 +31,10 @@ use crate::props::{
 };
 use crate::quirks::AutoSpaceShrink;
 use crate::quirks::BarStructureDots;
+use crate::quirks::CellTableAnchors;
 use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
+use crate::quirks::ContextAfterTable;
 use crate::quirks::EmDashCompound;
 use crate::quirks::EndnoteSeparatorKeep;
 use crate::quirks::EquationEndItalic;
@@ -50,9 +54,10 @@ use crate::quirks::SmallGapBorders;
 use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
+use crate::quirks::UnhungMarkCompound;
 use crate::quirks::UnhungMarkReach;
 use crate::quirks::{BalloonShape, BalloonSteps, CommentBracket, CommentLabel, FormatBalloons};
-use crate::text_map::{BreakText, BreakTexts};
+use crate::text_map::{BreakText, BreakTexts, LinkPlaces, TextRules};
 
 use super::line::height::{StepsBand, WholeDots};
 use super::line::shift::StartShare;
@@ -63,7 +68,6 @@ use crate::quirks::AlignedObjectEnd;
 use crate::quirks::CellBoxLines;
 use crate::quirks::CellClipStart;
 use crate::quirks::ChartAreaLine;
-use crate::quirks::ChartRectangles;
 use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
@@ -79,6 +83,7 @@ use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
 use crate::quirks::LeftLineRoom;
+use crate::quirks::LinkBoxes;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::MarkShrinkSwitch;
 use crate::quirks::NarrowBaseText;
@@ -118,34 +123,36 @@ use crate::quirks::{
     VmlBoxOutline, WidowForecast, WordPerfectJustification, WrapEdgeMove,
 };
 use crate::quirks::{
-    AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
-    CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds, CellEndListSpace, CellFillRows,
-    CellFillSides, CellFrames, CellLineFills, CellPaintOrder, CellTextRoom, CellTopBand,
-    CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
-    ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
-    ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
-    ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline,
-    EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop, ExactRowMargin,
-    FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingOffsetCodes, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
-    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
-    FrameOffsetCodes, GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom,
-    HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline, LabelAloneRise,
-    LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit,
-    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
-    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
-    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    AlignedPageLines, AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText,
+    BorderDashes, CantSplitPageRows, CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds,
+    CellEndListSpace, CellFillRows, CellFillSides, CellFrames, CellLineFills, CellPaintOrder,
+    CellTextRoom, CellTopBand, CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom,
+    ChartDataLabels, ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows,
+    ChartSliceOutline, ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, ColumnStretchShares,
+    CommentFill, ComputedFieldDecorations, ComputedFieldFormat, ControlObjects, DashedTableJoints,
+    EastAsianUnderline, EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop,
+    ExactRowMargin, FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing,
+    FloatingBreakTop, FloatingOffsetCodes, FloatingOffsetText, FloatingTableBreaks,
+    FloatingTableLeft, FloatingTableOverlap, FloatingTableTop, FloatingTableUpward,
+    FloatingTableWrap, FrameOffsetCodes, GrownDelimiters, HalfLineText, HeaderFooterBreak,
+    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline,
+    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
+    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
+    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
+    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
-    ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
-    RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
-    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
-    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
-    VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    ParagraphPartFrames, PartTopBand, PatternFills, PercentSpanLeast, PictureLinePlace,
+    PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
+    RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox,
+    SpacedTableBreaks, SpanBoundsOrder, SpanLeastWidth, SpanShareRounding, SpanWidest,
+    SpanWidestAllowance, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
+    StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots,
+    TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
+    WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
+use crate::quirks::{ChartBoxSteps, ChartManualPlotMoves, ChartPlaces};
 use crate::quirks::{CombineLayout, HorizontalRuns};
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -595,6 +602,18 @@ pub(in crate::layout) fn shrinks_marks_of_every_line(quirks: &Quirks, rules: Mod
     punctuation_shrink(quirks, rules) == PunctuationShrink::EveryLine
 }
 
+/// What a mark that starts the text of a line, and that its script splits between its two sides,
+/// counts when a line under compressed punctuation from mode 15 decides whether its marks shrink
+/// so that it takes one more word, in a document of the compatibility mode whose `rules` are
+/// given: as much as [`start_mark_share`] lets it give.
+pub(in crate::layout) fn split_start(quirks: &Quirks, rules: ModeRules) -> SplitStart {
+    if start_mark_share(quirks, rules) == StartShare::RightQuarter {
+        SplitStart::RightQuarter
+    } else {
+        SplitStart::Whole
+    }
+}
+
 /// Where an opening mark gives no blank half to a line with compressed punctuation, when the line
 /// decides whether its marks shrink so that it takes one more word: where it starts the line,
 /// and under `OpeningHalfAfterTab::LikeLineStart` also where it stands first after the line's
@@ -616,6 +635,20 @@ pub(in crate::layout) fn compound_symbols(quirks: &Quirks) -> CompoundSymbols {
     match quirks.em_dash_compound {
         EmDashCompound::Joins => CompoundSymbols::All,
         EmDashCompound::EndsWord => CompoundSymbols::ExceptEmDash,
+    }
+}
+
+/// Whether a mark that hangs in its script and is a symbol of the East Asian side that is not a
+/// full-width cell, such as a closing curly quote, ends its word in a paragraph that hangs no mark,
+/// such as one in a table cell, when a line under compressed punctuation before mode 15 decides
+/// whether it takes the mark: under `UnhungMarkCompound::EndsWord` it does, as where the
+/// paragraph hangs it, so that a line may end after it before an opening curly quote; otherwise it
+/// joins the glyphs after it that are not full-width cells, as the other such symbols do.
+pub(in crate::layout) fn unhung_mark_word(quirks: &Quirks) -> UnhungMarkWord {
+    // quirk: UnhungMarkCompound::EndsWord (src/quirks.rs)
+    match quirks.unhung_mark_compound {
+        UnhungMarkCompound::Joins => UnhungMarkWord::Joins,
+        UnhungMarkCompound::EndsWord => UnhungMarkWord::Ends,
     }
 }
 
@@ -744,14 +777,14 @@ pub(in crate::layout) fn run_marks_follow_steps(quirks: &Quirks, right_to_left: 
 /// gives up half of a mark's share on each side of it inside the line, gives up its share, in a
 /// document of the compatibility mode whose `rules` are given: all of it after the mark, or under
 /// `StartMarkShare::HalfBefore` before mode 15 half of it before the mark, past the line's start,
-/// as inside the line.
+/// as inside the line, and from mode 15 the share of its right blank quarter alone after it.
 pub(in crate::layout) fn start_mark_share(quirks: &Quirks, rules: ModeRules) -> StartShare {
     match quirks.start_mark_share {
         StartMarkShare::AllAfter => StartShare::AllAfter,
         // quirk: StartMarkShare::HalfBefore (src/quirks.rs)
         StartMarkShare::HalfBefore => {
             if punctuation_shrink(quirks, rules) == PunctuationShrink::JustifiedWithEndBlank {
-                StartShare::AllAfter
+                StartShare::RightQuarter
             } else {
                 StartShare::HalfBefore
             }
@@ -1042,12 +1075,48 @@ pub(in crate::layout) fn tall_object_ascent(
     Some(WholeDots::Held(dots))
 }
 
+/// The target's rules for the text of the text map: how it shows page and column breaks
+/// ([`break_texts`]), and where the boxes of its links lie and its links go ([`link_places`]).
+pub(crate) const fn text_rules(quirks: &Quirks) -> TextRules {
+    TextRules {
+        breaks: break_texts(quirks),
+        links: link_places(quirks),
+    }
+}
+
+/// Where the boxes of the links over a story's text reach up, what the box of a custom note mark
+/// covers and where a link to a note or a bookmark goes: over the space before of a paragraph's
+/// first line, over the mark's first character and to the corner of the target's box at whole
+/// points, or of a box at the column's left for a bookmark at the start of a paragraph, with
+/// the boxes' pad (`LinkBoxes::LayoutPlaces`); or on the line's box, over the whole mark and to
+/// the start of the target's line.
+const fn link_places(quirks: &Quirks) -> LinkPlaces {
+    match quirks.link_boxes {
+        LinkBoxes::GlyphEdges => LinkPlaces::LineStarts,
+        // quirk: LinkBoxes::LayoutPlaces (src/quirks.rs)
+        LinkBoxes::LayoutPlaces => LinkPlaces::TargetCorners {
+            pad: params::LINK_BOX_PAD,
+        },
+    }
+}
+
+/// How far the box of a link annotation reaches past the layout places of the linked
+/// characters on each side, before the first and after the end of their advances
+/// (`LinkBoxes::LayoutPlaces`); none where it covers their drawn glyphs.
+pub(in crate::layout) const fn link_box_pad(quirks: &Quirks) -> Option<Length> {
+    match quirks.link_boxes {
+        LinkBoxes::GlyphEdges => None,
+        // quirk: LinkBoxes::LayoutPlaces (src/quirks.rs)
+        LinkBoxes::LayoutPlaces => Some(params::LINK_BOX_PAD),
+    }
+}
+
 /// How the text of a story shows page and column breaks in a table cell and in a header or a
 /// footer outside table cells: in a cell, no text where such a break does nothing
 /// (`CellBreak::Ignored`, as [`cell_breaks`] takes it out); in a header or a footer, a line end
 /// where it ends its line as a text-wrapping break does (`HeaderFooterBreak::EndsLine`, as
 /// [`header_footer_break`] makes it); else as in the body's flow.
-pub(crate) const fn break_texts(quirks: &Quirks) -> BreakTexts {
+const fn break_texts(quirks: &Quirks) -> BreakTexts {
     let cell = match quirks.cell_break {
         CellBreak::EndsLine => BreakText::Flow,
         // quirk: CellBreak::Ignored (src/quirks.rs)
@@ -1182,6 +1251,7 @@ impl SolidPaint {
             clip: None,
             places: GroupPlaces::Page,
             opacity: self.opacity,
+            mask: None,
         })
     }
 }
@@ -1987,13 +2057,39 @@ pub(in crate::layout) enum SpanAsk {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum SpanText {
     /// Where it passes what the columns ask for together, it grows their widest widths and what
-    /// the columns that only cells over several columns fill ask for.
-    Grows,
+    /// the columns that only cells over several columns fill ask for, each column by its share
+    /// of the excess, rounded as the share says.
+    Grows(SpanShare),
     /// As `Grows`, and it also counts in the columns that ask for a width, as the text of a cell
     /// of one column that asks for none does.
-    GrowsAsked,
+    GrowsAsked(SpanShare),
     /// It counts nowhere: the width that the cell asks for counts in its place.
     Nowhere,
+}
+
+/// How each column of a cell over several columns rounds its share of the cell's least width
+/// and of the widest line of its text beyond what the columns ask for together
+/// (`TableRules::span_share`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanShare {
+    /// A share of the widest line to the nearest unit of the display list, and the shares of the
+    /// least width in whole twips, the twips left to the largest fractions.
+    Nearest,
+    /// Each share to the nearest twip, a half up; the twips that the shares lack go one per
+    /// column from the first, and twips that they pass the whole by stay.
+    NearestTwip,
+}
+
+/// In which order the bounds of the cells over several columns count in their columns
+/// (`TableRules::span_order`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanOrder {
+    /// The widest lines of the text of all cells, then their least widths.
+    WidestFirst,
+    /// Each cell in turn, in the order of the rows and from the left in a row: the width in
+    /// twips that it asks for, where some of its columns ask for no width, then its least width,
+    /// then the widest line of its text.
+    InRowOrder,
 }
 
 /// How the least width of a cell over several columns counts in its columns' least widths
@@ -2005,6 +2101,38 @@ pub(in crate::layout) enum SpanLeast {
     Counts,
     /// Each column takes what it asks for as its least width, and nothing passes it.
     AskedWidths,
+}
+
+/// How the least width of a cell over several columns that all ask for a percent counts in their
+/// least widths, where it passes them together (`TableRules::percent_least`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum PercentLeast {
+    /// Where it passes what the columns ask for together, each takes its share in proportion to
+    /// its percent, rounded up; where it passes only their least widths, they take what they lack
+    /// from what they ask for beyond them.
+    WhatTheyLack,
+    /// Where the columns hold the cell together (each its percent width or its own least width)
+    /// or the cell passes the room's cap, it counts in no least width before the columns are fit:
+    /// such a cell that passes its columns' least widths spreads over them by their percents, and
+    /// its shares widen the fitted columns (`TableRules::percent_span_payers`). For every other
+    /// cell, each column takes its share in proportion to its percent, rounded up; where at least
+    /// one column, at its widest as the cells of the rows before leave it, is narrower than its
+    /// share, the twips by which the shares pass the cell's least width are taken back from the
+    /// last column. A column whose own least width passes its share grows from that share by its
+    /// least width less its exact share, rounded up, except a column whose least width is only the
+    /// least content width of a column with no cell over it alone: it takes its share and keeps
+    /// that floor where the share is narrower, without growing past it.
+    RoundedSharesOrAfterTheFit,
+}
+
+/// The columns of a table that pay for a column that widens to its share of a cell over several
+/// columns that all ask for a percent (`TableRules::percent_span_payers`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::layout) struct ShortfallPayers {
+    /// The columns that pay first, each down to its own floor in turn.
+    pub(in crate::layout) in_order: Range<usize>,
+    /// The columns that pay what is left in equal parts, each down to its own floor.
+    pub(in crate::layout) equally: Range<usize>,
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -2079,17 +2207,111 @@ impl TableRules {
         }
     }
 
+    /// How the least width of a cell over several columns that all ask for a percent counts in
+    /// their least widths, where it passes them together: in proportion to their percents,
+    /// rounded up, where it passes what they ask for together, else as what they lack
+    /// (`PercentSpanLeast::WhatTheyLack`); or, for a cell that its columns hold or that passes
+    /// the room's cap, not before the fit, which the cell's shares widen afterwards, and for
+    /// every other cell each column's share rounded up, with the twips that the shares pass the
+    /// cell's least width by taken back from the last column in a cell where a column at its
+    /// widest so far is narrower than its share (`SharesPaidRightThenLeft`).
+    pub(in crate::layout) const fn percent_least(self) -> PercentLeast {
+        match self.0.percent_span_least {
+            PercentSpanLeast::WhatTheyLack => PercentLeast::WhatTheyLack,
+            // quirk: PercentSpanLeast::SharesPaidRightThenLeft (src/quirks.rs)
+            PercentSpanLeast::SharesPaidRightThenLeft => PercentLeast::RoundedSharesOrAfterTheFit,
+        }
+    }
+
+    /// The columns that pay when column `short` of a table of automatic layout of `count`
+    /// columns widens after the fit to its share of the least width of a cell over several
+    /// columns that all ask for a percent and waits for the fit
+    /// (`PercentLeast::RoundedSharesOrAfterTheFit`): the columns after `short` to the table's end
+    /// in order, as moving its right edge takes them, and then the columns before it in equal
+    /// parts (`PercentSpanLeast::SharesPaidRightThenLeft`). `None` where every such cell counts
+    /// in its columns' least widths before the fit instead.
+    pub(in crate::layout) fn percent_span_payers(
+        self,
+        short: usize,
+        count: usize,
+    ) -> Option<ShortfallPayers> {
+        match self.0.percent_span_least {
+            PercentSpanLeast::WhatTheyLack => None,
+            // quirk: PercentSpanLeast::SharesPaidRightThenLeft (src/quirks.rs)
+            PercentSpanLeast::SharesPaidRightThenLeft => Some(ShortfallPayers {
+                in_order: short + 1..count.max(short + 1),
+                equally: 0..short,
+            }),
+        }
+    }
+
     /// How the widest line of the text of a cell over several columns that asks for `ask`
     /// counts toward its columns' widest widths: it grows them (`SpanWidest::Text`), or, where
     /// the target counts the cell as a cell of one column (`AsCells`), it counts nowhere in a
     /// cell that asks for twips, and also in the columns that ask for a width in a cell that
-    /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule.
+    /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule. Where it grows
+    /// them, each column's share of its excess is rounded as `span_share` says.
     pub(in crate::layout) fn span_text(self, ask: SpanAsk) -> SpanText {
+        let share = self.span_share();
         match (self.0.span_widest, ask) {
-            (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => SpanText::Grows,
+            (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => {
+                SpanText::Grows(share)
+            }
             // quirk: SpanWidest::AsCells (src/quirks.rs)
             (SpanWidest::AsCells, SpanAsk::Twips) => SpanText::Nowhere,
-            (SpanWidest::AsCells, SpanAsk::Nothing) => SpanText::GrowsAsked,
+            (SpanWidest::AsCells, SpanAsk::Nothing) => SpanText::GrowsAsked(share),
+        }
+    }
+
+    /// In which order the bounds of the cells over several columns count in their columns: the
+    /// widest lines of the text of all cells, then their least widths
+    /// (`SpanBoundsOrder::WidestFirst`); or each cell in turn in the order of the rows, with its
+    /// width in twips, its least width and its widest line (`InRowOrder`), where a least width
+    /// that passes what the columns ask for together raises their widths before the widest line
+    /// is shared in proportion to them.
+    pub(in crate::layout) const fn span_order(self) -> SpanOrder {
+        match self.0.span_bounds_order {
+            SpanBoundsOrder::WidestFirst => SpanOrder::WidestFirst,
+            // quirk: SpanBoundsOrder::InRowOrder (src/quirks.rs)
+            SpanBoundsOrder::InRowOrder => SpanOrder::InRowOrder,
+        }
+    }
+
+    /// How each column of a cell over several columns rounds its share of the cell's least
+    /// width, of the widest line of its text and of the width in twips that it asks for: the
+    /// widest line's to the nearest unit of the display list and the others in whole twips by the
+    /// largest fractions (`SpanShareRounding::Unit`), or each to the nearest twip, with the twips
+    /// that the shares lack given one per column from the first and those that they pass the
+    /// whole by kept (`NearestTwip`).
+    pub(in crate::layout) const fn span_share(self) -> SpanShare {
+        match self.0.span_share_rounding {
+            SpanShareRounding::Unit => SpanShare::Nearest,
+            // quirk: SpanShareRounding::NearestTwip (src/quirks.rs)
+            SpanShareRounding::NearestTwip => SpanShare::NearestTwip,
+        }
+    }
+
+    /// How far the widest line of a cell over several columns may pass what its columns ask for
+    /// together and leave them as they are: not at all (`SpanWidestAllowance::Spreads`), or by
+    /// `SPAN_LEAST_WIDTH_ALLOWANCE`, as its least width may (`Allowance`).
+    pub(in crate::layout) const fn span_text_allowance(self) -> Length {
+        match self.0.span_widest_allowance {
+            SpanWidestAllowance::Spreads => Length::ZERO,
+            // quirk: SpanWidestAllowance::Allowance (src/quirks.rs)
+            SpanWidestAllowance::Allowance => params::SPAN_LEAST_WIDTH_ALLOWANCE,
+        }
+    }
+
+    /// How a table of automatic layout shares the width that it fits its columns to out among
+    /// them where their widest widths add up to less, each in proportion to its widest width:
+    /// each share cut down to whole twips with the twips left to the largest fractions
+    /// (`ColumnStretchShares::LargestFractions`), or each to the nearest twip with the twips
+    /// left given or taken back one per column from the first (`NearestFromFirst`).
+    pub(in crate::layout) const fn stretch_shares(self) -> TwipShares {
+        match self.0.column_stretch_shares {
+            ColumnStretchShares::LargestFractions => TwipShares::LargestRemainder,
+            // quirk: ColumnStretchShares::NearestFromFirst (src/quirks.rs)
+            ColumnStretchShares::NearestFromFirst => TwipShares::NearestFromFirst,
         }
     }
 
@@ -2297,14 +2519,6 @@ impl TableRules {
     pub(in crate::layout) fn narrowed_percent_twips(self) -> TwipShares {
         match self.0.narrowed_percent_twips {
             NarrowedPercentTwips::LargestRemainder => TwipShares::LargestRemainder,
-            // quirk: NarrowedPercentTwips::DownFromFirst (src/quirks.rs)
-            NarrowedPercentTwips::DownFromFirst => TwipShares::DownFromFirst,
-            // quirk: NarrowedPercentTwips::NearestFromFirst (src/quirks.rs)
-            NarrowedPercentTwips::NearestFromFirst => TwipShares::NearestFromFirst,
-            // quirk: NarrowedPercentTwips::WholeFiftieths (src/quirks.rs)
-            NarrowedPercentTwips::WholeFiftieths => TwipShares::WholeFiftieths,
-            // quirk: NarrowedPercentTwips::FiftiethsMadeUpFromFirst (src/quirks.rs)
-            NarrowedPercentTwips::FiftiethsMadeUpFromFirst => TwipShares::FiftiethsMadeUpFromFirst,
             // quirk: NarrowedPercentTwips::WholeFiftiethsSpareToAll (src/quirks.rs)
             NarrowedPercentTwips::WholeFiftiethsSpareToAll => TwipShares::WholeFiftiethsSpareToAll,
         }
@@ -2609,6 +2823,32 @@ pub(in crate::layout) fn split_part_page_top<T>(
     }
 }
 
+/// How a row with `w:cantSplit` lays out on a page that it starts and does not fit on, in a table
+/// whose rows with it stay whole elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum CantSplitPage {
+    /// It splits there, below the header rows that repeat there, which repeat above each part.
+    SplitsBelowHeaders,
+    /// It splits there, and the header rows repeat above it, or above a part of it on a later
+    /// page, only where the rest of the row fits below them.
+    HeadersGiveWay,
+    /// It stays whole where it starts and runs over the page's foot.
+    StaysWhole,
+}
+
+/// How such a row lays out, where `splits` says whether the document's mode splits it
+/// (`CANT_SPLIT_PAGE_ROWS_MODE`): below the header rows in every mode, or where the target lets
+/// the header rows give way to it (`CantSplitPageRows::HeadersGiveWay`), giving way from that
+/// mode and staying whole below it.
+pub(in crate::layout) const fn cant_split_page(quirks: &Quirks, splits: bool) -> CantSplitPage {
+    match quirks.cant_split_page_rows {
+        CantSplitPageRows::SplitsBelowHeaders => CantSplitPage::SplitsBelowHeaders,
+        // quirk: CantSplitPageRows::HeadersGiveWay (src/quirks.rs)
+        CantSplitPageRows::HeadersGiveWay if splits => CantSplitPage::HeadersGiveWay,
+        CantSplitPageRows::HeadersGiveWay => CantSplitPage::StaysWhole,
+    }
+}
+
 /// The left and right x of a cell's fill that `inside` gives inside its side lines, where the
 /// target fills a cell so (`CellFillSides::InsideLines`). `None` where it fills between the
 /// grid lines.
@@ -2730,6 +2970,18 @@ pub(in crate::layout) fn lines_from_aligned_top<T>(quirks: &Quirks, open: T) -> 
         MergedCellLines::MovedAsBlock => None,
         // quirk: MergedCellLines::FromAlignedTop (src/quirks.rs)
         MergedCellLines::FromAlignedTop => Some(open),
+    }
+}
+
+/// The room `room` of a centered or bottom-aligned page, which the next pass lays the page out
+/// at the move of, so that each line takes the dot of its own moved place, where the target
+/// places such a page's lines so (`AlignedPageLines::FromAlignedTop`). `None` where the page,
+/// laid out from its top, moves down as one.
+pub(in crate::layout) fn page_laid_out_at_move<T>(quirks: &Quirks, room: T) -> Option<T> {
+    match quirks.aligned_page_lines {
+        AlignedPageLines::MovedAsBlock => None,
+        // quirk: AlignedPageLines::FromAlignedTop (src/quirks.rs)
+        AlignedPageLines::FromAlignedTop => Some(room),
     }
 }
 
@@ -3031,6 +3283,31 @@ pub(in crate::layout) const fn cell_upward_wrap(quirks: &Quirks, follows_text: b
         CellUpwardWraps::FollowingText => follows_text,
         // quirk: CellUpwardWraps::AnyPlace (src/quirks.rs)
         CellUpwardWraps::AnyPlace => true,
+    }
+}
+
+/// Whether a floating table in a table cell whose place down counts from the page or the margin,
+/// or names no anchor down, floats in the cell as a table that hangs on the text does, with its
+/// offset down counted from the top of the cell's text (`CellTableAnchors::CellTop`); where not,
+/// it stays in the cell's flow.
+pub(in crate::layout) const fn cell_table_from_top(quirks: &Quirks) -> bool {
+    match quirks.cell_table_anchors {
+        CellTableAnchors::TextOnly => false,
+        // quirk: CellTableAnchors::CellTop (src/quirks.rs)
+        CellTableAnchors::CellTop => true,
+    }
+}
+
+/// Whether contextual spacing compares the paragraph right after a table that does not float, in
+/// the body or in a table cell, with the row-end mark of the table's last row, which has the
+/// default paragraph style (`ContextAfterTable::RowMark`), so that such a paragraph of the default
+/// style loses its space before; where not, the paragraph after a table of the body keeps its space
+/// before, and one after a table nested in a cell compares with the paragraph before the cell.
+pub(in crate::layout) const fn row_mark_after_table(quirks: &Quirks) -> bool {
+    match quirks.context_after_table {
+        ContextAfterTable::Ignored => false,
+        // quirk: ContextAfterTable::RowMark (src/quirks.rs)
+        ContextAfterTable::RowMark => true,
     }
 }
 
@@ -3400,18 +3677,28 @@ pub(in crate::layout) fn chart_area_line_last(quirks: &Quirks) -> bool {
     }
 }
 
-/// The items `items` of a chart, whose rectangles become paths by `in_place` where the target's
-/// PDF writer leaves them in their places (`ChartRectangles::InPlace`): it moves the rectangles
-/// of a page and not its paths.
+/// Whether a chart's text in a text box of its own, as a title, an axis title or a data label,
+/// steps from glyph to glyph by whole device dots (`ChartBoxSteps::WholeDots`); else it steps by
+/// its advances at the size in the markup.
+pub(in crate::layout) fn chart_boxes_on_dots(quirks: &Quirks) -> bool {
+    match quirks.chart_box_steps {
+        ChartBoxSteps::Advances => false,
+        // quirk: ChartBoxSteps::WholeDots (src/quirks.rs)
+        ChartBoxSteps::WholeDots => true,
+    }
+}
+
+/// The items `items` of a chart as the target's PDF writer places them, by `written` where it
+/// leaves the chart's rectangles in their places and moves its text (`ChartPlaces::Written`).
 pub(in crate::layout) fn placed_chart_items<T>(
     quirks: &Quirks,
     items: T,
-    in_place: impl FnOnce(T) -> T,
+    written: impl FnOnce(T) -> T,
 ) -> T {
-    match quirks.chart_rectangles {
-        ChartRectangles::AsPage => items,
-        // quirk: ChartRectangles::InPlace (src/quirks.rs)
-        ChartRectangles::InPlace => in_place(items),
+    match quirks.chart_places {
+        ChartPlaces::AsPage => items,
+        // quirk: ChartPlaces::Written (src/quirks.rs)
+        ChartPlaces::Written => written(items),
     }
 }
 
@@ -3465,6 +3752,26 @@ fn emf_span(quirks: &Quirks, from_vml: bool) -> f_office_emf::FrameSpan {
     }
 }
 
+/// Plays an SVG picture into `frame` using the target's `EmfFrameSpan` rule: under
+/// `EmfFrameSpan::InclusivePlainDrawingMl`, SVG pictures export through a 600 DPI US Letter EMF
+/// Form `XObject` whose bounding box rounds up to whole HIMETRIC units plus one device dot and
+/// shifts the canvas inward by 3 HIMETRIC on the left and top.
+pub(in crate::layout) fn play_svg(
+    quirks: &Quirks,
+    bytes: &[u8],
+    frame: f_office_svg::Frame,
+    opts: &f_office_svg::PlayOptions,
+    get_fonts: impl FnOnce(&f_office_svg::SvgTextNeeds) -> Option<f_office_svg::SvgFonts>,
+) -> Result<f_office_svg::Warned<Vec<f_office_svg::Drawing>>, f_office_svg::SvgError> {
+    let frame = match emf_span(quirks, false) {
+        f_office_emf::FrameSpan::InclusivePlain => {
+            super::svg::svg_emf_inset_frame(bytes, frame).unwrap_or(frame)
+        }
+        f_office_emf::FrameSpan::Frame | f_office_emf::FrameSpan::WholePixels => frame,
+    };
+    f_office_svg::play_with_fonts(bytes, frame, opts, get_fonts)
+}
+
 /// Plays an EMF picture into `frame` using the target's `EmfFrameSpan` rule: under
 /// `EmfFrameSpan::InclusivePlainDrawingMl`, DrawingML EMF pictures holding plain GDI records
 /// without text, palette creation or realization, or an `EMF+` dual comment map `rclFrame`
@@ -3483,71 +3790,185 @@ pub(in crate::layout) fn play_emf(
 
 /// Plays a WMF picture into `frame`, passing the target's `EmfFrameSpan` rule for any embedded
 /// `WMFC` EMF stream carried in `META_ESCAPE_ENHANCED_METAFILE`. Under
-/// `WmfForm::ScreenForm`, the window of a VML picture's file fills its share of the frame
-/// on `screen` ([`screen_form_share`]), unless the file's only drawing is one bitmap over its
-/// whole window, which fills the frame; the window of a DrawingML picture's file fills its
-/// own share ([`own_size_share`]), also when its only drawing is one bitmap. The file's boxes
-/// put their edges as `WmfShapeEdges` says ([`shape_edges`]).
+/// `WmfForm::ScreenForm`, a VML picture carrying a color effect ignores any embedded `WMFC` EMF
+/// stream and draws its outer WMF records onto a form whose pixel size equals the placeable
+/// bounding box's logical units `(w, h)`, spanning `(w + 1, h + 1)` units from the top-left
+/// corner ([`vml_color_share`]); otherwise the window of a VML picture's file fills its share
+/// of the frame on `screen` ([`screen_form_share`]), unless the file's only drawing is one
+/// bitmap over its whole window, which fills the frame; the window of a DrawingML picture's file
+/// fills its own share ([`own_size_share`]), also when its only drawing is one bitmap. The
+/// file's boxes put their edges as `WmfShapeEdges` says ([`shape_edges`]).
 pub(in crate::layout) fn play_wmf(
     quirks: &Quirks,
     screen: Option<crate::configuration::ScreenPixels>,
-    from_vml: bool,
+    (from_vml, has_color_effect): (bool, bool),
     bytes: &[u8],
     frame: f_office_emf::Frame,
 ) -> Option<f_office_emf::Warned<Vec<f_office_emf::Drawing>>> {
-    let span = emf_span(quirks, from_vml);
-    let whole = f_office_emf::WindowShare::WHOLE;
-    let share = match quirks.wmf_form {
-        WmfForm::WholeBox => None,
+    play_wmf_checked(quirks, screen, (from_vml, has_color_effect), bytes, frame)
+        .map(|(played, _)| played)
+}
+
+/// The placement plan of a WMF file under the target's [`WmfForm`] rule.
+#[derive(Debug, PartialEq)]
+struct WmfPlacement {
+    share: Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)>,
+    skip_wmfc: bool,
+    vml_bbox_px: Option<(u64, u64)>,
+}
+
+/// Resolves the VML metafile half-dot shift for a VML WMF picture: returns `Length::ZERO` when
+/// its only drawing is one bitmap covering its window within one logical unit on every edge
+/// (scanned from record headers without playing or decoding the file), or `base_shift` otherwise.
+pub(in crate::layout) fn vml_wmf_shift(
+    quirks: &Quirks,
+    screen: Option<crate::configuration::ScreenPixels>,
+    has_color_effect: bool,
+    bytes: &[u8],
+    base_shift: Length,
+) -> Length {
+    let WmfPlacement {
+        share, skip_wmfc, ..
+    } = wmf_placement(quirks, screen, true, has_color_effect, bytes);
+    if share.is_some() && f_office_emf::single_bitmap_covers_window(bytes, skip_wmfc) {
+        Length::ZERO
+    } else {
+        base_shift
+    }
+}
+
+fn wmf_placement(
+    quirks: &Quirks,
+    screen: Option<crate::configuration::ScreenPixels>,
+    from_vml: bool,
+    has_color_effect: bool,
+    bytes: &[u8],
+) -> WmfPlacement {
+    match quirks.wmf_form {
+        WmfForm::WholeBox => WmfPlacement {
+            share: None,
+            skip_wmfc: false,
+            vml_bbox_px: None,
+        },
         // quirk: WmfForm::ScreenForm (src/quirks.rs)
-        WmfForm::ScreenForm => screen.and_then(|screen| {
-            if from_vml {
-                screen_form_share(screen, bytes)
+        WmfForm::ScreenForm => {
+            if from_vml && has_color_effect {
+                WmfPlacement {
+                    share: vml_color_share(bytes),
+                    skip_wmfc: true,
+                    vml_bbox_px: None,
+                }
+            } else if from_vml {
+                screen
+                    .and_then(|screen| screen_form_share(screen, bytes))
+                    .unwrap_or(WmfPlacement {
+                        share: None,
+                        skip_wmfc: false,
+                        vml_bbox_px: None,
+                    })
             } else {
-                own_size_share(screen, bytes)
+                WmfPlacement {
+                    share: screen.and_then(|screen| own_size_share(screen, bytes)),
+                    skip_wmfc: false,
+                    vml_bbox_px: None,
+                }
             }
-        }),
-    }
-    .map(|share| shape_edges(quirks, share));
-    let Some(share) = share else {
-        return crate::metafile::play_wmf(bytes, frame, span, whole);
-    };
-    let played = crate::metafile::play_wmf(bytes, frame, span, share)?;
-    if !from_vml {
-        return Some(played);
-    }
-    if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(_))] = played.value.as_slice() {
-        // One bitmap over the whole window: the target draws it as an image over the whole frame,
-        // which the file played over the whole frame shows.
-        let over_frame = crate::metafile::play_wmf(bytes, frame, span, whole)?;
-        let near = |first: Length, second: Length| {
-            first - second <= Length::from_units(1) && second - first <= Length::from_units(1)
-        };
-        if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] =
-            over_frame.value.as_slice()
-            && image.turn.is_none()
-            && image.clip.is_none()
-            && near(image.x, frame.x)
-            && near(image.y, frame.y)
-            && near(image.width, frame.width)
-            && near(image.height, frame.height)
-        {
-            return Some(over_frame);
         }
     }
-    Some(played)
+}
+
+/// Like [`play_wmf`], also returning `true` when a VML WMF file's only drawing is one bitmap
+/// whose destination rectangle lies within one logical unit of its window on every edge, so the
+/// target draws it directly as an image over the frame without the VML metafile half-dot shift.
+pub(in crate::layout) fn play_wmf_checked(
+    quirks: &Quirks,
+    screen: Option<crate::configuration::ScreenPixels>,
+    (from_vml, has_color_effect): (bool, bool),
+    bytes: &[u8],
+    frame: f_office_emf::Frame,
+) -> Option<(f_office_emf::Warned<Vec<f_office_emf::Drawing>>, bool)> {
+    let span = emf_span(quirks, from_vml);
+    let whole = f_office_emf::WindowShare::WHOLE;
+    let WmfPlacement {
+        share,
+        skip_wmfc,
+        vml_bbox_px,
+    } = wmf_placement(quirks, screen, from_vml, has_color_effect, bytes);
+    let (share, on_screen) = share.map_or((None, false), |share| {
+        let (share, on_screen) = shape_edges(quirks, share);
+        (Some(share), on_screen)
+    });
+    let play = |window| {
+        if skip_wmfc {
+            crate::metafile::play_wmf_outer(bytes, frame, span, window)
+        } else {
+            crate::metafile::play_wmf(bytes, frame, span, window)
+        }
+    };
+    let Some(share) = share else {
+        return play(whole).map(|played| (played, false));
+    };
+    if from_vml && f_office_emf::single_bitmap_covers_window(bytes, skip_wmfc) {
+        // One bitmap within one logical unit of the window on every edge: play directly over the
+        // whole frame once, skipping the form play.
+        let mut over_frame = play(whole)?;
+        if snap_single_bitmap_to_frame(&mut over_frame.value, bytes, frame) {
+            return Some((over_frame, true));
+        }
+    }
+    let mut played = play(share)?;
+    if on_screen && let Some(bbox_px) = vml_bbox_px {
+        snap_vml_wmf_images(&mut played.value, frame, bbox_px);
+    }
+    Some((played, false))
+}
+
+/// If `drawings` contains a single unturned, unclipped image within one logical unit of `frame`
+/// on every edge, snaps it to `frame` and returns `true`.
+fn snap_single_bitmap_to_frame(
+    drawings: &mut [f_office_emf::Drawing],
+    bytes: &[u8],
+    frame: f_office_emf::Frame,
+) -> bool {
+    let logical_unit = |side: Length, extent: Option<u32>| {
+        let Some(extent) = extent.filter(|&e| e > 0) else {
+            return Length::from_units(1);
+        };
+        let step = (side.units().abs() + i64::from(extent) - 1) / i64::from(extent);
+        Length::from_units(step.max(1).saturating_add(1))
+    };
+    let size = f_office_emf::placeable_size(bytes);
+    let tol_x = logical_unit(frame.width, size.map(|s| s.across));
+    let tol_y = logical_unit(frame.height, size.map(|s| s.down));
+    let near =
+        |first: Length, second: Length, tol: Length| first - second <= tol && second - first <= tol;
+    if let [f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))] = drawings
+        && image.turn.is_none()
+        && image.clip.is_none()
+        && near(image.x, frame.x, tol_x)
+        && near(image.y, frame.y, tol_y)
+        && near(image.x + image.width, frame.x + frame.width, tol_x)
+        && near(image.y + image.height, frame.y + frame.height, tol_y)
+    {
+        image.x = frame.x;
+        image.y = frame.y;
+        image.width = frame.width;
+        image.height = frame.height;
+        return true;
+    }
+    false
 }
 
 /// The share of a WMF file's window, under `WmfShapeEdges::ScreenSteps` drawn on the pixels of
-/// its screen grid.
+/// its screen grid, and whether it uses screen steps.
 fn shape_edges(
     quirks: &Quirks,
     (share, grid): (f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>),
-) -> f_office_emf::WindowShare {
+) -> (f_office_emf::WindowShare, bool) {
     match quirks.wmf_shape_edges {
-        WmfShapeEdges::Exact => share,
+        WmfShapeEdges::Exact => (share, false),
         // quirk: WmfShapeEdges::ScreenSteps (src/quirks.rs)
-        WmfShapeEdges::ScreenSteps => grid.map_or(share, |grid| share.on_screen(grid)),
+        WmfShapeEdges::ScreenSteps => (grid.map_or(share, |grid| share.on_screen(grid)), true),
     }
 }
 
@@ -3561,8 +3982,73 @@ fn screen_grid(pixels: (u64, u64), start: (i64, i64)) -> Option<f_office_emf::Sc
     )
 }
 
+/// The share of a picture's box, across and down, that the window of a VML WMF file carrying a
+/// color effect fills under `WmfForm::ScreenForm`: the form's pixel dimensions match the
+/// placeable bounding box's logical units `(w, h)`, and its viewport spans `(w + 1, h + 1)`
+/// units from the top-left corner.
+fn vml_color_share(
+    file: &[u8],
+) -> Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)> {
+    let size = f_office_emf::placeable_size(file)?;
+    let (w, h) = (u64::from(size.across), u64::from(size.down));
+    let share = f_office_emf::WindowShare::new((w.checked_add(1)?, w), (h.checked_add(1)?, h))?;
+    Some((share, screen_grid((w, h), (0, 0))))
+}
+
+/// Snaps each unturned, unclipped image edge in a VML WMF form's drawings to the nearest
+/// `1 / WMF_SCREEN_STEPS_PER_PIXEL` step of the form's `(P + 1)` screen-pixel `/BBox`.
+fn snap_vml_wmf_images(
+    drawings: &mut [f_office_emf::Drawing],
+    frame: f_office_emf::Frame,
+    (bbox_w, bbox_h): (u64, u64),
+) {
+    let snap_edge = |pos: Length, origin: Length, span: Length, bbox_px: u64| {
+        let steps = i128::from(bbox_px) * i128::from(params::WMF_SCREEN_STEPS_PER_PIXEL);
+        let span_u = i128::from(span.units());
+        if span_u <= 0 || steps <= 0 {
+            return pos;
+        }
+        let rel = i128::from(pos.units() - origin.units());
+        let scaled = rel * steps;
+        let rounded = if scaled >= 0 {
+            (2 * scaled + span_u) / (2 * span_u)
+        } else {
+            (2 * scaled - span_u) / (2 * span_u)
+        };
+        let snapped = if rounded >= 0 {
+            (rounded * span_u + steps / 2) / steps
+        } else {
+            (rounded * span_u - steps / 2) / steps
+        };
+        i64::try_from(snapped).map_or(pos, |u| origin + Length::from_units(u))
+    };
+    for drawing in drawings {
+        match drawing {
+            f_office_emf::Drawing::Item(f_office_paint::Item::Image(image))
+                if image.turn.is_none() && image.clip.is_none() =>
+            {
+                let left = snap_edge(image.x, frame.x, frame.width, bbox_w);
+                let top = snap_edge(image.y, frame.y, frame.height, bbox_h);
+                let right = snap_edge(image.x + image.width, frame.x, frame.width, bbox_w);
+                let bottom = snap_edge(image.y + image.height, frame.y, frame.height, bbox_h);
+                if right > left && bottom > top {
+                    image.x = left;
+                    image.y = top;
+                    image.width = right - left;
+                    image.height = bottom - top;
+                }
+            }
+            f_office_emf::Drawing::Clipped(clipped) => {
+                snap_vml_wmf_images(&mut clipped.drawings, frame, (bbox_w, bbox_h));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The share of a picture's box, across and down, that the window of a WMF file with a
-/// placeable header fills on `screen` under `WmfForm::ScreenForm`. On each side, the file's
+/// placeable header fills on `screen` under `WmfForm::ScreenForm`, and the `(P + 1)` screen-pixel
+/// form `/BBox` when its grid fits. On each side, the file's
 /// own size is held in whole steps of `WMF_SIZE_STEPS_PER_MILLIMETER`, rounded down; that size
 /// in pixels of the screen, rounded to the nearest whole pixel, is what the window fills, and
 /// the size itself fills the box. A file without a placeable header, or a side of less than half
@@ -3570,7 +4056,7 @@ fn screen_grid(pixels: (u64, u64), start: (i64, i64)) -> Option<f_office_emf::Sc
 fn screen_form_share(
     screen: crate::configuration::ScreenPixels,
     file: &[u8],
-) -> Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)> {
+) -> Option<WmfPlacement> {
     use f_office_units::scale::{TENTHS_OF_MM_PER_INCH, TENTHS_OF_MM_PER_MM};
     let size = f_office_emf::placeable_size(file)?;
     let steps_per_inch = u64::try_from(TENTHS_OF_MM_PER_INCH).ok()?
@@ -3590,7 +4076,16 @@ fn screen_form_share(
     let (pixels_across, extent_across) = share_of(size.across, across);
     let (pixels_down, extent_down) = share_of(size.down, down);
     let share = f_office_emf::WindowShare::new(extent_across, extent_down)?;
-    Some((share, screen_grid((pixels_across, pixels_down), (0, 0))))
+    let grid = screen_grid((pixels_across, pixels_down), (0, 0));
+    let vml_bbox_px = grid
+        .is_some()
+        .then(|| pixels_across.checked_add(1).zip(pixels_down.checked_add(1)))
+        .flatten();
+    Some(WmfPlacement {
+        share: Some((share, grid)),
+        skip_wmfc: false,
+        vml_bbox_px,
+    })
 }
 
 /// The share of a picture's box, across and down, that the window of the WMF file of a DrawingML
@@ -3835,6 +4330,16 @@ pub(in crate::layout) fn joined_underline<T>(
 pub(in crate::layout) fn chart_plot_rule(quirks: &Quirks, chart: &Columns) -> Option<PlotRule> {
     // quirk: ChartPlotArea (src/quirks.rs)
     PlotRules::of(quirks).rule(chart).ok()
+}
+
+/// Whether a manual plot area moves up for labels turned 45 degrees that hang from an axis inside it
+/// (`ChartManualPlotMoves::ForTurnedLabels`); else it stays where the file writes it.
+pub(in crate::layout) fn chart_manual_plot_moves(quirks: &Quirks) -> bool {
+    match quirks.chart_manual_plot_moves {
+        ChartManualPlotMoves::Never => false,
+        // quirk: ChartManualPlotMoves::ForTurnedLabels (src/quirks.rs)
+        ChartManualPlotMoves::ForTurnedLabels => true,
+    }
 }
 
 /// The value axis and the plot area of a chart whose plot area comes from its labels' lines,
@@ -5181,18 +5686,20 @@ pub(in crate::layout) fn page_dots_turn<T>(quirks: &Quirks, turn: T) -> Option<T
 /// How far across its line an East Asian glyph of a run of `size` that a turned frame stands
 /// upright lies from the baseline toward the descent, where the line's axis lies `axis` above
 /// the baseline: half the size less the axis, at that exact distance, or in whole dots of the
-/// drawn size (`UprightAcross::DrawnDots`).
+/// drawn size (`UprightAcross::DrawnDots`), where the middle `middle` of the frame of the face's
+/// ideographs ([`crate::Fonts::ideograph_frame`]) takes the axis's place.
 pub(in crate::layout) fn upright_across(
     quirks: &Quirks,
     device: &Device,
-    (size, axis): (Length, Length),
+    (size, axis, middle): (Length, Length, Option<Length>),
 ) -> Length {
     match quirks.upright_across {
         UprightAcross::Exact => size.div_toward_zero(2) - axis,
         // quirk: UprightAcross::DrawnDots (src/quirks.rs)
         UprightAcross::DrawnDots => {
             let drawn = device.snap(size);
-            device.snap(drawn.div_toward_zero(2)) - device.snap(drawn_axis(device, (size, axis)))
+            let axis = drawn_axis(device, (size, middle.unwrap_or(axis)));
+            device.snap(drawn.div_toward_zero(2)) - device.snap(axis)
         }
     }
 }
@@ -5633,5 +6140,19 @@ pub(in crate::layout) fn comment_bracket(
                 bottom: base + below - params::BRACKET_BOTTOM_INSET,
             }
         }
+    }
+}
+
+/// The `(start, end)` indents of a display equation in a right-to-left paragraph outside a table
+/// cell: mirrored as text (`DisplayEquationIndents::Mirrored`), or kept on the sides of their
+/// names (`DisplayEquationIndents::AsWritten`).
+pub(in crate::layout) const fn display_equation_side_indents(
+    quirks: &Quirks,
+    (left, right): (Length, Length),
+) -> (Length, Length) {
+    match quirks.display_equation_indents {
+        crate::quirks::DisplayEquationIndents::Mirrored => (left, right),
+        // quirk: DisplayEquationIndents::AsWritten (src/quirks.rs)
+        crate::quirks::DisplayEquationIndents::AsWritten => (right, left),
     }
 }
