@@ -11262,7 +11262,9 @@ fn a_character_as_wide_as_the_corner_bracket_takes_a_whole_cell() {
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
     );
-    let mut settings = super::ShaperSettings::base();
+    let mut settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::SubstituteFaces::EastAsianList)
+    });
     settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
     let mut shaper = super::Shaper::new(&Brackets, &theme, &table, &settings);
     let mut added = |family: &str, spacing| {
@@ -11797,7 +11799,12 @@ fn off_equation_size_math_runs_take_ink_room() {
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
     );
-    let mut shaper = super::Shaper::new(&Operators, &theme, &table, &super::ShaperSettings::base());
+    let mut shaper = super::Shaper::new(
+        &Operators,
+        &theme,
+        &table,
+        &super::ShaperSettings::base_with(|p| p.with_variant(crate::quirks::ScriptRoom::FontLines)),
+    );
     let off_props = RunProps {
         font_ascii: Some(crate::props::FontRef::Name("Cambria Math".into())),
         size: Some(44),

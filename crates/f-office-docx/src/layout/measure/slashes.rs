@@ -167,7 +167,9 @@ mod tests {
         let xml = format!(
             r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:f><m:fPr><m:type m:val="{kind}"/></m:fPr><m:num>{num}</m:num><m:den>{den}</m:den></m:f></m:oMath></w:p></w:hdr>"#
         );
-        super::super::tests::measured(&xml, &FakeMath, Clone::clone, |layout, pieces| {
+        let lines =
+            |p: &crate::profile::Profile| p.with_variant(crate::quirks::ScriptRoom::FontLines);
+        super::super::tests::measured(&xml, &FakeMath, lines, |layout, pieces| {
             pieces
                 .iter()
                 .filter_map(|piece| match piece {
