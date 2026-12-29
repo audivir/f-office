@@ -3847,11 +3847,9 @@ fn a_shaded_cell_paragraph_clamps_to_cell_inner_edges_and_spaced_boxes() {
            </w:tcPr>{shaded_neg}</w:tc></w:tr></w:tbl><w:p/>"#
     );
     let (ln, rn) = find_fill(&neg_ind);
-    // The cell's left edge lies 22.5 dots left of the margin's dot, on half a dot, which
-    // `LeftTableHalves::AwayFromEdge` rounds to the dot below, so the fill is one dot wider than
-    // in the cell at the margin; a fill that the cell did not clamp would be wider by the 92
-    // twips of the indent past the cell's margin.
-    assert_eq!(rn - ln, r0 - l0 + DOT);
+    // a fill that the cell did not clamp would be wider by the 92 twips of the indent past the
+    // cell's margin.
+    assert_eq!(rn - ln, r0 - l0);
 
     // Spaced table (tblCellSpacing=80, single sz=12 borders): negative indent clamps inside spaced box.
     let spaced = format!(
