@@ -4621,7 +4621,7 @@ impl Breaker<'_> {
             Length::ZERO
         };
         LineStretch {
-            room: self.width() - (self.x - trailing_width - end_gap + end_kern),
+            room: self.width() - (self.x + self.counted - trailing_width - end_gap + end_kern),
             gaps,
             has_spaces: spaces > 0,
             space_cap,
@@ -12478,6 +12478,89 @@ mod tests {
         assert_eq!(
             super::following_width(&after_tab, None),
             Length::from_units(30)
+        );
+    }
+
+    #[test]
+    fn stretch_room_counts_synthetic_bold_expansion_under_each_half() {
+        let make_frame = |width, overflow_punct| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Simplified,
+            )),
+            overflow_punct,
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::All,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                split_start: super::SplitStart::Whole,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+                cap: super::ShrinkCap::EachHalf,
+            }),
+            ..frame(width)
+        };
+        let make_pieces = |text: &str, extra: i64| -> Vec<Piece> {
+            glyphs(text)
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Glyph(mut g) => {
+                        g.advance = Length::from_units(100);
+                        g.counted = Length::from_units(extra);
+                        Piece::Glyph(g)
+                    }
+                    other => other,
+                })
+                .collect()
+        };
+
+        // 10 glyphs (incl. 2 marks) before '尾': each glyph has advance 100 + bold counted 5.
+        // Without '尾': x = 1000, counted = 50 -> placed = 1050. With '尾': 1155.
+        // 2 blank halves (cap 100), 9 CJK gaps, ratio 32 -> factor = 64/9 = 7.111...
+        // True threshold: 1155 - W <= (64/9)*(W - 1050) => W >= 1062.95 (old bug: 1019.11).
+        let text = "甲乙，丙丁；戊己庚辛尾";
+        let bold = make_pieces(text, 5);
+        let regular = make_pieces(text, 0);
+        assert_eq!(
+            texts(&break_lines(
+                &bold,
+                &make_frame(1060, super::OverflowPunct::Off)
+            )),
+            ["甲乙，丙丁；戊己庚辛", "尾"]
+        );
+        assert_eq!(
+            texts(&break_lines(
+                &bold,
+                &make_frame(1065, super::OverflowPunct::Off)
+            )),
+            ["甲乙，丙丁；戊己庚辛尾"]
+        );
+        assert_eq!(
+            texts(&break_lines(
+                &regular,
+                &make_frame(1060, super::OverflowPunct::Off)
+            )),
+            ["甲乙，丙丁；戊己庚辛尾"]
+        );
+
+        // Hanging punctuation under mode-15 EachHalf (`fits_each_half_hanging` -> `self.stretch()`):
+        // 10 glyphs (incl. 2 marks) before '尾。': shrink_cap_hang = 100 + 100 = 200,
+        // elasticity = 9 * 100 / 64 = 14.0625 -> factor = 128/9.
+        // With '尾。': 1260. True threshold: 1260 - W <= (128/9)*(W - 1050) => W >= 1063.80 (old: 1017.08).
+        let hanging = make_pieces("甲乙，丙丁；戊己庚辛尾。", 5);
+        assert_eq!(
+            texts(&break_lines(
+                &hanging,
+                &make_frame(1061, super::OverflowPunct::Hang)
+            )),
+            ["甲乙，丙丁；戊己庚辛", "尾。"]
+        );
+        assert_eq!(
+            texts(&break_lines(
+                &hanging,
+                &make_frame(1066, super::OverflowPunct::Hang)
+            )),
+            ["甲乙，丙丁；戊己庚辛尾。"]
         );
     }
 }
