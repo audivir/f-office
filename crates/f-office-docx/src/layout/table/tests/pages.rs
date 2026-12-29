@@ -2444,7 +2444,7 @@ fn splitting_row_aligns_open_pre_carried_vmerge_with_bottom_margin() {
 
 #[test]
 fn nested_table_rewinds_closing_row_alignment_and_aligns_carried_vmerge() {
-    use crate::quirks::SplitMergeAlign;
+    use crate::quirks::{MergedContentPages, SplitMergeAlign};
 
     // A nested 2-column table inside a splitting outer row has a 2-row vMerge: R0 (640 twips)
     // fits in 760 twips left on page 0 while closing row R1 (720 twips) moves to page 1.
@@ -2456,7 +2456,10 @@ fn nested_table_rewinds_closing_row_alignment_and_aligns_carried_vmerge() {
             r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="{h}" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
         )
     };
-    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+    let target = on_base_with(|p| {
+        p.with_variant(SplitMergeAlign::PagePart)
+            .with_variant(MergedContentPages::EachPage)
+    });
     for carried in [false, true] {
         let cell_body = if carried {
             line("m", 400) + &line("n", 400)
