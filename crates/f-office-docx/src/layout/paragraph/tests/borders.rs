@@ -1824,6 +1824,7 @@ fn inline_run_border_uses_whole_pixel_heights_and_east_asian_pixel_room() {
         let (device, quirks) = crate::layout::testing::target_at(600, |p| {
             p.with_variant(crate::quirks::LineHeight::TakesTallerLineEastAsianWin)
                 .with_variant(crate::quirks::GridBand::CenteredText)
+                .with_variant(crate::quirks::GridSingleLine::PartsRounded)
         });
         let mut settings = crate::styles::Settings {
             mode_rules: crate::mode::ModeRules::of(crate::mode::CompatibilityMode::Mode14),
@@ -1890,7 +1891,9 @@ fn run_border_span_dots(body: &str, flag: crate::styles::CompatFlag) -> Option<(
     use f_office_units::Length;
 
     let dot = Length::from_units(12 * Length::UNITS_PER_POINT / 100);
-    let target = crate::layout::testing::target_at(600, Clone::clone);
+    let target = crate::layout::testing::target_at(600, |p| {
+        p.with_variant(crate::quirks::TrailingSpaceUnderline::BySetting)
+    });
     let list = crate::layout::testing::pass_with_settings(
         body,
         Some(15),
