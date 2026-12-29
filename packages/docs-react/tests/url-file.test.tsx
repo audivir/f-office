@@ -13,7 +13,7 @@ import { files, leavePage, shown } from "./page-mount.js";
 
 afterEach(leavePage);
 
-const PAGE = "https://view.example/docs/?target=word-win";
+const PAGE = "https://view.example/docs/?target=word-mac";
 
 function serve(status = 200, bytes = new Uint8Array([1, 2, 3])) {
   const read = vi.fn(() =>
@@ -35,7 +35,7 @@ async function keeperWithAFile(): Promise<Keeper> {
 
 describe("URL ?file= loading", () => {
   it("accepts same-origin URLs and refuses cross-origin or malformed ones", () => {
-    expect(askedFile("?target=word-win", PAGE)).toBeNull();
+    expect(askedFile("?target=word-mac", PAGE)).toBeNull();
     expect(askedFile("?file=", PAGE)).toBeNull();
     const relative = askedFile("?file=files/a%20b.docx", PAGE);
     expect(relative?.kind === "address" && relative.address.href).toBe(
@@ -85,9 +85,9 @@ describe("URL ?file= loading", () => {
   });
 
   it("removes only the file parameter from the URL", () => {
-    window.history.replaceState(null, "", "/docs/?file=a.docx&target=word-win");
+    window.history.replaceState(null, "", "/docs/?file=a.docx&target=word-mac");
     dropFileParameter();
-    expect(window.location.search).toBe("?target=word-win");
+    expect(window.location.search).toBe("?target=word-mac");
     window.history.replaceState(null, "", "/docs/?file=a.docx");
     dropFileParameter();
     expect(window.location.href).toBe(`${window.location.origin}/docs/`);
@@ -99,7 +99,7 @@ describe("URL ?file= loading", () => {
     window.history.replaceState(
       null,
       "",
-      "/docs/?target=word-win&file=files/report%20one.docx",
+      "/docs/?target=word-mac&file=files/report%20one.docx",
     );
     const read = serve();
     const keeper = await keeperWithAFile();
@@ -120,7 +120,7 @@ describe("URL ?file= loading", () => {
     await waitFor(() => {
       expect(open).toHaveBeenLastCalledWith(expect.anything(), "other.docx");
     });
-    expect(window.location.search).toBe("?target=word-win");
+    expect(window.location.search).toBe("?target=word-mac");
     expect(read).toHaveBeenCalledTimes(1);
   });
 

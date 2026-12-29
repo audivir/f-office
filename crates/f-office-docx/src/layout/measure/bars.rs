@@ -151,7 +151,7 @@ mod tests {
         bars_on(math, Clone::clone)
     }
 
-    /// The bars of [`bars`] on the test device with some quirks of another variant (`change`).
+    /// The bars of [`bars`] on the base target with some quirks of another variant (`change`).
     fn bars_on(
         math: &str,
         change: impl FnOnce(&Profile) -> Profile,

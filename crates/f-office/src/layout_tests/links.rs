@@ -298,7 +298,7 @@ fn note_link_boxes(variant: &str, apart: bool) -> (Vec<PdfLink>, f_office_units:
         .zip()
         .unwrap();
     let options = Options {
-        overrides: Options::base().overrides.with_quirk("LinkBoxes", variant),
+        overrides: crate::suite::profile::Overrides::default().with_quirk("LinkBoxes", variant),
         ..Options::base()
     };
     let document = Document::open(&docx, &carlito(), &options).unwrap().value;

@@ -437,8 +437,13 @@ const TWO_PARAGRAPHS: &str = "<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b
 
 /// The page that each target's profile gives a body without section properties.
 fn pages_of_targets() -> Vec<PageWithoutSection> {
-    crate::profile::testing::Machine::all()
-        .map(|target| target.profile().unwrap().quirks().page_without_section)
+    crate::Target::all()
+        .map(|target| {
+            crate::profile::Profile::of(target)
+                .unwrap()
+                .quirks()
+                .page_without_section
+        })
         .collect()
 }
 
@@ -1392,12 +1397,12 @@ fn reads_page_borders_without_art_borders() {
 /// border styles.
 fn top_page_side(
     doc: &Document,
-    target: crate::profile::testing::Machine,
+    target: crate::Target,
 ) -> (
     Option<super::PageSide>,
     crate::reader::settings::BorderStyles,
 ) {
-    let quirks = target.profile().unwrap().quirks();
+    let quirks = crate::profile::Profile::of(target).unwrap().quirks();
     let styles = crate::reader::settings::BorderStyles::of(&quirks);
     let read = Body::read(
         &mut PartReader::new(doc).with_border_styles(styles),
@@ -1427,7 +1432,7 @@ fn reads_a_page_border_of_a_picture_style_as_pieces_where_the_target_draws_them(
         &Limits::default(),
     )
     .unwrap();
-    for target in crate::profile::testing::Machine::all() {
+    for target in crate::Target::all() {
         let (top, styles) = top_page_side(&doc, target);
         let side = super::PieceSide {
             style: crate::props::PieceStyle::DoubleWave,
@@ -3175,8 +3180,9 @@ fn gives_a_page_number_the_color_of_its_size_and_no_decorations_where_the_target
             })
             .unwrap();
         let props = run.direct_props(format == Format::CodeRun, decorations == Decorations::Drawn);
-        let decorated =
-            props.underline.is_some() || props.resolved_strike().is_some() || props.highlight.is_some();
+        let decorated = props.underline.is_some()
+            || props.resolved_strike().is_some()
+            || props.highlight.is_some();
         (props.color, decorated)
     };
     let win = (Format::CodeRun, Decorations::Dropped);

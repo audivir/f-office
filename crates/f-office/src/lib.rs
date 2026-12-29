@@ -305,25 +305,12 @@ impl Default for Options {
 }
 
 impl Options {
-    /// Options for the plain test device of `f-office-docx`, with the markup drawn, on which the
-    /// layout tests count places. The tests give Carlito alone, which draws the text of the
-    /// families that their documents ask for.
+    /// Options for the base target, used by internal layout unit tests written against the base
+    /// profile.
     #[cfg(test)]
     pub(crate) fn base() -> Self {
-        let mut configuration = f_office_docx::profile::testing::configuration();
-        configuration
-            .fonts
-            .installed
-            .insert("Carlito".to_owned(), true);
-        for family in ["Times New Roman", "Calibri", "Arial", "Aptos"] {
-            configuration
-                .fonts
-                .uses
-                .insert(family.to_owned(), "Carlito".to_owned());
-        }
         Self {
-            configuration,
-            overrides: f_office_docx::profile::testing::overrides(),
+            configuration: Configuration::of(Target::base()),
             markup_mode: MarkupMode::AllMarkup,
             ..Self::default()
         }

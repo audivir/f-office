@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Word for Mac and Word for the web targets**: the preview targets `word-mac` and `word-web` and the Cargo feature `preview-targets` are back.
+
 ## [0.16.0] - 2026-12-29
 
 ### Added
@@ -33,10 +37,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Prevent a stack overflow in compatibility mode 14 when a tall inline table row starts beside a header shape with top-and-bottom wrap.
 - Draw OpenType `cmap` format 14 variation-selector glyphs, center upright glyphs on ideograph frames, match localized installed font names, keep comments from altering line breaks or East Asian spacing, and refine Japanese and Chinese line breaking, fitted text, phonetic guides, and grid spacing (thanks @Ryujiyasu).
 - Improve equation spacing and placement for `m:nor` runs, `m:limLow`/`m:limUpp`, `m:func`, `m:nary`, `m:groupChr`, and hidden radical degrees, and preserve unbroken piece state when re-breaking lines around wraps and column changes.
-
-### Removed
-
-- Remove the preview `word-mac` and `word-web` layout targets and the `preview-targets` Cargo feature so Word for Windows (`word-win`) is the sole layout target.
 
 ## [0.15.0] - 2026-12-26
 

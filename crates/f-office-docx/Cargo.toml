@@ -62,9 +62,12 @@ testing = ["f-office-opc/testing"]
 # The work counters of the layout (`layout_work`), of packages and of XML, for the tests that
 # bound the work of an edit; off by default, when each count is a no-op.
 work-counters = ["f-office-opc/work-counters", "f-office-xml/work-counters"]
+# Preview non-Windows targets (`word-mac`, `word-web`) not yet included in stable releases;
+# off by default.
+preview-targets = []
 # Unstable profile overrides, target profile/quirks inspection modules, and configuration
 # JSON Schema generation; off by default.
-development = ["dep:schemars"]
+development = ["dep:schemars", "preview-targets"]
 
 [dev-dependencies]
 f-office-opc = { path = "../f-office-opc", features = ["testing"] }

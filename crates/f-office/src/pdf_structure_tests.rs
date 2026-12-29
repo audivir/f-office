@@ -890,7 +890,7 @@ fn tags_each_picture_of_the_body_as_a_figure_of_the_element_that_holds_its_parag
     );
     // The content of a figure is a sequence of no language that holds no text, beside the
     // sequences of text in the machine region's language.
-    let text = ("Span".to_owned(), Some("en-SG".to_owned()));
+    let text = ("Span".to_owned(), Some("en-US".to_owned()));
     let figure = ("P".to_owned(), None);
     assert_eq!(
         read.sequences,
@@ -900,8 +900,7 @@ fn tags_each_picture_of_the_body_as_a_figure_of_the_element_that_holds_its_parag
 }
 
 /// Checks that the figures of the boxes `figures` have the boxes of the pictures that the
-/// first page of `document` draws, one each in some order, within a dot of 1/600 inch, on which
-/// the writer puts a picture's edges: the
+/// first page of `document` draws, one each in some order, within a hundredth of a point: the
 /// box of each picture as [`Read::figure_boxes`] gives a box, from the bottom of the page of
 /// the display list, whose height is the device's.
 fn assert_picture_boxes(figures: &[Vec<f32>], document: &Document) {
@@ -923,7 +922,7 @@ fn assert_picture_boxes(figures: &[Vec<f32>], document: &Document) {
     for figure in figures {
         let same = |picture: &[f64; 4]| {
             (figure.iter().zip(picture))
-                .all(|(found, drawn)| (f64::from(*found) - drawn).abs() < 72.0 / 600.0)
+                .all(|(found, drawn)| (f64::from(*found) - drawn).abs() < 0.01)
         };
         assert!(pictures.iter().any(same), "{figure:?} {pictures:?}");
     }

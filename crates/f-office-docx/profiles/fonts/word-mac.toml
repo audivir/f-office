@@ -1,0 +1,832 @@
+# The font environment of the target word-mac: what the layout knows of its fonts. The
+# `face` tables are the faces that the layout takes as the target's own, by family and
+# style, with their versions and the kerning source that it takes for a face whose own
+# tables do not give the target's. The
+# `lacking` tables list the families that the target lacks, each with the family that Word
+# uses in its place where it is known, the `available` table the names of its full font
+# listing, the `metafile_faces` tables the faces that the target's font mapper gives a
+# metafile font of a missing face, by its character set and then by family and pitch
+# (`lfPitchAndFamily` 0x00 to 0x52), the `mapper_names` table the names outside the full
+# listing that the mapper knows, the `line` tables the lines that Word gives families that
+# another family's face draws, in thousandths of an em, and the `face_names` tables the
+# full and PostScript names of faces, with the face's style for a full name.
+# Only the profile module of f-office-docx reads this file.
+
+[face."Abadi MT Condensed Light"."Regular"]
+version = "Version 1.00"
+
+[face."Amatic SC"."Bold"]
+version = "Version 2.505"
+
+[face."Amatic SC"."Regular"]
+version = "Version 2.505"
+
+[face."Apple Color Emoji"."Regular"]
+version = ""
+
+[face."Aptos"."Bold"]
+version = ""
+
+[face."Aptos"."Bold Italic"]
+version = ""
+
+[face."Aptos"."Display"]
+version = ""
+
+[face."Aptos"."Display Bold"]
+version = ""
+
+[face."Aptos"."Display Italic"]
+version = ""
+
+[face."Aptos"."Italic"]
+version = ""
+
+[face."Aptos"."Regular"]
+version = ""
+
+[face."Aptos Narrow"."Bold"]
+version = ""
+
+[face."Aptos Narrow"."Regular"]
+version = ""
+
+[face."Archivo Black"."Regular"]
+version = "Version 1.006"
+
+[face."Arial"."Bold"]
+version = ""
+
+[face."Arial"."Bold Italic"]
+version = ""
+
+[face."Arial"."Italic"]
+version = ""
+
+[face."Arial"."Narrow"]
+version = "Version 2.40"
+
+[face."Arial"."Narrow Bold"]
+version = "Version 2.40"
+
+[face."Arial"."Narrow Bold Italic"]
+version = "Version 2.40"
+
+[face."Arial"."Narrow Italic"]
+version = "Version 2.40"
+
+[face."Arial"."Regular"]
+version = "Version 5.01.2x"
+
+[face."Arial Black"."Regular"]
+version = ""
+
+[face."Arial Rounded MT Bold"."Regular"]
+version = "Version 1.51x"
+
+[face."Arial Unicode MS"."Regular"]
+version = "Version 1.01x"
+
+[face."Avenir"."Book"]
+version = "13.0d3e1"
+
+[face."Avenir Next"."Bold"]
+version = "13.0d1e10"
+
+[face."Avenir Next"."Italic"]
+version = "13.0d1e10"
+
+[face."Avenir Next"."Regular"]
+version = "13.0d1e10"
+
+[face."Avenir Next LT Pro"."Bold"]
+version = ""
+
+[face."Avenir Next LT Pro"."Regular"]
+version = ""
+
+[face."Barlow"."Bold"]
+version = "Version 1.408"
+
+[face."Barlow"."Italic"]
+version = "Version 1.408"
+
+[face."Barlow"."Regular"]
+version = "Version 1.408"
+
+[face."Baskerville Old Face"."Regular"]
+version = "Version 1.51"
+
+[face."Batang"."Regular"]
+version = "Version 5.03"
+
+[face."Bell MT"."Regular"]
+version = ""
+
+[face."Berlin Sans FB"."Bold"]
+version = "Version 1.00"
+
+[face."Book Antiqua"."Bold"]
+version = "Version 2.35"
+
+[face."Book Antiqua"."Bold Italic"]
+version = "Version 2.35"
+
+[face."Book Antiqua"."Italic"]
+version = "Version 2.35"
+
+[face."Book Antiqua"."Regular"]
+version = "Version 2.35"
+
+[face."Bookman Old Style"."Bold"]
+version = "Version 2.35"
+
+[face."Bookman Old Style"."Bold Italic"]
+version = "Version 2.35"
+
+[face."Bookman Old Style"."Italic"]
+version = "Version 2.36"
+
+[face."Bookman Old Style"."Regular"]
+version = "Version 2.35"
+
+[face."Bradley Hand ITC"."Regular"]
+version = "Version 1.00"
+
+[face."Brush Script MT"."Italic"]
+version = ""
+
+[face."Calibri"."Bold"]
+version = ""
+
+[face."Calibri"."Bold Italic"]
+version = ""
+
+[face."Calibri"."Italic"]
+version = ""
+
+[face."Calibri"."Light"]
+version = ""
+
+[face."Calibri"."Light Italic"]
+version = ""
+
+[face."Calibri"."Regular"]
+version = ""
+
+[face."Californian FB"."Bold"]
+version = "Version 1.00"
+
+[face."Californian FB"."Regular"]
+version = "Version 1.00"
+
+[face."Cambria"."Bold"]
+version = ""
+
+[face."Cambria"."Bold Italic"]
+version = ""
+
+[face."Cambria"."Italic"]
+version = ""
+
+[face."Cambria"."Regular"]
+version = ""
+
+[face."Cambria Math"."Regular"]
+version = ""
+
+[face."Candara"."Bold"]
+version = ""
+
+[face."Candara"."Regular"]
+version = ""
+
+[face."Cavolini"."Bold"]
+version = ""
+
+[face."Century"."Regular"]
+version = "Version 1.20"
+
+[face."Century Gothic"."Bold"]
+version = "Version 2.35"
+
+[face."Century Gothic"."Italic"]
+version = "Version 2.35"
+
+[face."Century Gothic"."Regular"]
+version = "Version 2.35"
+
+[face."Century Schoolbook"."Bold"]
+version = ""
+
+[face."Century Schoolbook"."Regular"]
+version = "Version 1.50"
+
+[face."Comic Sans MS"."Regular"]
+version = "Version 5.00x"
+
+[face."Consolas"."Bold Italic"]
+version = ""
+
+[face."Consolas"."Regular"]
+version = ""
+
+[face."Constantia"."Regular"]
+version = ""
+
+[face."Cooper Black"."Regular"]
+version = ""
+
+[face."Copperplate"."Bold"]
+version = ""
+
+[face."Copperplate Gothic Bold"."Regular"]
+version = "Version 1.00"
+
+[face."Corbel"."Bold"]
+version = ""
+
+[face."Corbel"."Italic"]
+version = ""
+
+[face."Corbel"."Regular"]
+version = ""
+
+[face."Courier New"."Bold"]
+version = ""
+
+[face."Courier New"."Italic"]
+version = ""
+
+[face."Courier New"."Regular"]
+version = ""
+
+[face."DM Sans"."Medium"]
+version = ""
+
+[face."David"."Regular"]
+version = "Version 1.00"
+
+[face."DengXian"."Bold"]
+version = "Version 1.15"
+
+[face."DengXian"."Regular"]
+version = "Version 1.15"
+
+[face."Didot"."Bold"]
+version = "13.0d1e3"
+
+[face."Didot"."Italic"]
+version = "13.0d1e3"
+
+[face."Didot"."Regular"]
+version = "13.0d1e3"
+
+[face."Dubai"."Bold"]
+version = "Version 1.10"
+
+[face."Dubai"."Regular"]
+version = "Version 1.10"
+
+[face."Ebrima"."Bold"]
+version = ""
+
+[face."Ebrima"."Regular"]
+version = ""
+
+[face."Eras Medium ITC"."Regular"]
+version = ""
+
+[face."FangSong"."Regular"]
+version = "Version 5.01"
+
+[face."Fave Script"."Bold Pro"]
+version = ""
+
+[face."Footlight MT Light"."Regular"]
+version = ""
+
+[face."Franklin Gothic Book"."Regular"]
+version = "Version 2.01"
+
+[face."Franklin Gothic Heavy"."Regular"]
+version = "Version 2.00"
+
+[face."Franklin Gothic Medium"."Regular"]
+version = "Version 5.02"
+
+[face."Franklin Gothic Medium Cond"."Regular"]
+version = "Version 2.00"
+
+[face."Futura"."Bold"]
+version = ""
+
+[face."Futura"."Medium"]
+version = ""
+
+[face."Gabriola"."Regular"]
+version = ""
+
+[face."Garamond"."Bold"]
+version = "Version 2.40"
+
+[face."Garamond"."Italic"]
+version = "Version 2.40"
+
+[face."Garamond"."Regular"]
+version = "Version 2.40"
+
+[face."Geneva"."Regular"]
+version = "17.0d2e1"
+
+[face."Georgia"."Bold"]
+version = ""
+
+[face."Georgia"."Bold Italic"]
+version = ""
+
+[face."Georgia"."Italic"]
+version = ""
+
+[face."Georgia"."Regular"]
+version = "Version 5.00x-4"
+
+[face."Gill Sans"."Italic"]
+version = "16.0d1e1"
+
+[face."Gill Sans"."Regular"]
+version = "16.0d1e1"
+
+[face."Gill Sans MT"."Bold"]
+version = "Version 1.65"
+
+[face."Gill Sans MT"."Bold Italic"]
+version = "Version 1.65"
+
+[face."Gill Sans Nova"."Bold"]
+version = ""
+
+[face."Harlow Solid Italic"."Italic"]
+version = ""
+
+[face."Helvetica"."Bold"]
+version = "17.0d1e1"
+
+[face."Helvetica"."Oblique"]
+version = "17.0d1e1"
+
+[face."Helvetica"."Regular"]
+version = "17.0d1e1"
+
+[face."Helvetica Neue"."Bold"]
+version = "20.4d1e2"
+
+[face."Helvetica Neue"."Medium"]
+version = "20.4d1e2"
+
+[face."Helvetica Neue"."Regular"]
+version = "20.4d1e2"
+
+[face."Herculanum"."Regular"]
+version = ""
+
+[face."Impact"."Regular"]
+version = ""
+
+[face."Ink Free"."Regular"]
+version = ""
+
+[face."Jokerman"."Regular"]
+version = ""
+
+[face."Khmer OS Siemreap"."Regular"]
+version = ""
+
+[face."Khmer UI"."Bold"]
+version = ""
+
+[face."Kristen ITC"."Regular"]
+version = "Version 1.05"
+
+[face."Lato"."Bold"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Lato"."Bold Italic"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Lato"."Italic"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Lato"."Regular"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Leelawadee UI"."Regular"]
+version = ""
+
+[face."Libre Baskerville"."Bold"]
+version = ""
+
+[face."Libre Baskerville"."Regular"]
+version = ""
+
+[face."Lucida Bright"."Demibold"]
+version = "Version 1.67"
+
+[face."Lucida Bright"."Regular"]
+version = "Version 1.50"
+
+[face."Lucida Calligraphy"."Italic"]
+version = "Version 1.67"
+
+[face."Lucida Console"."Regular"]
+version = "Version 5.01"
+
+[face."Lucida Grande"."Regular"]
+version = "15.0d1e1"
+
+[face."Lucida Handwriting"."Italic"]
+version = ""
+
+[face."Lucida Sans"."Demibold Roman"]
+version = "Version 1.67"
+
+[face."Lucida Sans"."Regular"]
+version = "Version 1.01"
+
+[face."Lucida Sans Unicode"."Regular"]
+version = "Version 5.01"
+
+[face."MS Gothic"."Regular"]
+version = "Version 5.32"
+
+[face."MS Mincho"."Regular"]
+version = "Version 5.32"
+
+[face."MS PMincho"."Regular"]
+version = "Version 5.32"
+
+[face."Malgun Gothic"."Bold"]
+version = "Version 6.68"
+
+[face."Malgun Gothic"."Regular"]
+version = "Version 6.68"
+
+[face."Mangal"."Bold"]
+version = "Version 6.91"
+
+[face."Mangal"."Regular"]
+version = "Version 6.91"
+
+[face."Meiryo"."Bold"]
+version = "Version 6.51"
+
+[face."Meiryo"."Regular"]
+version = "Version 6.51"
+
+[face."Microsoft JhengHei"."Bold"]
+version = "Version 6.15"
+
+[face."Microsoft JhengHei"."Regular"]
+version = ""
+
+[face."Microsoft Sans Serif"."Regular"]
+version = "Version 7.02"
+
+[face."Microsoft YaHei"."Bold"]
+version = "Version 6.30"
+
+[face."Microsoft YaHei"."Regular"]
+version = "Version 6.30"
+
+[face."Modern Love"."Caps"]
+version = ""
+
+[face."Monotype Sorts"."Regular"]
+version = ""
+
+[face."Montserrat"."Bold"]
+version = ""
+
+[face."Montserrat"."Italic"]
+version = "Version 7.222"
+
+[face."Montserrat"."Regular"]
+version = ""
+
+[face."Noto Sans"."Bold"]
+version = ""
+
+[face."Noto Sans"."Regular"]
+version = ""
+
+[face."Open Sans"."Bold"]
+version = ""
+
+[face."Open Sans"."Bold Italic"]
+version = ""
+
+[face."Open Sans"."ExtraBold"]
+version = ""
+
+[face."Open Sans"."Italic"]
+version = ""
+
+[face."Open Sans"."Light"]
+version = ""
+
+[face."Open Sans"."Light Italic"]
+version = ""
+
+[face."Open Sans"."Regular"]
+version = ""
+
+[face."Open Sans"."SemiBold"]
+version = ""
+
+[face."PMingLiU"."Regular"]
+version = "Version 7.10"
+
+[face."Palatino"."Regular"]
+version = "18.0d1e19"
+
+[face."Palatino Linotype"."Bold"]
+version = "Version 5.03"
+
+[face."Palatino Linotype"."Bold Italic"]
+version = "Version 5.03"
+
+[face."Palatino Linotype"."Italic"]
+version = "Version 5.03"
+
+[face."Palatino Linotype"."Regular"]
+version = "Version 5.03"
+
+[face."Papyrus"."Regular"]
+version = ""
+
+[face."Perpetua"."Bold"]
+version = "Version 1.76"
+
+[face."Perpetua"."Regular"]
+version = "Version 1.76"
+
+[face."Poppins"."Bold"]
+version = "4.004"
+
+[face."Poppins"."Italic"]
+version = "4.004"
+
+[face."Poppins"."Regular"]
+version = "4.004"
+
+[face."Quattrocento Sans"."Bold"]
+version = "Version 2.000"
+
+[face."Quattrocento Sans"."Regular"]
+version = "Version 2.000"
+
+[face."Roboto"."Black"]
+version = "Version 3.016"
+
+[face."Roboto"."Bold"]
+version = "Version 3.016"
+
+[face."Roboto"."Light"]
+version = "Version 3.016"
+
+[face."Roboto"."Medium"]
+version = "Version 3.016"
+
+[face."Roboto"."Regular"]
+version = "Version 3.016"
+
+[face."Roboto Condensed"."Bold"]
+version = ""
+
+[face."Roboto Condensed"."Regular"]
+version = "Version 3.016"
+
+[face."Roboto Slab"."Regular"]
+version = ""
+
+[face."Rockwell"."Regular"]
+version = ""
+
+[face."STFangsong"."Regular"]
+version = "Version 1.02"
+
+[face."Script MT Bold"."Regular"]
+version = "Version 1.02"
+
+[face."Segoe Print"."Bold"]
+version = ""
+
+[face."Segoe UI"."Black Italic"]
+version = ""
+
+[face."Segoe UI"."Bold"]
+version = "Version 5.65"
+
+[face."Segoe UI"."Bold Italic"]
+version = "Version 5.65"
+
+[face."Segoe UI"."Italic"]
+version = "Version 5.65"
+
+[face."Segoe UI"."Light"]
+version = "Version 5.65"
+
+[face."Segoe UI"."Light Italic"]
+version = ""
+
+[face."Segoe UI"."Regular"]
+version = "Version 5.65"
+
+[face."Segoe UI Emoji"."Regular"]
+version = "Version 1.51"
+
+[face."Segoe UI Historic"."Regular"]
+version = ""
+
+[face."Segoe UI Symbol"."Regular"]
+version = "Version 6.23"
+
+[face."SimHei"."Regular"]
+version = "Version 5.03"
+
+[face."SimSun"."Regular"]
+version = "Version 5.21"
+
+[face."Source Sans Pro"."Bold"]
+version = ""
+
+[face."Source Sans Pro"."Regular"]
+version = ""
+
+[face."Sylfaen"."Regular"]
+version = ""
+
+[face."Symbol"."Regular"]
+version = "Version 5.01"
+
+[face."TH SarabunPSK"."Bold"]
+version = ""
+
+[face."Tahoma"."Bold"]
+version = "Version 5.01.1x"
+
+[face."Tahoma"."Regular"]
+version = "Version 5.01.2x"
+
+[face."Times New Roman"."Bold"]
+version = ""
+
+[face."Times New Roman"."Bold Italic"]
+version = ""
+
+[face."Times New Roman"."Italic"]
+version = ""
+
+[face."Times New Roman"."Regular"]
+version = ""
+
+[face."Traditional Arabic"."Regular"]
+version = "Glyph Systems 5-April-96"
+
+[face."Trebuchet MS"."Bold"]
+version = ""
+
+[face."Trebuchet MS"."Italic"]
+version = ""
+
+[face."Trebuchet MS"."Regular"]
+version = ""
+
+[face."Tw Cen MT"."Bold"]
+version = "Version 1.02"
+
+[face."Tw Cen MT"."Italic"]
+version = "Version 1.02"
+
+[face."Tw Cen MT"."Regular"]
+version = "Version 1.02"
+
+[face."Ubuntu"."Bold"]
+version = "0.83"
+
+[face."Ubuntu"."Italic"]
+version = "0.83"
+
+[face."Ubuntu"."Regular"]
+version = "0.83"
+
+[face."Verdana"."Bold"]
+version = ""
+
+[face."Verdana"."Bold Italic"]
+version = ""
+
+[face."Verdana"."Italic"]
+version = ""
+
+[face."Verdana"."Regular"]
+version = ""
+
+[face."Webdings"."Regular"]
+version = ""
+
+[face."Wide Latin"."Regular"]
+version = "Version 1.10"
+
+[face."Wingdings"."Regular"]
+version = "Version 5.01"
+
+[face."Wingdings 2"."Regular"]
+version = "Version 1.55"
+
+[face."Yu Gothic"."Bold"]
+version = "Version 1.93"
+
+[face."Yu Gothic"."Light"]
+version = "Version 1.93"
+
+[face."Yu Gothic"."Regular"]
+version = "Version 1.93"
+
+[face."Yu Mincho"."Regular"]
+version = ""
+
+[lacking."B Nazanin"]
+
+[lacking."B Titr"]
+
+[lacking."B Zar"]
+
+[lacking."DFKai-SB"]
+
+[lacking."KaiTi"]
+
+[line."Cambria"]
+ascent = 960
+descent = 212
+
+[line."Helvetica"]
+ascent = 970
+descent = 230
+over_own_file = true
+
+[line."Symbol"]
+ascent = 1005
+descent = 215
+
+[line."Wingdings"]
+ascent = 850
+descent = 210
+
+[face_names."Arial Bold"]
+family = "Arial"
+style = "Bold"
+
+[face_names."Arial Bold Italic"]
+family = "Arial"
+style = "Bold Italic"
+
+[face_names."Arial Italic"]
+family = "Arial"
+style = "Italic"
+
+[face_names."Arial-BoldItalicMT"]
+family = "Arial"
+
+[face_names."Arial-BoldMT"]
+family = "Arial"
+
+[face_names."Arial-ItalicMT"]
+family = "Arial"
+
+[face_names."ArialMT"]
+family = "Arial"
+
+[face_names."Times New Roman Bold"]
+family = "Times New Roman"
+style = "Bold"
+
+[face_names."Times New Roman Bold Italic"]
+family = "Times New Roman"
+style = "Bold Italic"
+
+[face_names."Times New Roman Italic"]
+family = "Times New Roman"
+style = "Italic"
+
+[face_names."TimesNewRomanPS-BoldItalicMT"]
+family = "Times New Roman"
+
+[face_names."TimesNewRomanPS-BoldMT"]
+family = "Times New Roman"
+
+[face_names."TimesNewRomanPS-ItalicMT"]
+family = "Times New Roman"
+
+[face_names."TimesNewRomanPSMT"]
+family = "Times New Roman"

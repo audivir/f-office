@@ -3163,7 +3163,8 @@ impl Layout<'_> {
         horiz_pad: Length,
     ) -> Option<((Length, Length), bool)> {
         let visible = run.span();
-        if !decisions::trailing_space_underline(self.settings.ul_trail_space) {
+        if !decisions::trailing_space_underline(&self.context.quirks, self.settings.ul_trail_space)
+        {
             return visible.map(|span| (span, true));
         }
         let Some((first, last)) = run.lined_span() else {

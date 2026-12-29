@@ -46,6 +46,9 @@ json = ["dep:serde_json"]
 timing = ["f-office-docx/timing"]
 # Exposes ParagraphIds for tests that build placed lines without layout; off by default.
 testing = ["f-office-docx/testing"]
+# Preview non-Windows targets (`word-mac`, `word-web`) not yet included in stable releases;
+# off by default.
+preview-targets = ["f-office-docx/preview-targets"]
 # Unstable profile overrides (`Options::overrides`) and target inspection helpers
 # (`suite::profile`, `suite::quirks` and `suite::pdf_navigation`); off by default.
 development = ["f-office-docx/development", "f-office-pdf/development"]

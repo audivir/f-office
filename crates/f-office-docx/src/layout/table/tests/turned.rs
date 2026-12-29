@@ -233,8 +233,8 @@ fn writes_a_turned_line_on_the_page_dots_where_the_writer_writes_a_text_objects_
     // target's writer writes a text object's start at a whole dot of the page; a writer with
     // an offset across the page moves some of them off their dots.
     let mut moved = false;
-    for target in crate::profile::testing::Machine::all() {
-        let profile = target.profile().unwrap();
+    for target in crate::Target::all() {
+        let profile = crate::profile::Profile::of(target).unwrap();
         let quirks = profile.quirks();
         if quirks.turned_across_dots != TurnedAcrossDots::PageDots {
             continue;
@@ -289,8 +289,8 @@ fn takes_the_text_edge_of_a_cell_after_a_turned_cell_from_the_page_columns_edge(
         r#"<w:tcPr><w:textDirection w:val="btLr"/></w:tcPr>{}"#,
         p("bc")
     );
-    for target in crate::profile::testing::Machine::all() {
-        let profile = target.profile().unwrap();
+    for target in crate::Target::all() {
+        let profile = crate::profile::Profile::of(target).unwrap();
         let on = (profile.device(), profile.quirks());
         let x = |second: &str| {
             let pass = pass_with(
@@ -329,8 +329,8 @@ fn takes_a_turned_lines_dot_at_a_tie_as_the_sum_of_its_sides_parts_gives_it() {
         table(&props, &[first, 1200], rows) + &section
     };
     let mut checked = false;
-    for target in crate::profile::testing::Machine::all() {
-        let profile = target.profile().unwrap();
+    for target in crate::Target::all() {
+        let profile = crate::profile::Profile::of(target).unwrap();
         let on = (profile.device(), profile.quirks());
         if on.1.turned_across_dots != TurnedAcrossDots::PageDots {
             continue;
@@ -1041,8 +1041,8 @@ fn aligns_turned_cell_indented_right_edge_from_column_edge() {
         )],
     );
     let mut checked = false;
-    for target in crate::profile::testing::Machine::all() {
-        let profile = target.profile().unwrap();
+    for target in crate::Target::all() {
+        let profile = crate::profile::Profile::of(target).unwrap();
         let quirks = profile.quirks();
         if quirks.turned_across_dots != TurnedAcrossDots::PageDots
             || quirks.aligned_ends != crate::quirks::AlignedEnds::OnDots

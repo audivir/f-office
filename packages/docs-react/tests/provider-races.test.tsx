@@ -249,7 +249,7 @@ describe("DocsProvider and Keeper lifecycle race regressions", () => {
 
     act(() => {
       p.ctx.publicValue.review.setMarkupMode("all-markup");
-      p.ctx.publicValue.setTarget("another");
+      p.ctx.publicValue.setTarget("word-mac");
     });
     releaseMarkup?.();
     await new Promise((r) => setTimeout(r, 10));

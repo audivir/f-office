@@ -751,8 +751,8 @@ pub use warnings::{
 
 /// The layout's own choices: the choices of `f_office::Options` that the layout reads, which
 /// `f_office::Document::open` copies in, and the switch for the device's places, which only the
-/// suite sets (`f_office::suite::open_with_device_places`). The default lays out for the
-/// default target with its defaults.
+/// suite sets (`f_office::suite::open_with_device_places`). The default lays out for the base
+/// target with its defaults.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Options {
@@ -1405,21 +1405,11 @@ impl Default for Options {
 }
 
 impl Options {
-    /// The default options with the markup drawn, as the exports with markup draw it, for tests.
-    #[cfg(test)]
-    pub(crate) fn with_markup() -> Self {
-        Self {
-            markup_mode: MarkupMode::AllMarkup,
-            ..Self::default()
-        }
-    }
-
-    /// Options for the plain test profile, which the internal unit tests are written against.
+    /// Options for the base target, used by internal unit tests written against the base profile.
     #[cfg(test)]
     pub(crate) fn base() -> Self {
         Self {
-            configuration: profile::testing::configuration(),
-            overrides: profile::testing::overrides(),
+            configuration: Configuration::of(Target::base()),
             markup_mode: MarkupMode::AllMarkup,
             ..Self::default()
         }

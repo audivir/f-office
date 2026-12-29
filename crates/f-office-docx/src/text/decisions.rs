@@ -248,7 +248,7 @@ impl ShaperSettings {
         self
     }
 
-    /// The settings of a shaper for a document with the default settings on the test device,
+    /// The settings of a shaper for a document with the default settings on the base target,
     /// for tests.
     #[cfg(test)]
     #[must_use]
@@ -260,7 +260,7 @@ impl ShaperSettings {
         )
     }
 
-    /// The settings of [`Self::base`] on the test device's configuration with some quirks of
+    /// The settings of [`Self::base`] on the base target's configuration with some quirks of
     /// another variant (`change`), for a test that names the variant that it means.
     #[cfg(test)]
     #[must_use]
@@ -1876,7 +1876,7 @@ impl SingleLine {
 }
 
 /// The target's rule for the families that a stand-in lays out with its own line metrics,
-/// which are those of the test device, in place of the line of the face that draws them.
+/// which are those of the base target, in place of the line of the face that draws them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StandInLines(HelveticaLine);
 

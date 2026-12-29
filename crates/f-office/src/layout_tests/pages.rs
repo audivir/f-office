@@ -989,8 +989,7 @@ fn starts_sections_on_new_pages_with_their_own_settings() {
         .iter()
         .map(|p| (points(p.width().units()), points(p.height().units())))
         .collect();
-    // 200 pt is 1,666.67 dots of 1/600 inch, which the writer rounds to 1,667.
-    assert_eq!(sizes, [(300.0, 200.04), (200.04, 300.0)]);
+    assert_eq!(sizes, [(300.0, 199.92), (199.92, 300.0)]);
     // The second section keeps the first one's footer, and its pages count on.
     assert_eq!(page_texts(&list), [["A", "5"], ["B", "6"]]);
     // An odd-page section after page 5 leaves page 6 blank, without its footer.
@@ -1353,13 +1352,16 @@ fn fills_every_page_with_the_page_color_under_its_text() {
         let Some(Item::Rect(first)) = page.items().first() else {
             panic!("{:?}", page.items().first());
         };
-        assert_eq!((first.x, first.color), (f_office_units::Length::ZERO, navy));
-        // The color covers the page, but for the part of a dot by which the writer rounds a side
-        // of the page up.
-        let dot = f_office_units::Length::from_units(f_office_units::Length::UNITS_PER_INCH / 600);
-        assert_eq!(first.y, f_office_units::Length::ZERO);
+        assert_eq!(
+            (first.x, first.y, first.color),
+            (
+                f_office_units::Length::ZERO,
+                f_office_units::Length::ZERO,
+                navy
+            )
+        );
         assert!(
-            first.width + dot > page.width() && first.height + dot > page.height(),
+            first.width >= page.width() && first.height >= page.height(),
             "{first:?}"
         );
     }

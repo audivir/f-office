@@ -16,8 +16,8 @@ fn half_points(count: i64) -> Length {
     Length::from_half_points(count).unwrap()
 }
 
-/// The part of a chart that is drawn under the quirk `ChartPlotArea::DefaultChart`, or why it is
-/// not drawn.
+/// The part that the base target, whose quirk is `ChartPlotArea::DefaultChart`, draws of a
+/// chart, or why it does not draw it.
 fn read(reader: &mut PartReader, space: f_office_xml::NodeId) -> Result<Part, ChartReason> {
     read_on(ChartPlotArea::DefaultChart, reader, space)
 }

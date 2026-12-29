@@ -35,8 +35,18 @@ fn gives_word_for_windows_the_screen_of_its_machine() {
 }
 
 #[test]
-fn has_no_screen_without_its_pixels() {
-    assert_eq!(ScreenPixels::of(Screen::default()), Err("screen.pixels"));
+fn gives_no_zone_to_a_target_whose_profile_gives_none() {
+    let mac = Configuration::of(Target::base());
+    assert_eq!(mac.printer.dots_per_inch, NonZeroU32::new(300));
+    assert_eq!(mac.zone_minutes, None);
+    assert_eq!(mac.screen, Screen::default());
+    assert_eq!(ScreenPixels::of(mac.screen), Err("screen.pixels"));
+    assert_eq!(
+        Configuration::of("word-web".parse().unwrap())
+            .printer
+            .dots_per_inch,
+        NonZeroU32::new(288)
+    );
 }
 
 #[test]
@@ -65,7 +75,7 @@ fn refuses_an_unknown_key_target_or_value() {
         r#"{"printer":{"page_offset":"some"}}"#,
         r#"{"number_separators":".."}"#,
         r#"{"region":"xx-XX"}"#,
-        r#"{"fonts":{"environment":"fonts/word-win.toml"}}"#,
+        r#"{"fonts":{"environment":"fonts/word-mac.toml"}}"#,
         r#"{"fonts":{"installed":{"Aptos":"yes"}}}"#,
     ] {
         assert!(
@@ -105,7 +115,7 @@ fn merges_a_later_configuration_key_by_key_with_the_path_of_each_value() {
 /// A configuration that sets every field: a field that it leaves out does not compile.
 fn every_field() -> Configuration {
     Configuration {
-        target: Some("word-win".parse().unwrap()),
+        target: Some("word-web".parse().unwrap()),
         printer: Printer {
             dots_per_inch: NonZeroU32::new(1200),
             page_offset: Some(PageOffset::None),

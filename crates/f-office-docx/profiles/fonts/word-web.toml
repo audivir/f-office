@@ -1,0 +1,971 @@
+# The font environment of the target word-web: what the layout knows of its fonts. The
+# `face` tables are the faces that the layout takes as the target's own, by family and
+# style, with their versions and the kerning source that it takes for a face whose own
+# tables do not give the target's. The
+# `lacking` tables list the families that the target lacks, each with the family that Word
+# uses in its place where it is known, the `available` table the names of its full font
+# listing, the `metafile_faces` tables the faces that the target's font mapper gives a
+# metafile font of a missing face, by its character set and then by family and pitch
+# (`lfPitchAndFamily` 0x00 to 0x52), the `mapper_names` table the names outside the full
+# listing that the mapper knows, the `line` tables the lines that Word gives families that
+# another family's face draws, in thousandths of an em, and the `face_names` tables the
+# full and PostScript names of faces, with the face's style for a full name.
+# Only the profile module of f-office-docx reads this file.
+
+[face."Amatic SC"."Bold"]
+version = "Version 2.505"
+
+[face."Amatic SC"."Regular"]
+version = "Version 2.505"
+
+[face."Aptos"."Bold"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos"."Bold Italic"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos"."Display"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos"."Display Bold"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos"."Display Italic"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos"."Italic"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos"."Regular"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos Narrow"."Bold"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Aptos Narrow"."Regular"]
+version = "Version 2.01;O365"
+kerning_source = "gpos"
+
+[face."Arabic Typesetting"."Regular"]
+version = "Version 6.84;O365"
+
+[face."Arial"."Black"]
+version = "Version 5.23"
+kerning_source = "gpos"
+
+[face."Arial"."Bold"]
+version = "Version 7.01"
+
+[face."Arial"."Bold Italic"]
+version = "Version 7.01"
+
+[face."Arial"."Italic"]
+version = "Version 7.01"
+
+[face."Arial"."Narrow"]
+version = "Version 2.42;O365"
+
+[face."Arial"."Narrow Bold"]
+version = "Version 2.42;O365"
+
+[face."Arial"."Narrow Bold Italic"]
+version = "Version 2.42;O365"
+
+[face."Arial"."Narrow Italic"]
+version = "Version 2.42;O365"
+
+[face."Arial"."Regular"]
+version = "Version 7.01"
+
+[face."Arial Nova"."Light"]
+version = "Version 1.06;O365"
+
+[face."Arial Rounded MT Bold"."Regular"]
+version = "Version 1.53;O365"
+
+[face."Avenir Next LT Pro"."Bold"]
+version = "Version 3.04;O365"
+kerning_source = "gpos"
+
+[face."Avenir Next LT Pro"."Regular"]
+version = "Version 3.04;O365"
+kerning_source = "gpos"
+
+[face."Barlow"."Bold"]
+version = "Version 1.408"
+
+[face."Barlow"."Bold Italic"]
+version = "Version 1.408"
+
+[face."Barlow"."Italic"]
+version = "Version 1.408"
+
+[face."Barlow"."Regular"]
+version = "Version 1.408"
+
+[face."Baskerville Old Face"."Regular"]
+version = "Version 1.52;O365"
+
+[face."Batang"."Regular"]
+version = "Version 5.03;O365"
+kerning_source = "kern table"
+
+[face."Bauhaus 93"."Regular"]
+version = "Version 1.53"
+
+[face."Bebas Neue"."Regular"]
+version = "Version 2.000"
+
+[face."Bell MT"."Regular"]
+version = "Version 1.52;O365"
+
+[face."Berlin Sans FB"."Bold"]
+version = "Version 1.01;O365"
+
+[face."Book Antiqua"."Bold"]
+version = "Version 2.37;O365"
+
+[face."Book Antiqua"."Bold Italic"]
+version = "Version 2.37;O365"
+
+[face."Book Antiqua"."Italic"]
+version = "Version 2.37;O365"
+
+[face."Book Antiqua"."Regular"]
+version = "Version 2.36;O365"
+
+[face."Bookman Old Style"."Bold"]
+version = "Version 2.35;O365"
+
+[face."Bookman Old Style"."Bold Italic"]
+version = "Version 2.35;O365"
+
+[face."Bookman Old Style"."Italic"]
+version = "Version 2.36;O365"
+
+[face."Bookman Old Style"."Regular"]
+version = "Version 2.35;O365"
+
+[face."Bradley Hand ITC"."Regular"]
+version = "Version 1.06;O365"
+
+[face."Browallia New"."Bold"]
+version = "Version 5.05;O365"
+
+[face."Browallia New"."Bold Italic"]
+version = "Version 5.05;O365"
+
+[face."Browallia New"."Italic"]
+version = "Version 5.05;O365"
+
+[face."Browallia New"."Regular"]
+version = "Version 5.05;O365"
+
+[face."Brush Script MT"."Italic"]
+version = "Version 1.53;O365"
+
+[face."Calibri"."Bold"]
+version = "Version 6.24"
+
+[face."Calibri"."Bold Italic"]
+version = "Version 6.24"
+
+[face."Calibri"."Italic"]
+version = "Version 6.24"
+
+[face."Calibri"."Light"]
+version = "Version 6.24"
+
+[face."Calibri"."Light Italic"]
+version = "Version 6.24"
+
+[face."Calibri"."Regular"]
+version = "Version 6.24"
+
+[face."Californian FB"."Bold"]
+version = "Version 1.01;O365"
+
+[face."Californian FB"."Regular"]
+version = "Version 1.01;O365"
+
+[face."Cambria"."Bold"]
+version = "Version 6.98"
+kerning_source = "gpos"
+
+[face."Cambria"."Bold Italic"]
+version = "Version 6.98"
+
+[face."Cambria"."Italic"]
+version = "Version 6.98"
+kerning_source = "gpos"
+
+[face."Cambria"."Regular"]
+version = "Version 6.99"
+
+[face."Cambria Math"."Regular"]
+version = "Version 6.99"
+
+[face."Candara"."Bold"]
+version = "Version 5.62"
+
+[face."Candara"."Regular"]
+version = "Version 5.62"
+
+[face."Cavolini"."Bold"]
+version = "Version 1.21;O365"
+kerning_source = "gpos"
+
+[face."Century"."Regular"]
+version = "Version 1.21;O365"
+
+[face."Century Gothic"."Bold"]
+version = "Version 2.36;O365"
+
+[face."Century Gothic"."Italic"]
+version = "Version 2.36;O365"
+
+[face."Century Gothic"."Regular"]
+version = "Version 2.36;O365"
+
+[face."Century Schoolbook"."Bold"]
+version = "Version 2.36;O365"
+
+[face."Century Schoolbook"."Regular"]
+version = "Version 2.37;O365"
+
+[face."Comic Sans MS"."Bold Italic"]
+version = "Version 5.14"
+
+[face."Consolas"."Bold"]
+version = "Version 7.01"
+
+[face."Consolas"."Bold Italic"]
+version = "Version 7.01"
+kerning_source = "kern table"
+
+[face."Consolas"."Italic"]
+version = "Version 7.01"
+
+[face."Consolas"."Regular"]
+version = "Version 7.01"
+kerning_source = "kern table"
+
+[face."Constantia"."Regular"]
+version = "Version 5.93"
+kerning_source = "gpos"
+
+[face."Cooper Black"."Regular"]
+version = "Version 1.51"
+kerning_source = "kern table"
+
+[face."Copperplate Gothic Bold"."Regular"]
+version = "Version 1.52;O365"
+
+[face."Copperplate Gothic Light"."Regular"]
+version = "Version 1.52;O365"
+
+[face."Corbel"."Bold"]
+version = "Version 6.01"
+kerning_source = "gpos"
+
+[face."Corbel"."Italic"]
+version = "Version 6.01"
+kerning_source = "gpos"
+
+[face."Corbel"."Regular"]
+version = "Version 6.01"
+kerning_source = "gpos"
+
+[face."Courier New"."Bold"]
+version = "Version 6.92"
+
+[face."Courier New"."Italic"]
+version = "Version 6.91"
+
+[face."DM Sans"."Bold"]
+version = "Version 1.200; ttfautohint (v1.8.3)"
+
+[face."DM Sans"."Italic"]
+version = "Version 1.200; ttfautohint (v1.8.3)"
+
+[face."DM Sans"."Medium"]
+version = "Version 1.200; ttfautohint (v1.8.3)"
+kerning_source = "gpos"
+
+[face."DM Sans"."Regular"]
+version = "Version 1.200; ttfautohint (v1.8.3)"
+
+[face."David"."Bold"]
+version = "Version 6.01;O365"
+
+[face."David"."Regular"]
+version = "Version 6.01;O365"
+kerning_source = "kern table"
+
+[face."DengXian"."Bold"]
+version = "Version 1.21;O365"
+kerning_source = "kern table"
+
+[face."DengXian"."Regular"]
+version = "Version 1.21;O365"
+
+[face."DokChampa"."Regular"]
+version = "Version 5.06;O365"
+
+[face."Dubai"."Bold"]
+version = "Version 1.10;O365"
+
+[face."Dubai"."Regular"]
+version = "Version 1.10;O365"
+
+[face."Ebrima"."Bold"]
+version = "Version 5.14"
+
+[face."Ebrima"."Regular"]
+version = "Version 5.14"
+
+[face."Eras Medium ITC"."Regular"]
+version = "Version 1.02;O365"
+
+[face."Fave Script"."Bold Pro"]
+version = "Version 1.00;O365"
+kerning_source = "gpos"
+
+[face."Footlight MT Light"."Regular"]
+version = "Version 1.52;O365"
+
+[face."Franklin Gothic Book"."Regular"]
+version = "Version 2.02;O365"
+
+[face."Franklin Gothic Heavy"."Regular"]
+version = "Version 2.01;O365"
+
+[face."Franklin Gothic Medium"."Regular"]
+version = "Version 5.02"
+
+[face."Franklin Gothic Medium Cond"."Regular"]
+version = "Version 2.01;O365"
+
+[face."French Script MT"."Regular"]
+version = "Version 1.02"
+
+[face."Gabriola"."Regular"]
+version = "Version 5.93"
+kerning_source = "gpos"
+
+[face."Garamond"."Bold"]
+version = "Version 2.41;O365"
+
+[face."Garamond"."Regular"]
+version = "Version 2.41;O365"
+
+[face."Georgia"."Bold"]
+version = "Version 5.59"
+kerning_source = "gpos"
+
+[face."Georgia"."Bold Italic"]
+version = "Version 5.59"
+
+[face."Georgia"."Italic"]
+version = "Version 5.59"
+kerning_source = "gpos"
+
+[face."Georgia"."Regular"]
+version = "Version 5.59"
+kerning_source = "gpos"
+
+[face."Georgia Pro"."Black"]
+version = "Version 6.15;O365"
+
+[face."Gill Sans MT"."Bold"]
+version = "Version 1.66;O365"
+
+[face."Gill Sans MT"."Bold Italic"]
+version = "Version 1.66;O365"
+
+[face."Gill Sans MT"."Italic"]
+version = "Version 1.66;O365"
+
+[face."Gill Sans MT"."Regular"]
+version = "Version 1.66;O365"
+
+[face."Gill Sans Nova"."Bold"]
+version = "Version 1.03;O365"
+kerning_source = "gpos"
+
+[face."Harlow Solid Italic"."Italic"]
+version = "Version 1.66;O365"
+
+[face."Helvetica"."Bold"]
+version = "Version 7.01"
+
+[face."Helvetica"."Italic"]
+version = "Version 7.01"
+
+[face."Helvetica"."Regular"]
+version = "Version 7.01"
+
+[face."Impact"."Regular"]
+version = "Version 5.11"
+
+[face."Inconsolata"."Regular"]
+version = "Version 3.001; ttfautohint (v1.8.2.53-6de2)"
+
+[face."Ink Free"."Regular"]
+version = "Version 1.02"
+
+[face."Jokerman"."Regular"]
+version = "Version 1.06;O365"
+
+[face."Khmer UI"."Bold"]
+version = "Version 5.05;O365"
+kerning_source = "kern table"
+
+[face."Kokila"."Bold"]
+version = "Version 6.91;O365"
+
+[face."Kokila"."Italic"]
+version = "Version 6.91;O365"
+
+[face."Kokila"."Regular"]
+version = "Version 6.91;O365"
+
+[face."Kristen ITC"."Regular"]
+version = "Version 1.06;O365"
+
+[face."Lato"."Bold"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Lato"."Bold Italic"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Lato"."Italic"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Lato"."Regular"]
+version = "Version 2.015; 2015-08-06; http://www.latofonts.com/"
+
+[face."Leelawadee UI"."Regular"]
+version = "Version 5.05"
+
+[face."LiSu"."Regular"]
+version = "Version 3.01"
+
+[face."Lobster"."Regular"]
+version = "Version 2.100"
+
+[face."Lora"."Bold Italic"]
+version = "Version 3.000; ttfautohint (v1.8.3)"
+
+[face."Lora"."Italic"]
+version = "Version 3.000; ttfautohint (v1.8.3)"
+
+[face."Lucida Bright"."Demibold"]
+version = "Version 1.68;O365"
+
+[face."Lucida Bright"."Regular"]
+version = "Version 1.68;O365"
+
+[face."Lucida Calligraphy"."Italic"]
+version = "Version 1.68;O365"
+
+[face."Lucida Console"."Regular"]
+version = "Version 5.01"
+
+[face."Lucida Handwriting"."Italic"]
+version = "Version 1.68;O365"
+
+[face."Lucida Sans"."Demibold Roman"]
+version = "Version 1.68;O365"
+
+[face."Lucida Sans"."Regular"]
+version = "Version 1.68;O365"
+
+[face."Lucida Sans Unicode"."Regular"]
+version = "Version 5.01"
+
+[face."MS Gothic"."Regular"]
+version = "Version 5.32"
+
+[face."MS Mincho"."Regular"]
+version = "Version 5.32;O365"
+kerning_source = "kern table"
+
+[face."MS PGothic"."Regular"]
+version = "Version 5.32"
+
+[face."MS PMincho"."Regular"]
+version = "Version 5.32;O365"
+kerning_source = "kern table"
+
+[face."MT Extra"."Regular"]
+version = "Version 3.01;O365"
+
+[face."Malgun Gothic"."Bold"]
+version = "Version 6.68"
+
+[face."Malgun Gothic"."Regular"]
+version = "Version 6.68"
+
+[face."Mangal"."Bold"]
+version = "Version 6.91;O365"
+kerning_source = "kern table"
+
+[face."Mangal"."Regular"]
+version = "Version 6.91;O365"
+kerning_source = "kern table"
+
+[face."Marlett"."Regular"]
+version = "Version 5.01"
+
+[face."Meiryo"."Bold"]
+version = "Version 6.51;O365"
+
+[face."Meiryo"."Regular"]
+version = "Version 6.51;O365"
+
+[face."Microsoft JhengHei"."Bold"]
+version = "Version 6.15"
+
+[face."Microsoft JhengHei"."Regular"]
+version = "Version 6.14"
+
+[face."Microsoft Sans Serif"."Regular"]
+version = "Version 7.01"
+
+[face."Microsoft YaHei"."Bold"]
+version = "Version 6.31"
+kerning_source = "kern table"
+
+[face."Microsoft YaHei"."Regular"]
+version = "Version 6.31"
+kerning_source = "kern table"
+
+[face."MingLiU-ExtB"."Regular"]
+version = "Version 7.02"
+
+[face."Modern Love"."Caps"]
+version = "Version 1.00;O365"
+kerning_source = "gpos"
+
+[face."Monotype Corsiva"."Regular"]
+version = "Version 2.35"
+
+[face."Montserrat"."Bold"]
+version = "Version 7.200"
+kerning_source = "gpos"
+
+[face."Montserrat"."Italic"]
+version = "Version 7.200"
+kerning_source = "gpos"
+
+[face."Montserrat"."Regular"]
+version = "Version 7.200"
+kerning_source = "gpos"
+
+[face."Narkisim"."Regular"]
+version = "Version 6.01;O365"
+
+[face."Nirmala UI"."Regular"]
+version = "Version 1.40"
+
+[face."Noto Sans"."Bold"]
+version = "Version 1.04"
+kerning_source = "gpos"
+
+[face."Noto Sans"."Regular"]
+version = "Version 1.04"
+kerning_source = "gpos"
+
+[face."Old English Text MT"."Regular"]
+version = "Version 1.55"
+
+[face."Open Sans"."Bold"]
+version = "Version 1.10"
+kerning_source = "kern table"
+
+[face."Open Sans"."Bold Italic"]
+version = "Version 1.10"
+
+[face."Open Sans"."ExtraBold"]
+version = "Version 1.10"
+kerning_source = "kern table"
+
+[face."Open Sans"."Italic"]
+version = "Version 1.10"
+kerning_source = "kern table"
+
+[face."Open Sans"."Light"]
+version = "Version 1.10"
+kerning_source = "kern table"
+
+[face."Open Sans"."Light Italic"]
+version = "Version 1.10"
+kerning_source = "kern table"
+
+[face."Open Sans"."Regular"]
+version = "Version 1.10"
+kerning_source = "kern table"
+
+[face."Open Sans"."SemiBold"]
+version = "Version 1.10"
+kerning_source = "kern table"
+
+[face."PMingLiU"."Regular"]
+version = "Version 7.03"
+
+[face."Palatino Linotype"."Bold"]
+version = "Version 5.03"
+
+[face."Palatino Linotype"."Bold Italic"]
+version = "Version 5.03"
+
+[face."Palatino Linotype"."Italic"]
+version = "Version 5.03"
+
+[face."Palatino Linotype"."Regular"]
+version = "Version 5.03"
+
+[face."Papyrus"."Regular"]
+version = "Version 1.12;O365"
+
+[face."Perpetua"."Bold"]
+version = "Version 1.77;O365"
+
+[face."Perpetua"."Regular"]
+version = "Version 1.77;O365"
+
+[face."Poppins"."Bold"]
+version = "4.004"
+
+[face."Poppins"."Bold Italic"]
+version = "4.004"
+
+[face."Poppins"."Italic"]
+version = "4.004"
+
+[face."Poppins"."Regular"]
+version = "4.004"
+
+[face."Quattrocento Sans"."Bold"]
+version = "Version 2.000"
+
+[face."Quattrocento Sans"."Regular"]
+version = "Version 2.000"
+
+[face."Roboto"."Black"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto"."Bold"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto"."Italic"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto"."Light"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto"."Medium"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto"."Regular"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto Condensed"."Bold"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto Condensed"."Regular"]
+version = "Version 3.004; 2020"
+kerning_source = "gpos"
+
+[face."Roboto Slab"."Bold"]
+version = "Version 2.001"
+
+[face."Roboto Slab"."Regular"]
+version = "Version 2.001"
+kerning_source = "gpos"
+
+[face."Rockwell"."Regular"]
+version = "Version 1.66;O365"
+
+[face."STFangsong"."Regular"]
+version = "Version 1.02"
+
+[face."STZhongsong"."Regular"]
+version = "Version 1.02"
+
+[face."Sakkal Majalla"."Bold"]
+version = "Version 6.85;O365"
+
+[face."Sakkal Majalla"."Regular"]
+version = "Version 6.85;O365"
+
+[face."Script MT Bold"."Regular"]
+version = "Version 1.03;O365"
+
+[face."Segoe Print"."Regular"]
+version = "Version 5.04"
+kerning_source = "gpos"
+
+[face."Segoe UI"."Black Italic"]
+version = "Version 2.02"
+
+[face."Segoe UI"."Bold"]
+version = "Version 5.62"
+
+[face."Segoe UI"."Bold Italic"]
+version = "Version 5.32"
+
+[face."Segoe UI"."Italic"]
+version = "Version 5.32"
+
+[face."Segoe UI"."Light"]
+version = "Version 5.62"
+
+[face."Segoe UI"."Light Italic"]
+version = "Version 5.32"
+
+[face."Segoe UI"."Regular"]
+version = "Version 5.62"
+
+[face."Segoe UI Emoji"."Regular"]
+version = "Version 1.29"
+
+[face."Segoe UI Historic"."Regular"]
+version = "Version 1.03"
+
+[face."Segoe UI Symbol"."Regular"]
+version = "Version 6.23"
+
+[face."SimHei"."Regular"]
+version = "Version 5.05;O365"
+
+[face."SimSun"."Regular"]
+version = "Version 5.24"
+
+[face."Simplified Arabic"."Bold"]
+version = "Version 6.99;O365"
+
+[face."Source Sans Pro"."Bold"]
+version = "Version 2.021;PS 2.000;hotconv 1.0.86;makeotf.lib2.5.63406"
+kerning_source = "gpos"
+
+[face."Source Sans Pro"."Regular"]
+version = "Version 2.021;PS 2.000;hotconv 1.0.86;makeotf.lib2.5.63406"
+kerning_source = "gpos"
+
+[face."Sylfaen"."Regular"]
+version = "Version 5.06"
+
+[face."TH SarabunPSK"."Bold"]
+version = "Version 1.21;O365"
+
+[face."TH SarabunPSK"."Bold Italic"]
+version = "Version 1.21;O365"
+
+[face."TH SarabunPSK"."Italic"]
+version = "Version 1.21;O365"
+
+[face."TH SarabunPSK"."Regular"]
+version = "Version 1.21;O365"
+
+[face."Tahoma"."Bold"]
+version = "Version 7.00"
+
+[face."Tahoma"."Regular"]
+version = "Version 7.00"
+
+[face."Times"."Bold"]
+version = "Version 7.02"
+
+[face."Times"."BoldItalic"]
+version = "Version 7.02"
+
+[face."Times"."Italic"]
+version = "Version 7.02"
+
+[face."Times"."Regular"]
+version = "Version 7.02"
+
+[face."Times New Roman"."Bold"]
+version = "Version 7.02"
+
+[face."Times New Roman"."Bold Italic"]
+version = "Version 7.02"
+
+[face."Times New Roman"."Italic"]
+version = "Version 7.02"
+
+[face."Times New Roman"."Regular"]
+version = "Version 7.02"
+
+[face."Times New Roman CYR"."Bold"]
+version = "Version 7.02"
+
+[face."Times New Roman CYR"."Regular"]
+version = "Version 7.02"
+
+[face."Trebuchet MS"."Bold"]
+version = "Version 5.15"
+
+[face."Trebuchet MS"."Bold Italic"]
+version = "Version 5.15"
+kerning_source = "gpos"
+
+[face."Trebuchet MS"."Italic"]
+version = "Version 5.15"
+
+[face."Trebuchet MS"."Regular"]
+version = "Version 5.15"
+
+[face."Tw Cen MT"."Bold"]
+version = "Version 1.03;O365"
+
+[face."Tw Cen MT"."Italic"]
+version = "Version 1.03;O365"
+
+[face."Tw Cen MT"."Regular"]
+version = "Version 1.03;O365"
+
+[face."Ubuntu"."Bold"]
+version = "0.83"
+
+[face."Ubuntu"."Italic"]
+version = "0.83"
+
+[face."Ubuntu"."Regular"]
+version = "0.83"
+
+[face."Univers"."Bold"]
+version = "Version 3.00;FS"
+
+[face."Univers"."Regular"]
+version = "Version 3.00;FS"
+
+[face."Varela Round"."Regular"]
+version = "Version 3.000"
+
+[face."Verdana"."Bold"]
+version = "Version 5.33"
+kerning_source = "gpos"
+
+[face."Verdana"."Bold Italic"]
+version = "Version 5.33"
+kerning_source = "gpos"
+
+[face."Verdana"."Italic"]
+version = "Version 5.33"
+
+[face."Verdana"."Regular"]
+version = "Version 5.33"
+
+[face."Webdings"."Regular"]
+version = "Version 5.01"
+
+[face."Wide Latin"."Regular"]
+version = "Version 1.52;O365"
+
+[face."YouYuan"."Regular"]
+version = "Version 3.01"
+
+[face."Yu Gothic"."Bold"]
+version = "Version 1.93"
+
+[face."Yu Gothic"."Light"]
+version = "Version 1.93"
+
+[face."Yu Gothic"."Regular"]
+version = "Version 1.93"
+
+[face."Yu Mincho"."Regular"]
+version = "Version 1.92;O365"
+kerning_source = "gpos"
+[lacking."B Nazanin"]
+
+[lacking."B Titr"]
+
+[lacking."B Zar"]
+
+[lacking."DFKai-SB"]
+
+[lacking."KaiTi"]
+
+[line."Cambria"]
+ascent = 960
+descent = 212
+
+[line."Helvetica"]
+ascent = 970
+descent = 230
+over_own_file = true
+
+[line."Symbol"]
+ascent = 1005
+descent = 215
+
+[line."Wingdings"]
+ascent = 850
+descent = 210
+
+[face_names."Arial Bold"]
+family = "Arial"
+style = "Bold"
+
+[face_names."Arial Bold Italic"]
+family = "Arial"
+style = "Bold Italic"
+
+[face_names."Arial Italic"]
+family = "Arial"
+style = "Italic"
+
+[face_names."Arial-BoldItalicMT"]
+family = "Arial"
+
+[face_names."Arial-BoldMT"]
+family = "Arial"
+
+[face_names."Arial-ItalicMT"]
+family = "Arial"
+
+[face_names."ArialMT"]
+family = "Arial"
+
+[face_names."Times New Roman Bold"]
+family = "Times New Roman"
+style = "Bold"
+
+[face_names."Times New Roman Bold Italic"]
+family = "Times New Roman"
+style = "Bold Italic"
+
+[face_names."Times New Roman Italic"]
+family = "Times New Roman"
+style = "Italic"
+
+[face_names."TimesNewRomanPS-BoldItalicMT"]
+family = "Times New Roman"
+
+[face_names."TimesNewRomanPS-BoldMT"]
+family = "Times New Roman"
+
+[face_names."TimesNewRomanPS-ItalicMT"]
+family = "Times New Roman"
+
+[face_names."TimesNewRomanPSMT"]
+family = "Times New Roman"

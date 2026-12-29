@@ -1754,7 +1754,7 @@ mod tests {
     /// anchor are in Arial, on `target` with all markup and the quirks' variants `overrides`, in
     /// the fonts `fonts`.
     fn comment_page(
-        target: crate::profile::testing::Machine,
+        target: crate::Target,
         overrides: crate::profile::Overrides,
         fonts: &dyn crate::Fonts,
     ) -> Vec<Item> {
@@ -1764,7 +1764,7 @@ mod tests {
     /// The items of the first page of [`comment_page`] with a comment of `paragraphs`
     /// paragraphs.
     fn comment_page_of(
-        target: crate::profile::testing::Machine,
+        target: crate::Target,
         overrides: crate::profile::Overrides,
         fonts: &dyn crate::Fonts,
         paragraphs: usize,
@@ -1792,7 +1792,7 @@ mod tests {
         let package =
             f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
         let options = crate::Options {
-            configuration: target.configuration(),
+            configuration: crate::Configuration::of(target),
             overrides,
             markup_mode: crate::revisions::MarkupMode::AllMarkup,
             ..crate::Options::default()
@@ -1823,11 +1823,11 @@ mod tests {
     /// in the variant `variant` of `CommentLabel`, where the faces of `family` reach `ascent`
     /// and `descent` units of the em's 1000: the bottom of the comment's balloon.
     fn balloon_bottom(
-        target: crate::profile::testing::Machine,
+        target: crate::Target,
         variant: &str,
         (family, ascent, descent): (&'static str, u16, u16),
     ) -> Length {
-        let overrides = target.overrides().with_quirk("CommentLabel", variant);
+        let overrides = crate::profile::Overrides::default().with_quirk("CommentLabel", variant);
         let fonts = crate::layout::testing::Heights {
             family,
             ascent,
@@ -1850,7 +1850,7 @@ mod tests {
             ("SegoeLabel", "Segoe UI", false),
             ("TimesText", "Times New Roman", true),
         ];
-        for target in crate::profile::testing::Machine::all() {
+        for target in crate::Target::all() {
             for (variant, family, descent_counts) in forms {
                 let plain = balloon_bottom(target, variant, (family, 800, 200));
                 let tall = balloon_bottom(target, variant, (family, 1_000, 200));
@@ -1894,10 +1894,9 @@ mod tests {
         // The paper is as high as the page, which the markup shrinks on it: a balloon whose
         // text ends at the page's bottom margin ends above the paper's bottom.
         let paper = Length::from_units(11 * Length::UNITS_PER_INCH);
-        for target in crate::profile::testing::Machine::all() {
+        for target in crate::Target::all() {
             for (shape, button) in [("Round", (1, 3)), ("Square", (0, 0))] {
-                let overrides = target
-                    .overrides()
+                let overrides = crate::profile::Overrides::default()
                     .with_quirk("BalloonShape", shape)
                     .with_quirk("CommentLabel", "SegoeLabel");
                 let fonts = &crate::layout::testing::Fake;
@@ -1917,9 +1916,8 @@ mod tests {
 
     #[test]
     fn leaves_the_room_above_a_round_balloons_first_line_below_its_last_line() {
-        for target in crate::profile::testing::Machine::all() {
-            let overrides = target
-                .overrides()
+        for target in crate::Target::all() {
+            let overrides = crate::profile::Overrides::default()
                 .with_quirk("BalloonShape", "Round")
                 .with_quirk("CommentLabel", "SegoeLabel");
             let items = comment_page(target, overrides, &crate::layout::testing::Fake);

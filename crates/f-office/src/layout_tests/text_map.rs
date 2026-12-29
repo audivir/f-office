@@ -303,8 +303,7 @@ fn leaves_an_automatic_hyphen_out_of_the_text() {
         r#"<w:p><w:r><w:rPr>{CARLITO_FONTS}<w:lang w:val="en-US"/></w:rPr><w:t>{words}</w:t></w:r></w:p><w:sectPr>{SECTION}</w:sectPr>"#
     );
     let options = Options {
-        overrides: Options::base()
-            .overrides
+        overrides: crate::suite::profile::Overrides::default()
             .with_quirk("AutomaticHyphenation", "EnglishFrenchSpanish"),
         ..Options::base()
     };
@@ -585,7 +584,6 @@ fn puts_each_cluster_where_the_page_draws_its_glyph() {
     for target in Target::all() {
         let options = Options {
             configuration: crate::Configuration::of(target),
-            overrides: crate::suite::profile::Overrides::default(),
             ..Options::base()
         };
         let document = Document::open(&docx, &carlito(), &options).unwrap().value;

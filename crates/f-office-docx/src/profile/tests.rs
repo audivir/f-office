@@ -10,14 +10,24 @@ use crate::configuration::{Configuration, NumberSeparators};
 use crate::grid::DOT;
 use f_office_units::Length;
 
-/// What each target's built-in configuration says: its ID, the page side that its writer gives
-/// an A4 page's width, 210 mm (15,120,000 units), in units, and one dot of its layout device in
-/// units.
-const TARGETS: [(&str, i64, i64); 1] = [(
-    "word-win",
-    4961 * Length::UNITS_PER_INCH / 600,
-    Length::UNITS_PER_INCH / 600,
-)];
+/// What each target's built-in configuration says, base first: its ID, the
+/// profile that it inherits from, the page side that its writer gives an A4 page's width,
+/// 210 mm (15,120,000 units), in units, and one dot of its layout device in units.
+const TARGETS: [(&str, Option<&str>, i64, i64); 3] = [
+    ("word-mac", None, 2480 * DOT, DOT),
+    (
+        "word-web",
+        Some("word-mac"),
+        2381 * Length::UNITS_PER_POINT / 4,
+        Length::UNITS_PER_POINT / 4,
+    ),
+    (
+        "word-win",
+        Some("word-mac"),
+        4961 * Length::UNITS_PER_INCH / 600,
+        Length::UNITS_PER_INCH / 600,
+    ),
+];
 
 #[test]
 fn reads_every_target_and_its_profile() {
@@ -29,28 +39,42 @@ fn reads_every_target_and_its_profile() {
 
 #[test]
 fn written_width_source_uses_the_evidenced_font_path() {
-    assert_eq!(
-        Profile::of("word-win".parse().unwrap())
-            .unwrap()
-            .quirks()
-            .written_widths,
-        crate::quirks::WrittenWidths::HintedAdvanceAt1000
-    );
+    use crate::quirks::WrittenWidths::{HintedAdvanceAt1000, RoundsAdvance};
+    for (target, expected) in [
+        ("word-mac", RoundsAdvance),
+        ("word-web", HintedAdvanceAt1000),
+        ("word-win", HintedAdvanceAt1000),
+    ] {
+        assert_eq!(
+            Profile::of(target.parse().unwrap())
+                .unwrap()
+                .quirks()
+                .written_widths,
+            expected
+        );
+    }
 }
 
 #[test]
 fn writer_adjustment_count_is_the_targets() {
-    assert_eq!(
-        Profile::of("word-win".parse().unwrap())
-            .unwrap()
-            .quirks()
-            .writer_adjustments,
-        crate::quirks::WriterAdjustments::TwoSums
-    );
+    use crate::quirks::WriterAdjustments::{ExactIdeal, SingleCount, TwoSums};
+    for (target, expected) in [
+        ("word-mac", ExactIdeal),
+        ("word-web", SingleCount),
+        ("word-win", TwoSums),
+    ] {
+        assert_eq!(
+            Profile::of(target.parse().unwrap())
+                .unwrap()
+                .quirks()
+                .writer_adjustments,
+            expected
+        );
+    }
 }
 
 /// Checks one target against its row of [`TARGETS`].
-fn check_target(target: Target, (id, a4_width, dot): (&str, i64, i64)) {
+fn check_target(target: Target, (id, inherits, a4_width, dot): (&str, Option<&str>, i64, i64)) {
     assert_eq!(target.to_string(), id);
     assert_eq!(id.parse::<Target>(), Ok(target));
     let profile = Profile::of(target).unwrap();
@@ -59,7 +83,10 @@ fn check_target(target: Target, (id, a4_width, dot): (&str, i64, i64)) {
     assert_eq!(width.units(), a4_width, "{id}");
     assert_eq!(profile.device().dots(1).units(), dot, "{id}");
     let facts = Facts::of(target).unwrap();
-    assert_eq!((facts.id.as_str(), facts.inherits), (id, None));
+    assert_eq!(
+        (facts.id.as_str(), facts.inherits.as_deref()),
+        (id, inherits)
+    );
 }
 
 #[test]
@@ -97,8 +124,9 @@ fn writes_a_page_side_on_a_half_dot_as_its_target_writes_it() {
 }
 
 #[test]
-fn writes_jpeg_pictures_again_at_quality_75() {
-    // Word for Windows writes every JPEG picture again at quality 75.
+fn writes_jpeg_pictures_again_only_where_the_writer_does() {
+    // Word for Windows and Word for the web write every JPEG picture again at quality 75; Word
+    // for Mac keeps the files.
     let quality = |id: &str| {
         Profile::of(id.parse().unwrap())
             .unwrap()
@@ -107,12 +135,15 @@ fn writes_jpeg_pictures_again_at_quality_75() {
             .map(f_office_paint::JpegQuality::get)
     };
     assert_eq!(quality("word-win"), Some(75));
+    assert_eq!(quality("word-web"), Some(75));
+    assert_eq!(quality("word-mac"), None);
 }
 
 #[test]
-fn resamples_dense_pictures() {
+fn resamples_dense_pictures_only_where_the_writer_does() {
     // Word for Windows writes a picture at 275 ppi or denser with the most pixels below 200
-    // ppi.
+    // ppi, and Word for the web one at 450 ppi or denser with the most below 300 ppi; Word for
+    // Mac keeps the pixels.
     let points = |p: i64| Length::from_units(Length::UNITS_PER_POINT * p);
     let size = |id: &str| {
         Profile::of(id.parse().unwrap())
@@ -122,12 +153,24 @@ fn resamples_dense_pictures() {
             .map(|(pixels, _)| pixels)
     };
     assert_eq!(size("word-win"), Some((299, 224)));
+    assert_eq!(size("word-web"), None);
+    assert_eq!(size("word-mac"), None);
+    let dense = |id: &str| {
+        Profile::of(id.parse().unwrap())
+            .unwrap()
+            .writer()
+            .resampled_size((900, 675), (points(108), points(81)), None)
+            .map(|(pixels, _)| pixels)
+    };
+    assert_eq!(dense("word-web"), Some((449, 337)));
+    assert_eq!(dense("word-mac"), None);
 }
 
 #[test]
-fn keeps_palette_pictures_to_limits_of_their_own() {
+fn keeps_palette_pictures_to_limits_of_their_own_only_where_the_writer_does() {
     // Word for Windows keeps a 1-bit palette of 1.5 by 1.125 inches at 749 ppi and resamples
-    // it at 750 ppi to the most pixels below 600 ppi, each the pixel under its centre.
+    // it at 750 ppi to the most pixels below 600 ppi, each the pixel under its centre; Word for
+    // the web and Word for Mac have no palette density.
     let points = |p: i64| Length::from_units(Length::UNITS_PER_POINT * p);
     let one_bit = Some(f_office_paint::PaletteClass::OneBit);
     let size = |id: &str, pixels| {
@@ -139,12 +182,16 @@ fn keeps_palette_pictures_to_limits_of_their_own() {
     let centre = f_office_paint::Resampler::CentrePixel;
     assert_eq!(size("word-win", (1_124, 842)), None);
     assert_eq!(size("word-win", (1_125, 844)), Some(((899, 674), centre)));
+    let count = std::num::NonZeroU32::new(1 << 17).unwrap();
+    let filter = f_office_paint::Resampler::Filter(f_office_paint::LinearLimit::Pixels(count));
+    assert_eq!(size("word-web", (1_125, 844)), Some(((449, 337), filter)));
+    assert_eq!(size("word-mac", (1_125, 844)), None);
 }
 
 #[test]
-fn writes_baselines_with_five_significant_digits() {
-    // Word for Windows writes a baseline's distance from the page's foot with five significant
-    // digits.
+fn writes_baselines_with_five_significant_digits_where_the_writer_does() {
+    // Word for Windows and Word for the web write a baseline's distance from the page's foot
+    // with five significant digits; Word for Mac's PDFs keep the layout's place.
     let digits = |id: &str| {
         Profile::of(id.parse().unwrap())
             .unwrap()
@@ -153,8 +200,10 @@ fn writes_baselines_with_five_significant_digits() {
             .map(std::num::NonZeroU32::get)
     };
     assert_eq!(digits("word-win"), Some(5));
-    // It holds a rectangle's edges on its steps of 1/3000 inch and writes the width and height
-    // as their differences.
+    assert_eq!(digits("word-web"), Some(5));
+    assert_eq!(digits("word-mac"), None);
+    // Only Word for Windows holds a rectangle's edges on its steps of 1/3000 inch and writes
+    // the width and height as their differences.
     let steps = |id: &str| {
         Profile::of(id.parse().unwrap())
             .unwrap()
@@ -163,11 +212,14 @@ fn writes_baselines_with_five_significant_digits() {
             .map(std::num::NonZeroU32::get)
     };
     assert_eq!(steps("word-win"), Some(3_000));
+    assert_eq!(steps("word-web"), None);
+    assert_eq!(steps("word-mac"), None);
 }
 
 #[test]
-fn counts_no_baseline_steps() {
-    // Word for Windows holds a glyph's baseline as its own points, not as a count of steps.
+fn counts_baseline_steps_where_the_writer_does() {
+    // Only Word for the web holds a glyph's baseline as its count of steps of 1/2880 inch,
+    // converted to points in single precision.
     let baseline_steps = |id: &str| {
         Profile::of(id.parse().unwrap())
             .unwrap()
@@ -175,12 +227,15 @@ fn counts_no_baseline_steps() {
             .baseline_steps()
             .map(std::num::NonZeroU32::get)
     };
+    assert_eq!(baseline_steps("word-web"), Some(2_880));
     assert_eq!(baseline_steps("word-win"), None);
+    assert_eq!(baseline_steps("word-mac"), None);
 }
 
 #[test]
-fn keeps_two_decimals() {
-    // Word for Windows keeps at least two decimals, which matters from 1,000 pt.
+fn keeps_two_decimals_where_the_writer_does() {
+    // Word for Windows and Word for the web keep at least two decimals, which matters from
+    // 1,000 pt; Word for Mac's writer has no digits.
     let least = |id: &str| {
         Profile::of(id.parse().unwrap())
             .unwrap()
@@ -188,12 +243,15 @@ fn keeps_two_decimals() {
             .least_decimals()
     };
     assert_eq!(least("word-win"), 2);
+    assert_eq!(least("word-web"), 2);
+    assert_eq!(least("word-mac"), 0);
 }
 
 #[test]
-fn writes_cropped_pictures_as_their_visible_part() {
-    // Word for Windows writes only the visible part's pixels, a part of the mean of the area at
-    // its scale.
+fn writes_cropped_pictures_as_their_visible_part_only_where_the_writer_does() {
+    // Word for Windows and Word for the web write only the visible part's pixels, Word for
+    // Windows a part of the mean of the area at its scale; Word for Mac draws the whole file
+    // under a clip.
     let crop = |id: &str| {
         Profile::of(id.parse().unwrap())
             .unwrap()
@@ -201,13 +259,18 @@ fn writes_cropped_pictures_as_their_visible_part() {
             .picture_crop()
     };
     assert_eq!(crop("word-win"), PictureCrop::VisiblePartAtScale);
+    assert_eq!(crop("word-web"), PictureCrop::VisiblePart);
+    assert_eq!(crop("word-mac"), PictureCrop::WholeFileUnderClip);
 }
 
 #[test]
-fn counts_no_stretch_steps_with_factors() {
-    // Word for Windows has neither a factor of a page height nor an offset of its stretch steps.
+fn counts_stretch_steps_with_factors_only_where_the_writer_does() {
+    // Word for the web counts its stretch steps with a factor of each measured page height and
+    // an offset of 0.031 steps; Word for Mac and Word for Windows have neither.
     let writer = |id: &str| Profile::of(id.parse().unwrap()).unwrap().writer();
     let without = |id: &str| writer(id).with_stretch_factors((0, 1), &[]).unwrap();
+    assert_ne!(writer("word-web"), without("word-web"));
+    assert_eq!(writer("word-mac"), without("word-mac"));
     assert_eq!(writer("word-win"), without("word-win"));
 }
 
@@ -423,18 +486,20 @@ fn offsets_the_starts_of_win_starts_by_the_steps_of_words_pages() {
 }
 
 #[test]
-fn gives_measured_sizes() {
-    // Word for Windows's writer writes places in steps of the page form that depend on the
-    // page's size.
-    assert!(matches!(
-        start_offset("word-win"),
-        f_office_paint::WriterOffset::Sizes(_)
-    ));
+fn gives_measured_sizes_only_in_the_profile_of_word_win() {
+    // Only Word for Windows's writer writes places in steps of the page form that depend on
+    // the page's size.
+    let sizes = |id| matches!(start_offset(id), f_office_paint::WriterOffset::Sizes(_));
+    assert_eq!(
+        ["word-win", "word-mac", "word-web"].map(sizes),
+        [true, false, false]
+    );
 }
 
 #[test]
 fn gives_each_writer_its_linear_limit() {
-    // Word for Windows resamples by the linear interpolation up to a side of 419 source pixels.
+    // Word for Windows resamples by the linear interpolation up to a side of 419 source pixels;
+    // the other targets keep the limit of 2^17 source pixels.
     let inch = Length::from_units(Length::UNITS_PER_INCH);
     let limit = |id: &str| {
         let answer = Profile::of(id.parse().unwrap())
@@ -450,6 +515,10 @@ fn gives_each_writer_its_linear_limit() {
     assert_eq!(
         limit("word-win"),
         Some(f_office_paint::LinearLimit::Side(count(419)))
+    );
+    assert_eq!(
+        limit("word-web"),
+        Some(f_office_paint::LinearLimit::Pixels(count(1 << 17)))
     );
 }
 
@@ -476,14 +545,21 @@ fn sets_a_quirk_in_place_of_the_profiles_own() {
 #[test]
 fn lists_the_variant_that_each_target_takes_of_every_quirk() {
     let facts = Facts::all().unwrap();
+    let own = |id: &str| -> std::collections::BTreeMap<&str, &str> {
+        facts
+            .iter()
+            .filter(|fact| fact.id == id)
+            .flat_map(|fact| &fact.entries)
+            .filter(|(entry, _)| entry.section == Section::Quirks)
+            .map(|(entry, _)| (entry.name.as_str(), entry.value.as_str()))
+            .collect()
+    };
     for fact in &facts {
         let variants = Profile::of(fact.id.parse().unwrap()).unwrap().variants();
         let quirks: Vec<_> = variants.iter().map(|(quirk, _)| *quirk).collect();
         assert_eq!(quirks, crate::quirks::NAMES, "{}", fact.id);
-        let written: std::collections::BTreeMap<_, _> = (fact.entries.iter())
-            .filter(|(entry, _)| entry.section == Section::Quirks)
-            .map(|(entry, _)| (entry.name.as_str(), entry.value.as_str()))
-            .collect();
+        let mut written = fact.inherits.as_deref().map_or_default(own);
+        written.extend(own(&fact.id));
         assert_eq!(
             variants
                 .into_iter()
@@ -654,7 +730,9 @@ fn takes_the_widths_of_a_symbol_font_of_a_later_layer_as_one_value() {
 }
 
 #[test]
-fn names_word_for_windows_as_the_default() {
+fn names_the_base_target_as_the_default() {
+    let base = Target::all().next().unwrap();
+    assert_eq!(Target::base(), base);
     assert_eq!(Target::default().to_string(), "word-win");
     let unknown = "word-ios".parse::<Target>().unwrap_err();
     assert_eq!(unknown, Error::UnknownTarget("word-ios".to_owned()));
@@ -663,24 +741,22 @@ fn names_word_for_windows_as_the_default() {
 
 #[test]
 fn lists_each_value_with_the_value_that_it_overrides() {
-    let base = r#"{"id":"a","product":"A","writer":{"digits":{"value":5}}}"#;
-    let later = r#"{"id":"b","inherits":"a","product":"B","writer":{"digits":{"value":6},"offset":{"value":"off"}}}"#;
-    let raw = [("a", base), ("b", later)]
-        .map(|(id, json)| (id.to_owned(), super::raw::parse_json_str(json, id).unwrap()))
-        .into();
-    let overridden = |id: &str| -> Vec<(String, Option<String>)> {
-        (super::raw::resolve_facts(&raw, id).unwrap().entries)
-            .into_iter()
-            .map(|(entry, overridden)| (entry.name, overridden))
-            .collect()
-    };
-    assert_eq!(overridden("a"), [("digits".to_owned(), None)]);
+    let facts = Facts::all().unwrap();
+    let base = &facts[0];
+    assert!(
+        base.entries
+            .iter()
+            .all(|(_, overridden)| overridden.is_none())
+    );
+    let web = &facts[1];
+    let (entry, overridden) = web
+        .entries
+        .iter()
+        .find(|(entry, _)| entry.name == "page_steps_per_inch")
+        .unwrap();
     assert_eq!(
-        overridden("b"),
-        [
-            ("digits".to_owned(), Some("5".to_owned())),
-            ("offset".to_owned(), None)
-        ]
+        (entry.section, entry.value.as_str(), overridden.as_deref()),
+        (Section::Writer, "288", Some("300"))
     );
 }
 
@@ -763,25 +839,18 @@ fn matches_installed_fonts_case_insensitively_and_ignores_duplicates_and_blanks(
 
 #[test]
 fn matches_installed_fonts_case_insensitively_without_full_listing() {
-    // Without a full available listing, removing an already-lacking family or duplicate spellings
-    // in another case must not fail, and installing a lacking family clears it.
-    let lacking = |installed: &[(&str, bool)]| -> Vec<String> {
-        let mut table: super::fonts::Table =
-            serde_json::from_str(r#"{"lacking":{"KaiTi":{}}}"#).unwrap();
-        let installed = (installed.iter())
-            .map(|(family, present)| ((*family).to_owned(), *present))
-            .collect();
-        super::apply_installed_without_listing(&mut table, super::normalized_installed(&installed));
-        table.lacking.into_keys().collect()
-    };
-    let removed = [
-        ("kaiti", false),
-        ("CustomFont", false),
-        ("customfont", false),
-        (" ", false),
-    ];
-    assert_eq!(lacking(&removed).len(), 2);
-    assert_eq!(lacking(&[("kaiti", true)]), Vec::<String>::new());
+    // `word-mac` has no full available listing; removing an already-lacking family or duplicate
+    // spellings in another case must not fail, and installing a lacking family clears it.
+    let still_lacking = configured(
+        "word-mac",
+        r#"{"fonts":{"installed":{"kaiti":false,"CustomFont":false,"customfont":false," ":false}}}"#,
+    )
+    .unwrap();
+    assert!(still_lacking.font_environment().lacks("KaiTi"));
+    assert!(still_lacking.font_environment().lacks("CustomFont"));
+
+    let installed = configured("word-mac", r#"{"fonts":{"installed":{"kaiti":true}}}"#).unwrap();
+    assert!(!installed.font_environment().lacks("KaiTi"));
 }
 
 #[test]
@@ -812,7 +881,7 @@ fn refuses_an_override_that_sets_what_only_a_profile_or_the_configuration_sets()
         (r#"{"product":"p"}"#, "product"),
         (r#"{"renderer":"r"}"#, "renderer"),
         (
-            r#"{"fonts":{"environment":"fonts/word-win.toml"}}"#,
+            r#"{"fonts":{"environment":"fonts/word-mac.toml"}}"#,
             "fonts.environment",
         ),
         (r#"{"configuration":{"zone_minutes":60}}"#, "configuration"),
@@ -824,7 +893,7 @@ fn refuses_an_override_that_sets_what_only_a_profile_or_the_configuration_sets()
         );
     }
     assert_eq!(
-        with("word-win", r#"{"inherits":"other"}"#),
+        with("word-win", r#"{"inherits":"word-mac"}"#),
         Err(Error::Inherits("test".to_owned()))
     );
     assert!(with("word-win", r#"{"id":"mine","inherits":"word-win"}"#).is_ok());
@@ -860,9 +929,15 @@ fn says_what_is_wrong_with_a_profile() {
 #[test]
 fn names_the_variant_of_every_quirk_for_every_target() {
     use crate::quirks::Markup;
-    let win = Profile::of("word-win".parse().unwrap()).unwrap();
-    assert_eq!(win.quirks().markup, Markup::PrintsNoMarkup);
-    let base = &Merged::of(Target::default()).unwrap().layer;
+    for (target, markup) in [
+        ("word-mac", Markup::PrintsMarkupArea),
+        ("word-web", Markup::PrintsNoMarkup),
+        ("word-win", Markup::PrintsNoMarkup),
+    ] {
+        let configuration = Profile::of(target.parse().unwrap()).unwrap();
+        assert_eq!(configuration.quirks().markup, markup, "{target}");
+    }
+    let base = &Merged::of(Target::base()).unwrap().layer;
     let quirks = |name: &str, variant: &str| {
         super::quirks(&base.clone().with_quirk(name, variant)).map(|quirks| quirks.markup)
     };
@@ -1076,16 +1151,37 @@ fn records_the_layer_that_set_each_value() {
         ("id", "word-win"),
         ("version", "word-win"),
         ("configuration.printer.dots_per_inch", "word-win"),
-        ("writer.vertical_stretch_steps", "word-win"),
+        ("writer.vertical_stretch_steps", "word-mac"),
         ("configuration.zone_minutes", "configuration"),
         ("writer.page_steps_per_inch", "word-win"),
         ("quirks.Markup", "test"),
-        ("quirks.LinkedStyles", "word-win"),
+        ("quirks.LinkedStyles", "word-mac"),
         ("fonts.environment", "word-win"),
         ("configuration.fonts.installed.Aptos", "configuration"),
     ] {
         assert_eq!(win.origin(path), Some(origin), "{path}");
     }
+    // The font environment that a profile names replaces the inherited one.
+    let mac = Profile::of("word-mac".parse().unwrap()).unwrap();
+    let (family, styles) = super::environment_table("fonts/word-mac.toml")
+        .unwrap()
+        .face
+        .iter()
+        .find(|(family, _)| {
+            !(super::environment_table("fonts/word-win.toml")
+                .unwrap()
+                .face)
+                .contains_key(*family)
+        })
+        .unwrap();
+    let style = styles.keys().next().unwrap();
+    let path = format!(
+        "fonts.face.{}.{}.version",
+        super::path_key(family),
+        super::path_key(style)
+    );
+    assert_eq!(mac.origin(&path), Some("word-mac"), "{path}");
+    assert_eq!(win.origin(&path), None, "{path}");
     assert_eq!(win.origin("nothing"), None);
 }
 
@@ -1125,6 +1221,10 @@ fn builds_the_device_from_a_quirk_set_in_place_and_refuses_a_wrong_one() {
             &Overrides::default().with_quirk(name, variant),
         )
     };
+    assert_eq!(
+        quirk("word-mac", "GridAdvances", "RightEdgeSteps"),
+        Err(Error::Missing("glyph_step_bias_half_emus"))
+    );
     assert_eq!(
         quirk("word-win", "Nothing", "X"),
         Err(Error::UnknownQuirk("Nothing".to_owned()))
@@ -1325,13 +1425,9 @@ fn takes_the_machines_time_zone_from_the_configuration() {
 
 #[test]
 fn needs_a_time_zone_where_a_date_property_is_written_as_its_local_date() {
+    // The base target's profile gives no zone.
     let local = Profile::base().with_variant(crate::quirks::PropertyDateZone::LocalDate);
-    // A profile whose layers give no zone.
-    let without = Profile {
-        zone_minutes: None,
-        ..local.clone()
-    };
-    assert_eq!(without.zone_minutes(), Err(Error::Missing("zone_minutes")));
+    assert_eq!(local.zone_minutes(), Err(Error::Missing("zone_minutes")));
     let mut configuration = local.configuration().clone();
     configuration.zone_minutes = Some(60);
     let zoned = Profile::resolve(&configuration, local.overrides()).unwrap();
@@ -1359,6 +1455,32 @@ fn takes_the_targets_own_profile_for_its_defaults() {
         let own = Profile::resolve(&Configuration::of(target), &Overrides::default()).unwrap();
         assert_eq!(own, Profile::of(target).unwrap(), "{target}");
         assert_eq!(own.configuration(), &Configuration::of(target), "{target}");
+    }
+}
+
+/// A profile of a chain may tell more of what Word does with a faulty file than the profiles
+/// before it, but never that Word refuses a file with a fault of a kind or subject that an
+/// earlier profile counted in files that Word opened.
+#[test]
+fn no_profile_refuses_a_fault_that_an_earlier_profile_of_its_chain_opens() {
+    for target in Target::all() {
+        let mut opened: Vec<(String, String)> = Vec::new();
+        for (name, layer) in super::chain(target.name()).unwrap() {
+            let outcomes = &layer.open_outcomes;
+            let kinds = (outcomes.kinds.iter()).map(|(kind, outcome)| ((kind, ""), outcome));
+            let subjects = (outcomes.subjects.iter()).flat_map(|(kind, subjects)| {
+                (subjects.iter()).map(move |(subject, outcome)| ((kind, subject.as_str()), outcome))
+            });
+            for ((kind, subject), outcome) in kinds.chain(subjects) {
+                let key = (kind.clone(), subject.to_owned());
+                match outcome {
+                    super::OpenOutcome::Opens => opened.push(key),
+                    super::OpenOutcome::Refuses => {
+                        assert!(!opened.contains(&key), "{target} {name}: {key:?}");
+                    }
+                }
+            }
+        }
     }
 }
 

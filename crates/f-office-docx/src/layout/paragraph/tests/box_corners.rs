@@ -17,7 +17,7 @@ type Rect = (i64, i64, i64, i64);
 type Painted = (i64, i64, i64, i64, (u8, u8, u8));
 
 /// The display list of a paragraph of one line with the sides `sides` (the children of
-/// `w:pBdr`), laid out for the test device under `rule`, with the top and bottom lines' lines and
+/// `w:pBdr`), laid out for the base target under `rule`, with the top and bottom lines' lines and
 /// gaps stacked from the rounded text edge and 3-D sides drawn as three bands.
 fn boxed_list(sides: &str, rule: BoxCorners) -> DisplayList {
     let body = format!("<w:p><w:pPr><w:pBdr>{sides}</w:pBdr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>");

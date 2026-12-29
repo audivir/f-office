@@ -1,4 +1,10 @@
-/** The Microsoft Word whose pages to draw. `"word-win"` (Word for Windows) is the only target. */
+/**
+ * Built-in Microsoft Word rendering targets.
+ *
+ * `"word-win"` (Microsoft Word for Windows) is the default and only stable target in v0.1.
+ * Preview targets (`"word-mac"`, `"word-web"`) require building `f-office-wasm` with
+ * `--features preview-targets`.
+ */
 export type TargetId = "word-win" | (string & {});
 
 /** Resource limit preset when opening a DOCX file. */

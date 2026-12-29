@@ -1,7 +1,8 @@
 //! The layout device: the grid on which a target's Word places page sizes, the edges of text
 //! columns, baselines and drawn lines. The configuration names the device, the resolution of
 //! the printer that Word lays out for (`printer.dots_per_inch`, by default the target
-//! profile's), and the layout reads it from there.
+//! profile's), and the layout reads it from there. The base target's device has 300 dots per
+//! inch.
 //!
 //! The glyph steps of [`Advances::RightEdge`] are in three modules: `steps` holds the step
 //! arithmetic that every target shares ([`EdgeSteps`]), and `from_restart` and
@@ -331,14 +332,14 @@ impl Device {
         })
     }
 
-    /// The device with `dots` per inch and the test device's quirks, for tests of the
+    /// The device with `dots` per inch and the base target's quirks, for tests of the
     /// device's arithmetic at other resolutions.
     #[cfg(test)]
     pub fn per_inch(dots: i64) -> Option<Self> {
         Self::of(dots, &base_quirks())
     }
 
-    /// The device with `dots` per inch and the quirks of the test device's profile with some
+    /// The device with `dots` per inch and the quirks of the base target's profile with some
     /// quirks of another variant (`change`), for a test that names the variant that it means.
     ///
     /// # Panics
@@ -2578,20 +2579,24 @@ const fn alone(ch: char) -> bool {
 }
 
 /// One dot of 1/300 inch, in half-EMUs: the unit in which some fitted lengths of the parameter
-/// registry are counted, because the PDFs that first showed them have a device of these dots. It
+/// registry are counted, because the base target's PDFs showed them in its device's dots. It
 /// is a unit of length, not the device of a target.
 pub const DOT: i64 = Length::UNITS_PER_DOT;
 
-/// The device of the plain test profile, for tests of layout functions.
+/// The base target's device, from its profile, for tests of layout functions.
 #[cfg(test)]
 pub fn base_device() -> Device {
-    crate::profile::Profile::base().device()
+    crate::profile::Profile::of(crate::Target::base())
+        .expect("the base profile reads")
+        .device()
 }
 
-/// The quirks of the plain test profile, for tests.
+/// The base target's quirks, from its profile, for tests.
 #[cfg(test)]
 pub fn base_quirks() -> crate::quirks::Quirks {
-    crate::profile::Profile::base().quirks()
+    crate::profile::Profile::of(crate::Target::base())
+        .expect("the base profile reads")
+        .quirks()
 }
 
 /// `count` steps of `1/per_inch` inch, to the nearest half-EMU.
@@ -4300,7 +4305,7 @@ mod tests {
         }
     }
 
-    /// The test device's device with each variant of `VerticalPlacements`: `WholeDots` and
+    /// The base profile's device with each variant of `VerticalPlacements`: `WholeDots` and
     /// `Exact`.
     fn vertical_devices() -> (Device, Device) {
         use crate::quirks::VerticalPlacements;
@@ -4625,7 +4630,7 @@ mod tests {
     }
 
     /// The glyphs that start a text object among `glyphs`, each a character and whether it lies
-    /// in a math run, on the test device with the variant `variant` of `EquationObjects`.
+    /// in a math run, on the base profile with the variant `variant` of `EquationObjects`.
     fn equation_starts(
         variant: crate::quirks::EquationObjects,
         glyphs: impl IntoIterator<Item = (char, bool)>,

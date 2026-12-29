@@ -55,10 +55,10 @@ function Host({ download }: { download: DocsDownload }) {
       <button
         type="button"
         onClick={() => {
-          setTarget("another");
+          setTarget("word-mac");
         }}
       >
-        Another
+        Mac
       </button>
       <output aria-label="Name">{state.name ?? "none"}</output>
     </>
@@ -142,7 +142,7 @@ describe("a doc that comes as a download", () => {
     expect(
       screen.getByRole("status", { name: "Name", hidden: true }).textContent,
     ).toBe("cloud.docx");
-    fireEvent.click(screen.getByRole("button", { name: "Another" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mac" }));
     await waitFor(() => {
       expect(open).toHaveBeenCalledTimes(2);
     });

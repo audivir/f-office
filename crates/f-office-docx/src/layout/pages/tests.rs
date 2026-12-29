@@ -30,11 +30,7 @@ fn gives_the_page_after_a_continuous_section_break_the_default_header() {
 /// The x in half-EMUs of the header's character `h` and of the body's character `b`, each
 /// the first of a line indented `indent` twips, on a page `width` by `height` twips with
 /// margins of one inch, for each target.
-fn header_and_body_starts(
-    width: i64,
-    height: i64,
-    indent: i64,
-) -> Vec<(crate::profile::testing::Machine, i64, i64)> {
+fn header_and_body_starts(width: i64, height: i64, indent: i64) -> Vec<(crate::Target, i64, i64)> {
     let line = |ch: char| {
         format!(r#"<w:p><w:pPr><w:ind w:left="{indent}"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#)
     };
@@ -43,12 +39,11 @@ fn header_and_body_starts(
     );
     let bytes = package(&line('b'), &line('h'), &page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    crate::profile::testing::Machine::all()
+    crate::Target::all()
         .map(|target| {
             let options = crate::Options {
-                configuration: target.configuration(),
-                overrides: target.overrides(),
-                ..crate::Options::with_markup()
+                configuration: crate::Configuration::of(target),
+                ..crate::Options::base()
             };
             let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
                 .unwrap()
@@ -133,16 +128,12 @@ fn footnote_over_two_pages(props: &str) -> DisplayList {
 /// The pages of the package `bytes` on `target`, at the device's places, with the gap from the
 /// top of the first page's first rule to the baseline of the character `n`, in device dots, and
 /// the rule's left edge, in units.
-fn gap_below_the_first_rule(
-    bytes: &[u8],
-    target: crate::profile::testing::Machine,
-) -> (DisplayList, i64, i64) {
+fn gap_below_the_first_rule(bytes: &[u8], target: crate::Target) -> (DisplayList, i64, i64) {
     let package = f_office_opc::Package::open(bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        configuration: target.configuration(),
-        overrides: target.overrides(),
+        configuration: crate::Configuration::of(target),
         device_places: true,
-        ..crate::Options::with_markup()
+        ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
         .unwrap()
@@ -164,7 +155,7 @@ fn gap_below_the_first_rule(
 /// baseline of the footnote's character `n`, in device dots, and the rule's left edge less the
 /// left edge of the body's character `a`, which takes `Normal`'s indent, in units, at the
 /// device's places.
-fn own_separator_gap(target: crate::profile::testing::Machine, normal: &str) -> (i64, i64) {
+fn own_separator_gap(target: crate::Target, normal: &str) -> (i64, i64) {
     let note = r#"<w:footnote w:id="1"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0"/></w:pPr><w:r><w:t>n</w:t></w:r></w:p></w:footnote>"#;
     let reference =
         r#"<w:p><w:r><w:t>a</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
@@ -211,7 +202,7 @@ fn lays_out_words_own_separator_without_the_spacing_of_normal_where_the_target_d
 /// On `target`, with settings that list no special endnotes and written separators whose
 /// paragraphs have the properties `separator`: the gap from the top of the rule above the
 /// endnotes to the baseline of the endnote's character `n`, in device dots.
-fn endnote_separator_gap(target: crate::profile::testing::Machine, separator: &str) -> i64 {
+fn endnote_separator_gap(target: crate::Target, separator: &str) -> i64 {
     let plain = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
     let notes = format!(
         r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:pPr>{separator}</w:pPr><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr>{separator}</w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:endnote><w:endnote w:id="1"><w:p><w:pPr>{plain}</w:pPr><w:r><w:t>n</w:t></w:r></w:p></w:endnote>"#
@@ -344,10 +335,7 @@ fn cuts_a_shaded_footnote_over_two_pages_at_the_items_of_its_lines() {
 /// The rectangles of the first page of a Letter document whose page borders are `borders`,
 /// 24 pt from the page, laid out for the target `target`: x, y, width and height in hundredths
 /// of a point, and the gray of the color.
-fn page_border_rects(
-    borders: &str,
-    target: crate::profile::testing::Machine,
-) -> Vec<([i64; 4], u8)> {
+fn page_border_rects(borders: &str, target: crate::Target) -> Vec<([i64; 4], u8)> {
     border_rects_in(([1440; 4], "page"), borders, target)
 }
 
@@ -357,7 +345,7 @@ fn page_border_rects(
 fn border_rects_in(
     (margins, offset_from): ([u32; 4], &str),
     borders: &str,
-    target: crate::profile::testing::Machine,
+    target: crate::Target,
 ) -> Vec<([i64; 4], u8)> {
     let [top, right, bottom, left] = margins;
     let section = format!(
@@ -366,9 +354,8 @@ fn border_rects_in(
     let bytes = package(&p("a"), &p("h"), &section);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        configuration: target.configuration(),
-        overrides: target.overrides(),
-        ..crate::Options::with_markup()
+        configuration: crate::Configuration::of(target),
+        ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
         .unwrap()
@@ -388,9 +375,9 @@ fn border_rects_in(
 }
 
 /// A target whose quirks pass `test`.
-fn target_where(test: impl Fn(&crate::quirks::Quirks) -> bool) -> crate::profile::testing::Machine {
-    crate::profile::testing::Machine::all()
-        .find(|&target| test(&target.profile().unwrap().quirks()))
+fn target_where(test: impl Fn(&crate::quirks::Quirks) -> bool) -> crate::Target {
+    crate::Target::all()
+        .find(|&target| test(&crate::profile::Profile::of(target).unwrap().quirks()))
         .unwrap()
 }
 
@@ -449,7 +436,7 @@ fn single_sides(space: u32) -> String {
 
 /// A target that puts a page border's outer edges on its dots of 0.12 pt with the space from
 /// the page rounded down and the margins in fixed-point points.
-fn floor_edges_target() -> crate::profile::testing::Machine {
+fn floor_edges_target() -> crate::Target {
     target_where(|quirks| {
         quirks.page_border_edges == crate::quirks::PageBorderEdges::FloorAndFixedPoint
     })
@@ -590,7 +577,7 @@ fn cuts_a_page_borders_width_to_whole_twips() {
 
 /// A target that joins the corners of a page border by the kind of its sides and rounds page
 /// border lines down.
-fn nesting_target() -> crate::profile::testing::Machine {
+fn nesting_target() -> crate::Target {
     target_where(|quirks| {
         quirks.page_border_corners == crate::quirks::PageBorderCorners::Nested
             && quirks.page_border_lines == crate::quirks::PageBorderLines::Down
@@ -797,7 +784,7 @@ fn surround_sides(
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::testing::overrides().with_quirk("PageBorderSurround", variant),
+        overrides: crate::profile::Overrides::default().with_quirk("PageBorderSurround", variant),
         ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -977,7 +964,7 @@ fn centered_shape_top(
     let bytes = parts.zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::testing::overrides().with_quirk("StoryMarginArea", area),
+        overrides: crate::profile::Overrides::default().with_quirk("StoryMarginArea", area),
         ..crate::Options::base()
     };
     shape_top(
@@ -1072,7 +1059,7 @@ fn aligned_line(align: &str, note: bool, variant: &str) -> i64 {
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::testing::overrides().with_quirk("AlignmentWithNotes", variant),
+        overrides: crate::profile::Overrides::default().with_quirk("AlignmentWithNotes", variant),
         ..crate::Options::base()
     };
     let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1266,11 +1253,11 @@ fn art_border_paths(
     );
     let bytes = package(&p("a"), &p("h"), &section);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let target = target_where(|quirks| quirks.art_page_borders == art);
     let options = crate::Options {
-        configuration: target.configuration(),
-        overrides: target.overrides(),
-        ..crate::Options::with_markup()
+        configuration: crate::Configuration::of(target_where(|quirks| {
+            quirks.art_page_borders == art
+        })),
+        ..crate::Options::base()
     };
     let laid_out = crate::layout(&package, (&Fake, pictures), &options).unwrap();
     // The border is one group of the page's items, without a clip, whose every point the
@@ -1512,7 +1499,7 @@ fn pushed_header_wrap_list(top_mar: i32, body: &str, area: &str) -> DisplayList 
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::testing::overrides().with_quirk("StoryMarginArea", area),
+        overrides: crate::profile::Overrides::default().with_quirk("StoryMarginArea", area),
         ..crate::Options::base()
     };
     crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1582,7 +1569,7 @@ fn valign_layout(
     let bytes = doc.zip().unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        overrides: crate::profile::testing::overrides().with_quirk("AlignmentWithNotes", variant),
+        overrides: crate::profile::Overrides::default().with_quirk("AlignmentWithNotes", variant),
         ..crate::Options::base()
     };
     crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
@@ -1774,7 +1761,7 @@ fn centers_floating_shape_with_body() {
     assert!(find(&with_box, 'q').2 > 1000);
 }
 
-/// The layout, on the test device, of a body whose first section ends on page 1 at a
+/// The layout, on the base profile, of a body whose first section ends on page 1 at a
 /// continuous break and whose second section holds a table of one row of `cell` lines of `c`,
 /// which goes on to the next page, and a line of `z`. Each section has a header of `header`
 /// lines of `h` and a footer of `footer` lines of `f`, by the section, as `(header, footer)`.

@@ -14,12 +14,11 @@ fn changed_run(rpr: &str, author: &str, text: &str) -> String {
 /// on `target` with all markup, as Word's export of a PDF prints it, with the variant `variant`
 /// of `FormatBalloons` or else the target's own: the white boxes, square or round, which no
 /// other item of these pages draws.
-fn balloons(body: &str, target: crate::profile::testing::Machine, variant: Option<&str>) -> usize {
-    let overrides = variant.map_or_else(
-        || target.overrides(),
-        |variant| target.overrides().with_quirk("FormatBalloons", variant),
-    );
-    balloons_with(body, target.configuration(), overrides)
+fn balloons(body: &str, target: crate::Target, variant: Option<&str>) -> usize {
+    let overrides = variant.map_or_else(crate::profile::Overrides::default, |variant| {
+        crate::profile::Overrides::default().with_quirk("FormatBalloons", variant)
+    });
+    balloons_with(body, crate::Configuration::of(target), overrides)
 }
 
 /// The number of those balloons with `configuration` and `overrides`.
@@ -83,9 +82,8 @@ fn shows_a_balloon_for_each_change_that_changes_what_the_text_shows() {
         section.to_owned(),
     ]
     .concat();
-    for target in crate::profile::testing::Machine::all() {
-        let shown = target
-            .profile()
+    for target in crate::Target::all() {
+        let shown = crate::profile::Profile::of(target)
             .unwrap()
             .variants()
             .contains(&("FormatBalloons", "Shown"));
@@ -104,23 +102,22 @@ fn shows_no_balloon_for_the_change_of_removed_text() {
         r#"<w:p><w:del w:id="3" w:author="Ann" w:date="2026-12-09T00:00:00Z"><w:r><w:rPr><w:b/><w:rPrChange w:id="1" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:delText>gone</w:delText></w:r></w:del>{}</w:p>"#,
         "<w:r><w:t>kept</w:t></w:r>"
     );
-    for target in crate::profile::testing::Machine::all() {
+    for target in crate::Target::all() {
         assert_eq!(balloons(&body, target, Some("Shown")), 0, "{target:?}");
     }
 }
 
 /// The top of the first balloon beside a changed run on a line of the spacing `rule` of 30 pt, in
 /// the variant `fill` of `CommentFill` on `target`.
-fn balloon_top(target: crate::profile::testing::Machine, rule: &str, fill: &str) -> Length {
+fn balloon_top(target: crate::Target, rule: &str, fill: &str) -> Length {
     let body = format!(
         r#"<w:p><w:pPr><w:spacing w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
         changed_run("<w:b/>", "Ann", "bold")
     );
-    let overrides = target
-        .overrides()
+    let overrides = crate::profile::Overrides::default()
         .with_quirk("FormatBalloons", "Shown")
         .with_quirk("CommentFill", fill);
-    let tops = first_page(&body, target.configuration(), overrides)
+    let tops = first_page(&body, crate::Configuration::of(target), overrides)
         .into_iter()
         .filter_map(|item| match item {
             Item::Rect(rect) if rect.color == Rgb::WHITE => Some(rect.y),
@@ -137,7 +134,7 @@ fn balloon_top(target: crate::profile::testing::Machine, rule: &str, fill: &str)
 
 #[test]
 fn starts_a_balloon_at_the_top_of_the_text_and_not_of_the_room_of_at_least_spacing() {
-    for target in crate::profile::testing::Machine::all() {
+    for target in crate::Target::all() {
         let top = |rule, fill| balloon_top(target, rule, fill);
         assert!(top("atLeast", "TextBox") > top("atLeast", "LineBox"));
         assert_eq!(top("exact", "TextBox"), top("exact", "LineBox"));

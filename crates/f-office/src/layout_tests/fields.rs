@@ -297,8 +297,7 @@ fn resolves_pageref_and_ref_bookmarks_across_ascii_and_unicode_case() {
         .zip()
         .unwrap();
     let options = crate::Options {
-        overrides: crate::Options::base()
-            .overrides
+        overrides: crate::suite::profile::Overrides::default()
             .with_quirk("BodyFieldResults", "ComputesFieldsAndReferences"),
         ..crate::Options::base()
     };

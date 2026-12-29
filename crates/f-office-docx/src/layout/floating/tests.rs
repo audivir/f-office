@@ -1410,7 +1410,7 @@ fn keeps_half_a_text_box_outline_above_its_text_rounded_to_the_nearest_twip() {
 enum BoxLines {
     /// One line of single spacing without space before or after.
     Single,
-    /// One line of single spacing without space before or after, of 10 pt: on the test device's
+    /// One line of single spacing without space before or after, of 10 pt: on the base target's
     /// dots of 0.24 pt a height of 41.67 dots, which rounds up, and an ascent and a descent
     /// that round to one dot less.
     SingleRoundsUp,

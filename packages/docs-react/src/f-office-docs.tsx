@@ -31,7 +31,7 @@ export type FOfficeDocsProps = {
   name?: string;
   /** Initial or controlled zoom setting (`"fit-width"`, `"fit-page"`, or numeric factor). */
   zoom?: ZoomSetting;
-  /** Word layout target ID (`"word-win"`). */
+  /** Word layout target ID (`"word-win"`, `"word-web"`, `"word-mac"`). */
   target?: string | null;
   /** Built-in shadow DOM bar mode (`"none"` by default for headless embedding). */
   chrome?: DocsChrome;

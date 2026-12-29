@@ -28,13 +28,13 @@ fn sha256(bytes: &[u8]) -> String {
     lowercase_hex(&Sha256::digest(bytes))
 }
 
-/// The test device's profile with Helvetica's line `line`.
+/// The base target's profile with Helvetica's line `line`.
 fn with_line(line: HelveticaLine) -> Profile {
     Profile::base().with_variant(line)
 }
 
-/// An environment with only Word's lines of families and the other names of faces of the
-/// test device's environment.
+/// An environment with only Word's lines of families and the other names of faces of the base
+/// target's environment.
 fn lines_and_names() -> FontEnvironment {
     let base = Profile::base();
     let environment = base.font_environment();

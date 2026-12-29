@@ -102,6 +102,7 @@ mod tests {
     };
     use crate::numbering::Numbering;
     use crate::params;
+    use crate::profile::Profile;
     use crate::quirks::{CellClip, HorizontalRuleRoom, ObjectLineMultiple};
 
     /// Lays out `body` without a compatibility mode, on a target that lays out a horizontal rule
@@ -216,8 +217,8 @@ mod tests {
 
     #[test]
     fn a_rule_on_a_line_of_at_least_spacing_stands_at_the_bottom_of_its_line() {
-        let own_line = crate::profile::testing::Machine::all()
-            .map(|target| target.profile().unwrap())
+        let own_line = crate::Target::all()
+            .map(|target| Profile::of(target).unwrap())
             .filter(|profile| profile.quirks().horizontal_rule_room == HorizontalRuleRoom::OwnLine)
             .collect::<Vec<_>>();
         assert_ne!(

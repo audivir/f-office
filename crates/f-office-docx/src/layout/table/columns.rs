@@ -4026,7 +4026,7 @@ mod tests {
         Length::from_twips(n).unwrap()
     }
 
-    /// The table rules of the test device with the columns beside percent columns as `rest`.
+    /// The table rules of the base profile with the columns beside percent columns as `rest`.
     fn rules(rest: PercentRest) -> TableRules {
         TableRules::of(&Profile::base().with_variant(rest).quirks())
     }
@@ -5334,7 +5334,7 @@ mod tests {
         assert_eq!(largest, [2_128, 2_127, 1_473, 1_473]);
     }
 
-    /// The table rules of the test device with each cell over several columns counted in the
+    /// The table rules of the base profile with each cell over several columns counted in the
     /// order of the rows and the cells over percent columns as `variant`.
     fn in_rows(variant: PercentSpanLeast) -> TableRules {
         TableRules::of(

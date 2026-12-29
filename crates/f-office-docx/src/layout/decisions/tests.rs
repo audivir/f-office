@@ -30,15 +30,16 @@ use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse, EastAsianUnderline,
-    EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
-    FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
-    InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
-    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PercentSpanLeast,
-    PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct,
-    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkCompound,
-    UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
-    VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse,
+    EastAsianUnderline, EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan, ExactPageRowTop,
+    FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine,
+    GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15,
+    MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding,
+    PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize,
+    StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
+    UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong,
+    UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
+    WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
@@ -1434,9 +1435,9 @@ fn drawn_on_screens(
         width: Length::from_points(50).unwrap(),
         height: Length::from_points(40).unwrap(),
     };
-    crate::profile::testing::Machine::all()
+    crate::Target::all()
         .filter_map(|target| {
-            let profile = target.profile().unwrap();
+            let profile = Profile::of(target).unwrap();
             let own = profile.screen()?;
             let drawn = |quirks| {
                 play_wmf(&quirks, Some(own), (from_vml, false), file, frame)
@@ -1499,9 +1500,9 @@ fn plays_a_drawingml_picture_window_over_its_own_share_where_the_target_draws_on
 
 #[test]
 fn plays_a_vml_color_effect_wmf_over_its_logical_window_plus_one_unit() {
-    let (profile, own) = crate::profile::testing::Machine::all()
+    let (profile, own) = crate::Target::all()
         .find_map(|target| {
-            let profile = target.profile().ok()?;
+            let profile = Profile::of(target).ok()?;
             let own = profile.screen()?;
             Some((profile, own))
         })
@@ -1555,9 +1556,9 @@ fn plays_a_vml_color_effect_wmf_over_its_logical_window_plus_one_unit() {
 
 #[test]
 fn detects_single_bitmap_wmf_within_one_logical_unit_of_window() {
-    let (profile, own) = crate::profile::testing::Machine::all()
+    let (profile, own) = crate::Target::all()
         .find_map(|target| {
-            let profile = target.profile().ok()?;
+            let profile = Profile::of(target).ok()?;
             let own = profile.screen()?;
             Some((profile, own))
         })
@@ -1608,9 +1609,9 @@ fn detects_single_bitmap_wmf_within_one_logical_unit_of_window() {
 
 #[test]
 fn snaps_vml_wmf_form_image_edges_to_sixteenths_of_plus_one_bbox_pixel() {
-    let (profile, own) = crate::profile::testing::Machine::all()
+    let (profile, own) = crate::Target::all()
         .find_map(|target| {
-            let profile = target.profile().ok()?;
+            let profile = Profile::of(target).ok()?;
             let own = profile.screen()?;
             Some((profile, own))
         })
@@ -1653,9 +1654,9 @@ fn edges_on_screens(
         width: Length::from_points(50).unwrap(),
         height: Length::from_points(40).unwrap(),
     };
-    crate::profile::testing::Machine::all()
+    crate::Target::all()
         .filter_map(|target| {
-            let profile = target.profile().unwrap();
+            let profile = Profile::of(target).unwrap();
             let own = profile.screen()?;
             let form = profile.with_variant(WmfForm::ScreenForm);
             let drawn = |quirks| {
@@ -1694,8 +1695,8 @@ fn puts_the_edges_of_a_wmf_box_on_the_screen_steps_by_its_variant() {
 
 #[test]
 fn lowered_picture_ascent_follows_its_variant() {
-    for target in crate::profile::testing::Machine::all() {
-        let profile = target.profile().unwrap();
+    for target in crate::Target::all() {
+        let profile = Profile::of(target).unwrap();
         let whole = profile
             .with_variant(LoweredPictureAscent::WholeDots)
             .quirks();
@@ -1707,8 +1708,8 @@ fn lowered_picture_ascent_follows_its_variant() {
 
 #[test]
 fn rounds_a_math_bar_by_its_variant_and_a_border_box_line_to_the_nearest_dot() {
-    for target in crate::profile::testing::Machine::all() {
-        let profile = target.profile().unwrap();
+    for target in crate::Target::all() {
+        let profile = Profile::of(target).unwrap();
         let sixty_fourths = profile.with_variant(MathBarDots::SixtyFourths).quirks();
         let nearest = profile.with_variant(MathBarDots::Nearest).quirks();
         for of in [VinculumOf::Radical, VinculumOf::Bar] {
@@ -1738,8 +1739,8 @@ const PINK: Rgb = Rgb {
 #[test]
 fn paints_a_translucent_color_mixed_with_white_or_as_itself_at_its_opacity() {
     let half = Opacity::clamped(50_000);
-    for target in crate::profile::testing::Machine::all() {
-        let profile = target.profile().unwrap();
+    for target in crate::Target::all() {
+        let profile = Profile::of(target).unwrap();
         let on_white = profile.with_variant(TranslucentPaint::OnWhite).quirks();
         let layered = profile.with_variant(TranslucentPaint::Layered).quirks();
         // Mixed with white, the color draws opaque.
