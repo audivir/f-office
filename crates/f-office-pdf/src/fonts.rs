@@ -1,7 +1,7 @@
 //! Font tracking, on-the-fly glyph CID assignment, subsetting, and streaming Type0/CIDFont
 //! emission.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::Write;
 
 use f_office_fonts::{FontDb, FontId};
@@ -41,21 +41,127 @@ pub(crate) struct UsedFont {
     units_per_em: f32,
     /// Right edge of the font's bounding box in font units (`head.xMax`).
     right_edge: Option<i16>,
-    /// On-the-fly original GID -> subset CID remapper (CID 0 is always `.notdef`).
+    /// Whether the font program is CFF, which draws for each code the glyph of the same number.
+    is_cff: bool,
+    /// On-the-fly original GID -> subset GID remapper (GID 0 is always `.notdef`).
     remapper: GlyphRemapper,
-    /// Primary Unicode text recorded for each subset CID (first observed mapping).
-    unicode: BTreeMap<u16, String>,
-    /// Original GID for each assigned subset CID, for width lookup when emitting `/W`.
-    orig_gids: Vec<u16>,
+    /// The codes that the content streams write for the font's glyphs.
+    codes: GlyphCodes,
 }
 
 /// What [`UsedFont::record_glyph`] returns for a single glyph occurrence.
 pub(crate) struct MappedGlyph {
-    /// Remapped 16-bit CID to write into the content stream.
+    /// The 16-bit code (CID) to write into the content stream.
     pub(crate) cid: u16,
-    /// Whether this occurrence's text differs from the CID's primary `ToUnicode` entry and
+    /// Whether this occurrence's text differs from the text of its code in `/ToUnicode` and
     /// therefore needs an `/ActualText` marked-content span.
     pub(crate) needs_actual_text: bool,
+}
+
+/// The codes of a font in a PDF, as Word for Windows writes them: each code draws one glyph and
+/// writes one text in `/ToUnicode`, so that a glyph that the document writes with two texts,
+/// such as a mark that stands for a letter in one place and for a space in another, has a code
+/// for each. The `/CIDToGIDMap` gives each code its glyph.
+struct GlyphCodes {
+    /// Each code, in order from code 0, which draws `.notdef`.
+    entries: Vec<GlyphCode>,
+    /// The codes of each original glyph, in the order of their first use.
+    of_glyph: HashMap<u16, Vec<u16>>,
+}
+
+/// One code of a font: the glyph that it draws and the text that it writes.
+struct GlyphCode {
+    /// The glyph's ID in the font file, for its width in `/W`.
+    glyph: u16,
+    /// The glyph's ID in the subset, for `/CIDToGIDMap`.
+    subset: u16,
+    /// The text, or `None` for code 0 until a glyph writes a text with it.
+    text: Option<String>,
+}
+
+impl GlyphCodes {
+    /// The codes of a font that has drawn nothing yet: code 0 for `.notdef`.
+    fn new() -> Self {
+        Self {
+            entries: vec![GlyphCode {
+                glyph: 0,
+                subset: 0,
+                text: None,
+            }],
+            of_glyph: HashMap::from([(0, vec![0])]),
+        }
+    }
+
+    /// The code that draws `glyph`, the subset's glyph `subset`, with `text`. A code of the glyph
+    /// that writes `text`, or no text yet, serves. Otherwise a new code, when `own` lets a glyph
+    /// have more than one code or the glyph has none, while the 16-bit codes last; otherwise the
+    /// glyph's first code, whose text then needs `/ActualText`. `None` when a new glyph finds no
+    /// code left.
+    fn code(&mut self, (glyph, subset): (u16, u16), text: &str, own: bool) -> Option<MappedGlyph> {
+        if let Some(cid) = self.serving(glyph, text) {
+            return Some(MappedGlyph {
+                cid,
+                needs_actual_text: false,
+            });
+        }
+        let first = self
+            .of_glyph
+            .get(&glyph)
+            .and_then(|codes| codes.first().copied());
+        let added = if own || first.is_none() {
+            self.add((glyph, subset), text)
+        } else {
+            None
+        };
+        added.or(first).map(|cid| MappedGlyph {
+            cid,
+            needs_actual_text: added.is_none(),
+        })
+    }
+
+    /// The code of `glyph` that writes `text`, or that writes no text yet and from now on
+    /// writes `text`.
+    fn serving(&mut self, glyph: u16, text: &str) -> Option<u16> {
+        let entries = &mut self.entries;
+        let cid = self.of_glyph.get(&glyph)?.iter().copied().find(|&cid| {
+            entries
+                .get(usize::from(cid))
+                .is_some_and(|code| code.text.as_deref().is_none_or(|own| own == text))
+        })?;
+        if let Some(code) = entries.get_mut(usize::from(cid)) {
+            code.text.get_or_insert_with(|| text.to_owned());
+        }
+        Some(cid)
+    }
+
+    /// A new code that draws `glyph` with `text`, or `None` when the 16-bit codes are used up.
+    fn add(&mut self, (glyph, subset): (u16, u16), text: &str) -> Option<u16> {
+        let cid = u16::try_from(self.entries.len()).ok()?;
+        self.entries.push(GlyphCode {
+            glyph,
+            subset,
+            text: Some(text.to_owned()),
+        });
+        self.of_glyph.entry(glyph).or_default().push(cid);
+        Some(cid)
+    }
+
+    /// Whether each code draws the subset's glyph of its own number, so that the predefined
+    /// `/Identity` map gives every code its glyph.
+    fn identity(&self) -> bool {
+        self.entries
+            .iter()
+            .enumerate()
+            .all(|(cid, code)| usize::from(code.subset) == cid)
+    }
+
+    /// The `/CIDToGIDMap` stream's bytes: the subset's glyph of each code, two bytes big-endian.
+    fn glyph_map(&self) -> Vec<u8> {
+        self.entries
+            .iter()
+            .flat_map(|code| code.subset.to_be_bytes())
+            .collect()
+    }
 }
 
 impl<'a> UsedFonts<'a> {
@@ -108,6 +214,7 @@ impl<'a> UsedFonts<'a> {
             return Err(Error::UnreadableFont(id));
         }
         let right_edge = outline_font::right_edge(data, index);
+        let is_cff = font.cff().is_ok();
         let type0_ref = pdf.alloc();
         let mut remapper = GlyphRemapper::new();
         remapper.remap(0);
@@ -117,9 +224,9 @@ impl<'a> UsedFonts<'a> {
             type0_ref,
             units_per_em,
             right_edge,
+            is_cff,
             remapper,
-            unicode: BTreeMap::new(),
-            orig_gids: vec![0],
+            codes: GlyphCodes::new(),
         });
         self.index_by_id.insert(id, idx);
         self.order.get_mut(idx).ok_or(Error::UnknownFont(id))
@@ -150,31 +257,19 @@ impl UsedFont {
         self.right_edge
     }
 
-    /// Remaps `orig_gid` to its subset CID and records `text` for `/ToUnicode` (or flags that
-    /// `/ActualText` is required when this CID was already bound to different text).
+    /// Adds `orig_gid` to the subset and gives the code that draws it with `text` in
+    /// `/ToUnicode`: a code of its own for each text of the glyph. A CFF font program draws for
+    /// each code the glyph of the same number, so a glyph of a CFF font keeps one code, and a
+    /// second text of it needs `/ActualText`.
     pub(crate) fn record_glyph(&mut self, orig_gid: u32, text: &str) -> Result<MappedGlyph, Error> {
-        let orig_u16 = u16::try_from(orig_gid).map_err(|_| Error::UnknownGlyph {
+        let glyph = u16::try_from(orig_gid).map_err(|_| Error::UnknownGlyph {
             font: self.id,
             glyph: orig_gid,
         })?;
-        let cid = self.remapper.remap(orig_u16);
-        let cid_idx = usize::from(cid);
-        if cid_idx >= self.orig_gids.len() {
-            self.orig_gids.resize(cid_idx + 1, 0);
-        }
-        if let Some(slot) = self.orig_gids.get_mut(cid_idx) {
-            *slot = orig_u16;
-        }
-        let needs_actual_text = if let Some(existing) = self.unicode.get(&cid) {
-            existing != text
-        } else {
-            self.unicode.insert(cid, text.to_owned());
-            false
-        };
-        Ok(MappedGlyph {
-            cid,
-            needs_actual_text,
-        })
+        let subset = self.remapper.remap(glyph);
+        self.codes
+            .code((glyph, subset), text, !self.is_cff)
+            .ok_or_else(|| Error::Write("a font of the PDF needs more than 65,536 codes".into()))
     }
 }
 
@@ -195,13 +290,13 @@ fn emit_font<W: Write>(
         .map_err(|err| Error::Write(format!("failed to subset font: {err:?}")))?;
     let parsed =
         FontRef::from_index(font_bytes, face_index).map_err(|_| Error::UnreadableFont(used.id))?;
-    let is_cff = parsed.cff().is_ok();
+    let is_cff = used.is_cff;
     let metrics = extract_metrics(&parsed, used.units_per_em);
     let base_name = subset_font_name(used.id);
 
     let font_file_ref = emit_font_file(&subset_bytes, is_cff, pdf)?;
     let descriptor_ref = emit_descriptor(&base_name, &metrics, font_file_ref, is_cff, pdf)?;
-    let cmap_ref = emit_to_unicode(&used.unicode, pdf)?;
+    let cmap_ref = emit_to_unicode(&used.codes, pdf)?;
     let cid_ref = emit_cid_font(db, used, (&base_name, descriptor_ref, is_cff), pdf)?;
 
     let mut chunk = Chunk::new();
@@ -334,15 +429,17 @@ fn emit_descriptor<W: Write>(
     Ok(desc_ref)
 }
 
-/// Emits the `/ToUnicode` `CMap` stream mapping each remapped CID (including CID 0 if mapped) to
-/// its Unicode text.
-fn emit_to_unicode<W: Write>(
-    unicode: &BTreeMap<u16, String>,
-    pdf: &mut StreamPdf<'_, W>,
-) -> Result<Ref, Error> {
+/// Emits the `/ToUnicode` `CMap` stream mapping each code (including code 0 if a glyph wrote a
+/// text with it) to its Unicode text.
+fn emit_to_unicode<W: Write>(codes: &GlyphCodes, pdf: &mut StreamPdf<'_, W>) -> Result<Ref, Error> {
     let cmap_ref = pdf.alloc();
     let mut cmap = UnicodeCmap::new(Name(b"FOfficeUnicode"), IDENTITY_SYSTEM_INFO);
-    for (&cid, text) in unicode {
+    let texts = codes
+        .entries
+        .iter()
+        .enumerate()
+        .filter_map(|(cid, code)| Some((u16::try_from(cid).ok()?, code.text.as_deref()?)));
+    for (cid, text) in texts {
         let mut chars = text.chars();
         if let Some(first) = chars.next() {
             if chars.next().is_none() {
@@ -371,13 +468,17 @@ fn emit_cid_font<W: Write>(
 ) -> Result<Ref, Error> {
     let cid_ref = pdf.alloc();
     let widths: Vec<f32> = used
-        .orig_gids
+        .codes
+        .entries
         .iter()
-        .map(|&orig| {
-            db.advance(used.id, u32::from(orig))
+        .map(|code| {
+            db.advance(used.id, u32::from(code.glyph))
                 .map_or(0.0, |adv| f32::from(adv) / used.units_per_em * 1000.0)
         })
         .collect();
+    let glyph_map = (!is_cff && !used.codes.identity())
+        .then(|| emit_glyph_map(&used.codes, pdf))
+        .transpose()?;
     let mut chunk = Chunk::new();
     let mut cid = chunk.cid_font(cid_ref);
     cid.subtype(if is_cff {
@@ -389,8 +490,14 @@ fn emit_cid_font<W: Write>(
     .system_info(IDENTITY_SYSTEM_INFO)
     .font_descriptor(descriptor_ref)
     .default_width(0.0);
-    if !is_cff {
-        cid.cid_to_gid_map_predefined(Name(b"Identity"));
+    match glyph_map {
+        Some(map_ref) => {
+            cid.cid_to_gid_map_stream(map_ref);
+        }
+        None if !is_cff => {
+            cid.cid_to_gid_map_predefined(Name(b"Identity"));
+        }
+        None => {}
     }
     if !widths.is_empty() {
         cid.widths().consecutive(0, widths);
@@ -398,4 +505,16 @@ fn emit_cid_font<W: Write>(
     cid.finish();
     pdf.emit(cid_ref, &chunk)?;
     Ok(cid_ref)
+}
+
+/// Emits the compressed `/CIDToGIDMap` stream that gives each code its glyph in the subset.
+fn emit_glyph_map<W: Write>(codes: &GlyphCodes, pdf: &mut StreamPdf<'_, W>) -> Result<Ref, Error> {
+    let map_ref = pdf.alloc();
+    let compressed = deflate(&codes.glyph_map())?;
+    let mut chunk = Chunk::new();
+    let mut stream = chunk.stream(map_ref, &compressed);
+    stream.filter(Filter::FlateDecode);
+    stream.finish();
+    pdf.emit(map_ref, &chunk)?;
+    Ok(map_ref)
 }

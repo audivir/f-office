@@ -8,8 +8,8 @@
 use crate::{
     Clip, ColorEffect, DisplayList, FillRule, Glyph, GlyphRun, GradientItem, GradientShape,
     GradientStop, Group, GroupClip, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem,
-    InkConversion, Item, Join, Orientation, Outline, Page, PathCommand, PathItem, Point, Rect, Rgb,
-    TilingItem, Turn,
+    InkConversion, Item, Join, MaskKind, Orientation, Outline, Page, PathCommand, PathItem, Point,
+    Rect, Rgb, TilingItem, Turn,
 };
 
 /// Sink fed canonical bytes by [`DisplayList::feed_content`].
@@ -248,8 +248,23 @@ fn hash_group(hasher: &mut impl ContentHasher, group: &Group) {
         clip,
         places,
         opacity,
+        mask,
     } = group;
     hasher.update(&(opacity.share()).to_le_bytes());
+    match mask {
+        None => hasher.update(&[0]),
+        Some(mask) => {
+            hasher.update(&[match mask.kind {
+                MaskKind::Luminosity => 1,
+                MaskKind::Alpha => 2,
+            }]);
+            hasher.update(&[mask.backdrop.r, mask.backdrop.g, mask.backdrop.b]);
+            update_usize(hasher, mask.items.len());
+            for item in &mask.items {
+                hash_item(hasher, item);
+            }
+        }
+    }
     match places {
         GroupPlaces::Own => hasher.update(&[0]),
         GroupPlaces::Page => hasher.update(&[1]),
@@ -315,6 +330,13 @@ fn hash_image_color(hasher: &mut impl ContentHasher, color: &ImageColor) {
         ImageColor::Gray709 => hasher.update(&[1]),
         ImageColor::Effects(effects) => {
             hasher.update(&[2]);
+            update_usize(hasher, effects.len());
+            for &effect in effects.iter() {
+                hash_color_effect(hasher, effect);
+            }
+        }
+        ImageColor::VmlEffects(effects) => {
+            hasher.update(&[3]);
             update_usize(hasher, effects.len());
             for &effect in effects.iter() {
                 hash_color_effect(hasher, effect);

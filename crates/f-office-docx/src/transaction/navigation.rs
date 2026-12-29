@@ -7,10 +7,23 @@ use std::cmp::Ordering;
 use f_office_xml::{ChildKeys, NodeKey, XmlPart};
 
 use super::lower::joins_next_in;
-use super::markup::w_child;
+use super::markup::{mark_deleted, w_child};
 use super::{Block, EditPosition, EditRange, FirstLine, ListPlace, Refusal, SourceDocument};
 use crate::ns::W;
 use crate::text_source::{Affinity, is_other_story};
+
+/// The elements of WordprocessingML in a paragraph or a run that its text holds as it reads, or
+/// that take no place in it, besides runs, insertions and line breaks.
+const PLAIN: [&str; 8] = [
+    "rPr",
+    "t",
+    "tab",
+    "cr",
+    "bookmarkStart",
+    "bookmarkEnd",
+    "proofErr",
+    "lastRenderedPageBreak",
+];
 
 /// What a node is to [`SourceDocument::paragraphs`] when the elements that hold it hold
 /// paragraphs.
@@ -297,6 +310,40 @@ impl SourceDocument {
                 .position(|child| child == node)
         };
         Some((index(table, row, "tr")?, index(row, cell, "tc")?))
+    }
+
+    /// Whether the paragraph `paragraph` stands in the body itself and holds text, tabs and
+    /// line breaks alone, so that its text ([`Self::text`]) is all of its content: no field,
+    /// hyperlink, note reference, comment, content control, symbol, equation, object or page
+    /// break, no deleted content, and no end of a section.
+    #[must_use]
+    pub fn holds_plain_text(&self, paragraph: NodeKey) -> bool {
+        let part = self.main();
+        if self.body().is_none() || part.parent(paragraph) != self.body() {
+            return false;
+        }
+        let mut stack: Vec<NodeKey> = part.children(paragraph).collect();
+        while let Some(node) = stack.pop() {
+            if part.name(node).is_none() {
+                continue;
+            }
+            let named = |locals: &[&str]| locals.iter().any(|local| part.is(node, W, local));
+            if part.is(node, W, "pPr") {
+                if mark_deleted(part, paragraph) || w_child(part, node, "sectPr").is_some() {
+                    return false;
+                }
+            } else if named(&["r", "ins"]) {
+                stack.extend(part.children(node));
+            } else if part.is(node, W, "br") {
+                let kind = part.attribute(node, Some(W), "type");
+                if kind.is_some_and(|kind| kind != "textWrapping") {
+                    return false;
+                }
+            } else if !named(&PLAIN) {
+                return false;
+            }
+        }
+        true
     }
 
     /// The order of the places `first` and `second` in the text: by the order of their

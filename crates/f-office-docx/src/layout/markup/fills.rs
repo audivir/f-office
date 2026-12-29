@@ -382,6 +382,7 @@ fn bracket(
                 clip: None,
                 places: GroupPlaces::Points,
                 opacity: f_office_paint::Opacity::FULL,
+                mask: None,
             })]
         }
     }

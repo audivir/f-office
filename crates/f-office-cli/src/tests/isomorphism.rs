@@ -16,7 +16,7 @@ use crate::args::{Cli, PageRange, PageRegion};
 use crate::mcp;
 
 /// The commands without a tool, each with why.
-const COMMANDS_WITHOUT_TOOL: [(&str, &str); 9] = [
+const COMMANDS_WITHOUT_TOOL: [(&str, &str); 10] = [
     (
         "config",
         "it prints the configuration of one process, which the server takes at its start",
@@ -32,6 +32,10 @@ const COMMANDS_WITHOUT_TOOL: [(&str, &str); 9] = [
     (
         "desktop",
         "it launches the local F-Office desktop GUI application detached",
+    ),
+    (
+        "macros",
+        "it is a group of commands about macros, whose engine the server does not load",
     ),
     ("mcp", "it starts the server itself"),
     ("serve", "it starts the local live workspace server itself"),

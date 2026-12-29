@@ -9,7 +9,8 @@ use f_office_units::scale::PERCENT;
 use f_office_units::{Edges, Length};
 
 use super::labels::{
-    LabelPoint, category_name_at, format_label_parts, resolve_point_label, written_plain_text,
+    LabelPoint, LineDots, category_name_at, format_label_parts, resolve_point_label,
+    written_plain_text,
 };
 use super::{DrawnParts, LabelLines, UnitParts, ValueAxis, path};
 use crate::chart::{
@@ -397,11 +398,7 @@ impl Layout<'_> {
         (center, radius): (Point, Length),
         items: &mut Vec<Item>,
     ) -> Option<()> {
-        let val_color = chart
-            .value_label_fill
-            .as_ref()
-            .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-            .map_or(Rgb::BLACK, |(rgb, _)| rgb);
+        let val_color = self.label_color(chart.value_label_fill.as_ref());
         let right_x = center.x - CHART_RADAR_VALUE_LABEL_GAP;
         for tick in axis.labels() {
             let dist = radial_distance(axis, radius, tick)?;
@@ -426,11 +423,7 @@ impl Layout<'_> {
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let cat_props = super::category_props(chart, chart.label_size);
-        let cat_color = chart
-            .category_label_fill
-            .as_ref()
-            .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-            .map_or(Rgb::BLACK, |(rgb, _)| rgb);
+        let cat_color = self.label_color(chart.category_label_fill.as_ref());
         let (gap_num, gap_den) = CHART_RADAR_CATEGORY_GAP;
         let gap = Length::from_units(radius.units() * gap_num / gap_den);
         let r_lbl = radius + gap;
@@ -484,11 +477,7 @@ impl Layout<'_> {
                 ok = false;
                 continue;
             };
-            let dl_color = labels
-                .fill
-                .as_ref()
-                .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
-                .map_or(Rgb::BLACK, |(rgb, _)| rgb);
+            let dl_color = self.label_color(labels.fill.as_ref());
             for (k, val) in series.values.iter().take(n).enumerate() {
                 let Some(val) = *val else {
                     continue;
@@ -540,6 +529,8 @@ impl Layout<'_> {
         let Some(shaped) = self.chart_text(props, &text) else {
             return false;
         };
+        let mut reached = LineDots::default();
+        let shaped = self.boxed_steps(shaped, &mut reached);
         let Some(dist) = radial_distance(axis, radius, val) else {
             return true;
         };
@@ -553,7 +544,7 @@ impl Layout<'_> {
         } else if sin < -eps {
             anchor.x - width
         } else {
-            anchor.x - width.div_toward_zero(2)
+            anchor.x - self.boxed_half(width, &reached)
         };
         let baseline = if cos > eps {
             anchor.y - (dl_lines.line - dl_lines.top)

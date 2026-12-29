@@ -928,7 +928,7 @@ fn leaves_out_a_drawing_beyond_the_range_of_a_length_with_a_warning() {
         ..shape.clone()
     };
     // The whole box, and the frame of a chart's columns.
-    layout.show_floating((&shape, Size::of(&shape)), (far, Length::ZERO), page);
+    layout.show_floating((&shape, Size::of(&shape)), (far, Length::ZERO), page, None);
     let items = layout.draw_sized((&chart, Size::of(&chart)), Length::ZERO, far);
     assert_eq!(items.len(), 0);
     let skipped = |drawing| Warning::DrawingSkipped {
@@ -3358,13 +3358,16 @@ fn an_earlier_pass_seen_from_a_page_counts_the_pages_from_there() {
         ..PageWraps::default()
     };
     let pass = EarlierPass {
-        note_heights: super::NoteHeights(heights.clone()),
+        note_heights: super::NoteHeights::of_pages(heights.clone()),
         wraps,
         ..EarlierPass::default()
     };
     assert_eq!(pass.wraps.end_page(), 2);
     let seen = pass.seen_from_page(2).unwrap();
-    assert_eq!(seen.note_heights, super::NoteHeights(heights[2..].to_vec()));
+    assert_eq!(
+        seen.note_heights,
+        super::NoteHeights::of_pages(heights[2..].to_vec())
+    );
     assert!(seen.wraps.is_empty() && seen.wraps.end_page() == 0);
     for first in [1, 2] {
         let expected = (first < 2).then_some(CheckpointDisabled::WRAPS);

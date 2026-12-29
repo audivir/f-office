@@ -3,7 +3,9 @@
 use f_office_paint::{DisplayList, Group, GroupPlaces, Item, PathCommand};
 
 use crate::grid::DOT;
-use crate::layout::testing::{SINGLE, find_all, on_base_with, p, pass_with, rects, table};
+use crate::layout::testing::{
+    SINGLE, filler, find_all, marked, on_base_with, p, pass_with, rects, table,
+};
 use crate::numbering::Numbering;
 use crate::quirks::{CellClip, TableLines};
 
@@ -139,6 +141,122 @@ fn a_cut_cell_with_margins_keeps_its_clip_to_its_text_area() {
     assert_eq!(bottom, left_line.map(|r| r.1 + r.3 - margin).unwrap());
     let (_, _, c) = find_all(&list, 'c')[0];
     assert!(c > bottom);
+}
+
+/// A table of three columns of 2000 twips with lines on every side and inside, below 58 lines
+/// of filler, whose rows of an exact 400 twips do not split. The middle column's cell merges
+/// over rows 2 to 5, and its six lines start 1200 twips left of its text. A page holds 64 lines
+/// of 200 twips: the table starts at 13040 twips, rows 1 to 3 fit above 14400, and rows 4 and 5
+/// start the next page, where the merged cell carries the lines that its part on the first
+/// page does not hold.
+fn split_merged_cell(clip: CellClip) -> DisplayList {
+    let lines = ["top", "left", "bottom", "right", "insideH", "insideV"]
+        .map(|name| format!("<w:{name} {SINGLE}/>"))
+        .concat();
+    let past: String = "abcdef"
+        .chars()
+        .map(|ch| marked(r#"<w:ind w:left="-1200"/>"#, &ch.to_string()))
+        .collect();
+    let start = format!(r#"<w:tcPr><w:vMerge w:val="restart"/></w:tcPr>{past}"#);
+    let on = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+    let empty = "<w:p/>";
+    let row = r#"<w:cantSplit/><w:trHeight w:val="400" w:hRule="exact"/>"#;
+    let rows: &[(&str, &[&str])] = &[
+        (row, &[empty, empty, empty]),
+        (row, &[empty, &start, empty]),
+        (row, &[empty, on, empty]),
+        (row, &[empty, on, empty]),
+        (row, &[empty, on, empty]),
+    ];
+    let body = filler(58)
+        + &table(
+            &format!("<w:tblBorders>{lines}</w:tblBorders>"),
+            &[2000, 2000, 2000],
+            rows,
+        );
+    let (device, quirks) =
+        on_base_with(|p| p.with_variant(clip).with_variant(TableLines::RoundsStarts));
+    pass_with(
+        &body,
+        ("", None),
+        None,
+        Numbering::default(),
+        (device, quirks),
+    )
+    .list
+}
+
+/// The clipped group of page `page` that holds a glyph of the character `ch`.
+fn group_holding(list: &DisplayList, page: usize, ch: char) -> Option<&Group> {
+    list.pages()[page]
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            Item::Group(group)
+                if group.clip.is_some()
+                    && group.items.iter().any(
+                        |inner| matches!(inner, Item::Glyphs(run) if run.text.contains(ch)),
+                    ) =>
+            {
+                Some(group)
+            }
+            _ => None,
+        })
+}
+
+/// The lines down page `page` of `list`, as their left edges and widths, from left to right.
+fn down_lines(list: &DisplayList, page: usize) -> Vec<(i64, i64)> {
+    let mut downs: Vec<_> = (rects(list, page).into_iter())
+        .filter(|r| r.3 > r.2)
+        .map(|r| (r.0, r.2))
+        .collect();
+    downs.sort_unstable();
+    downs.dedup();
+    downs
+}
+
+/// The lines across page `page` of `list`, as their tops and heights.
+fn across_lines(list: &DisplayList, page: usize) -> Vec<(i64, i64)> {
+    (rects(list, page).into_iter())
+        .filter(|r| r.2 > r.3)
+        .map(|r| (r.1, r.3))
+        .collect()
+}
+
+/// The box of the clip that holds the glyph of `ch` on page `page` of `list`, whose sides are
+/// the inner edges of the lines down the middle column, the second and the third line down the
+/// page, and which cuts the glyph, which stands left of it.
+fn middle_clip(list: &DisplayList, page: usize, ch: char) -> (i64, i64, i64, i64) {
+    let Some(clip) = group_holding(list, page, ch).map(clip_box) else {
+        panic!("no clip holds {ch} on page {page}");
+    };
+    let downs = down_lines(list, page);
+    assert_eq!(clip.0, downs[1].0 + downs[1].1, "page {page}");
+    assert_eq!(clip.2, downs[2].0, "page {page}");
+    assert!(find_all(list, ch)[0].1 / DOT < clip.0, "page {page}");
+    clip
+}
+
+#[test]
+fn a_target_that_cuts_a_cell_cuts_each_page_part_of_a_merged_cell_that_a_page_break_splits() {
+    let list = split_merged_cell(CellClip::InsideLines);
+    // The merged cell's first line stands on the first page, its last line on the next.
+    assert_eq!(find_all(&list, 'a')[0].0, 0);
+    assert_eq!(find_all(&list, 'f')[0].0, 1);
+    // The part on the first page ends where the line at the page's foot starts.
+    let (_, _, _, bottom) = middle_clip(&list, 0, 'a');
+    let foot = across_lines(&list, 0).iter().map(|r| r.0).max();
+    assert_eq!(Some(bottom), foot);
+    // The part on the next page starts below the line at the page's top.
+    let (_, top, _, _) = middle_clip(&list, 1, 'f');
+    let head = across_lines(&list, 1).into_iter().min_by_key(|r| r.0);
+    assert_eq!(Some(top), head.map(|r| r.0 + r.1));
+    // A target that does not cut cells puts the same glyphs in the same places, uncut.
+    let uncut = split_merged_cell(CellClip::Unclipped);
+    assert_eq!(clipped_groups(&uncut), Vec::<&Group>::new());
+    for ch in ['a', 'd', 'e', 'f'] {
+        assert_eq!(find_all(&list, ch), find_all(&uncut, ch));
+    }
 }
 
 #[test]

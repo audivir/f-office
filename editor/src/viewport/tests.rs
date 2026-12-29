@@ -20,7 +20,7 @@ use super::{STRIP_ROWS, Viewport};
 use crate::contract::{
     Affinity, EditPosition, EditorCommand, NodeKey, PageOrientation, PageSetup, Selection,
 };
-use crate::doc::{DocSession, TAIL_SLICE_BUDGET, load_native_system_fonts};
+use crate::doc::{DocSession, TAIL_SLICE_BUDGET, load_test_fonts};
 use crate::perf::{DrawMode, DrawPlace, DrawTiming};
 
 thread_local! {
@@ -132,7 +132,7 @@ fn open_parts_with(
         .map(|(name, xml)| (*name, xml.as_bytes()))
         .collect();
     let docx = write_new_package(&parts, &Limits::default()).expect("a DOCX file");
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let mut doc = DocSession::open_docx_bytes(fonts, face_count, &docx, first_shown_page)
         .expect("the file opens");
     let mut viewport = Viewport::open(&mut doc);

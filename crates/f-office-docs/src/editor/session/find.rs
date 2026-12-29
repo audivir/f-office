@@ -126,7 +126,7 @@ impl<H: SourceHost> EditorSession<H> {
         let found = index.and_then(|index| self.find.matches.get(index).copied());
         self.find.current = found.and(index);
         if let Some(found) = found {
-            self.selection = Selection::of(found);
+            self.document.selection = Selection::of(found);
             self.pending.clear();
         }
     }
@@ -156,7 +156,7 @@ impl<H: SourceHost> EditorSession<H> {
         let Some(range) = self.find.matches.get(index).copied() else {
             return Ok(CommandOutcome::NoOp);
         };
-        self.selection = Selection::of(range);
+        self.document.selection = Selection::of(range);
         let commit = self.commit(
             &[Edit::ReplaceText {
                 range,
@@ -187,10 +187,10 @@ impl<H: SourceHost> EditorSession<H> {
         if edits.is_empty() {
             return Ok(CommandOutcome::Replaced { count: 0 });
         }
-        let before_focus = self.selection.focus;
+        let before_focus = self.document.selection.focus;
         let commit = self.commit(&edits, HistoryMode::New)?;
         let mapped = commit.positions.map(before_focus);
-        self.selection = Selection::caret(mapped);
+        self.document.selection = Selection::caret(mapped);
         self.refresh_matches();
         self.find.current = None;
         Ok(CommandOutcome::Replaced { count: edits.len() })

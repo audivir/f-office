@@ -36,7 +36,12 @@ struct TailResume {
 impl TailResume {
     /// Moves the resume point with the pages after `stop`, the first cached page that a reflow
     /// kept, by the blocks, pages and text map lines that the reflow added before them.
-    fn shift(&mut self, stop: usize, (block_delta, page_delta, line_delta): (isize, isize, isize)) {
+    fn shift(
+        &mut self,
+        stop: usize,
+        (block_delta, page_delta, line_delta): (isize, isize, isize),
+        number_start: i64,
+    ) {
         self.page = self.page.saturating_add_signed(page_delta);
         self.dirty_through = self.dirty_through.shifted(block_delta);
         self.checkpoint.shift_after(
@@ -45,6 +50,7 @@ impl TailResume {
                 blocks: block_delta,
                 lines: line_delta,
                 section_pages: page_delta,
+                number_start,
             },
         );
     }
@@ -74,6 +80,13 @@ impl PageStamp {
     pub(super) fn of_pages(pages: Range<usize>, count: usize) -> Vec<Self> {
         pages.map(|page| Self { page, count }).collect()
     }
+
+    /// A stamp that always compares stale, forcing a page-stamp refresh even when the page index
+    /// and document page count are unchanged (e.g., when a section's starting page or number moved).
+    pub(super) const STALE: Self = Self {
+        page: usize::MAX,
+        count: usize::MAX,
+    };
 
     /// Whether the headers and footers of page `page` of `count` pages may show another page
     /// number or page count than the page's stamp: the page has another index, or another
@@ -395,8 +408,35 @@ impl EditableLayoutEngine {
                 .map(|resume| resume.dirty_through.shifted(block_delta))
                 .fold(outcome.last_dirty, FlowPlace::max),
         });
+        let first_moved_section = (outcome.deltas.1 != 0).then(|| {
+            let tail = outcome.span.end;
+            let first_moved = self
+                .checkpoints
+                .partition_point_in(tail..self.checkpoints.len(), |ckpt| {
+                    ckpt.section_first_page() < stop.saturating_add_signed(outcome.deltas.1)
+                });
+            self.checkpoints
+                .get(first_moved)
+                .map(|ckpt| ckpt.stored().section_index())
+        });
+        let stop_number_section = first_moved_section.flatten().and_then(|first_section| {
+            (first_section..self.parsed.sections.count()).find(|&idx| {
+                self.parsed
+                    .sections
+                    .get(idx)
+                    .is_some_and(|sec| sec.restarts_numbers)
+            })
+        });
+        let page_delta_i64 = i64::try_from(outcome.deltas.1).unwrap_or(0);
         let kept = kept.into_iter().map(|mut resume| {
-            resume.shift(stop, outcome.deltas);
+            let number_start = if stop_number_section
+                .is_none_or(|stop_sec| resume.checkpoint.section_index() < stop_sec)
+            {
+                page_delta_i64
+            } else {
+                0
+            };
+            resume.shift(stop, outcome.deltas, number_start);
             resume
         });
         self.tail.resumes = paused.into_iter().chain(kept).collect();
@@ -479,7 +519,10 @@ impl EditableLayoutEngine {
                 .max(page.saturating_add(pages.max(1) - 1))
                 .min(last_stale)
         });
-        let through = self.checkpoints.get(last)?.place();
+        let through = self.checkpoints.get(last).map_or_else(
+            || FlowPlace::start(self.parsed.body.blocks.len()),
+            crate::layout::Moved::place,
+        );
         let dirty = DirtyBlocks {
             same_paragraphs_from: checkpoint.place(),
             last_dirty: through,

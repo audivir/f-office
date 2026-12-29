@@ -182,6 +182,23 @@ impl FaceSource {
             Self::Folder(file) => file.loaded().ok(),
         }
     }
+
+    /// The loaded file only if it is already in memory, never reading a folder file from disk.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "only a file of a folder can be unloaded, and a WebAssembly build has no \
+                  folder"
+        )
+    )]
+    pub(crate) fn already_loaded(&self) -> Option<&LoadedFile> {
+        match self {
+            Self::Given(file) => Some(file),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Folder(file) => file.already_loaded(),
+        }
+    }
 }
 
 /// A font file of a folder whose bytes did not load at the first choice of one of its faces,

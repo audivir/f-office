@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use f_office_editor::contract::ThemeMode;
 use f_office_editor::doc::{
-    BUNDLED_UI_FONT_FAMILY, DocSession, bundled_ui_font_faces, load_native_system_fonts,
+    BUNDLED_UI_FONT_FAMILY, DocSession, bundled_ui_font_faces, load_test_fonts,
 };
 use f_office_editor::theme;
 use f_office_editor::view::EditorView;
@@ -65,7 +65,7 @@ impl Painter {
             .add_fonts(label_fonts)
             .expect("the text system takes the label font");
         cx.update(gpui_component::init);
-        let (fonts, face_count) = load_native_system_fonts();
+        let (fonts, face_count) = load_test_fonts();
         assert!(face_count > 0, "the tests need the system's open fonts");
         Self {
             cx,

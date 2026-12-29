@@ -107,8 +107,10 @@ impl PieceTable {
         if cp_end <= cp_start {
             return Ok(Vec::new());
         }
+        // Each character takes at least one byte of the `WordDocument` stream.
         let cap = usize::try_from(cp_end - cp_start)
             .unwrap_or(0)
+            .min(word_doc.len())
             .min(4 * 1024 * 1024);
         let mut out = Vec::with_capacity(cap);
 

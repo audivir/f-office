@@ -254,7 +254,8 @@ impl DesktopHost {
     /// Leaves the epoch of the shared document that the window's document holds, after the
     /// room's epoch ended or the copy stopped following it. A window with nothing unsaved asks
     /// for the room's epoch of now, which its document joins, and one whose updates the room had
-    /// not stored keeps its edits and shows the conflict of a newer change.
+    /// not stored keeps its edits and shows the conflict of a newer change, which also ends a
+    /// close or a quit that waited for the room to store them.
     fn leave_epoch(&mut self, view: &Entity<EditorView>, cx: &mut Context<HostedView<Self>>) {
         let waits = view.read(cx).doc().room_update_waits();
         let Some(binding) = self.drive.as_mut() else {
@@ -275,6 +276,7 @@ impl DesktopHost {
                 cx,
             );
             self.cancel_autosave_timer();
+            self.end_drive_wait(cx);
             cx.notify();
             return;
         }
@@ -516,7 +518,6 @@ mod tests {
     use crate::chrome::ChromeTarget as _;
     use crate::contract::SyncStatus;
     use crate::doc::DocSession;
-    use crate::host::desktop::AUTOSAVE_DEBOUNCE;
     use crate::host::desktop::auth::mock_site::{MockSite, USER_ID};
     use crate::host::desktop::auth::{DOCX_MIME, SessionToken};
     use crate::host::desktop::drive_window::room::tests::{GRACE, TEST_TIMES, settle};
@@ -527,6 +528,7 @@ mod tests {
     use crate::host::desktop::ipc::CloudHandle;
     use crate::host::desktop::live_room::room_address;
     use crate::host::desktop::websocket::{self, Message, WebSocket};
+    use crate::host::desktop::{AUTOSAVE_DEBOUNCE, DesktopWindows, request_quit};
     use f_office_docs::editor::DocHost as _;
 
     /// A tab of the web app that edits the room's shared document as the site's tabs do: it
@@ -688,6 +690,23 @@ mod tests {
         settle(cx, |cx| !win.hosted.read(cx).host().room_greeted());
     }
 
+    /// Asks the app to quit, as the Quit menu does.
+    fn quit(cx: &mut TestAppContext) {
+        cx.update(request_quit);
+        cx.run_until_parked();
+    }
+
+    /// Whether the app is quitting.
+    fn quitting(cx: &TestAppContext) -> bool {
+        cx.read(|cx| cx.global::<DesktopWindows>().quitting)
+    }
+
+    /// Whether the window is open.
+    fn open(cx: &TestAppContext, win: &Win) -> bool {
+        let id = win.window.window_id();
+        cx.read(|cx| cx.windows().iter().any(|open| open.window_id() == id))
+    }
+
     #[gpui::test]
     fn a_drive_window_and_a_web_tab_edit_one_shared_document(cx: &mut TestAppContext) {
         let site = MockSite::start();
@@ -815,6 +834,82 @@ mod tests {
         settle(cx, |cx| {
             cx.windows().iter().all(|open| open.window_id() != closed)
         });
+        assert!(!cx.has_pending_prompt());
+    }
+
+    #[gpui::test]
+    fn a_quit_that_waits_for_the_room_stops_when_the_connection_breaks_or_the_epoch_ends(
+        cx: &mut TestAppContext,
+    ) {
+        let site = MockSite::start();
+        let (win, _) = shared_room(cx, &site);
+
+        // The quit waits for the room's `saved` of the last edit, and the network drops the
+        // connection: the quit stops, and the window keeps the edit.
+        site.hold_room_saves(true);
+        type_in(cx, &win, "Mine ");
+        quit(cx);
+        settle(cx, |_| shared_text(&site).contains("Mine "));
+        assert!(quitting(cx), "the quit waits for the room");
+        break_connection(cx, &site, &win);
+        assert!(!quitting(cx));
+        assert!(!cx.has_pending_prompt());
+
+        // The window joins again and the room stores the edit, and nothing of the old quit goes
+        // on.
+        site.hold_room_saves(false);
+        settle(cx, |cx| saved(cx, &win));
+        assert!(!quitting(cx));
+        assert!(open(cx, &win));
+
+        // Again, and a whole file replaces the document before the room stores the edit: the
+        // window shows the conflict, the quit stops, and the next quit asks the person.
+        site.hold_room_saves(true);
+        type_in(cx, &win, "More ");
+        quit(cx);
+        settle(cx, |_| shared_text(&site).contains("More "));
+        assert!(quitting(cx), "the quit waits for the room");
+        site.change_file(PLAN, &docx("Replaced"));
+        settle(cx, |cx| !follows(cx, &win));
+        assert!(!quitting(cx));
+        quit(cx);
+        assert!(cx.has_pending_prompt(), "the quit asks about the edits");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!quitting(cx));
+        assert!(shown_text(cx, &win).contains("More "));
+        site.hold_room_saves(false);
+    }
+
+    #[gpui::test]
+    fn a_close_that_waits_for_the_room_ends_when_the_connection_breaks(cx: &mut TestAppContext) {
+        let site = MockSite::start();
+        let (win, _) = shared_room(cx, &site);
+
+        // The close waits for the room's `saved` of the last edit, and the network drops the
+        // connection.
+        site.hold_room_saves(true);
+        type_in(cx, &win, "Last ");
+        let hosted = win.hosted.clone();
+        let closes = win
+            .window
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| hosted.request_close(window, cx))
+            })
+            .expect("close");
+        assert!(!closes, "the window waits for the room");
+        settle(cx, |_| shared_text(&site).contains("Last "));
+        break_connection(cx, &site, &win);
+
+        // The window joins again and the room stores the edit: the window stays open, since the
+        // person may have gone on in it.
+        site.hold_room_saves(false);
+        settle(cx, |cx| saved(cx, &win));
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(10));
+            pass(cx, Duration::from_millis(100));
+        }
+        assert!(open(cx, &win));
         assert!(!cx.has_pending_prompt());
     }
 

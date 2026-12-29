@@ -4,13 +4,15 @@
 //! draws the group in a form of its own, walks [`Page::painted`] itself.
 
 use crate::{
-    GlyphRun, GradientItem, GroupClip, ImageItem, Item, Opacity, Page, PathItem, Rect, TilingItem,
+    GlyphRun, GradientItem, GroupClip, ImageItem, Item, Opacity, Page, PathItem, Rect, SoftMask,
+    TilingItem,
 };
 
 /// An item that output paints, borrowed from its page: one of the six kinds of item that draw,
 /// or the start or the end of a group's clip or of its layer. A group is never one, because its
 /// items paint in its place, between the start and the end of its clip when it has one, and
-/// inside those, between the start and the end of its layer when its opacity is below a whole.
+/// inside those, between the start and the end of its layer when its opacity is below a whole
+/// or it has a soft mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Painted<'a> {
     /// Glyphs from one font at one size and color.
@@ -30,13 +32,26 @@ pub enum Painted<'a> {
     ClipStart(&'a GroupClip),
     /// The end of the clip that the last open [`Painted::ClipStart`] started.
     ClipEnd,
-    /// The start of a group's layer, whose opacity is above none and below a whole: the items
-    /// up to the matching [`Painted::LayerEnd`] paint one over another as one picture of their
-    /// own, which then lies over what is under it at the opacity ([`crate::Group::opacity`]).
-    /// Layers nest, also inside clips and clips inside them.
-    LayerStart(Opacity),
+    /// The start of a group's layer, whose opacity is above none and below a whole or which has
+    /// a soft mask: the items up to the matching [`Painted::LayerEnd`] paint one over another
+    /// as one picture of their own, which then lies over what is under it at the opacity
+    /// ([`crate::Group::opacity`]), through the soft mask ([`crate::Group::mask`]). Layers
+    /// nest, also inside clips and clips inside them.
+    LayerStart(Layer<'a>),
     /// The end of the layer that the last open [`Painted::LayerStart`] started.
     LayerEnd,
+}
+
+/// How a group's layer lies over what is under it ([`Painted::LayerStart`]): at the group's
+/// opacity, and through its soft mask when it has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Layer<'a> {
+    /// The opacity at which the layer lies over what is under it ([`crate::Group::opacity`]).
+    pub opacity: Opacity,
+    /// The soft mask through which the layer shows, or `None` when it shows everywhere
+    /// ([`crate::Group::mask`]).
+    pub mask: Option<&'a SoftMask>,
 }
 
 impl Painted<'_> {
@@ -120,14 +135,14 @@ pub trait PageSink {
     /// Returns an error when the output cannot end the clip.
     fn clip_end(&mut self) -> Result<(), Self::Error>;
 
-    /// Starts a layer of `opacity`, above none and below a whole: the calls up to the matching
-    /// [`PageSink::layer_end`] paint one over another as one picture of their own, which then
-    /// lies over what is under it at `opacity`.
+    /// Starts a layer: the calls up to the matching [`PageSink::layer_end`] paint one over
+    /// another as one picture of their own, which then lies over what is under it at the
+    /// layer's opacity, through its soft mask when it has one ([`Layer`]).
     ///
     /// # Errors
     ///
     /// Returns an error when the output cannot start the layer.
-    fn layer_start(&mut self, opacity: Opacity) -> Result<(), Self::Error>;
+    fn layer_start(&mut self, layer: Layer<'_>) -> Result<(), Self::Error>;
 
     /// Ends the layer that the last open [`PageSink::layer_start`] started, and lays it over
     /// what is under it.
@@ -141,16 +156,14 @@ pub trait PageSink {
 impl Page {
     /// The items that output paints, in painting order: each group's items take the group's
     /// place, between the start and the end of its clip, and inside those, between the start
-    /// and the end of its layer when its opacity is below a whole. A group whose clip has no
-    /// area or whose opacity is none shows nothing, so it gives nothing. An output draws them
-    /// through [`Page::replay`]; callers that inspect painted items directly read them here.
+    /// and the end of its layer when its opacity is below a whole or it has a soft mask. The
+    /// items of a group's soft mask are not among them ([`SoftMask::painted`]). A group whose
+    /// clip has no area or whose opacity is none shows nothing, so it gives nothing. An output
+    /// draws them through [`Page::replay`]; callers that inspect painted items directly read
+    /// them here.
     #[must_use]
     pub fn painted(&self) -> Vec<Painted<'_>> {
-        let mut painted = Vec::new();
-        for item in &self.items {
-            item.paint_into(&mut painted);
-        }
-        painted
+        painted_of(&self.items)
     }
 
     /// Sends each item of [`Page::painted`] to `sink`, in order.
@@ -159,18 +172,51 @@ impl Page {
     ///
     /// Returns the first error of the sink, and makes no call after it.
     pub fn replay<S: PageSink>(&self, sink: &mut S) -> Result<(), S::Error> {
-        self.painted().into_iter().try_for_each(|item| match item {
-            Painted::Glyphs(run) => sink.glyphs(run),
-            Painted::Rect(rect) => sink.rect(rect),
-            Painted::Path(path) => sink.path(path),
-            Painted::Gradient(gradient) => sink.gradient(gradient),
-            Painted::Tiling(tiling) => sink.tiling(tiling),
-            Painted::Image(image) => sink.image(image),
-            Painted::ClipStart(clip) => sink.clip_start(clip),
-            Painted::ClipEnd => sink.clip_end(),
-            Painted::LayerStart(opacity) => sink.layer_start(opacity),
-            Painted::LayerEnd => sink.layer_end(),
-        })
+        replay(self.painted(), sink)
+    }
+}
+
+/// The items that output paints for each of `items`, one item after another, in painting order.
+fn painted_of(items: &[Item]) -> Vec<Painted<'_>> {
+    let mut painted = Vec::new();
+    for item in items {
+        item.paint_into(&mut painted);
+    }
+    painted
+}
+
+/// Sends each of `painted` to `sink`, in order, and stops at the sink's first error.
+fn replay<S: PageSink>(painted: Vec<Painted<'_>>, sink: &mut S) -> Result<(), S::Error> {
+    painted.into_iter().try_for_each(|item| match item {
+        Painted::Glyphs(run) => sink.glyphs(run),
+        Painted::Rect(rect) => sink.rect(rect),
+        Painted::Path(path) => sink.path(path),
+        Painted::Gradient(gradient) => sink.gradient(gradient),
+        Painted::Tiling(tiling) => sink.tiling(tiling),
+        Painted::Image(image) => sink.image(image),
+        Painted::ClipStart(clip) => sink.clip_start(clip),
+        Painted::ClipEnd => sink.clip_end(),
+        Painted::LayerStart(layer) => sink.layer_start(layer),
+        Painted::LayerEnd => sink.layer_end(),
+    })
+}
+
+impl SoftMask {
+    /// The items of the mask that output paints, in painting order, as [`Page::painted`] gives
+    /// a page's.
+    #[must_use]
+    pub fn painted(&self) -> Vec<Painted<'_>> {
+        painted_of(&self.items)
+    }
+
+    /// Sends each item of [`SoftMask::painted`] to `sink`, in order, as [`Page::replay`] sends a
+    /// page's.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error of the sink, and makes no call after it.
+    pub fn replay<S: PageSink>(&self, sink: &mut S) -> Result<(), S::Error> {
+        replay(self.painted(), sink)
     }
 }
 
@@ -206,9 +252,12 @@ impl Item {
                 if let Some(clip) = clip {
                     painted.push(Painted::ClipStart(clip));
                 }
-                let layer = group.opacity < Opacity::FULL;
+                let layer = group.is_layer();
                 if layer {
-                    painted.push(Painted::LayerStart(group.opacity));
+                    painted.push(Painted::LayerStart(Layer {
+                        opacity: group.opacity,
+                        mask: group.mask.as_deref(),
+                    }));
                 }
                 for item in &group.items {
                     item.paint_into(painted);
@@ -226,17 +275,18 @@ impl Item {
 
 #[cfg(test)]
 mod tests {
-    use super::PageSink;
+    use super::{Layer, PageSink};
     use crate::{
-        FillRule, GlyphRun, GradientItem, Group, GroupClip, GroupPlaces, ImageItem, Item, Opacity,
-        Page, PathItem, Rect, Rgb, TilingItem,
+        FillRule, GlyphRun, GradientItem, Group, GroupClip, GroupPlaces, ImageItem, Item, MaskKind,
+        Opacity, Page, PathItem, Rect, Rgb, SoftMask, TilingItem,
     };
     use f_office_units::Length;
 
     /// A sink that writes down the left edge of each rectangle, a mark for each path (0) and
     /// each gradient (9), the left edge of each clip's start as a negative number, a mark for
-    /// each clip's end (-100), the share of each layer's opacity, and a mark for each layer's
-    /// end (-1000), and stops at a rectangle at `stop`.
+    /// each clip's end (-100), the share of each layer's opacity followed by a mark when it has
+    /// a soft mask (-2000), and a mark for each layer's end (-1000), and stops at a rectangle at
+    /// `stop`.
     struct Calls {
         made: Vec<i64>,
         stop: i64,
@@ -291,8 +341,11 @@ mod tests {
             Ok(())
         }
 
-        fn layer_start(&mut self, opacity: Opacity) -> Result<(), i64> {
-            self.made.push(opacity.share());
+        fn layer_start(&mut self, layer: Layer<'_>) -> Result<(), i64> {
+            self.made.push(layer.opacity.share());
+            if layer.mask.is_some() {
+                self.made.push(-2000);
+            }
             Ok(())
         }
 
@@ -347,6 +400,7 @@ mod tests {
                         clip: Some(clip(7, 1)),
                         places: GroupPlaces::Own,
                         opacity: Opacity::clamped(40_000),
+                        mask: None,
                     }),
                     rect(3),
                 ])),
@@ -356,6 +410,7 @@ mod tests {
                     clip: Some(clip(8, 0)),
                     places: GroupPlaces::Own,
                     opacity: Opacity::FULL,
+                    mask: None,
                 }),
                 Item::Group(Group::at_opacity(vec![rect(6)], Opacity::clamped(0))),
             ],
@@ -413,6 +468,38 @@ mod tests {
             ]
         );
         assert_eq!(by_item.concat(), kinds(&page.painted()));
+    }
+
+    #[test]
+    fn a_soft_mask_makes_a_layer_and_replays_its_own_items_apart() {
+        let rect = |x| {
+            Item::Rect(Rect {
+                x: Length::from_units(x),
+                y: Length::ZERO,
+                width: Length::from_units(1),
+                height: Length::from_units(1),
+                color: Rgb::BLACK,
+            })
+        };
+        let mask = SoftMask::new(MaskKind::Luminosity, Rgb::BLACK, vec![rect(7)]);
+        let page = Page {
+            width: Length::from_units(10),
+            height: Length::from_units(10),
+            orientation: crate::Orientation::Portrait,
+            items: vec![Item::Group(Group::new(vec![rect(2)]).masked(mask.clone()))],
+        };
+        let mut calls = Calls {
+            made: Vec::new(),
+            stop: 0,
+        };
+        assert_eq!(page.replay(&mut calls), Ok(()));
+        assert_eq!(calls.made, [100_000, -2000, 2, -1000]);
+        let mut calls = Calls {
+            made: Vec::new(),
+            stop: 0,
+        };
+        assert_eq!(mask.replay(&mut calls), Ok(()));
+        assert_eq!(calls.made, [7]);
     }
 
     #[test]

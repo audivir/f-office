@@ -2,6 +2,8 @@
 //! multiplications, divisions, and square roots so every platform and WebAssembly runtime draws
 //! the exact same pixels.
 
+use crate::params::EXP_UNDERFLOW;
+
 /// Number of power-series terms after the constant term in [`exp_negative`].
 const EXP_TERMS: u32 = 20;
 
@@ -80,7 +82,7 @@ pub(crate) fn pow_unit(x: f64, exp: f64) -> f64 {
         return 1.0;
     }
     let neg_exponent = -exp * ln_unit(x);
-    if neg_exponent >= 750.0 {
+    if neg_exponent >= EXP_UNDERFLOW {
         return 0.0;
     }
     exp_negative(neg_exponent)

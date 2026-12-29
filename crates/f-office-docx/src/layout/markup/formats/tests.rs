@@ -1,6 +1,7 @@
 //! The balloons of the changes of formatting on the pages, on each target.
 
 use f_office_paint::{Item, Rgb};
+use f_office_units::Length;
 
 /// A run of `text` whose properties `rpr` hold a change by `author`, from no properties.
 fn changed_run(rpr: &str, author: &str, text: &str) -> String {
@@ -14,13 +15,39 @@ fn changed_run(rpr: &str, author: &str, text: &str) -> String {
 /// of `FormatBalloons` or else the target's own: the white boxes, square or round, which no
 /// other item of these pages draws.
 fn balloons(body: &str, target: crate::Target, variant: Option<&str>) -> usize {
-    let bytes = crate::testing::docx(body).zip().unwrap();
-    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let overrides = variant.map_or_else(crate::profile::Overrides::default, |variant| {
         crate::profile::Overrides::default().with_quirk("FormatBalloons", variant)
     });
+    balloons_with(body, crate::Configuration::of(target), overrides)
+}
+
+/// The number of those balloons with `configuration` and `overrides`.
+fn balloons_with(
+    body: &str,
+    configuration: crate::Configuration,
+    overrides: crate::profile::Overrides,
+) -> usize {
+    first_page(body, configuration, overrides)
+        .iter()
+        .filter(|item| match item {
+            Item::Rect(rect) => rect.color == Rgb::WHITE,
+            Item::Path(path) => path.color == Rgb::WHITE,
+            _ => false,
+        })
+        .count()
+}
+
+/// The items of the first page of the document of `body` with `configuration` and `overrides`,
+/// with all markup.
+fn first_page(
+    body: &str,
+    configuration: crate::Configuration,
+    overrides: crate::profile::Overrides,
+) -> Vec<Item> {
+    let bytes = crate::testing::docx(body).zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration,
         overrides,
         markup_mode: crate::revisions::MarkupMode::AllMarkup,
         ..crate::Options::default()
@@ -32,15 +59,7 @@ fn balloons(body: &str, target: crate::Target, variant: Option<&str>) -> usize {
     )
     .unwrap()
     .value;
-    pages.pages()[0]
-        .items()
-        .iter()
-        .filter(|item| match item {
-            Item::Rect(rect) => rect.color == Rgb::WHITE,
-            Item::Path(path) => path.color == Rgb::WHITE,
-            _ => false,
-        })
-        .count()
+    pages.pages()[0].items().to_vec()
 }
 
 #[test]
@@ -86,4 +105,69 @@ fn shows_no_balloon_for_the_change_of_removed_text() {
     for target in crate::Target::all() {
         assert_eq!(balloons(&body, target, Some("Shown")), 0, "{target:?}");
     }
+}
+
+/// The top of the first balloon beside a changed run on a line of the spacing `rule` of 30 pt, in
+/// the variant `fill` of `CommentFill` on `target`.
+fn balloon_top(target: crate::Target, rule: &str, fill: &str) -> Length {
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
+        changed_run("<w:b/>", "Ann", "bold")
+    );
+    let overrides = crate::profile::Overrides::default()
+        .with_quirk("FormatBalloons", "Shown")
+        .with_quirk("CommentFill", fill);
+    let tops = first_page(&body, crate::Configuration::of(target), overrides)
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Rect(rect) if rect.color == Rgb::WHITE => Some(rect.y),
+            Item::Path(path) if path.color == Rgb::WHITE => path
+                .commands
+                .iter()
+                .flat_map(f_office_paint::PathCommand::points)
+                .map(|point| point.y)
+                .min(),
+            _ => None,
+        });
+    tops.min().unwrap()
+}
+
+#[test]
+fn starts_a_balloon_at_the_top_of_the_text_and_not_of_the_room_of_at_least_spacing() {
+    for target in crate::Target::all() {
+        let top = |rule, fill| balloon_top(target, rule, fill);
+        assert!(top("atLeast", "TextBox") > top("atLeast", "LineBox"));
+        assert_eq!(top("exact", "TextBox"), top("exact", "LineBox"));
+    }
+}
+
+#[test]
+fn steps_the_words_of_a_change_by_whole_dots_of_the_paper_as_the_quirk_says() {
+    let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
+    // Whether each letter of the label starts a whole number of dots after the last one, within
+    // half-EMU rounding, and where the label starts.
+    let label = |shape: &str| {
+        let overrides = crate::profile::Overrides::default()
+            .with_quirk("FormatBalloons", "Shown")
+            .with_quirk("BalloonShape", shape);
+        let items = first_page(
+            &body,
+            crate::Configuration::of(crate::Target::default()),
+            overrides,
+        );
+        let run = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Glyphs(run) if run.text.starts_with("Formatted") => Some(run),
+                _ => None,
+            })
+            .unwrap();
+        let dot = crate::grid::DOT / 2;
+        run.glyphs.windows(2).all(|pair| {
+            let rest = (pair[1].x - pair[0].x).units().rem_euclid(dot);
+            rest.min(dot - rest) <= 2
+        })
+    };
+    assert!(!label("Square"));
+    assert!(label("Round"));
 }

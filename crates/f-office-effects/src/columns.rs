@@ -6,6 +6,9 @@ mod light;
 mod perspective;
 mod shapes;
 
+use crate::params::{
+    OBLIQUE_DEPTH_LEAST, OBLIQUE_DEPTH_SPAN, OBLIQUE_DEPTH_START, OBLIQUE_STROKE_BIAS, WHOLE_FRONT,
+};
 use crate::samples::{self, CornerLight, Inks, Projected, Triangle, TriangleFill};
 use crate::{
     ChartFacet, ChartStroke, ColumnChart, ColumnShape, DEGREE, PicturePoint, PixelLength,
@@ -20,9 +23,6 @@ const RIGHT_ANGLE: i64 = 90 * DEGREE;
 /// A point or a direction in the chart before the projection: across to the right, up, and in
 /// depth away from the viewer.
 type Vector = [f64; 3];
-
-/// The width or the height of a column's front in the units of a gradient's axis.
-const WHOLE_FRONT: f64 = 100_000.0;
 
 /// The direction straight up.
 const UP: Vector = [0.0, 1.0, 0.0];
@@ -264,7 +264,7 @@ fn push_oblique_mesh(
     let slot = 1.0 / f64::from(out.count + 1);
     let map_depth = |p: Vector, bias: f64| {
         let t = ((-dot(p, viewer) - min_d) / span).clamp(0.0, 1.0);
-        slot * (0.05 + 0.85 * t + bias).max(1e-4)
+        slot * (OBLIQUE_DEPTH_START + OBLIQUE_DEPTH_SPAN * t + bias).max(OBLIQUE_DEPTH_LEAST)
     };
     for facet in &chart.facets {
         push_oblique_facet((projection, light), viewer, facet, &map_depth, out);
@@ -349,12 +349,12 @@ fn push_oblique_stroke(
     let a = Projected {
         x: ax,
         y: ay,
-        depth: map_depth(from, -0.004),
+        depth: map_depth(from, OBLIQUE_STROKE_BIAS),
     };
     let b = Projected {
         x: bx,
         y: by,
-        depth: map_depth(to, -0.004),
+        depth: map_depth(to, OBLIQUE_STROKE_BIAS),
     };
     if let Some(tris) = line_quad_triangles((a, b), half, stroke.color) {
         faces.triangles.extend(tris);

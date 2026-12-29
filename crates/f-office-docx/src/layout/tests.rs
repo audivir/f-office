@@ -11,8 +11,8 @@ use super::line::shift::{
     SpaceShares, StartShare, aligned_as_last, centered_end_mode15, compressed_marks,
     compressed_marks_and_auto_space, distribute_gap_spread, east_asian_gap_spread, end_mark_blank,
     end_mark_share, inner_mark_shrink_before, inner_mark_shrink_leading,
-    inner_mark_shrink_trailing, inner_shrink_capacity, shift, spread_gap_in, spread_over_gaps,
-    widen_end_mark_room,
+    inner_mark_shrink_trailing, inner_shrink_capacity, narrow_unshrunk_start_overrun, shift,
+    spread_gap, spread_gap_in, spread_over_gaps, widen_end_mark_room,
 };
 use super::measure::{
     JUSTIFIED_SHRINK, WORD_PERFECT_SHRINK, balanced_spaces, balanced_spaces_with_fields,
@@ -2115,9 +2115,12 @@ fn a_soft_break_line_is_aligned_as_the_last_where_the_option_and_the_target_say_
         super::testing::on_base_with(|p| p.with_variant(SoftBreakLine::OptionFollowed)).1;
     let ignored = super::testing::on_base_with(|p| p.with_variant(SoftBreakLine::Justified)).1;
     assert!(aligned_as_last(&broken, false, &set, &followed));
-    for other in [LineEnd::Wrap, LineEnd::PageBreak, LineEnd::ColumnBreak] {
-        assert!(!aligned_as_last(&ending(other), false, &set, &followed));
-    }
+    assert!(!aligned_as_last(
+        &ending(LineEnd::Wrap),
+        false,
+        &set,
+        &followed
+    ));
     assert!(!aligned_as_last(&broken, false, &unset, &followed));
     assert!(!aligned_as_last(&broken, false, &set, &ignored));
     assert!(aligned_as_last(
@@ -2126,6 +2129,30 @@ fn a_soft_break_line_is_aligned_as_the_last_where_the_option_and_the_target_say_
         &unset,
         &ignored
     ));
+}
+
+#[test]
+fn a_line_before_a_page_or_column_break_is_aligned_as_the_last_from_mode_15() {
+    use crate::lines::LineEnd;
+    use crate::styles::Settings;
+    let quirks = super::testing::on_base_with(Clone::clone).1;
+    let as_last = |end, mode| {
+        let line = Line {
+            end,
+            ..Line::default()
+        };
+        let settings = Settings {
+            mode_rules: ModeRules::of(CompatibilityMode::read(mode)),
+            ..Settings::default()
+        };
+        aligned_as_last(&line, false, &settings, &quirks)
+    };
+    for end in [LineEnd::PageBreak, LineEnd::ColumnBreak] {
+        assert!(as_last(end, Some(15)));
+        assert!(!as_last(end, Some(14)));
+        assert!(!as_last(end, None));
+    }
+    assert!(!as_last(LineEnd::Wrap, Some(15)));
 }
 
 #[test]
@@ -2781,6 +2808,22 @@ fn the_blank_after_an_end_marks_ink_is_half_its_em_or_a_quarter_when_it_is_cente
 }
 
 #[test]
+fn a_centered_end_mark_stays_in_only_where_its_paragraph_and_its_script_hang_it() {
+    use crate::lines::OverflowPunct;
+    assert_eq!(
+        CenteredEnd::of(OverflowPunct::Hang, true),
+        CenteredEnd::StaysIn
+    );
+    for (overflow, hangs) in [
+        (OverflowPunct::Hang, false),
+        (OverflowPunct::HangAlt, true),
+        (OverflowPunct::Off, true),
+    ] {
+        assert_eq!(CenteredEnd::of(overflow, hangs), CenteredEnd::Shares);
+    }
+}
+
+#[test]
 fn a_centered_end_mark_shares_the_overrun_with_the_inner_marks() {
     let u = Length::from_units;
     let sides = MarkSides::Centered;
@@ -3020,6 +3063,34 @@ fn a_centered_mark_gives_up_half_its_share_on_each_side_and_the_line_total_stays
         shrinks(MarkSides::BlankHalf),
         [u(0), u(0), u(-10), u(0), u(-10), u(0)]
     );
+}
+
+#[test]
+fn a_split_mark_that_starts_a_line_shares_by_its_right_quarter_from_mode_15() {
+    let u = Length::from_units;
+    let line = line_of("・永永、永");
+    let marks = MarkShares {
+        sides: MarkSides::Japanese,
+        start: StartShare::RightQuarter,
+    };
+    let half = inner_shrink_capacity(&line_of("永永、永"), marks);
+    assert_eq!(
+        inner_shrink_capacity(&line, marks),
+        half + half.div_toward_zero(2)
+    );
+    assert_eq!(
+        inner_shrink_capacity(&line, MarkShares::whole(MarkSides::Japanese)),
+        half * 2
+    );
+    // At an overrun of all that they can give, the dot gives its quarter, after itself, and the
+    // comma its half.
+    let (shrink, _, _) = compressed_marks_and_auto_space(&line, u(-7), marks, true).unwrap();
+    let after = |index| inner_mark_shrink_trailing(&line, index, shrink, marks);
+    assert_eq!(
+        inner_mark_shrink_leading(&line, 0, shrink, marks),
+        Length::ZERO
+    );
+    assert_eq!((after(0), after(3)), (u(-2), u(-5)));
 }
 
 #[test]
@@ -3291,7 +3362,9 @@ fn distribute_gap_spread_covers_all_inner_gaps_and_skips_arabic() {
     let u = Length::from_units;
     // Single Latin word: 3 inner character gaps (`A|B`, `B|C`, `C|D`), no spaces.
     let word = line_of("ABCD");
-    let (wa, wg, ws) = distribute_gap_spread(&word, u(30), None, |_| Length::ZERO);
+    let (wa, wg, ws) = distribute_gap_spread(&word, u(30), None, crate::text::Faces::EMPTY, |_| {
+        Length::ZERO
+    });
     assert_eq!(
         (wa, wg.width, ws),
         (AutoSpaceSpread::default(), u(10), None)
@@ -3300,15 +3373,26 @@ fn distribute_gap_spread_covers_all_inner_gaps_and_skips_arabic() {
     // sides of the space (`a|b`, `b| `, ` |c`, `c|d`).
     let words = line_of("ab cd");
     // Spread fitting within Phase-1 space cap stays completely in the space.
-    let (za, zg, zs) = distribute_gap_spread(&words, u(5), None, |_| Length::ZERO);
+    let (za, zg, zs) = distribute_gap_spread(&words, u(5), None, crate::text::Faces::EMPTY, |_| {
+        Length::ZERO
+    });
     assert_eq!(
         (za, zg.width, zs),
         (AutoSpaceSpread::default(), Length::ZERO, None)
     );
     // Beyond cap: mode 15+ caps space at 5 and spreads 20 across all 4 gaps (5 each);
     // pre-mode-15 caps space at supplied cap 10 and spreads 16 across all 4 gaps (4 each).
-    let (a15, g15, s15) = distribute_gap_spread(&words, u(25), None, |_| Length::ZERO);
-    let (a14, g14, s14) = distribute_gap_spread(&words, u(26), Some(u(10)), |_| Length::ZERO);
+    let (a15, g15, s15) =
+        distribute_gap_spread(&words, u(25), None, crate::text::Faces::EMPTY, |_| {
+            Length::ZERO
+        });
+    let (a14, g14, s14) = distribute_gap_spread(
+        &words,
+        u(26),
+        Some(u(10)),
+        crate::text::Faces::EMPTY,
+        |_| Length::ZERO,
+    );
     assert_eq!(
         ((a15, g15.width, s15), (a14, g14.width, s14)),
         (
@@ -3322,7 +3406,10 @@ fn distribute_gap_spread_covers_all_inner_gaps_and_skips_arabic() {
     let arabic_gaps = (0..arabic.placed.len())
         .filter(|&i| spread_gap_in(&arabic, i, GapSpreadMode::AllInner))
         .count();
-    let (aa, ag, asp) = distribute_gap_spread(&arabic, u(100), None, |_| Length::ZERO);
+    let (aa, ag, asp) =
+        distribute_gap_spread(&arabic, u(100), None, crate::text::Faces::EMPTY, |_| {
+            Length::ZERO
+        });
     assert_eq!(
         (arabic_gaps, (aa, ag.width, asp)),
         (0, (AutoSpaceSpread::default(), Length::ZERO, None))
@@ -3740,6 +3827,194 @@ fn east_asian_gap_spread_skips_phase25_on_pure_cjk() {
 }
 
 #[test]
+fn distribute_gap_spread_mode15_runs_phase25_unconditionally_on_mixed_sizes() {
+    use crate::text::{Face, FaceIndex, Faces};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36)), Face::for_tests(pt(12))];
+    let faces = Faces::from_slice(&faces_vec);
+    let lead36 = pt(36).div_toward_zero(64);
+    let lead12 = pt(12).div_toward_zero(64);
+
+    let mut mixed = line_of("甲乙丙");
+    for (idx, face_i) in [(0, 0), (1, 1), (2, 1)] {
+        if let Piece::Glyph(g) = &mut mixed.placed[idx].piece {
+            g.face = FaceIndex::nth(face_i);
+        }
+    }
+    let (_, gm15, _) = distribute_gap_spread(
+        &mixed,
+        lead36 + lead12 + Length::from_units(200),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            gm15.before(&mixed, 1, faces),
+            gm15.before(&mixed, 2, faces),
+            gm15.lead_total,
+        ),
+        (
+            lead36 + Length::from_units(100),
+            lead12 + Length::from_units(100),
+            lead36 + lead12,
+        )
+    );
+    let (_, gm14, _) = distribute_gap_spread(
+        &mixed,
+        Length::from_units(200),
+        Some(Length::ZERO),
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            gm14.lead_total,
+            gm14.before(&mixed, 1, faces),
+            gm14.before(&mixed, 2, faces),
+        ),
+        (
+            Length::ZERO,
+            Length::from_units(100),
+            Length::from_units(100)
+        )
+    );
+}
+
+#[test]
+fn distribute_gap_spread_mode15_balanced_word_takes_zero_phase25_lead() {
+    use crate::text::{Face, FaceIndex, Faces, SpaceKind};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36))];
+    let faces = Faces::from_slice(&faces_vec);
+
+    let mut two_sp = line_of("甲  乙");
+    for (idx, piece) in two_sp.placed.iter_mut().enumerate() {
+        if let Piece::Glyph(g) = &mut piece.piece {
+            g.face = FaceIndex::nth(0);
+            if idx == 1 || idx == 2 {
+                g.space = SpaceKind::BalancedWord;
+            } else {
+                g.spacing = pt(12);
+                g.grid_pitch = pt(4);
+            }
+        }
+    }
+    let lead_cell = pt(36 + 12 + 4).div_toward_zero(64);
+    let (_, g_word, sp_word) = distribute_gap_spread(
+        &two_sp,
+        lead_cell + Length::from_units(300),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            sp_word,
+            g_word.lead_total,
+            g_word.before(&two_sp, 1, faces),
+            g_word.before(&two_sp, 2, faces),
+            g_word.before(&two_sp, 3, faces),
+        ),
+        (
+            None,
+            lead_cell,
+            lead_cell + Length::from_units(100),
+            Length::from_units(100),
+            Length::from_units(100),
+        )
+    );
+}
+
+#[test]
+fn distribute_gap_spread_mode15_isolated_balanced_space_uses_full_cell_lead() {
+    use crate::text::{Face, FaceIndex, Faces, SpaceKind};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36))];
+    let faces = Faces::from_slice(&faces_vec);
+
+    let mut one_sp = line_of("甲 乙");
+    for (idx, piece) in one_sp.placed.iter_mut().enumerate() {
+        if let Piece::Glyph(g) = &mut piece.piece {
+            g.face = FaceIndex::nth(0);
+            g.run_spacing = -pt(6);
+            if idx == 1 {
+                g.space = SpaceKind::Balanced;
+                g.spacing = Length::ZERO;
+                g.grid_pitch = pt(2);
+            } else {
+                g.spacing = -pt(12);
+                g.grid_pitch = pt(4);
+            }
+        }
+    }
+    let lead_bal = pt(36 - 12 + 4).div_toward_zero(64);
+    let (_, g_bal, _) = distribute_gap_spread(
+        &one_sp,
+        lead_bal * 2 + Length::from_units(200),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            g_bal.before(&one_sp, 1, faces),
+            g_bal.before(&one_sp, 2, faces),
+        ),
+        (
+            lead_bal + Length::from_units(100),
+            lead_bal + Length::from_units(100),
+        )
+    );
+}
+
+#[test]
+fn east_asian_gap_spread_triggers_phase25_for_balanced_word_spaces() {
+    use crate::text::{Face, FaceIndex, Faces, SpaceKind};
+
+    let pt = |n| Length::from_points(n).unwrap();
+    let faces_vec = [Face::for_tests(pt(36))];
+    let faces = Faces::from_slice(&faces_vec);
+    let lead36 = pt(36).div_toward_zero(64);
+
+    let mut both_two = line_of("甲  乙");
+    for (idx, piece) in both_two.placed.iter_mut().enumerate() {
+        if let Piece::Glyph(g) = &mut piece.piece {
+            g.face = FaceIndex::nth(0);
+            if idx == 1 || idx == 2 {
+                g.space = SpaceKind::BalancedWord;
+            }
+        }
+    }
+    let (_, gb, spb) = east_asian_gap_spread(
+        &both_two,
+        lead36 + Length::from_units(300),
+        None,
+        faces,
+        |_| Length::ZERO,
+    );
+    assert_eq!(
+        (
+            spb,
+            gb.lead_total,
+            gb.before(&both_two, 1, faces),
+            gb.before(&both_two, 2, faces),
+            gb.before(&both_two, 3, faces),
+        ),
+        (
+            None,
+            lead36,
+            lead36 + Length::from_units(100),
+            Length::from_units(100),
+            Length::from_units(100),
+        )
+    );
+}
+
+#[test]
 fn east_asian_gap_spread_opens_cjk_gap_before_stretched_space() {
     use crate::text::{Face, FaceIndex, Faces, SpaceKind};
 
@@ -3788,15 +4063,25 @@ fn compressed_marks_cap_at_half_em_and_spill_overrun_into_auto_space() {
         g.trailing_auto_space = u(25);
     }
     // Overrun within the comma's 50-unit blank half shrinks only the comma.
-    let (shrink, auto, excess) =
-        compressed_marks_and_auto_space(&line, u(-30), MarkSides::BlankHalf, false).unwrap();
+    let (shrink, auto, excess) = compressed_marks_and_auto_space(
+        &line,
+        u(-30),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (shrink.for_half(u(50)), auto.before(&line, 3), excess),
         (u(-30), Length::ZERO, Length::ZERO)
     );
     // Overrun beyond 50 caps the comma at -50 and spills the remaining -20 into autoSpace.
-    let (shrink, auto, excess) =
-        compressed_marks_and_auto_space(&line, u(-70), MarkSides::BlankHalf, false).unwrap();
+    let (shrink, auto, excess) = compressed_marks_and_auto_space(
+        &line,
+        u(-70),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (
             shrink.for_half(u(50)),
@@ -3807,7 +4092,10 @@ fn compressed_marks_cap_at_half_em_and_spill_overrun_into_auto_space() {
         (u(-50), u(-10), u(-10), Length::ZERO)
     );
     // Inner shrink capacity is inner blank halves (50) plus half of autoSpace (25) = 75.
-    assert_eq!(inner_shrink_capacity(&line, MarkSides::BlankHalf), u(75));
+    assert_eq!(
+        inner_shrink_capacity(&line, MarkShares::whole(MarkSides::BlankHalf)),
+        u(75)
+    );
 }
 
 #[test]
@@ -3820,8 +4108,13 @@ fn compressed_auto_space_shrinks_without_marks_even_with_stretched_spaces() {
     if let Piece::Glyph(g) = &mut line.placed[1].piece {
         g.trailing_auto_space = u(30);
     }
-    let (shrink, auto, excess) =
-        compressed_marks_and_auto_space(&line, u(-20), MarkSides::BlankHalf, false).unwrap();
+    let (shrink, auto, excess) = compressed_marks_and_auto_space(
+        &line,
+        u(-20),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (shrink, auto.before(&line, 1), auto.before(&line, 2), excess),
         (MarkShrink::None, u(-10), u(-10), Length::ZERO)
@@ -3850,9 +4143,13 @@ fn mark_shrinks(line: &Line, shrink: MarkShrink, sides: MarkSides) -> Vec<i64> {
 fn mixed_size_punctuation_uses_floor_before_mode15_and_proportional_from_mode15() {
     let u = Length::from_units;
     let check = |line: &Line, free: i64, proportional: bool, want: &[i64], want_excess: i64| {
-        let (shrink, _, excess) =
-            compressed_marks_and_auto_space(line, u(free), MarkSides::BlankHalf, proportional)
-                .unwrap();
+        let (shrink, _, excess) = compressed_marks_and_auto_space(
+            line,
+            u(free),
+            MarkShares::whole(MarkSides::BlankHalf),
+            proportional,
+        )
+        .unwrap();
         assert_eq!(
             (mark_shrinks(line, shrink, MarkSides::BlankHalf), excess),
             (want.to_vec(), u(want_excess))
@@ -3886,8 +4183,13 @@ fn mixed_size_punctuation_saturates_into_auto_space_and_shares_centered_end_mode
     if let Piece::Glyph(g) = &mut with_auto.placed[4].piece {
         g.trailing_auto_space = u(30);
     }
-    let (sat, auto, excess) =
-        compressed_marks_and_auto_space(&with_auto, u(-140), MarkSides::BlankHalf, false).unwrap();
+    let (sat, auto, excess) = compressed_marks_and_auto_space(
+        &with_auto,
+        u(-140),
+        MarkShares::whole(MarkSides::BlankHalf),
+        false,
+    )
+    .unwrap();
     assert_eq!(
         (
             mark_shrinks(&with_auto, sat, MarkSides::BlankHalf),
@@ -3903,7 +4205,7 @@ fn mixed_size_punctuation_saturates_into_auto_space_and_shares_centered_end_mode
     let (shrink, _, share) = centered_end_mode15(
         &centered,
         u(70),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -3946,7 +4248,7 @@ fn centered_end_mark_mode15_shares_quarters_with_inner_marks() {
     let (shrink_in, _, share_in) = centered_end_mode15(
         &one,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -3959,7 +4261,7 @@ fn centered_end_mark_mode15_shares_quarters_with_inner_marks() {
     let (shrink_out, _, share_out) = centered_end_mode15(
         &one,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::Shares,
         false,
         u(1),
@@ -3979,7 +4281,7 @@ fn centered_end_mark_mode15_shares_quarters_with_inner_marks() {
     let (shrink_none, _, share_none) = centered_end_mode15(
         &none,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -4005,7 +4307,7 @@ fn centered_end_mark_mode15_hung_narrows_trailing_gaps() {
     let (_, _, share_hung) = centered_end_mode15(
         &one,
         u(50),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::Shares,
         true,
         u(1),
@@ -4041,7 +4343,7 @@ fn centered_end_marks_cap_and_spill_into_auto_space() {
     let (shrink_small, _, share_small) = centered_end_mode15(
         &one,
         u(20),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -4057,7 +4359,7 @@ fn centered_end_marks_cap_and_spill_into_auto_space() {
     let (shrink_spill, auto_spill, share_spill) = centered_end_mode15(
         &with_auto,
         u(100),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -4074,7 +4376,7 @@ fn centered_end_marks_cap_and_spill_into_auto_space() {
     let (shrink_hang_q, auto_hang_q, share_hang_q) = centered_end_mode15(
         &with_auto,
         u(114),
-        MarkSides::Centered,
+        MarkShares::whole(MarkSides::Centered),
         CenteredEnd::StaysIn,
         false,
         u(1),
@@ -4663,12 +4965,24 @@ const PNG_20_PIXELS: &[u8] = &[
 /// The display list of a document whose body is `body` on a Letter page with margins of 1 in,
 /// with the relationship `p1` to the PNG file [`PNG_20_PIXELS`], laid out with `options`.
 fn layout_with_picture(body: &str, options: &crate::Options) -> f_office_paint::DisplayList {
+    layout_with_picture_and_settings(body, "", options)
+}
+
+/// [`layout_with_picture`] of a document with the settings `settings`.
+fn layout_with_picture_and_settings(
+    body: &str,
+    settings: &str,
+    options: &crate::Options,
+) -> f_office_paint::DisplayList {
+    use crate::testing::WordParts as _;
+
     let xml = format!(
         r#"{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
     );
     let bytes = crate::testing::docx(&xml)
         .relationship(crate::testing::DOCUMENT, "p1", "image", "media/p.png")
         .part("word/media/p.png", PNG_20_PIXELS.to_vec())
+        .word_part("s1", "settings", "settings.xml", "settings", settings)
         .zip()
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
@@ -4765,6 +5079,45 @@ fn clips_inline_pictures_to_paragraph_band_with_borders_and_to_cell_box_in_table
         pic(1440 * 635)
     );
     assert_eq!(page_clip_ys(&tabbed), Vec::new());
+}
+
+#[test]
+fn cuts_a_picture_at_the_top_of_the_page_that_suppressed_top_spacing_moves_it_over() {
+    use f_office_paint::Item;
+
+    // where the clip of a picture 20 pt high on the first line of the page starts, in hundredths
+    // of a point. The body starts at 72 pt.
+    let clip_top = |rule: &str, compat: &str| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
+            drawingml_picture_run(20 * 12_700)
+        );
+        let options = crate::Options {
+            overrides: crate::profile::Overrides::default()
+                .with_quirk("InlinePictureClip", "LineBox"),
+            ..crate::Options::default()
+        };
+        let settings = format!("<w:compat>{compat}</w:compat>");
+        let list = layout_with_picture_and_settings(&body, &settings, &options);
+        list.pages()[0].items().iter().find_map(|item| match item {
+            Item::Group(group) => {
+                let commands = &group.clip.as_ref()?.commands;
+                let points = commands
+                    .iter()
+                    .flat_map(f_office_paint::PathCommand::points);
+                points.map(|point| point.y.units() / 254).min()
+            }
+            _ => None,
+        })
+    };
+    for rule in ["atLeast", "exact"] {
+        assert_eq!(clip_top(rule, ""), None, "{rule}");
+        assert_eq!(
+            clip_top(rule, "<w:suppressTopSpacing/>"),
+            Some(7200),
+            "{rule}"
+        );
+    }
 }
 
 #[test]
@@ -5199,6 +5552,33 @@ fn sizes_a_line_by_a_joined_variation_selector_where_the_target_joins_it() {
         panic!("no C");
     };
     assert!(c_joined.2 > c_left.2, "{c_joined:?} {c_left:?}");
+}
+
+#[test]
+fn a_selector_in_a_run_of_its_own_chooses_the_glyph_before_it() {
+    use super::testing::{NORMAL, on_base_with, pass_on};
+    use crate::quirks::InvisibleCharacters;
+    let joined = InvisibleCharacters::OperatorsDrawnSelectorsJoined;
+    let (device, quirks) = on_base_with(|p| p.with_variant(joined));
+    let settings = crate::text::ShaperSettings::base_with(|p| p.with_variant(joined));
+    let pass = pass_on(
+        "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>\u{E0100}</w:t></w:r><w:r><w:t>a</w:t></w:r></w:p>",
+        (NORMAL, None),
+        None,
+        crate::numbering::Numbering::default(),
+        (device, quirks, super::EarlierPass::default()),
+        &(&super::testing::Fake as &dyn crate::Fonts, settings),
+    );
+    let ids: Vec<u32> = pass.list.pages()[0]
+        .painted()
+        .into_iter()
+        .filter_map(|item| match item {
+            f_office_paint::Painted::Glyphs(run) => Some(run.glyphs.iter().map(|glyph| glyph.id)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(ids, [u32::from('b'), u32::from('a')]);
 }
 
 #[test]
@@ -6283,6 +6663,311 @@ fn mixed_paragraph_bare_omath_after_br_centers_while_cr_stays_left() {
     );
 }
 
+fn glyph_xs(body: &str) -> Vec<i64> {
+    use crate::testing::WordParts;
+    let bytes = crate::testing::docx(body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let mut xs = Vec::new();
+    collect_glyph_xs(list.pages()[0].items(), &mut xs);
+    xs
+}
+
+/// Adds the horizontal places of the glyphs of `items` to `xs`, with those in groups.
+fn collect_glyph_xs(items: &[f_office_paint::Item], xs: &mut Vec<i64>) {
+    for item in items {
+        match item {
+            f_office_paint::Item::Glyphs(run) => xs.extend(run.glyphs.iter().map(|g| g.x.units())),
+            f_office_paint::Item::Group(group) => collect_glyph_xs(&group.items, xs),
+            _ => {}
+        }
+    }
+}
+
+/// The baseline of the text in the paragraph after the display equation `math`, with `fonts`.
+fn baseline_below(math: &str, fonts: &dyn crate::Fonts) -> Length {
+    use crate::testing::WordParts;
+    let body = format!(
+        concat!(
+            r#"<w:p><m:oMathPara xmlns:m="{}"><m:oMath>{}</m:oMath></m:oMathPara></w:p>"#,
+            "<w:p><w:r><w:t>x</w:t></w:r></w:p>",
+        ),
+        crate::ns::M,
+        math
+    );
+    let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (fonts, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let glyphs = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Glyphs(run) => run.glyphs.first().map(|g| g.y),
+            _ => None,
+        });
+    glyphs.max().unwrap()
+}
+
+/// The size of the equations of the tests of lines with matrices, larger than the mark of their
+/// paragraph.
+const LARGE: &str = r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#;
+
+/// An equation array of `rows` at the size [`LARGE`].
+fn large_array(rows: &[String]) -> String {
+    let rows = rows.join("</m:e><m:e>");
+    format!(
+        "<m:eqArr><m:eqArrPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:eqArrPr><m:e>{rows}</m:e></m:eqArr>"
+    )
+}
+
+#[test]
+fn matrix_alone_on_its_line_takes_the_height_of_a_line_of_its_equation() {
+    // the ink of this glyph takes less room than a line of its font.
+    let short = super::testing::SHALLOW_SHORT;
+    let run = format!("<m:r>{LARGE}<m:t>{short}</m:t></m:r>");
+    let matrix = format!(
+        "<m:m><m:mPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:mPr><m:mr><m:e>{run}</m:e></m:mr></m:m>"
+    );
+    let below = |math: &str| baseline_below(math, &super::testing::FakeScripts);
+    assert_eq!(below(&matrix), below(&run));
+}
+
+#[test]
+fn ampersand_of_an_equation_array_makes_its_row_as_high_as_itself() {
+    let short = super::testing::SHALLOW_SHORT;
+    let array = |first: &str| {
+        let row = |text: &str| format!("<m:r>{LARGE}<m:t>{text}</m:t></m:r>");
+        let rows = [row(first), row(&short.to_string())];
+        baseline_below(&large_array(&rows), &super::testing::FakeScripts)
+    };
+    let without = array(&format!("{short}{short}"));
+    let with = array(&format!("{short}&amp;{short}"));
+    assert!(with > without, "{with:?} is not below {without:?}");
+    // the ink of the letter is as high as that of the ampersand.
+    assert_eq!(with, array(&format!("{short}a{short}")));
+}
+
+#[test]
+fn root_in_a_row_keeps_the_room_above_its_bar() {
+    let root = format!(
+        "<m:rad><m:radPr><m:degHide/><m:ctrlPr>{LARGE}</m:ctrlPr></m:radPr><m:deg/><m:e><m:r>{LARGE}<m:t>a</m:t></m:r></m:e></m:rad>"
+    );
+    let below = |math: &str| baseline_below(math, &super::testing::FakeMath);
+    assert_eq!(
+        below(&large_array(std::slice::from_ref(&root))),
+        below(&root)
+    );
+}
+
+#[test]
+fn normal_text_in_a_row_takes_the_room_of_its_ink() {
+    // the ink of the letter is as high in the text's font as in the equation's, and that font's
+    // lines are higher.
+    let array = |normal: &str| {
+        let row = format!("<m:r>{normal}{LARGE}<m:t>a</m:t></m:r>");
+        baseline_below(
+            &large_array(&[row.clone(), row]),
+            &super::testing::FakeMathText,
+        )
+    };
+    assert_eq!(array("<m:rPr><m:nor/></m:rPr>"), array(""));
+}
+
+#[test]
+fn rows_whose_ink_needs_more_than_a_line_keep_the_typographic_line_gap() {
+    // two brackets need more than a line; one row has no gap.
+    let row = format!("<m:r>{LARGE}<m:t>)</m:t></m:r>");
+    let gap = |rows: usize| {
+        let array = large_array(&vec![row.clone(); rows]);
+        baseline_below(&array, &super::testing::TypoGapped)
+            - baseline_below(&array, &super::testing::FakeMath)
+    };
+    assert_eq!(gap(1), Length::ZERO);
+    let expected = Length::from_points(3).unwrap();
+    let dot = Length::UNITS_PER_POINT / 4;
+    assert!(
+        (gap(2) - expected).units().abs() <= dot,
+        "{:?} is not {expected:?}",
+        gap(2)
+    );
+}
+
+/// An equation array that fills its column, with the row `row`.
+fn filling_array(row: &str) -> String {
+    format!(
+        "<m:eqArr><m:eqArrPr><m:maxDist/></m:eqArrPr><m:e><m:r><m:t>{row}</m:t></m:r></m:e></m:eqArr>"
+    )
+}
+
+/// A paragraph of the display equation `math`.
+fn display(math: &str) -> String {
+    let m = crate::ns::M;
+    format!(r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>{math}</m:oMath></m:oMathPara></w:p>"#)
+}
+
+#[test]
+fn array_that_fills_its_column_keeps_what_surrounds_it_on_its_line() {
+    let below = |math: &str| baseline_below(math, &super::testing::FakeMath);
+    let array = filling_array("x#7");
+    let alone = below(&array);
+    let narrow = array.replace("<m:maxDist/>", "");
+    let delimited = |math: &str| below(&format!("<m:d><m:e>{math}</m:e></m:d>"));
+    assert_eq!(delimited(&array), delimited(&narrow));
+    assert_eq!(below(&format!("{array}{array}")), alone);
+}
+
+#[test]
+fn display_equation_in_a_right_to_left_paragraph_keeps_the_sides_of_its_indents_outside_cells() {
+    let start = |bidi: &str, [left, right]: [u32; 2], in_cell: bool| {
+        let indents = format!(r#"<w:ind w:left="{left}" w:right="{right}"/>"#);
+        let properties = format!("<w:p><w:pPr>{bidi}{indents}</w:pPr>");
+        let equation = display("<m:r><m:t>x</m:t></m:r>").replacen("<w:p>", &properties, 1);
+        let body = if in_cell {
+            let table = r#"<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#;
+            let cell = r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#;
+            format!("{table}{cell}{equation}</w:tc></w:tr></w:tbl><w:p/>")
+        } else {
+            equation
+        };
+        glyph_xs(&body)[0]
+    };
+    let (written, mirrored) = ([1000, 300], [300, 1000]);
+    assert_eq!(
+        start("<w:bidi/>", written, false),
+        start("", written, false)
+    );
+    assert_eq!(start("<w:bidi/>", written, true), start("", mirrored, true));
+}
+
+#[test]
+fn display_equation_wider_than_its_indents_leave_loses_them() {
+    let start = |letters: usize, indents: &str| {
+        let equation = display(&format!("<m:r><m:t>{}</m:t></m:r>", "x".repeat(letters)));
+        let properties = format!("<w:p><w:pPr>{indents}</w:pPr>");
+        glyph_xs(&equation.replacen("<w:p>", &properties, 1))[0]
+    };
+    let one_sided = r#"<w:ind w:left="4000"/>"#;
+    let widest = (1..200)
+        .take_while(|&letters| start(letters, one_sided) != start(letters, ""))
+        .last()
+        .unwrap();
+    // it still fits between the indents there, so that it ends at the end of the column.
+    assert!(widest > 1 && start(widest, one_sided) > start(widest, ""));
+    assert_eq!(start(widest + 1, one_sided), start(widest + 1, ""));
+}
+
+#[test]
+fn row_without_an_alignment_point_stands_in_the_middle_of_the_first_pair() {
+    let xs = |rows: [&str; 2]| {
+        let rows = rows.map(|row| format!("<m:e><m:r><m:t>{row}</m:t></m:r></m:e>"));
+        glyph_xs(&display(&format!("<m:eqArr>{}</m:eqArr>", rows.concat())))
+    };
+    // the third letter of the wider row stands in its middle.
+    for (rows, middle, narrow) in [(["aaaa&amp;b", "c"], 2, 5), (["c&amp;", "aaaab"], 3, 0)] {
+        let xs = xs(rows);
+        assert!(
+            (xs[middle] - xs[narrow]).abs() <= Length::UNITS_PER_POINT,
+            "{xs:?}"
+        );
+    }
+}
+
+#[test]
+fn row_with_an_empty_number_spreads_as_with_one_more_pair() {
+    let start = |row: &str| {
+        let text = "<w:p><w:r><w:t>x</w:t></w:r></w:p>";
+        let xs = glyph_xs(&format!("{text}{}", display(&filling_array(row))));
+        xs[1] - xs[0]
+    };
+    // an equation with a number has its free room before and after it, and one with an empty
+    // number a third part of it.
+    let (numbered, empty) = (start("x#7"), start("x#"));
+    let tolerance = Length::UNITS_PER_POINT;
+    assert!(
+        (numbered * 2 - empty * 3).abs() <= 3 * tolerance,
+        "{numbered} {empty}"
+    );
+}
+
+#[test]
+fn array_that_fills_its_column_keeps_the_grid_width_of_its_cell() {
+    let second = |math: &str| {
+        let cell = |content: &str| {
+            format!(r#"<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>{content}</w:tc>"#)
+        };
+        let xs = glyph_xs(&format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>"#,
+                r#"<w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>{}{}</w:tr>"#,
+                "</w:tbl><w:p/>",
+            ),
+            cell(&display(math)),
+            cell("<w:p><w:r><w:t>x</w:t></w:r></w:p>")
+        ));
+        xs.iter().max().unwrap() - xs.iter().min().unwrap()
+    };
+    let grid = Length::from_twips(3000).unwrap().units();
+    let half = grid / 2;
+    // from the middle of the first cell to the start of the second one.
+    let filled = second(&filling_array("x"));
+    assert!(
+        (filled - half).abs() <= 10 * Length::UNITS_PER_POINT,
+        "{filled} {half}"
+    );
+    assert!(second("<m:r><m:t>x</m:t></m:r>") < half / 2);
+}
+
+#[test]
+fn numbered_equation_stands_centered_with_its_number_at_the_right_edge_of_the_column() {
+    let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    let numbered = |indents: &str, settings: &str| {
+        glyph_xs(&format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>7</w:t></w:r></w:p>"#,
+                "<w:p><w:pPr>{}</w:pPr><m:oMathPara {}><m:oMath>",
+                "<m:eqArr><m:eqArrPr>{}</m:eqArrPr><m:e><m:r><m:t>x#7</m:t></m:r></m:e></m:eqArr>",
+                "</m:oMath></m:oMathPara></w:p>",
+            ),
+            indents, m, settings
+        ))
+    };
+    let tolerance = Length::UNITS_PER_POINT / 4;
+    // neither the indents nor the direction of the paragraph move a numbered equation.
+    for indents in [
+        "",
+        r#"<w:ind w:left="1000" w:right="600"/>"#,
+        "<w:bidi/>",
+        r#"<w:bidi/><w:ind w:left="1000" w:right="600"/>"#,
+    ] {
+        let xs = numbered(indents, "<m:maxDist/>");
+        let [center, right, equation, number] = xs.as_slice() else {
+            panic!("expected 4 glyphs, got {xs:?}");
+        };
+        assert!(
+            (center - equation).abs() <= tolerance && (right - number).abs() <= tolerance,
+            "unexpected places with {indents:?}: {xs:?}"
+        );
+    }
+    let xs = numbered("", "");
+    let [_, right, equation, number] = xs.as_slice() else {
+        panic!("expected 4 glyphs, got {xs:?}");
+    };
+    assert!(number > equation && right - number > 100 * Length::UNITS_PER_POINT);
+}
+
 fn first_glyph_xs_with_settings(body: &str, settings_inner: &str) -> Vec<i64> {
     use crate::testing::WordParts;
     let bytes = crate::testing::docx(body)
@@ -6577,6 +7262,15 @@ fn display_equation_loses_its_indent_when_a_part_does_not_fit_a_later_line() {
     assert_eq!(lines[0].len(), 1, "{lines:?}");
     assert_eq!(lines[0][0].0, MATH_Y, "{lines:?}");
     assert_eq!(lines[1][0].0, '=', "{lines:?}");
+}
+
+#[test]
+fn display_equation_loses_its_indent_when_its_first_part_is_wider_than_the_column() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    let lines = display_wrap_lines(&format!("{}+a", letter_list(100)), &settings);
+    let column_start = Length::from_twips(1440).unwrap().units();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(within_twip(lines[1][0].1, column_start), "{lines:?}");
 }
 
 #[test]
@@ -6897,17 +7591,80 @@ fn the_en_spaces_of_a_form_field_blank_size_their_line() {
     assert_eq!(x_after(&in_field(r#"QUOTE "x""#)), alone);
 }
 
-/// A phonetic guide (`w:ruby`) of the guide text `guide` at `guide_size` half-points, raised
-/// `raise` half-points, aligned as `align`, over the base text `base` at `base_size`
-/// half-points.
-fn ruby_xml(
+/// A bare phonetic guide (`w:ruby`, without a surrounding `w:r`) of the guide text `guide` at
+/// `guide_size` half-points, raised `raise` half-points, aligned as `align`, over the base text
+/// `base` at `base_size` half-points.
+fn bare_ruby_xml(
     align: &str,
     (guide, guide_size, raise): (&str, u32, u32),
     (base, base_size): (&str, u32),
 ) -> String {
     format!(
-        r#"<w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="{align}"/><w:hps w:val="{guide_size}"/><w:hpsRaise w:val="{raise}"/><w:hpsBaseText w:val="{base_size}"/></w:rubyPr><w:rt><w:r><w:rPr><w:sz w:val="{guide_size}"/></w:rPr><w:t>{guide}</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:sz w:val="{base_size}"/></w:rPr><w:t>{base}</w:t></w:r></w:rubyBase></w:ruby></w:r>"#
+        r#"<w:ruby><w:rubyPr><w:rubyAlign w:val="{align}"/><w:hps w:val="{guide_size}"/><w:hpsRaise w:val="{raise}"/><w:hpsBaseText w:val="{base_size}"/></w:rubyPr><w:rt><w:r><w:rPr><w:sz w:val="{guide_size}"/></w:rPr><w:t>{guide}</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:sz w:val="{base_size}"/></w:rPr><w:t>{base}</w:t></w:r></w:rubyBase></w:ruby>"#
     )
+}
+
+/// A phonetic guide (`w:ruby`) of the guide text `guide` at `guide_size` half-points, raised
+/// `raise` half-points, aligned as `align`, over the base text `base` at `base_size`
+/// half-points.
+fn ruby_xml(align: &str, guide: (&str, u32, u32), base: (&str, u32)) -> String {
+    format!("<w:r>{}</w:r>", bare_ruby_xml(align, guide, base))
+}
+
+#[test]
+fn a_phonetic_guide_outside_a_run_lays_out_as_inside_one() {
+    use super::testing::{NORMAL, find, lay_out};
+    let bare = bare_ruby_xml("center", ("ghijk", 20, 24), ("AB", 40));
+    let wrapped = format!("<w:r>{bare}</w:r>");
+    for (label, b, w) in [
+        (
+            "paragraph",
+            format!("<w:p>{bare}<w:r><w:t>X</w:t></w:r></w:p>"),
+            format!("<w:p>{wrapped}<w:r><w:t>X</w:t></w:r></w:p>"),
+        ),
+        (
+            "hyperlink",
+            format!("<w:p><w:hyperlink>{bare}</w:hyperlink><w:r><w:t>X</w:t></w:r></w:p>"),
+            format!("<w:p><w:hyperlink>{wrapped}</w:hyperlink><w:r><w:t>X</w:t></w:r></w:p>"),
+        ),
+        (
+            "ins",
+            format!(
+                r#"<w:p><w:ins w:id="1" w:author="A">{bare}</w:ins><w:r><w:t>X</w:t></w:r></w:p>"#
+            ),
+            format!(
+                r#"<w:p><w:ins w:id="1" w:author="A">{wrapped}</w:ins><w:r><w:t>X</w:t></w:r></w:p>"#
+            ),
+        ),
+        (
+            "sdt",
+            format!(
+                "<w:p><w:sdt><w:sdtContent>{bare}</w:sdtContent></w:sdt><w:r><w:t>X</w:t></w:r></w:p>"
+            ),
+            format!(
+                "<w:p><w:sdt><w:sdtContent>{wrapped}</w:sdtContent></w:sdt><w:r><w:t>X</w:t></w:r></w:p>"
+            ),
+        ),
+        (
+            "dir",
+            format!(r#"<w:p><w:dir w:val="ltr">{bare}</w:dir><w:r><w:t>X</w:t></w:r></w:p>"#),
+            format!(r#"<w:p><w:dir w:val="ltr">{wrapped}</w:dir><w:r><w:t>X</w:t></w:r></w:p>"#),
+        ),
+        (
+            "autofit-table",
+            format!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="autofit"/></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:p>{bare}</w:p></w:tc><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+            ),
+            format!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="autofit"/></w:tblPr><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:p>{wrapped}</w:p></w:tc><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+            ),
+        ),
+    ] {
+        let (pb, pw) = (lay_out(&b, NORMAL, None), lay_out(&w, NORMAL, None));
+        for ch in ['A', 'B', 'g', 'k', 'X'] {
+            assert_eq!(find(&pb, ch), find(&pw, ch), "{label} {ch}");
+        }
+    }
 }
 
 #[test]
@@ -7047,10 +7804,11 @@ fn a_line_breaks_before_or_after_a_phonetic_guide_but_not_inside_it() {
 }
 
 #[test]
-fn the_base_text_and_the_guide_text_of_a_phonetic_guide_fit_their_widths_apart() {
+fn a_phonetic_guide_ignores_the_spacing_and_the_fit_of_its_guide_text() {
     use super::testing::{NORMAL, find, lay_out};
-    // Base and guide text name the same 42 pt fit width with the same identifier (`w:id`): each
-    // fits it on its own, so that both end where the guide ends, 42 pt after it starts.
+    // Base and guide text name the same 42 pt fit width with the same identifier (`w:id`): only
+    // the base text fits it. The unspaced guide text spreads over the 42 pt as `distributeSpace`
+    // says.
     let fit = r#"<w:fitText w:val="840" w:id="7"/>"#;
     let body = format!(
         r#"<w:p><w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="distributeSpace"/><w:hps w:val="14"/><w:hpsRaise w:val="26"/><w:hpsBaseText w:val="28"/></w:rubyPr><w:rt><w:r><w:rPr><w:spacing w:val="140"/><w:sz w:val="14"/>{fit}</w:rPr><w:t>abc</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:spacing w:val="140"/><w:sz w:val="28"/>{fit}</w:rPr><w:t>D</w:t></w:r><w:r><w:rPr><w:sz w:val="28"/>{fit}</w:rPr><w:t>E</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>X</w:t></w:r></w:p>"#
@@ -7060,10 +7818,43 @@ fn the_base_text_and_the_guide_text_of_a_phonetic_guide_fit_their_widths_apart()
     let at = |ch: char| find(&list, ch).1 - left;
     let point = Length::UNITS_PER_POINT;
     // The fake face's letters are half an em wide: 7 pt for the base text, 3.5 pt for the guide.
-    assert_eq!(at('a'), 0);
     assert_eq!(at('E') + 7 * point, 42 * point);
-    assert_eq!(at('c') + 7 * point / 2, 42 * point);
+    let gap = (42 * point - 3 * 7 * point / 2) / 3;
+    assert_eq!(at('a'), gap / 2);
+    assert_eq!(at('c') - at('a'), 2 * (gap + 7 * point / 2));
     assert_eq!(at('X'), 42 * point);
+}
+
+#[test]
+fn a_distributed_line_of_fitted_runs_and_guides_alone_stands_in_its_middle() {
+    use super::testing::{NORMAL, find, lay_out};
+    let fitted = |id: u32, text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:fitText w:val="840" w:id="{id}"/></w:rPr><w:t>{text}</w:t></w:r>"#
+        )
+    };
+    let plain = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let guide = ruby_xml("left", ("g", 20, 24), ("CD", 40));
+    let places = |jc: &str, line: &str, mode: u32| {
+        let body = format!(r#"<w:p><w:pPr><w:jc w:val="{jc}"/></w:pPr>{line}</w:p>"#);
+        let list = lay_out(&body, NORMAL, Some(mode));
+        ['A', 'B', 'C', 'D'].map(|ch| find(&list, ch).1)
+    };
+    // No gap opens between the two spans, so the line stands as a centered one does.
+    let whole = fitted(1, "AB") + &guide;
+    assert_eq!(
+        places("distribute", &whole, 15),
+        places("center", &whole, 15)
+    );
+    assert_ne!(
+        places("distribute", &whole, 14),
+        places("center", &whole, 14)
+    );
+    // Beside another letter, the gap takes all the room.
+    let mixed = fitted(1, "AB") + &plain("C") + &fitted(2, "D");
+    let (spread, start) = (places("distribute", &mixed, 15), places("left", &mixed, 15));
+    assert_eq!(spread[..2], start[..2]);
+    assert!(spread[2] > start[2]);
 }
 
 #[test]
@@ -7447,6 +8238,66 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
     assert_eq!(baseline_of(&ex_dot, 'Y'), baseline_of(&ex_none, 'Y'));
 }
 
+#[test]
+fn emphasis_marks_orient_and_place_in_tbrl_vertical_sections() {
+    use crate::quirks::{EmphasisMarks, VerticalSection};
+    use f_office_paint::Painted;
+
+    let (device, quirks) = super::testing::on_base_with(|p| {
+        p.with_variant(EmphasisMarks::Drawn)
+            .with_variant(VerticalSection::TurnedPage)
+    });
+    let shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    let body = concat!(
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="dot"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>圏</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="underDot"/><w:lang w:eastAsia="zh-CN"/></w:rPr><w:t>点</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="circle"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>付</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="dot"/><w:lang w:eastAsia="zh-TW"/></w:rPr><w:t>台</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="circle"/><w:lang w:eastAsia="zh-TW"/></w:rPr><w:t>湾</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:textDirection w:val="tbRl"/></w:sectPr>"#,
+    );
+    let list = super::testing::pass_on(
+        body,
+        ("", None),
+        None,
+        crate::numbering::Numbering::default(),
+        (device, quirks, super::EarlierPass::default()),
+        &(&super::testing::Fake, shaper),
+    )
+    .list;
+    let runs: Vec<f_office_paint::GlyphRun> = list.pages()[0]
+        .painted()
+        .iter()
+        .filter_map(|item| match item {
+            Painted::Glyphs(run) => Some((*run).clone()),
+            _ => None,
+        })
+        .collect();
+    let find_run = |ch: &str| runs.iter().find(|r| r.text == ch).unwrap();
+    let dots: Vec<&f_office_paint::GlyphRun> =
+        runs.iter().filter(|r| r.text == "\u{FF0E}").collect();
+    assert_eq!(dots.len(), 2);
+    // Upright East Asian marks match their base's identity turn; non-East-Asian marks stay turned.
+    for (mark, base, upright, right_of_column) in [
+        (dots[0], find_run("圏"), true, true),
+        (dots[1], find_run("点"), true, false),
+        (find_run("\u{02DA}"), find_run("付"), false, true),
+        (find_run("\u{2027}"), find_run("台"), false, true),
+        (find_run("\u{3002}"), find_run("湾"), true, true),
+    ] {
+        assert_eq!(mark.turn == base.turn, upright);
+        assert_eq!(mark.glyphs[0].x > base.glyphs[0].x, right_of_column);
+    }
+    // MingLiU U+3002 (upright) shifts left by win_desc relative to rotated U+2027.
+    let tw_circ_dx = find_run("\u{3002}").glyphs[0].x - find_run("湾").glyphs[0].x;
+    let tw_dot_dx = find_run("\u{2027}").glyphs[0].x - find_run("台").glyphs[0].x;
+    assert!(tw_circ_dx < tw_dot_dx);
+}
+
 fn eq_overstrike_xs(code: &str, sep: bool) -> Vec<(char, i64)> {
     let mid = if sep {
         r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>IGNORED</w:t></w:r>"#
@@ -7558,4 +8409,322 @@ fn macrobutton_and_gotobutton_lay_out_display_text_with_per_run_formatting() {
     let click_run = runs.iter().find(|run| run.text == "Click").unwrap();
     assert_eq!(click_run.color, red);
     assert!(!text.contains("Ignored"));
+}
+
+fn continuous_sect(cols: u8, space: i64) -> String {
+    format!(
+        r#"<w:sectPr><w:type w:val="continuous"/><w:cols w:num="{cols}" w:space="{space}"/></w:sectPr>"#
+    )
+}
+
+fn contextual_styles(id: &str, before: i64, after: i64, line: i64) -> String {
+    format!(
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+             <w:name w:val="Normal"/>
+             <w:pPr><w:spacing w:before="0" w:after="0" w:line="{line}" w:lineRule="exact"/></w:pPr>
+           </w:style>
+           <w:style w:type="paragraph" w:styleId="{id}">
+             <w:name w:val="{id}"/>
+             <w:basedOn w:val="Normal"/>
+             <w:pPr><w:spacing w:before="{before}" w:after="{after}" w:line="{line}" w:lineRule="exact"/><w:contextualSpacing/></w:pPr>
+           </w:style>"#
+    )
+}
+
+#[test]
+fn text_after_columns_starts_below_the_longest_column_with_its_space_after() {
+    use super::testing::{NORMAL, at, du, lay_out, lay_out_as};
+    use crate::quirks::ColumnBalanceBefore15;
+    let para = |props: &str, text: &str| format!("<w:p><w:pPr>{props}</w:pPr>{text}</w:p>");
+    let spacing = |before: i64, after: i64| {
+        format!(
+            r#"<w:spacing w:before="{before}" w:after="{after}" w:line="400" w:lineRule="exact"/>"#
+        )
+    };
+    let (s1, s2) = (continuous_sect(1, 240), continuous_sect(2, 240));
+    let below =
+        |first_after: i64, last_after: i64, next_before: i64, col_break: bool, mode: u32| {
+            let last_run = if col_break {
+                r#"<w:r><w:br w:type="column"/></w:r><w:r><w:t>B</w:t></w:r>"#
+            } else {
+                "<w:r><w:t>B</w:t></w:r>"
+            };
+            let body = format!(
+                "{}{}{}{}{}",
+                para(&format!("{}{s1}", spacing(0, 0)), "<w:r><w:t>T</w:t></w:r>"),
+                para(&spacing(0, first_after), "<w:r><w:t>A</w:t></w:r>"),
+                para(&format!("{}{s2}", spacing(0, last_after)), last_run),
+                para(&spacing(next_before, 0), "<w:r><w:t>N</w:t></w:r>"),
+                s1,
+            );
+            let list = if mode < 15 {
+                lay_out_as(&body, None, mode, ColumnBalanceBefore15::MeanLine)
+            } else {
+                lay_out(&body, NORMAL, Some(mode))
+            };
+            at(&list, 'N').1 - at(&list, 'T').1
+        };
+    // (first_after, last_after, next_before, col_break, mode, expected_twips)
+    let cases = [
+        // Mode 15 balanced: each column ends with its line plus its own space after.
+        (0, 0, 0, false, 15, 400 + 400),
+        (200, 200, 0, false, 15, 400 + 600),
+        (600, 200, 0, false, 15, 400 + 1000),
+        // Mode 15 with column break: column 1 has line + after + 400 break line; column 2 wins
+        // when its after (600) makes it taller (1000 > 920).
+        (120, 120, 0, true, 15, 400 + 920),
+        (120, 600, 0, true, 15, 400 + 1000),
+        // Only the part of the next paragraph's space before beyond the last paragraph's space
+        // after is added below the longest column (both mode 15 and mode 14).
+        (200, 200, 500, false, 15, 400 + 900),
+        (600, 200, 500, false, 15, 400 + 1300),
+        (600, 200, 200, false, 15, 400 + 1000),
+        (600, 200, 100, false, 15, 400 + 1000),
+        (600, 200, 500, true, 14, 400 + 1300),
+        // Mode 14 with explicit column break keeps full trailing space after (unclamped).
+        (120, 600, 0, true, 14, 400 + 1000),
+        // Mode 14 balanced without column break: trailing space after clamps at mean ((400*3)/2).
+        (0, 400, 0, false, 14, 400 + 600),
+    ];
+    for (first_after, last_after, next_before, col_break, mode, expected) in cases {
+        let got = below(first_after, last_after, next_before, col_break, mode);
+        let want = du(expected);
+        assert!(
+            (got - want).abs() <= 1,
+            "case ({first_after}, {last_after}, {next_before}, {col_break}, mode {mode}): {got} dots, want {want}"
+        );
+    }
+}
+
+#[test]
+fn contextual_spacing_across_visible_column_end_respects_longest_column() {
+    use super::testing::{at, du, lay_out};
+    let styles = contextual_styles("Item", 0, 400, 400);
+    let (s1, s2) = (continuous_sect(1, 240), continuous_sect(2, 240));
+    // Column 1 has two lines + column-break line (1200 twips), column 2 has one Item line
+    // (400 twips + 400 after).
+    let col1_long = format!(
+        r#"<w:p><w:pPr>{s1}</w:pPr><w:r><w:t>T</w:t></w:r></w:p>
+           <w:p><w:r><w:t>A</w:t></w:r></w:p>
+           <w:p><w:r><w:t>B</w:t></w:r></w:p>
+           <w:p><w:pPr><w:pStyle w:val="Item"/>{s2}</w:pPr><w:r><w:br w:type="column"/></w:r><w:r><w:t>C</w:t></w:r></w:p>"#
+    );
+    let next_para = format!(
+        r#"{col1_long}<w:p><w:pPr><w:pStyle w:val="Item"/><w:spacing w:before="600"/></w:pPr><w:r><w:t>N</w:t></w:r></w:p>{s1}"#
+    );
+    let next_table = format!(
+        r#"{col1_long}<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>
+             <w:p><w:pPr><w:pStyle w:val="Item"/></w:pPr><w:r><w:t>N</w:t></w:r></w:p>
+           </w:tc></w:tr></w:tbl>{s1}"#
+    );
+    // When column 2 is otherwise level with column 1, contextual spacing drops column 2's
+    // trailing space after so the next Item paragraph starts right below the lines.
+    let col2_ctx = format!(
+        r#"<w:p><w:pPr>{s1}</w:pPr><w:r><w:t>T</w:t></w:r></w:p>
+           <w:p><w:r><w:t>A</w:t></w:r></w:p>
+           <w:p><w:pPr><w:pStyle w:val="Item"/>{s2}</w:pPr><w:r><w:t>C</w:t></w:r></w:p>
+           <w:p><w:pPr><w:pStyle w:val="Item"/></w:pPr><w:r><w:t>N</w:t></w:r></w:p>{s1}"#
+    );
+    for (body, expected) in [
+        (&next_para, 400 + 1200),
+        (&next_table, 400 + 1200),
+        (&col2_ctx, 400 + 400),
+    ] {
+        let list = lay_out(body, &styles, Some(15));
+        let got = at(&list, 'N').1 - at(&list, 'T').1;
+        let want = du(expected);
+        assert!((got - want).abs() <= 1, "{got} dots, want {want}");
+    }
+}
+
+#[test]
+fn balanced_columns_with_visible_section_end_count_trailing_space_after() {
+    use super::testing::{at, du, lay_out};
+    let styles = contextual_styles("Compact", 40, 120, 240);
+    let (s1, s2) = (continuous_sect(1, 720), continuous_sect(2, 720));
+    let third_in_col1 = |ctx_same: bool| {
+        let (p_style, next_style) = if ctx_same {
+            (
+                r#"<w:pStyle w:val="Compact"/>"#,
+                r#"<w:pStyle w:val="Compact"/>"#,
+            )
+        } else {
+            (
+                r#"<w:spacing w:before="40" w:after="120" w:line="240" w:lineRule="exact"/>"#,
+                r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#,
+            )
+        };
+        let body = format!(
+            "<w:p><w:pPr>{s1}</w:pPr><w:r><w:t>T</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>1</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>2</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>3</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}</w:pPr><w:r><w:t>4</w:t></w:r></w:p>
+               <w:p><w:pPr>{p_style}{s2}</w:pPr><w:r><w:t>5</w:t></w:r></w:p>
+               <w:p><w:pPr>{next_style}</w:pPr><w:r><w:t>N</w:t></w:r></w:p>{s1}"
+        );
+        at(&lay_out(&body, &styles, Some(15)), '3').0 < du(4000)
+    };
+    // With trailing space after kept, 5 lines balance 3 and 2 (line 3 in col 1); when contextual
+    // spacing drops it, they balance 2 and 3 (line 3 in col 2).
+    assert!(third_in_col1(false));
+    assert!(!third_in_col1(true));
+}
+
+fn list_label_line(text: &str, with_space_gap: bool) -> Line {
+    let u = Length::from_units;
+    let mut line = line_of(&format!("1、{text}"));
+    for placed in line.placed.iter_mut().take(2) {
+        if let Piece::Glyph(g) = &mut placed.piece {
+            g.label = true;
+        }
+    }
+    if with_space_gap {
+        let x = line.placed.get(2).map_or(Length::ZERO, |p| p.x);
+        let gap = Piece::Object {
+            width: u(3),
+            height: Length::ZERO,
+            raised: Length::ZERO,
+            picture: None,
+            drawing: None,
+            underlined: false,
+            run_face: None,
+            joins_before: false,
+            label: true,
+        };
+        line.placed.insert(
+            2,
+            Placed {
+                piece: gap,
+                x,
+                advance: u(3),
+                tab: None,
+                leader: None,
+            },
+        );
+        for placed in line.placed.iter_mut().skip(3) {
+            placed.x += u(3);
+        }
+    }
+    line
+}
+
+#[test]
+fn first_opening_mark_after_list_label_stays_unshifted() {
+    let u = Length::from_units;
+    let marks = MarkShares::whole(MarkSides::BlankHalf);
+    let with_commas = list_label_line("「永，永，永", false);
+    let (shrink, _, _) = compressed_marks_and_auto_space(&with_commas, u(-6), marks, true).unwrap();
+    assert_eq!(
+        (
+            with_commas.text_start(),
+            inner_shrink_capacity(&with_commas, marks),
+            inner_mark_shrink_leading(&with_commas, 2, shrink, marks),
+            inner_mark_shrink_trailing(&with_commas, 4, shrink, marks),
+        ),
+        (2, u(10), Length::ZERO, u(-3))
+    );
+}
+
+#[test]
+fn residual_overrun_after_suff_nothing_narrows_text_and_suff_space_excludes_gap_spread() {
+    let u = Length::from_units;
+    let marks = MarkShares::whole(MarkSides::BlankHalf);
+    let one_comma = list_label_line("「永，永", false);
+    let (capped, auto, _) =
+        compressed_marks_and_auto_space(&one_comma, u(-7), marks, true).unwrap();
+    let share = narrow_unshrunk_start_overrun(&one_comma, u(-7), marks, auto, u(1)).unwrap();
+    assert_eq!(
+        (
+            inner_mark_shrink_trailing(&one_comma, 4, capped, marks),
+            share.before(2),
+            share.before(5),
+        ),
+        (u(-5), Length::ZERO, u(-1))
+    );
+    let space_gap = list_label_line("「永，永", true);
+    assert_eq!(
+        (
+            space_gap.text_start(),
+            spread_gap(&space_gap, 3, true),
+            narrow_unshrunk_start_overrun(
+                &space_gap,
+                u(-3),
+                marks,
+                AutoSpaceSpread::default(),
+                u(1)
+            ),
+        ),
+        (3, false, None)
+    );
+}
+
+#[test]
+fn compressed_mark_sides_follow_glyph_east_asian_language() {
+    use super::line::shift::has_centered_end_mark;
+    use crate::props::{EastAsianLanguage, EastAsianScript};
+    let u = Length::from_units;
+    let glyph = |ch, lang, half| {
+        let mut g = crate::text::Glyph::plain(crate::text::FaceIndex::nth(0), ch);
+        g.advance = u(10);
+        g.east_asian_language = lang;
+        g.punctuation_half = half;
+        Placed {
+            piece: Piece::Glyph(g),
+            x: Length::ZERO,
+            advance: u(10),
+            tab: None,
+            leader: None,
+        }
+    };
+    let open = crate::text::PunctuationHalf::Open;
+    let absent = crate::text::PunctuationHalf::Absent;
+    let tw = Some(EastAsianLanguage::Script(EastAsianScript::Traditional));
+    let cn = Some(EastAsianLanguage::Script(EastAsianScript::Simplified));
+    let ja = Some(EastAsianLanguage::Script(EastAsianScript::Japanese));
+    let ko = Some(EastAsianLanguage::Script(EastAsianScript::Korean));
+    let non_ea = Some(EastAsianLanguage::NonEastAsian);
+    let line = Line {
+        placed: vec![
+            glyph('甲', tw, open),
+            glyph('，', tw, open),
+            glyph('乙', cn, open),
+            glyph('，', cn, open),
+            glyph('丙', non_ea, open),
+            glyph('）', non_ea, open),
+            glyph('，', non_ea, absent),
+            glyph('）', ko, open),
+            glyph('丁', ja, open),
+            glyph('、', ja, open),
+        ],
+        ..Line::default()
+    };
+    let marks = MarkShares::whole(MarkSides::Korean);
+    let shrink = MarkShrink::Uniform(u(-4));
+    assert_eq!(
+        (
+            inner_mark_shrink_leading(&line, 1, shrink, marks),
+            inner_mark_shrink_trailing(&line, 1, shrink, marks),
+            inner_mark_shrink_leading(&line, 3, shrink, marks),
+            inner_mark_shrink_trailing(&line, 3, shrink, marks),
+            inner_mark_shrink_leading(&line, 5, shrink, marks),
+            inner_mark_shrink_trailing(&line, 5, shrink, marks),
+            inner_mark_shrink_trailing(&line, 6, shrink, marks),
+            inner_mark_shrink_trailing(&line, 7, shrink, marks),
+            has_centered_end_mark(&line, MarkSides::Centered),
+            end_mark_blank(&line, MarkSides::Centered),
+        ),
+        (
+            u(-2),
+            u(-2),
+            Length::ZERO,
+            u(-4),
+            Length::ZERO,
+            u(-4),
+            Length::ZERO,
+            Length::ZERO,
+            false,
+            u(5),
+        )
+    );
 }

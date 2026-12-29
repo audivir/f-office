@@ -2268,6 +2268,7 @@ impl Layout<'_> {
                 ) || matches!(
                     p.piece,
                     Piece::Strut(_)
+                        | Piece::MathStrut(_)
                         | Piece::Rule { .. }
                         | Piece::CheckBox { .. }
                         | Piece::Note(_, _)
@@ -2275,6 +2276,7 @@ impl Layout<'_> {
                         | Piece::NoteMarkEnd(_)
                         | Piece::EndnoteMarkEnd(_)
                         | Piece::DropDownEnd(_)
+                        | Piece::ScriptPart(_)
                         | Piece::BorderPad(_)
                         | Piece::Shift(_)
                         | Piece::Advance(_)
@@ -3867,12 +3869,14 @@ pub(in crate::layout) fn text_below_object(
 
 /// The offset of the baseline from the top of a text line with multiple spacing `n`, below a
 /// list label that rises `rise` above the text. Below single spacing, the spacing scales the
-/// text's ascent as it scales its line, so that the line loses height above and below its text
-/// in the ratio of its ascent and descent, and the page rounds the baseline together with the
-/// line's top. Above single spacing, the device's variant of the quirk `MultipleBaseline`
-/// places it, in a box whose descent and height hold `room`, the room below the text that the
-/// line's held box holds ([`LineBox::held_room`]). At single spacing, and above it with
-/// `MultipleBaseline::RoundedAscent`, [`text_baseline`] places it.
+/// text's ascent and `room` (the room below the text that the line's held box holds,
+/// [`LineBox::held_room`], when `HeldBoxRoom::RoomBelow` applies) so that `descent + room`
+/// below the baseline scales by `n / LINE` as the line loses height:
+/// `baseline = rise + times_lines(ascent - rise, n) + room - times_lines(room, n)` (equivalently
+/// `height + room - times_lines(descent + room, n)`), and the page rounds the baseline together
+/// with the line's top. Above single spacing, the device's variant of the quirk
+/// `MultipleBaseline` places it, in a box whose descent and height hold `room`. At single
+/// spacing, and above it with `MultipleBaseline::RoundedAscent`, [`text_baseline`] places it.
 fn multiple_baseline(
     device: &Device,
     (ascent, descent, room): (Length, Length, Length),
@@ -3880,7 +3884,8 @@ fn multiple_baseline(
     spaced: bool,
 ) -> Length {
     if n < LINE {
-        return rise + times_lines(ascent - rise, n);
+        // quirk: HeldBoxRoom::RoomBelow (src/quirks.rs)
+        return rise + times_lines(ascent - rise, n) + room - times_lines(room, n);
     }
     let above_extra = || {
         let height = times_lines(ascent + descent - rise, n) + rise;

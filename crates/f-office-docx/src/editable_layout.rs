@@ -25,7 +25,7 @@ use crate::layout::{
 };
 use crate::parts::{self, Reading};
 use crate::pass_loop::{PassDecision, PassLoop};
-use crate::text::{Shaper, ShaperSettings};
+use crate::text::Shaper;
 use crate::text_blocks::TextBlock;
 use crate::text_map::{TextMap, turned_apart};
 use crate::web_settings::{HtmlDivs, HtmlDivsCache};
@@ -436,7 +436,7 @@ impl EditableLayoutEngine {
                 &self.parsed.sections,
                 (&self.parsed.notes, &self.parsed.endnotes),
             ),
-            crate::layout::break_texts(&self.parsed.quirks),
+            crate::layout::text_rules(&self.parsed.quirks),
             &[],
             Vec::new(),
         );
@@ -814,8 +814,9 @@ impl EditableLayoutEngine {
         let body = &self.parsed.body.blocks;
         let before =
             text_addresses::paragraphs_and_tables(body.get(..blocks.start).unwrap_or_default());
+        let notes = (&*self.parsed.notes, &*self.parsed.endnotes);
         let (paragraphs, open) =
-            text_addresses::body_paragraphs(body.get(blocks).unwrap_or_default(), before);
+            text_addresses::body_paragraphs(body.get(blocks).unwrap_or_default(), before, notes);
         self.text_map.upsert_paragraphs(paragraphs);
         open
     }
@@ -1109,6 +1110,18 @@ impl EditableLayoutEngine {
         self.try_fast_update(block_idx, (fonts, art))
     }
 
+    /// An earlier pass that holds only the page moves of the kept earlier pass, from the page
+    /// `first` on, for a layout of one block whose first page is the page `first`: a block on a
+    /// centered or bottom-aligned page is laid out at the page's move, as the last pass of the
+    /// whole layout laid it out.
+    fn page_moves_from(&self, first: usize) -> EarlierPass {
+        EarlierPass {
+            page_moves: (self.kept_earlier.as_ref())
+                .map_or_default(|kept| kept.page_moves.seen_from_page(first)),
+            ..EarlierPass::default()
+        }
+    }
+
     fn try_fast_update(
         &mut self,
         block_idx: usize,
@@ -1138,9 +1151,10 @@ impl EditableLayoutEngine {
         }
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
         let check_earlier_tab = self.doc_flags.table_decimal_tabs;
+        let earlier = self.page_moves_from(slot.start_page);
         let (effective, _, fast) = self.with_layout(
             (fonts, art),
-            EarlierPass::default(),
+            earlier,
             |parsed, ckpts, recorded_notes, _, layout| {
                 let Some(Block::Paragraph(para)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
@@ -1194,10 +1208,9 @@ impl EditableLayoutEngine {
     ) -> Result<IncrementalEditUpdate, FastPathBailout> {
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
         let check_earlier_tab = self.doc_flags.table_decimal_tabs;
-        let (effective, _, fast) = self.with_layout(
-            (fonts, art),
-            EarlierPass::default(),
-            |parsed, ckpts, _, _, layout| {
+        let earlier = self.page_moves_from(slot.start_page);
+        let (effective, _, fast) =
+            self.with_layout((fonts, art), earlier, |parsed, ckpts, _, _, layout| {
                 let Some(Block::Paragraph(para)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
                 };
@@ -1210,8 +1223,7 @@ impl EditableLayoutEngine {
                         pause_after_page,
                     ),
                 )
-            },
-        );
+            });
         let fast = fast?;
         // Only check line boxes on the first page when an earlier block may keep this paragraph
         // attached via `w:keepNext`; untouched pages keep identical line boxes automatically.
@@ -1735,6 +1747,13 @@ impl EditableLayoutEngine {
             if !whole.is_empty() {
                 return Err(whole);
             }
+            // A reflow that changed the room of a centered or bottom-aligned page laid the page
+            // out at its old move: it runs again at the new one, as a pass after it would.
+            if attempt < 2 && earlier.page_moves.differ_on(&reflow.page_moves) {
+                earlier.page_moves.take_laid(&reflow.page_moves);
+                attempt += 1;
+                continue;
+            }
             return Ok((effective, drawn_pages, reflow));
         }
     }
@@ -1758,6 +1777,43 @@ impl EditableLayoutEngine {
                 .unwrap_or_default()
                 .iter()
                 .any(crate::layout::shadow::page_has_effect_picture)
+    }
+
+    /// Keeps in the kept earlier pass what the reflow from page `start_page` found for the next
+    /// reflows: its page moves in place of those of the old pages that it laid out again, and
+    /// `later_anchors`, the later anchors that it updated, if any.
+    fn keep_reflow_finds(
+        &mut self,
+        start_page: usize,
+        reflow: &crate::layout::ReflowResult,
+        later_anchors: Option<crate::layout::LaterAnchors>,
+    ) {
+        match &mut self.kept_earlier {
+            Some(kept) => {
+                kept.page_moves
+                    .splice(start_page, reflow.converged_old_page, &reflow.page_moves);
+            }
+            None if !reflow.page_moves.is_empty() => {
+                let mut page_moves = crate::layout::PageMoves::default();
+                page_moves.splice(start_page, reflow.converged_old_page, &reflow.page_moves);
+                self.kept_earlier = Some(EarlierPass {
+                    page_moves,
+                    ..EarlierPass::default()
+                });
+            }
+            None => {}
+        }
+        let Some(later_anchors) = later_anchors else {
+            return;
+        };
+        if let Some(kept) = &mut self.kept_earlier {
+            kept.later_anchors = later_anchors;
+        } else if !later_anchors.is_empty() {
+            self.kept_earlier = Some(EarlierPass {
+                later_anchors,
+                ..EarlierPass::default()
+            });
+        }
     }
 
     /// Lays out the body again from `start`, the reflow start of page `start_page`, after the
@@ -1805,19 +1861,16 @@ impl EditableLayoutEngine {
                     .run_full_layout(ReflowReason::CheckpointsDisabled(whole), (fonts, art));
             }
         };
-        if self.tail_effect_trim_changed(&reflow) {
+        if self.tail_effect_trim_changed(&reflow)
+            || earlier.page_moves.differ_on(&reflow.page_moves)
+        {
             return self.run_full_layout(ReflowReason::Checkpoint, (fonts, art));
         }
-        if later_anchors_updated {
-            if let Some(kept) = &mut self.kept_earlier {
-                kept.later_anchors = earlier.later_anchors;
-            } else if !earlier.later_anchors.is_empty() {
-                self.kept_earlier = Some(EarlierPass {
-                    later_anchors: earlier.later_anchors,
-                    ..EarlierPass::default()
-                });
-            }
-        }
+        self.keep_reflow_finds(
+            start_page,
+            &reflow,
+            later_anchors_updated.then_some(earlier.later_anchors),
+        );
         let reflowed_pages = drawn_pages.len();
         let converged_early = reflow.converged_old_page.is_some() && reflow.paused.is_none();
         let waiting = self.waiting_paragraphs(reflow.paused.as_ref(), reflow.converged_place);
@@ -1841,6 +1894,7 @@ impl EditableLayoutEngine {
             reflow.slots,
             reflow.checkpoints,
             reflow.converged_old_page,
+            reflow.converged_section,
             reflow.converged_place.map(FlowPlace::first_whole_block),
             reflow.ended_from,
         );
@@ -1974,6 +2028,7 @@ impl EditableLayoutEngine {
         touched_slots: Vec<(usize, Option<ParagraphSlot>)>,
         new_checkpoints: Vec<PageCheckpoint>,
         converged_old_page: Option<usize>,
+        converged_section: Option<(usize, usize, i64)>,
         converged_block_idx: Option<usize>,
         ended_from: Option<usize>,
     ) -> (isize, isize) {
@@ -2027,6 +2082,7 @@ impl EditableLayoutEngine {
             start_page,
             old_page_end,
             new_checkpoints,
+            converged_section,
             (block_delta, page_delta, line_delta),
         );
         self.rebuild_slots_after_reflow(
@@ -2048,6 +2104,7 @@ impl EditableLayoutEngine {
         start_page: usize,
         old_page_end: usize,
         new_checkpoints: Vec<PageCheckpoint>,
+        converged_section: Option<(usize, usize, i64)>,
         (block_delta, page_delta, line_delta): (isize, isize, isize),
     ) {
         let tail = start_page + new_checkpoints.len();
@@ -2057,8 +2114,14 @@ impl EditableLayoutEngine {
             blocks: block_delta,
             lines: line_delta,
             section_pages: 0,
+            number_start: 0,
         };
         self.checkpoints.shift_from(tail, moved);
+        if let Some(conv) = converged_section
+            && self.shift_converged_section(tail, old_page_end, page_delta, conv)
+        {
+            return;
+        }
         if page_delta != 0 {
             // The first pages of the sections never go back from one page to the next.
             let first_moved =
@@ -2072,7 +2135,141 @@ impl EditableLayoutEngine {
                 ..CheckpointMove::default()
             };
             self.checkpoints.shift_from(first_moved, moved);
+            let delta = i64::try_from(page_delta).unwrap_or(0);
+            let _ = self.shift_continuing_number_starts(first_moved, delta);
         }
+    }
+
+    /// When reflow converged inside `conv_sec` with an updated `live_sfp`/`live_ns`, shifts the
+    /// remaining pages of that section and any following continuing-numbering sections, marking
+    /// affected page stamps stale. Returns `true` when the converged tail belonged to `conv_sec`.
+    fn shift_converged_section(
+        &mut self,
+        tail: usize,
+        old_page_end: usize,
+        page_delta: isize,
+        (conv_sec, live_sfp, live_ns): (usize, usize, i64),
+    ) -> bool {
+        let Some(old_tail) = self.checkpoints.get(tail) else {
+            return false;
+        };
+        if old_tail.stored().section_index() != conv_sec {
+            return false;
+        }
+        let old_sfp = old_tail.section_first_page();
+        let old_ns = old_tail.number_start();
+        let sec_page_delta =
+            isize::try_from(live_sfp).unwrap_or(0) - isize::try_from(old_sfp).unwrap_or(0);
+        let sec_num_delta = live_ns.wrapping_sub(old_ns);
+        let old_num = old_ns.wrapping_add(f_office_units::count_factor(
+            old_page_end.saturating_sub(old_sfp),
+        ));
+        let live_num =
+            live_ns.wrapping_add(f_office_units::count_factor(tail.saturating_sub(live_sfp)));
+        let later_num_delta = live_num.wrapping_sub(old_num);
+        let later_start =
+            self.checkpoints
+                .partition_point_in(tail..self.checkpoints.len(), |ckpt| {
+                    work::count(Counter::CheckpointsInspected, 1);
+                    ckpt.stored().section_index() == conv_sec
+                });
+        self.shift_section_tail(tail, later_start, sec_page_delta, sec_num_delta);
+        if page_delta != 0 && later_start < self.checkpoints.len() {
+            self.checkpoints.shift_from(
+                later_start,
+                CheckpointMove {
+                    section_pages: page_delta,
+                    ..CheckpointMove::default()
+                },
+            );
+        }
+        if later_num_delta != 0 {
+            let stop_page = self.shift_continuing_number_starts(later_start, later_num_delta);
+            let stamp_end = if stop_page == self.checkpoints.len() {
+                self.stamps.len()
+            } else {
+                stop_page
+            };
+            self.mark_stamps_stale(later_start..stamp_end);
+        }
+        true
+    }
+
+    /// Shifts `section_first_page` and `number_start` for the slice `tail..later_start` of a
+    /// converged section and marks its page stamps stale.
+    fn shift_section_tail(
+        &mut self,
+        tail: usize,
+        later_start: usize,
+        sec_page_delta: isize,
+        sec_num_delta: i64,
+    ) {
+        if (sec_page_delta == 0 && sec_num_delta == 0) || later_start <= tail {
+            return;
+        }
+        let delta = CheckpointMove {
+            section_pages: sec_page_delta,
+            number_start: sec_num_delta,
+            ..CheckpointMove::default()
+        };
+        self.checkpoints.shift_from(tail, delta);
+        if later_start < self.checkpoints.len() {
+            self.checkpoints.shift_from(later_start, -delta);
+        }
+        self.mark_stamps_stale(tail..later_start);
+    }
+
+    fn mark_stamps_stale(&mut self, range: std::ops::Range<usize>) {
+        for stamp in self.stamps.get_mut(range).into_iter().flatten() {
+            *stamp = PageStamp::STALE;
+        }
+    }
+
+    /// Shifts `number_start` by `delta` for checkpoints from `first_moved` up to the first later
+    /// section that restarts page numbering (`restarts_numbers`), returning the exclusive end page.
+    fn shift_continuing_number_starts(&mut self, first_moved: usize, delta: i64) -> usize {
+        let Some(first_section) = self
+            .checkpoints
+            .get(first_moved)
+            .map(|ckpt| ckpt.stored().section_index())
+        else {
+            return first_moved;
+        };
+        let stop_section = (first_section..self.parsed.sections.count()).find(|&idx| {
+            self.parsed
+                .sections
+                .get(idx)
+                .is_some_and(|sec| sec.restarts_numbers)
+        });
+        let stop_page = match stop_section {
+            Some(sec) => {
+                self.checkpoints
+                    .partition_point_in(first_moved..self.checkpoints.len(), |ckpt| {
+                        work::count(Counter::CheckpointsInspected, 1);
+                        ckpt.stored().section_index() < sec
+                    })
+            }
+            None => self.checkpoints.len(),
+        };
+        if stop_page > first_moved {
+            self.checkpoints.shift_from(
+                first_moved,
+                CheckpointMove {
+                    number_start: delta,
+                    ..CheckpointMove::default()
+                },
+            );
+            if stop_page < self.checkpoints.len() {
+                self.checkpoints.shift_from(
+                    stop_page,
+                    CheckpointMove {
+                        number_start: -delta,
+                        ..CheckpointMove::default()
+                    },
+                );
+            }
+        }
+        stop_page
     }
 
     fn rebuild_slots_after_reflow(
@@ -2214,7 +2411,7 @@ impl EditableLayoutEngine {
         );
         let text_map = TextMap::new(
             story_paragraphs,
-            crate::layout::break_texts(&self.parsed.quirks),
+            crate::layout::text_rules(&self.parsed.quirks),
             &upright,
             turned,
         );
@@ -2281,7 +2478,7 @@ impl EditableLayoutEngine {
         );
         let context = self.build_context(&html_divs, art, earlier);
         let stories = context.for_stories();
-        let shaper_settings = self.shaper_settings();
+        let shaper_settings = self.parsed.shaper_settings(&self.profile);
         let shaper = Shaper::new(
             &font_choice,
             &self.parsed.theme,
@@ -2323,6 +2520,7 @@ impl EditableLayoutEngine {
             file_name: parsed.file_name.as_deref(),
             properties: std::sync::Arc::clone(&parsed.properties),
             zone_minutes: parsed.zone_minutes,
+            decimal_mark: parsed.decimal_mark,
             screen: parsed.screen,
             earlier,
             balloon_label: parsed.balloon_label,
@@ -2332,16 +2530,6 @@ impl EditableLayoutEngine {
             proofing_languages: parsed.proofing_languages.as_deref(),
             hyphenation_patterns: &parsed.hyphenation_patterns,
         }
-    }
-
-    fn shaper_settings(&self) -> ShaperSettings {
-        ShaperSettings::of(
-            &self.parsed.settings,
-            &self.parsed.quirks,
-            self.parsed.device.dot_size(),
-        )
-        .with_sea_line_break(self.profile.sea_line_break())
-        .with_template_run_defaults(self.parsed.styles.template_run_defaults())
     }
 }
 
@@ -2517,9 +2705,38 @@ fn headers_or_footers_any_content(parsed: &ParsedDocx, pred: &impl Fn(&Content) 
     header_and_footer_blocks(parsed).any(|blocks| blocks_any_content(blocks, pred))
 }
 
+fn content_any(content: &Content, pred: &impl Fn(&Content) -> bool) -> bool {
+    if pred(content) {
+        return true;
+    }
+    match content {
+        Content::If(field) => field.parts.iter().any(|part| match part {
+            crate::body::CodePart::Field(nested) => content_any(nested, pred),
+            crate::body::CodePart::Text(_) => false,
+        }),
+        Content::Floating(drawing) => floating_any_content(drawing, pred),
+        Content::Drawing(inline) => floating_any_content(&inline.shape, pred),
+        _ => false,
+    }
+}
+
+fn floating_any_content(
+    drawing: &crate::floating::Floating,
+    pred: &impl Fn(&Content) -> bool,
+) -> bool {
+    blocks_any_content(&drawing.blocks, pred)
+        || drawing
+            .parts
+            .iter()
+            .any(|(_, _, part)| floating_any_content(part, pred))
+}
+
 fn blocks_any_content(blocks: &[Block], pred: &impl Fn(&Content) -> bool) -> bool {
     blocks.iter().any(|block| match block {
-        Block::Paragraph(p) => p.runs.iter().any(|r| r.content.iter().any(pred)),
+        Block::Paragraph(p) => p
+            .runs
+            .iter()
+            .any(|r| r.content.iter().any(|c| content_any(c, pred))),
         Block::Table(t) => t.rows.iter().any(|row| {
             row.cells
                 .iter()

@@ -395,7 +395,7 @@ impl Layout<'_> {
         }
         // A table of the body is held by no row.
         self.end_row_flow(None);
-        self.end_rows(&shape, frame.outer_table_number);
+        self.end_rows(&shape, &merges, frame.outer_table_number);
         self.end_table(
             table,
             &shape,

@@ -30,6 +30,7 @@ fn clusters(spans: &[(u32, u32, i64)], left: i64) -> Vec<TextCluster> {
                 end,
                 left: pt(x),
                 right: pt(x + width),
+                link: (pt(x), pt(x + width)),
             };
             x += width;
             cluster
@@ -63,6 +64,7 @@ pub(crate) fn line(
         end: spans.iter().map(|span| span.1).max().unwrap_or(0),
         top: pt(top),
         height: pt(10),
+        link_top: pt(top),
         baseline: pt(8),
         left: pt(left),
         column: (pt(left), pt(left + 200)),

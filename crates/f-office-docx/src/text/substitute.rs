@@ -89,7 +89,7 @@ impl ByClass {
 }
 
 /// The table of substitute faces of the target that chooses them by block.
-const ROWS: [Row; 10] = [
+const ROWS: [Row; 11] = [
     // Hangul syllables, jamo and compatibility jamo.
     Row {
         blocks: &[
@@ -131,6 +131,12 @@ const ROWS: [Row; 10] = [
     // The circled numbers 1 to 20.
     Row {
         blocks: &[('\u{2460}', '\u{2473}')],
+        own: &[],
+        by_class: ByClass::all("Cambria Math"),
+    },
+    // Mathematical Alphanumeric Symbols.
+    Row {
+        blocks: &[('\u{1D400}', '\u{1D7FF}')],
         own: &[],
         by_class: ByClass::all("Cambria Math"),
     },
@@ -284,14 +290,15 @@ pub(super) fn kept_in_form_text(ch: char) -> bool {
 }
 
 /// Whether `ch` stays out of the groups: white space other than the line and paragraph
-/// separators and the [`FIXED_SPACES`], a control or format character, which draw no glyph of
-/// their own, or a character of the private use area.
+/// separators and the [`FIXED_SPACES`], a control character, a default-ignorable character
+/// that takes no face of its own, or a character of the private use area. The invisible
+/// operators and the other characters of U+2060..=U+206F take the faces of their group.
 fn left_alone(ch: char) -> bool {
     (ch.is_whitespace()
         && !matches!(ch, '\u{2028}' | '\u{2029}')
         && !(FIXED_SPACES.0..=FIXED_SPACES.1).contains(&ch))
         || ch.is_control()
-        || matches!(ch, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}')
+        || super::script::takes_no_face(ch)
         || ('\u{E000}'..='\u{F8FF}').contains(&ch)
 }
 
@@ -430,6 +437,7 @@ mod tests {
         );
         assert_eq!(take("Georgia", ROMAN, 'क').as_deref(), Some("Nirmala UI"));
         assert_eq!(take("Georgia", ROMAN, '①').as_deref(), Some("Cambria Math"));
+        assert_eq!(take("Arial", SANS, '𝑎').as_deref(), Some("Cambria Math"));
         assert_eq!(
             take("Georgia", ROMAN, 'ก').as_deref(),
             Some("Leelawadee UI")
@@ -525,6 +533,20 @@ mod tests {
     }
 
     #[test]
+    fn the_invisible_operators_and_isolates_take_the_steps_of_their_group() {
+        for ch in [
+            '\u{2060}', '\u{2061}', '\u{2064}', '\u{2066}', '\u{2069}', '\u{206F}',
+        ] {
+            assert_eq!(
+                steps("Aptos", SANS, ch),
+                ["Cambria Math", "MS Gothic", "Segoe UI Symbol"],
+                "U+{:04X}",
+                u32::from(ch)
+            );
+        }
+    }
+
+    #[test]
     fn spaces_controls_private_use_and_pictorial_faces_stay_out_of_the_groups() {
         assert_eq!(take("Arial Narrow", SANS, '\u{2009}'), None);
         assert_eq!(take("Arial Narrow", SANS, '\u{200C}'), None);
@@ -536,6 +558,13 @@ mod tests {
         let east_asian_slot =
             substitutes(("SimSun", Some(classified(ROMAN, true))), '\u{2010}', false);
         assert_eq!(east_asian_slot.len(), 0);
+    }
+
+    #[test]
+    fn the_default_ignorables_that_take_no_face_stay_out_of_the_groups() {
+        for ch in ['\u{202A}', '\u{FEFF}', '\u{FE00}', '\u{E0100}', '\u{180B}'] {
+            assert_eq!(take("Aptos", SANS, ch), None, "U+{:04X}", u32::from(ch));
+        }
     }
 
     #[test]

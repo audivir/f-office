@@ -375,6 +375,7 @@ impl Fonts for Named {
                 hhea_ascender: 800,
                 hhea_descender: -200,
                 hhea_line_gap: 0,
+                typo_line_gap: 0,
                 descent: 200,
                 underline_position: -100,
                 underline_thickness: 50,
@@ -389,6 +390,7 @@ impl Fonts for Named {
                 east_asian: false,
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: false,
             synthetic_italic: false,
@@ -1523,6 +1525,76 @@ fn warns_of_the_outlines_colors_and_effects_that_it_does_not_draw_and_holds_no_t
         (skipped(Drawing::Picture, DOCUMENT, Reason::Unlinked), 2),
     ];
     assert_warnings_hold_no_text(&warnings, &want);
+}
+
+#[test]
+fn isometric_three_d_projects_solid_with_text_decos_and_keeps_unsupported_shapes_flat() {
+    use f_office_drawingml::Feature;
+    use f_office_paint::Item;
+
+    const RECT: &str = r#"<a:prstGeom prst="rect"/>"#;
+    const ISO: &str = r#"<a:scene3d><a:camera prst="isometricTopUp"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d extrusionH="127000"/>"#;
+    let solid = r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>"#;
+    let line = r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#;
+    let grad = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="4472C4"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFE699"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="1"/></a:gradFill>"#;
+    let count_three_d = |warnings: &[(Warning, u32)]| -> u32 {
+        warnings
+            .iter()
+            .filter_map(|(w, n)| match w {
+                Warning::DrawingMl {
+                    warning:
+                        DrawingMlWarning::FeatureNotSupported {
+                            feature: Feature::ThreeD,
+                        },
+                    ..
+                } => Some(*n),
+                _ => None,
+            })
+            .sum()
+    };
+
+    // Solid fill with underline/strike/highlight projects body (Image) and text (Path, no flat
+    // Glyphs) with zero Feature::ThreeD warnings.
+    let deco_box = anchored(&format!(
+        r#"<wps:wsp xmlns:wps="{WPS}"><wps:spPr>{RECT}{solid}{ISO}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:rPr><w:u w:val="single"/><w:strike/><w:highlight w:val="yellow"/></w:rPr><w:t>OK</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#
+    ));
+    let (list, warnings) = laid_out(&deco_box, "");
+    assert_eq!(count_three_d(&warnings), 0, "warnings={warnings:?}");
+    let page = list.pages()[0].items();
+    assert!(page.iter().any(|i| matches!(i, Item::Image(_))));
+    assert!(
+        page.iter().any(|i| matches!(i, Item::Path(_)))
+            || page.iter().any(|i| matches!(i, Item::Group(_)))
+    );
+
+    // Unsupported shapes (outline, no-fill+outline, gradient, rotation) stay flat as a whole
+    // (no 3-D Image item) and emit exactly one Feature::ThreeD warning each.
+    let rot_box = anchored(&format!(
+        r#"<wps:wsp xmlns:wps="{WPS}"><wps:spPr><a:xfrm rot="1800000"><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm>{RECT}{solid}{ISO}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>ROT</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#
+    ));
+    for (label, xml) in [
+        (
+            "fill+outline",
+            shape_with(&format!("{RECT}{solid}{line}{ISO}")),
+        ),
+        ("nofill+outline", shape_with(&format!("{RECT}{line}{ISO}"))),
+        ("gradient", shape_with(&format!("{RECT}{grad}{ISO}"))),
+        ("rotated", rot_box),
+    ] {
+        let (list, warnings) = laid_out(&xml, "");
+        assert_eq!(
+            count_three_d(&warnings),
+            1,
+            "{label}: warnings={warnings:?}"
+        );
+        assert!(
+            !list.pages()[0]
+                .items()
+                .iter()
+                .any(|i| matches!(i, Item::Image(_))),
+            "{label}: unexpected 3-D image item"
+        );
+    }
 }
 
 /// The warnings of laying out a document with `body` and a theme whose format scheme holds

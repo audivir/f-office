@@ -21,12 +21,20 @@ mod tests;
 /// painted.
 const MOST_STOPS: usize = 256;
 
+/// The most mirrored tiles expanded for a tiled linear gradient, bounding allocations for
+/// nearly-zero `a:tileRect` dimensions.
+const MAX_GRADIENT_TILES: i128 = 64;
+
 /// The fewest stops of a gradient that F-Office paints.
 const FEWEST_STOPS: usize = 2;
 
 /// The largest size of a component of an axis direction in [`LinearGradient::axis`], so that
 /// its products with lengths and with itself fit in an `i128`.
 const DIRECTION_BITS: u32 = 31;
+
+/// Boxed `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units, keeping `LinearGradient`
+/// compact.
+type TileRect = Box<[i64; 4]>;
 
 /// A gradient fill with a linear shade (`a:gradFill` with `a:lin`, or with no shade element on
 /// a shape) that F-Office paints as Word does, between the colors of its stops along an axis at
@@ -46,6 +54,10 @@ pub struct LinearGradient {
     scaled: bool,
     /// Whether the gradient rotates and flips with its shape (`rotWithShape`, true by default).
     rot_with_shape: bool,
+    /// Optional non-zero `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units for
+    /// mirrored linear tiling on shapes (boxed to keep `LinearGradient` compact). Always `None`
+    /// from [`Self::read`].
+    tile_rect: Option<TileRect>,
 }
 
 impl LinearGradient {
@@ -65,7 +77,18 @@ impl LinearGradient {
             angle,
             scaled,
             rot_with_shape,
+            tile_rect: None,
         })
+    }
+
+    /// The gradient run the other way: its colors from the axis' end to its start.
+    #[must_use]
+    pub fn reversed(mut self) -> Self {
+        self.stops.reverse();
+        for (place, _) in &mut self.stops {
+            *place = DRAWING_WHOLE - *place;
+        }
+        self
     }
 
     /// Reads a Word 2010 text gradient fill (`w14:gradFill`, [MS-DOCX] 2.6.1), where elements
@@ -106,12 +129,41 @@ impl LinearGradient {
             angle,
             scaled,
             rot_with_shape: true,
+            tile_rect: None,
         })
     }
 
     /// The `(angle, scaled, rot_with_shape)` parameters of this linear gradient.
     pub(crate) const fn linear_params(&self) -> (i64, bool, bool) {
         (self.angle, self.scaled, self.rot_with_shape)
+    }
+
+    /// Resolves this linear gradient's `(axis, stops)` across `corners` against `scheme`,
+    /// expanding mirrored tiles when `tile_rect` is set.
+    pub(crate) fn resolve_in_corners(
+        &self,
+        corners: (Point, Point),
+        scheme: &SchemeColors,
+    ) -> Option<((Point, Point), Vec<GradientStop>)> {
+        let Some(tile) = self.tile_rect.as_deref().copied() else {
+            return Some((self.axis(corners)?, self.resolve_stops(scheme)?));
+        };
+        let colors = self
+            .stops
+            .iter()
+            .map(|(place, color)| Some((*place, color.resolve(scheme)?.0)))
+            .collect::<Option<Vec<_>>>()?;
+        let base: Vec<GradientStop> = match two_colors(&colors) {
+            Some(colors) => curve_direct_stops(&colors)
+                .into_iter()
+                .map(|(place, [r, g, b, _])| GradientStop::new(place, Rgb { r, g, b }))
+                .collect(),
+            None => colors
+                .iter()
+                .map(|&(place, rgb)| Some(GradientStop::new(u32::try_from(place * 10).ok()?, rgb)))
+                .collect::<Option<Vec<_>>>()?,
+        };
+        tile_linear_axis(tile, (self.angle, self.scaled), corners, &base)
     }
 
     /// Resolves the gradient's stops against `scheme`, expanding a two-color gradient along
@@ -239,7 +291,166 @@ pub(crate) fn linear_axis(
             y: Length::from_units(i64::try_from(rounded(y, 2)).ok()?),
         })
     };
-    Some((point(x - along, y - onto)?, point(x + along, y + onto)?))
+    let (start, end) = (point(x - along, y - onto)?, point(x + along, y + onto)?);
+    Some((start, end))
+}
+
+/// Projects `corners` onto the single-tile gradient axis from `tile_rect` and expands stops
+/// across the mirror-reflected tiles covering the box, as Word for Windows does. Returns `None`
+/// for degenerate tiles or when more than `MAX_GRADIENT_TILES` tiles would be needed.
+fn tile_linear_axis(
+    tile: [i64; 4],
+    (angle, scaled): (i64, bool),
+    corners: (Point, Point),
+    base_stops: &[GradientStop],
+) -> Option<((Point, Point), Vec<GradientStop>)> {
+    let tile_corners = tile_box(corners, tile)?;
+    let (s0, e0) = linear_axis(angle, scaled, tile_corners)?;
+    let (k_min, k_max, delta) = tile_span(corners, (s0, e0))?;
+    let axis = (
+        shift_point(s0, delta, k_min)?,
+        shift_point(s0, delta, k_max + 1)?,
+    );
+    let stops = expanded_tile_stops(k_min, k_max, base_stops)?;
+    Some((axis, stops))
+}
+
+/// Applies `<a:tileRect>` insets `[l, t, r, b]` (in `DRAWING_WHOLE` units) to `frame` edges.
+pub(crate) fn tile_box_edges(frame: Edges<Length>, tile: [i64; 4]) -> Option<Edges<Length>> {
+    let (tl, br) = tile_box(
+        (
+            Point {
+                x: frame.left,
+                y: frame.top,
+            },
+            Point {
+                x: frame.right,
+                y: frame.bottom,
+            },
+        ),
+        tile,
+    )?;
+    if br.x <= tl.x || br.y <= tl.y {
+        return None;
+    }
+    Some(Edges {
+        left: tl.x,
+        top: tl.y,
+        right: br.x,
+        bottom: br.y,
+    })
+}
+
+/// Applies `<a:tileRect>` insets `[l, t, r, b]` (in `DRAWING_WHOLE` units) to `corners`.
+fn tile_box((top_left, bottom_right): (Point, Point), tile: [i64; 4]) -> Option<(Point, Point)> {
+    let width = i128::from((bottom_right.x - top_left.x).units());
+    let height = i128::from((bottom_right.y - top_left.y).units());
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let whole = i128::from(DRAWING_WHOLE);
+    let edge = |origin: Length, span: i128, inset: i64, end: bool| -> Option<Length> {
+        let delta = rounded(span.checked_mul(i128::from(inset))?, whole);
+        let value = i128::from(origin.units()).checked_add(if end { -delta } else { delta })?;
+        Some(Length::from_units(i64::try_from(value).ok()?))
+    };
+    let tile_tl = Point {
+        x: edge(top_left.x, width, tile[0], false)?,
+        y: edge(top_left.y, height, tile[1], false)?,
+    };
+    let tile_br = Point {
+        x: edge(bottom_right.x, width, tile[2], true)?,
+        y: edge(bottom_right.y, height, tile[3], true)?,
+    };
+    (tile_br.x > tile_tl.x && tile_br.y > tile_tl.y).then_some((tile_tl, tile_br))
+}
+
+/// Returns `(k_min, k_max, (dx, dy))` for the integer range of tiles covering all four box corners.
+fn tile_span(
+    (top_left, bottom_right): (Point, Point),
+    (s0, e0): (Point, Point),
+) -> Option<(i128, i128, (i128, i128))> {
+    let dx = i128::from((e0.x - s0.x).units());
+    let dy = i128::from((e0.y - s0.y).units());
+    let dd = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+    if dd == 0 {
+        return None;
+    }
+    let (mut u_min, mut u_max) = (i128::MAX, i128::MIN);
+    for cx in [top_left.x, bottom_right.x] {
+        for cy in [top_left.y, bottom_right.y] {
+            let ux = i128::from((cx - s0.x).units());
+            let uy = i128::from((cy - s0.y).units());
+            let u = ux.checked_mul(dx)?.checked_add(uy.checked_mul(dy)?)?;
+            u_min = u_min.min(u);
+            u_max = u_max.max(u);
+        }
+    }
+    if u_max <= u_min {
+        return None;
+    }
+    let (k_min, k_max) = (u_min.div_euclid(dd), (u_max - 1).div_euclid(dd));
+    let count = k_max.checked_sub(k_min)?.checked_add(1)?;
+    (count > 0 && count <= MAX_GRADIENT_TILES).then_some((k_min, k_max, (dx, dy)))
+}
+
+fn shift_point(base: Point, (dx, dy): (i128, i128), k: i128) -> Option<Point> {
+    let x = i128::from(base.x.units()).checked_add(k.checked_mul(dx)?)?;
+    let y = i128::from(base.y.units()).checked_add(k.checked_mul(dy)?)?;
+    Some(Point {
+        x: Length::from_units(i64::try_from(x).ok()?),
+        y: Length::from_units(i64::try_from(y).ok()?),
+    })
+}
+
+/// Repeats `base_stops` across tiles `k_min..=k_max`, mirroring odd-indexed tiles.
+fn expanded_tile_stops(
+    k_min: i128,
+    k_max: i128,
+    base_stops: &[GradientStop],
+) -> Option<Vec<GradientStop>> {
+    let count = k_max.checked_sub(k_min)?.checked_add(1)?;
+    let end = i128::from(GradientStop::END);
+    let denom = count.checked_mul(end)?;
+    let mut stops = Vec::with_capacity(usize::try_from(count).ok()? * base_stops.len());
+    for k in k_min..=k_max {
+        push_tile_stops(
+            &mut stops,
+            base_stops,
+            k - k_min,
+            k.rem_euclid(2) == 1,
+            denom,
+        )?;
+    }
+    Some(stops)
+}
+
+fn push_tile_stops(
+    out: &mut Vec<GradientStop>,
+    base_stops: &[GradientStop],
+    tile_idx: i128,
+    mirrored: bool,
+    denom: i128,
+) -> Option<()> {
+    let end = i128::from(GradientStop::END);
+    for i in 0..base_stops.len() {
+        let stop = base_stops.get(if mirrored {
+            base_stops.len() - 1 - i
+        } else {
+            i
+        })?;
+        let local = if mirrored {
+            end - i128::from(stop.place)
+        } else {
+            i128::from(stop.place)
+        };
+        let place = rounded((tile_idx * end + local).checked_mul(end)?, denom);
+        out.push(GradientStop::new(
+            u32::try_from(place.clamp(0, end)).ok()?,
+            stop.color,
+        ));
+    }
+    Some(())
 }
 
 /// The path geometry of a DrawingML `<a:path path="...">` gradient fill.
@@ -272,6 +483,9 @@ pub(crate) struct EffectGradient {
     stops: Vec<(i64, DrawColor)>,
     kind: EffectGradientKind,
     rot_with_shape: bool,
+    /// Optional `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units for radial circle
+    /// gradients (`path="circle"`).
+    tile_rect: Option<TileRect>,
 }
 
 impl EffectGradient {
@@ -283,6 +497,11 @@ impl EffectGradient {
     /// Whether the gradient rotates and flips with its shape (`rotWithShape`).
     pub(crate) const fn rot_with_shape(&self) -> bool {
         self.rot_with_shape
+    }
+
+    /// Optional `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units.
+    pub(crate) fn tile_rect(&self) -> Option<[i64; 4]> {
+        self.tile_rect.as_deref().copied()
     }
 
     /// Resolves the gradient's stops into `(place_millionths, [r, g, b, a])` entries against
@@ -339,7 +558,7 @@ impl ShapeFillGradient {
         fill: NodeId,
         warnings: &mut Warnings<Warning>,
     ) -> Option<Self> {
-        let (kind, rot_with_shape) = read_shape_head(doc, fill, warnings)?;
+        let (kind, rot_with_shape, tile_rect) = read_shape_head(doc, fill, warnings)?;
         let stops = read_stops(doc, fill, false, warnings)?;
         match kind {
             EffectGradientKind::Linear { angle, scaled }
@@ -350,13 +569,26 @@ impl ShapeFillGradient {
                     angle,
                     scaled,
                     rot_with_shape,
+                    tile_rect,
                 }))
             }
-            kind => Some(Self::Effect(EffectGradient {
-                stops,
-                kind,
-                rot_with_shape,
-            })),
+            kind if tile_rect.is_none()
+                || matches!(
+                    kind,
+                    EffectGradientKind::Path {
+                        kind: PathGradientKind::Circle,
+                        ..
+                    }
+                ) =>
+            {
+                Some(Self::Effect(EffectGradient {
+                    stops,
+                    kind,
+                    rot_with_shape,
+                    tile_rect,
+                }))
+            }
+            _ => None,
         }
     }
 
@@ -377,12 +609,14 @@ impl ShapeFillGradient {
                 angle,
                 scaled,
                 rot_with_shape,
+                tile_rect: None,
             }))
         } else {
             Some(Self::Effect(EffectGradient {
                 stops,
                 kind: EffectGradientKind::Linear { angle, scaled },
                 rot_with_shape,
+                tile_rect: None,
             }))
         }
     }
@@ -403,6 +637,7 @@ impl ShapeFillGradient {
                 focus,
             },
             rot_with_shape,
+            tile_rect: None,
         }))
     }
 
@@ -607,7 +842,105 @@ fn read_linear_head(
     if doc.child(fill, A, "path").is_some() || !whole_tile(doc, fill) {
         return None;
     }
-    let (angle, scaled) = match doc.child(fill, A, "lin") {
+    let (angle, scaled) = read_linear_shade(doc, fill, allow_omitted_lin, warnings)?;
+    let rot_with_shape = doc
+        .attribute(fill, None, "rotWithShape")
+        .is_none_or(crate::boolean);
+    Some((angle, scaled, rot_with_shape))
+}
+
+/// Reads a shape `a:gradFill`'s shade kind (`a:path` or `a:lin` / omitted), `rotWithShape`,
+/// and any non-zero `<a:tileRect>` insets (for opaque linear shades).
+fn read_shape_head(
+    doc: &Document,
+    fill: NodeId,
+    warnings: &mut Warnings<Warning>,
+) -> Option<(EffectGradientKind, bool, Option<TileRect>)> {
+    let tile_rect = read_tile_rect(doc, fill, warnings).ok()?;
+    let rot_with_shape = doc
+        .attribute(fill, None, "rotWithShape")
+        .is_none_or(crate::boolean);
+    if let Some(path) = doc.child(fill, A, "path") {
+        let flips = doc
+            .attribute(fill, None, "flip")
+            .is_some_and(|flip| flip != "none");
+        if flips {
+            return None;
+        }
+        let kind = match doc.attribute(path, None, "path") {
+            Some("circle") => PathGradientKind::Circle,
+            Some("rect") => PathGradientKind::Rect,
+            Some("shape") => PathGradientKind::Shape,
+            _ => return None,
+        };
+        if tile_rect.is_some() && kind != PathGradientKind::Circle {
+            return None;
+        }
+        let focus = read_fill_to_rect(doc, path, warnings);
+        return Some((
+            EffectGradientKind::Path { kind, focus },
+            rot_with_shape,
+            tile_rect.filter(|_| kind == PathGradientKind::Circle),
+        ));
+    }
+    if tile_rect.is_none() && !whole_tile(doc, fill) {
+        return None;
+    }
+    let (angle, scaled) = read_linear_shade(doc, fill, true, warnings)?;
+    if let Some(tile) = tile_rect.as_deref().copied()
+        && tile_exceeds_limit(tile, angle, scaled)
+    {
+        return None;
+    }
+    Some((
+        EffectGradientKind::Linear { angle, scaled },
+        rot_with_shape,
+        tile_rect,
+    ))
+}
+
+/// Returns `true` when a tiled linear gradient is provably guaranteed to need more than
+/// `MAX_GRADIENT_TILES` tiles regardless of the shape's box size.
+fn tile_exceeds_limit(tile: [i64; 4], angle: i64, scaled: bool) -> bool {
+    let whole = i128::from(DRAWING_WHOLE);
+    let tile_w = whole.saturating_sub(i128::from(tile[0]) + i128::from(tile[2]));
+    let tile_h = whole.saturating_sub(i128::from(tile[1]) + i128::from(tile[3]));
+    if tile_w <= 0 || tile_h <= 0 {
+        return true;
+    }
+    let axis_aligned = angle % (FULL_TURN / 4) == 0;
+    if scaled || axis_aligned {
+        let unit = (
+            Point {
+                x: Length::ZERO,
+                y: Length::ZERO,
+            },
+            Point {
+                x: Length::from_units(10_000_000),
+                y: Length::from_units(10_000_000),
+            },
+        );
+        return tile_box(unit, tile)
+            .and_then(|tile_corners| linear_axis(angle, scaled, tile_corners))
+            .and_then(|axis| tile_span(unit, axis))
+            .is_none();
+    }
+    tile_w
+        .checked_mul(MAX_GRADIENT_TILES)
+        .is_some_and(|span| span < whole)
+        && tile_h
+            .checked_mul(MAX_GRADIENT_TILES)
+            .is_some_and(|span| span < whole)
+}
+
+/// Reads the `(angle, scaled)` attributes of `<a:lin>` inside `fill`.
+fn read_linear_shade(
+    doc: &Document,
+    fill: NodeId,
+    allow_omitted_lin: bool,
+    warnings: &mut Warnings<Warning>,
+) -> Option<(i64, bool)> {
+    match doc.child(fill, A, "lin") {
         Some(shade) => {
             let angle = integer_of(doc, shade, "ang", warnings).unwrap_or(0);
             if !(0..FULL_TURN).contains(&angle) {
@@ -616,41 +949,42 @@ fn read_linear_head(
             let scaled = doc
                 .attribute(shade, None, "scaled")
                 .is_some_and(crate::boolean);
-            (angle, scaled)
+            Some((angle, scaled))
         }
-        None if allow_omitted_lin => (0, false),
-        None => return None,
-    };
-    let rot_with_shape = doc
-        .attribute(fill, None, "rotWithShape")
-        .is_none_or(crate::boolean);
-    Some((angle, scaled, rot_with_shape))
+        None if allow_omitted_lin => Some((0, false)),
+        None => None,
+    }
 }
 
-/// Reads a shape `a:gradFill`'s shade kind (`a:path` or `a:lin` / omitted) and `rotWithShape`.
-fn read_shape_head(
+/// Reads `<a:tileRect>` insets `[l, t, r, b]` in `DRAWING_WHOLE` units, returning `Ok(None)` when
+/// absent or all zero and `Err(())` for invalid syntax or non-positive tile dimensions.
+fn read_tile_rect(
     doc: &Document,
     fill: NodeId,
     warnings: &mut Warnings<Warning>,
-) -> Option<(EffectGradientKind, bool)> {
-    if !whole_tile(doc, fill) {
-        return None;
+) -> Result<Option<TileRect>, ()> {
+    let Some(tile) = doc.child(fill, A, "tileRect") else {
+        return Ok(None);
+    };
+    let mut sides = [0i64; 4];
+    for (slot, name) in sides.iter_mut().zip(["l", "t", "r", "b"]) {
+        if doc.attribute(tile, None, name).is_some() {
+            *slot = attribute_of(doc, tile, name, percentage, warnings).ok_or(())?;
+        }
     }
-    let rot_with_shape = doc
-        .attribute(fill, None, "rotWithShape")
-        .is_none_or(crate::boolean);
-    if let Some(path) = doc.child(fill, A, "path") {
-        let kind = match doc.attribute(path, None, "path") {
-            Some("circle") => PathGradientKind::Circle,
-            Some("rect") => PathGradientKind::Rect,
-            Some("shape") => PathGradientKind::Shape,
-            _ => return None,
-        };
-        let focus = read_fill_to_rect(doc, path, warnings);
-        return Some((EffectGradientKind::Path { kind, focus }, rot_with_shape));
+    if sides == [0; 4] {
+        return Ok(None);
     }
-    let (angle, scaled, _) = read_linear_head(doc, fill, true, warnings)?;
-    Some((EffectGradientKind::Linear { angle, scaled }, rot_with_shape))
+    if sides[0]
+        .checked_add(sides[2])
+        .is_none_or(|sum| sum >= DRAWING_WHOLE)
+        || sides[1]
+            .checked_add(sides[3])
+            .is_none_or(|sum| sum >= DRAWING_WHOLE)
+    {
+        return Err(());
+    }
+    Ok(Some(Box::new(sides)))
 }
 
 /// Reads the focus center `(cx, cy)` in `0..=100_000` from `<a:fillToRect>` inside `<a:path>`,
@@ -681,6 +1015,7 @@ pub(crate) struct ThemeGradient {
     stops: Vec<(i64, ThemeStopColor)>,
     kind: EffectGradientKind,
     rot_with_shape: bool,
+    tile_rect: Option<TileRect>,
 }
 
 impl ThemeGradient {
@@ -690,7 +1025,7 @@ impl ThemeGradient {
             return None;
         }
         let mut warnings = Warnings::new();
-        let (kind, rot_with_shape) = read_shape_head(doc, fill, &mut warnings)?;
+        let (kind, rot_with_shape, tile_rect) = read_shape_head(doc, fill, &mut warnings)?;
         let list = doc.child(fill, A, "gsLst")?;
         let mut stops = Vec::new();
         for stop in doc
@@ -726,6 +1061,7 @@ impl ThemeGradient {
             stops,
             kind,
             rot_with_shape,
+            tile_rect,
         })
     }
 
@@ -750,13 +1086,26 @@ impl ThemeGradient {
                     angle,
                     scaled,
                     rot_with_shape: self.rot_with_shape,
+                    tile_rect: self.tile_rect.clone(),
                 }))
             }
-            kind => Some(ShapeFillGradient::Effect(EffectGradient {
-                stops,
-                kind,
-                rot_with_shape: self.rot_with_shape,
-            })),
+            kind if self.tile_rect.is_none()
+                || matches!(
+                    kind,
+                    EffectGradientKind::Path {
+                        kind: PathGradientKind::Circle,
+                        ..
+                    }
+                ) =>
+            {
+                Some(ShapeFillGradient::Effect(EffectGradient {
+                    stops,
+                    kind,
+                    rot_with_shape: self.rot_with_shape,
+                    tile_rect: self.tile_rect.clone(),
+                }))
+            }
+            _ => None,
         }
     }
 }

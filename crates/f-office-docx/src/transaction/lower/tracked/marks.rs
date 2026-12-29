@@ -7,8 +7,8 @@
 
 use f_office_xml::NodeKey;
 
-use super::super::Work;
 use super::super::revisions::{RevisionStamp, paragraph_properties_marked, prefix, track_attrs};
+use super::super::{CaretMark, Work};
 use super::{Fault, refusal};
 use crate::ns::W;
 use crate::text_source::Affinity;
@@ -50,13 +50,15 @@ impl Work<'_> {
     /// Ends the paragraph at `at` and starts a new paragraph after it with the content after
     /// `at`, as the Enter key does while the document tracks its changes: the mark that now
     /// ends the text before `at` is marked inserted by the revision author, and the tracked
-    /// changes of the paragraph's mark go with the mark to the text after `at`.
+    /// changes of the paragraph's mark go with the mark to the text after `at`. The new
+    /// paragraph takes the following style when `follows`, as [`Self::split_at`] says.
     pub(in crate::transaction::lower) fn split_tracked(
         &mut self,
         at: EditPosition,
+        follows: bool,
     ) -> Result<EditPosition, Refusal> {
         let author = self.revision_author()?;
-        let caret = self.split_keeping_list(at)?;
+        let caret = self.split_at(at, follows)?;
         let (first, second) = (at.paragraph, caret.paragraph);
         self.take_mark_changes(second)?;
         for record in self.take_mark_changes(first)? {
@@ -196,6 +198,30 @@ impl Work<'_> {
             self.remove(mark)?;
         }
         Ok(found)
+    }
+
+    /// Gives the mark of `paragraph` the look `look` of a run, and keeps its tracked changes.
+    pub(in crate::transaction::lower) fn look_like_text(
+        &mut self,
+        paragraph: NodeKey,
+        look: CaretMark,
+    ) -> Result<(), Refusal> {
+        let CaretMark::Run(run) = look else {
+            return Ok(());
+        };
+        let records = self.take_mark_changes(paragraph)?;
+        match (w_child(&self.part, paragraph, "pPr"), run) {
+            (Some(properties), run) => self.set_mark(properties, run)?,
+            (None, Some(_)) => {
+                let properties = self.new_properties(paragraph)?;
+                self.set_mark(properties, run)?;
+            }
+            (None, None) => {}
+        }
+        for record in records {
+            self.put_mark_change(paragraph, &record)?;
+        }
+        Ok(())
     }
 
     /// Gives the mark of `paragraph` the tracked change `record`, in place of a change of its

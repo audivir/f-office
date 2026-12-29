@@ -95,7 +95,10 @@ const fn is_tracked(edit: &Edit) -> bool {
 const fn has_tracked_form(edit: &Edit) -> bool {
     matches!(
         edit,
-        Edit::ReplaceText { .. } | Edit::SplitParagraph { .. } | Edit::MergeParagraphs { .. }
+        Edit::ReplaceText { .. }
+            | Edit::ReplaceParagraphs { .. }
+            | Edit::SplitParagraph { .. }
+            | Edit::MergeParagraphs { .. }
     )
 }
 
@@ -469,6 +472,10 @@ impl<'d> Work<'d> {
                     caret(self.replace(range, text))
                 }
             }
+            Edit::ReplaceParagraphs { range, paragraphs } => {
+                let range = self.positions.map_range(*range);
+                caret(self.replace_paragraphs(range, paragraphs))
+            }
             Edit::SplitParagraph { at } => {
                 let at = self.positions.map(*at);
                 caret(self.split(at))
@@ -479,6 +486,10 @@ impl<'d> Work<'d> {
             | Edit::SetParagraphProperties { .. }
             | Edit::ClearParagraphProperties { .. }
             | Edit::CopyFormatting { .. } => self.format(edit).map(Some),
+            Edit::SetMarkProperties {
+                paragraph,
+                properties,
+            } => self.format_mark(*paragraph, properties).map(|()| None),
             Edit::AddStyle { style } => self.add_style(*style).map(|()| None),
             Edit::SetList { .. } | Edit::ChangeListLevel { .. } | Edit::NewList { .. } => {
                 self.list(edit).map(Some)
@@ -590,6 +601,45 @@ impl<'d> Work<'d> {
             self.delete_across((start.paragraph, from), (end.paragraph, end.offset))?;
         }
         Ok(caret)
+    }
+
+    /// Puts the text `paragraphs` in place of the text of `range`, with a paragraph's end
+    /// between each two of them: all of the text first, as one replacement, and then the ends
+    /// from the last to the first, so that the paragraph where the range starts keeps its
+    /// identity. The new ends look like the new text, and the end after it keeps its look.
+    fn replace_paragraphs(
+        &mut self,
+        range: EditRange,
+        paragraphs: &[String],
+    ) -> Result<EditPosition, Refusal> {
+        for text in paragraphs {
+            check_no_paragraph_break(text)?;
+        }
+        let text = paragraphs.concat();
+        let caret = if self.tracks() {
+            self.replace_tracked(range, &text)?
+        } else {
+            self.replace(range, &text)?
+        };
+        let look = self.caret_properties(&self.text_map(caret.paragraph)?, caret)?;
+        let mut after = caret;
+        let mut end = caret.offset;
+        let ends = paragraphs.get(1..).unwrap_or_default().iter().rev();
+        for (index, text) in ends.enumerate() {
+            end = end.checked_sub(text.len()).ok_or(Refusal::OffText)?;
+            let at = EditPosition::new(caret.paragraph, end, Affinity::Before);
+            check_unlocked(&self.part, at.paragraph)?;
+            let new = if self.tracks() {
+                self.split_tracked(at, false)?
+            } else {
+                self.split_at(at, false)?
+            };
+            if index == 0 {
+                after = EditPosition::typing(new.paragraph, text.len());
+                self.look_like_text(at.paragraph, look)?;
+            }
+        }
+        Ok(after)
     }
 
     /// Inserts `text` at `at` and gives the place after it.
@@ -1127,7 +1177,7 @@ impl<'d> Work<'d> {
             if is_empty(&map) && self.list_level(at.paragraph).is_some() {
                 return Err(Refusal::UntrackedEdit);
             }
-            return self.split_tracked(at);
+            return self.split_tracked(at, true);
         }
         if is_empty(&map) && self.outdent_or_leave_list(at.paragraph)? {
             return Ok(at);
@@ -1137,13 +1187,24 @@ impl<'d> Work<'d> {
 
     /// Splits the paragraph at `at` into two paragraphs without leaving a list when empty.
     fn split_keeping_list(&mut self, at: EditPosition) -> Result<EditPosition, Refusal> {
+        self.split_at(at, true)
+    }
+
+    /// Splits the paragraph at `at` into two paragraphs. At the end of the paragraph's text,
+    /// the new paragraph takes the style that follows the paragraph's style when `follows`, as
+    /// the Enter key does. Else its mark keeps the look of the paragraph's mark, which it is.
+    fn split_at(&mut self, at: EditPosition, follows: bool) -> Result<EditPosition, Refusal> {
         let paragraph = at.paragraph;
         let map = self.text_map(paragraph)?;
         check_range(&map, &(at.offset..at.offset))?;
         self.check_unjoined(paragraph)?;
         check_unlocked(&self.part, paragraph)?;
-        let at_end = at.offset == map.text().len();
-        let caret = self.caret_properties(&map, at)?;
+        let at_end = follows && at.offset == map.text().len();
+        let caret = if follows {
+            self.caret_properties(&map, at)?
+        } else {
+            CaretMark::Kept
+        };
         let boundary = self.boundary(paragraph, &map, at)?;
         let new = self.new_paragraph_after(paragraph, caret, at_end)?;
         let moving: Vec<NodeKey> = self.part.children(paragraph).skip(boundary).collect();

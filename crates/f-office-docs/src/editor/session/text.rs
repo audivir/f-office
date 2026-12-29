@@ -61,7 +61,7 @@ impl<H: SourceHost> EditorSession<H> {
                 if !self.is_caret_at(range) {
                     self.pending.clear();
                 }
-                self.selection = Selection::of(range);
+                self.document.selection = Selection::of(range);
                 self.type_text(&text, None)
             }
             EditorCommand::DeleteBackward => self.delete_backward(),
@@ -117,7 +117,7 @@ impl<H: SourceHost> EditorSession<H> {
         self.caret_after(&commit);
         self.pending.clear();
         if !text.contains('\n') {
-            self.typing = Some((self.selection.focus, self.source().version()));
+            self.typing = Some((self.document.selection.focus, self.source().version()));
         }
         Ok(self.changed())
     }
@@ -318,7 +318,10 @@ impl<H: SourceHost> EditorSession<H> {
     /// text, the first line half an inch further in; elsewhere a tab character.
     fn tab(&mut self, shift: bool) -> Result<CommandOutcome, EditRefusal> {
         let range = self.selection_range();
-        if let Some(cell) = self.source().cell_of(self.selection.focus.paragraph) {
+        if let Some(cell) = self
+            .source()
+            .cell_of(self.document.selection.focus.paragraph)
+        {
             return self.tab_in_table(cell, shift);
         }
         let at = range.start;
@@ -368,7 +371,7 @@ impl<H: SourceHost> EditorSession<H> {
             source.next_cell(cell)
         };
         if let Some(contents) = adjacent.and_then(|next| source.cell_contents(next)) {
-            self.selection = Selection::of(contents);
+            self.document.selection = Selection::of(contents);
             self.pending.clear();
             return Ok(CommandOutcome::SelectionChanged);
         }
@@ -388,7 +391,7 @@ impl<H: SourceHost> EditorSession<H> {
             .next_cell(cell)
             .and_then(|next| source.cell_contents(next))
         {
-            self.selection = Selection::of(contents);
+            self.document.selection = Selection::of(contents);
         }
         self.pending.clear();
         Ok(self.changed())
@@ -396,7 +399,7 @@ impl<H: SourceHost> EditorSession<H> {
 
     fn select_all(&mut self) -> Result<CommandOutcome, EditRefusal> {
         let whole = self.source().whole().ok_or(EditRefusal::InvalidPosition)?;
-        self.selection = Selection::of(whole);
+        self.document.selection = Selection::of(whole);
         self.pending.clear();
         Ok(CommandOutcome::SelectionChanged)
     }
@@ -409,7 +412,7 @@ impl<H: SourceHost> EditorSession<H> {
                 return Err(EditRefusal::InvalidPosition);
             }
         }
-        self.selection = selection;
+        self.document.selection = selection;
         self.pending.clear();
         Ok(CommandOutcome::SelectionChanged)
     }
@@ -423,18 +426,26 @@ impl<H: SourceHost> EditorSession<H> {
         text: String,
         cursor_utf8: Option<usize>,
     ) -> Result<CommandOutcome, EditRefusal> {
-        let (replaced, selection_before) = match &self.composing {
-            Some(composing) => (composing.replaced, composing.selection_before),
-            None => (self.selection_range(), self.selection),
+        let (replaced, selection_before, ranges_before) = match &self.composing {
+            Some(composing) => (
+                composing.replaced,
+                composing.selection_before,
+                composing.ranges_before.clone(),
+            ),
+            None => (
+                self.selection_range(),
+                self.document.selection,
+                self.document.ranges.clone(),
+            ),
         };
         if self.composing.is_none() && text.is_empty() && is_empty(replaced) {
             return Ok(CommandOutcome::NoOp);
         }
         let (_, edits) = self.typed(replaced, &text);
-        let commit = self.host.compose(&edits).map_err(Into::into)?;
-        self.follow(&commit);
+        let commit = self.document.compose(&edits, self.composing.is_none())?;
+        self.follow_places(&commit);
         self.caret_after(&commit);
-        let end = self.selection.focus;
+        let end = self.document.selection.focus;
         let start = EditPosition::typing(end.paragraph, end.offset.saturating_sub(text.len()));
         self.composing = Some(Composing {
             shown: ImeComposition {
@@ -444,6 +455,7 @@ impl<H: SourceHost> EditorSession<H> {
             },
             replaced,
             selection_before,
+            ranges_before,
         });
         Ok(self.changed())
     }
@@ -462,11 +474,8 @@ impl<H: SourceHost> EditorSession<H> {
         }
         let before = composing.selection_before.range(self.source());
         let (_, edits) = self.typed(composing.replaced, text);
-        let commit = self
-            .host
-            .apply(&edits, Some(before), HistoryMode::New)
-            .map_err(Into::into)?;
-        self.follow(&commit);
+        let commit = self.document.commit_composition(&edits, before)?;
+        self.follow_places(&commit);
         self.caret_after(&commit);
         self.composing = None;
         self.pending.clear();
@@ -480,10 +489,12 @@ impl<H: SourceHost> EditorSession<H> {
             return Ok(CommandOutcome::NoOp);
         };
         let selection_before = composing.selection_before;
-        if let Some(commit) = self.host.end_composition().map_err(Into::into)? {
+        let ranges_before = composing.ranges_before.clone();
+        if let Some(commit) = self.document.host.end_composition().map_err(Into::into)? {
             self.follow(&commit);
         }
-        self.selection = selection_before;
+        self.document.ranges.restore(ranges_before);
+        self.document.selection = selection_before;
         self.composing = None;
         Ok(self.changed())
     }

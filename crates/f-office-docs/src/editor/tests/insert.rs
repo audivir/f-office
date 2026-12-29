@@ -26,7 +26,7 @@ fn page_setup(session: &EditorSession) -> PageSetup {
 
 /// A PNG file of `width` by `height` pixels, of a header and no image data, without a
 /// resolution.
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
     let mut png = Vec::with_capacity(57);
     png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
     png.extend_from_slice(&13_u32.to_be_bytes());

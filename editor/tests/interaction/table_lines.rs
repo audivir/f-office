@@ -6,7 +6,7 @@
 
 use f_office_docx::CellFrame;
 use f_office_editor::contract::EditorCommand;
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::view::{EditorView, PointerShape};
 use gpui::{
     CursorStyle, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
@@ -324,7 +324,7 @@ fn the_file_that_the_editor_writes_opens_with_the_moved_lines(cx: &mut TestAppCo
     let bytes = view
         .read_with(cx, |view, _| view.doc().build_docx_bytes())
         .expect("the editor writes the document");
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let reopened =
         DocSession::open_docx_bytes(fonts, face_count, &bytes, None).expect("the file opens again");
     assert_eq!(cell_frames(&reopened), moved.to_vec());

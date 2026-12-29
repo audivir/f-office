@@ -230,6 +230,11 @@ impl Document {
                     bookmark_pages: std::collections::BTreeMap::new(),
                     fidelity: crate::FidelityReport::default(),
                     fonts,
+                    item_sources: Vec::new(),
+                    table_cells: Vec::new(),
+                    languages: Vec::new(),
+                    figures: Vec::new(),
+                    language: None,
                 };
                 let progress = LayoutProgress {
                     page_count,
@@ -381,6 +386,7 @@ pub(crate) fn finish_laid_out(
         text_blocks,
         text_map,
         tables: _,
+        table_cells,
         writer,
         font_records,
         fonts,
@@ -388,6 +394,10 @@ pub(crate) fn finish_laid_out(
         comments,
         page_numbers,
         bookmark_pages,
+        item_sources,
+        languages,
+        figures,
+        language,
     } = laid_out.value;
     #[cfg(any(test, feature = "development"))]
     let f_office_docx::LaidOut {
@@ -396,6 +406,7 @@ pub(crate) fn finish_laid_out(
         text_blocks,
         text_map,
         tables,
+        table_cells,
         writer,
         font_records,
         fonts,
@@ -403,6 +414,10 @@ pub(crate) fn finish_laid_out(
         comments,
         page_numbers,
         bookmark_pages,
+        item_sources,
+        languages,
+        figures,
+        language,
     } = laid_out.value;
     let list = post_process_list(list, &writer, &mut warnings);
     let fidelity = crate::FidelityReport::from_parts(&font_records, &warnings);
@@ -420,6 +435,11 @@ pub(crate) fn finish_laid_out(
         bookmark_pages,
         fidelity,
         fonts,
+        item_sources,
+        table_cells,
+        languages,
+        figures,
+        language,
     };
     (doc, warnings)
 }

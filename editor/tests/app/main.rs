@@ -25,7 +25,7 @@ use f_office_editor::contract::{
     BuiltInStyle, DocHost, EditorCommand, HostAction, HostCapabilities, LineSpacing, SyncStatus,
     ThemeMode, UiDialog,
 };
-use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
@@ -327,7 +327,7 @@ fn select_goals(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
 
 /// The system's open fonts, for the pages.
 fn page_fonts() -> PageFonts {
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     assert!(face_count > 0, "the pages need the system's open fonts");
     let families = font_families(&fonts);
     PageFonts {

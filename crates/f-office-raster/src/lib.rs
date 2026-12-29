@@ -27,6 +27,7 @@ mod pixmap;
 mod protocol;
 mod rect_clip;
 mod render;
+mod soft_mask;
 mod wire;
 mod worker;
 

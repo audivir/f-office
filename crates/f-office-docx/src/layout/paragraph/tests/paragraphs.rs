@@ -8,8 +8,8 @@ use f_office_units::Length;
 use crate::body::{Body, Sections};
 use crate::grid::DOT;
 use crate::layout::testing::{
-    self, AnchoredShape, DEEP, Fake, FakeMath, NORMAL, ShapeText, TALL, base, base_context, du,
-    find, find_all, lay_out, p, parse, table,
+    self, AnchoredShape, DEEP, EAST_ASIAN_FAKE, Fake, FakeMath, LETTER, NORMAL, ShapeText, TALL,
+    base, base_context, du, find, find_all, lay_out, p, parse, table,
 };
 use crate::layout::{Context, Layout, SectionLayout};
 use crate::ns::W;
@@ -69,6 +69,86 @@ fn draws_a_text_box_that_fits_its_text_as_tall_as_the_text() {
     let fitted = outline_height(&lay_out(&text_box("<a:spAutoFit/>"), "", None));
     assert!(fitted < 40 * point, "{fitted}");
     assert!(fitted > 25 * point, "{fitted}");
+}
+
+#[test]
+fn an_inline_text_box_that_fits_its_text_takes_the_room_of_its_text() {
+    // Where the letter below an inline box of one line lies, for a box `height` EMU tall in the
+    // file.
+    let below = |height: i64, fit: &str| {
+        let inline = format!(
+            r#"<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:inline><wp:extent cx="2540000" cy="{height}"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>B</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr lIns="0" tIns="45720" rIns="0" bIns="45720">{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:t>L</w:t></w:r></w:p>"#
+        );
+        let list = lay_out(&(inline + LETTER), "", None);
+        (find(&list, 'B').2, find(&list, 'L').2)
+    };
+    let (low, tall) = (127_000, 1_270_000);
+    assert_eq!(below(low, "<a:spAutoFit/>"), below(tall, "<a:spAutoFit/>"));
+    assert!(below(low, "").1 < below(low, "<a:spAutoFit/>").1);
+    assert!(below(tall, "").1 > below(tall, "<a:spAutoFit/>").1);
+}
+
+#[test]
+fn a_page_keeps_a_text_box_that_fits_its_text_by_its_fitted_height() {
+    // A box with square wrap reaches past the foot of the page, which moves it up.
+    let line = |height: i64, fit: &str| {
+        let body = format!(r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0">{fit}</wps:bodyPr>"#);
+        let boxed = AnchoredShape {
+            across: ("margin", 0),
+            down: ("paragraph", 8_890_000),
+            size: (2_540_000, height),
+            wrap: r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+            outline: None,
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>B</w:t></w:r></w:p>",
+                body: &body,
+            }),
+        };
+        let list = lay_out(
+            &format!("<w:p><w:r>{}</w:r></w:p>{LETTER}", boxed.drawing()),
+            "",
+            None,
+        );
+        find(&list, 'B')
+    };
+    let (low, tall) = (635_000, 1_270_000);
+    assert_eq!(line(low, "<a:spAutoFit/>"), line(tall, "<a:spAutoFit/>"));
+    assert!(line(tall, "").2 < line(low, "").2);
+    assert!(line(low, "").2 < line(low, "<a:spAutoFit/>").2);
+}
+
+#[test]
+fn hangs_no_punctuation_in_a_text_box() {
+    // Four cells of 5 pt fill a line of 20 pt, and the comma after them hangs past it in the
+    // body. In a text box it takes the cell before it to the next line.
+    let text = |right: u32| {
+        format!(
+            r#"<w:p><w:pPr><w:ind w:right="{right}"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>永永永永、国国</w:t></w:r></w:p>"#
+        )
+    };
+    let boxed = AnchoredShape {
+        across: ("margin", 0),
+        down: ("margin", 0),
+        size: (254_000, 1_270_000),
+        wrap: "<wp:wrapNone/>",
+        outline: None,
+        text: Some(ShapeText {
+            blocks: &text(0),
+            body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+        }),
+    };
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults>"#
+    );
+    let comma_below = |body: &str| {
+        let list = lay_out(&(body.to_owned() + LETTER), &styles, None);
+        find(&list, '、').2 != find(&list, '永').2
+    };
+    assert!(!comma_below(&text(8_960)));
+    assert!(comma_below(&format!(
+        "<w:p><w:r>{}</w:r></w:p>",
+        boxed.drawing()
+    )));
 }
 
 #[test]
@@ -3767,7 +3847,11 @@ fn a_shaded_cell_paragraph_clamps_to_cell_inner_edges_and_spaced_boxes() {
            </w:tcPr>{shaded_neg}</w:tc></w:tr></w:tbl><w:p/>"#
     );
     let (ln, rn) = find_fill(&neg_ind);
-    assert_eq!(rn - ln, r0 - l0);
+    // The cell's left edge lies 22.5 dots left of the margin's dot, on half a dot, which
+    // `LeftTableHalves::AwayFromEdge` rounds to the dot below, so the fill is one dot wider than
+    // in the cell at the margin; a fill that the cell did not clamp would be wider by the 92
+    // twips of the indent past the cell's margin.
+    assert_eq!(rn - ln, r0 - l0 + DOT);
 
     // Spaced table (tblCellSpacing=80, single sz=12 borders): negative indent clamps inside spaced box.
     let spaced = format!(
@@ -4933,6 +5017,56 @@ fn moves_a_part_whose_ink_comes_closer_to_the_bar_than_the_gap_minimum() {
 }
 
 #[test]
+fn moves_the_parts_of_a_fraction_without_a_bar_apart_by_halves_of_the_shortfall_of_their_gap() {
+    // At 10 pt, an upper part that reaches far down and a lower part that reaches far up: at
+    // their shifts the inks cross. Each moves by half of the shortfall, so that the inks keep
+    // 400/2048 of 10 pt between them in a line, where the parts are at 7 pt, and 660/2048 in a
+    // display, where they keep 10 pt.
+    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let r = |text: String| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>");
+    let fraction = format!(
+        r#"{}<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f>"#,
+        r("b".to_owned()),
+        r(format!("{DEEP}")),
+        r(format!("{TALL}"))
+    );
+    let line = format!(
+        r#"<w:p><w:r><w:t>A</w:t></w:r><m:oMath xmlns:m="{math}">{fraction}</m:oMath></w:p>"#
+    );
+    let display = format!(
+        r#"<w:p><m:oMathPara xmlns:m="{math}"><m:oMath>{fraction}</m:oMath></m:oMathPara></w:p>"#
+    );
+    let pt = |points: i64| points * Length::UNITS_PER_POINT;
+    let dots = |size: i64, units: i64, em: i64| f_office_units::div_round(size * units, em * DOT);
+    let cases = [
+        (
+            line,
+            pt(7),
+            400,
+            crate::params::MATH_STACK_TOP_SHIFT_UP,
+            crate::params::MATH_STACK_BOTTOM_SHIFT_DOWN,
+        ),
+        (
+            display,
+            pt(10),
+            660,
+            crate::params::MATH_NUMERATOR_DISPLAY_SHIFT_UP,
+            crate::params::MATH_DENOMINATOR_DISPLAY_SHIFT_DOWN,
+        ),
+    ];
+    for (body, part, minimum, up, down) in cases {
+        let list = lay_out(&body, "", None);
+        let (base, upper, lower) = (find(&list, 'b').2, find(&list, DEEP).2, find(&list, TALL).2);
+        let gap = (lower - dots(part, 1900, 1000)) - (upper + dots(part, 900, 1000));
+        let minimum = dots(pt(10), minimum, 2048);
+        assert!((gap - minimum).abs() <= 2, "{gap} {minimum}");
+        let rise = base - upper - dots(pt(10), up.0, up.1);
+        let drop = lower - base - dots(pt(10), down.0, down.1);
+        assert!(drop > 0 && (drop - rise).abs() <= 2, "{drop} {rise}");
+    }
+}
+
+#[test]
 fn moves_the_scripts_of_one_base_apart_by_halves_of_the_shortfall_of_their_gap() {
     // At 10 pt, a base with a subscript that reaches far up and a superscript that reaches far
     // down, both at 7 pt: at their shifts the inks cross. The subscript drops and the
@@ -5020,7 +5154,7 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
             find(&pass.list, 'E').2 - line,
         )
     };
-    let plain = distances(&r("x"), ScriptRoom::Ink);
+    let plain = distances(&r("x"), ScriptRoom::FontLines);
     let superscript = format!(
         "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
         r("x"),
@@ -5031,9 +5165,17 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
         r("x"),
         r("(")
     );
-    // The other variant gives the scripts no room of their own.
+    // The other variant gives neither the base run nor the scripts room of their own.
     assert_eq!(distances(&superscript, ScriptRoom::FontLines), plain);
     assert_eq!(distances(&subscript, ScriptRoom::FontLines), plain);
+    // Under `ScriptRoom::Ink`, a base run in a font with a `MATH` table also expands the line's
+    // ascent by its ink plus `MathLeading` (700/1000 * 10 + 150/1000 * 10 = 8.5 pt > 8 pt), while
+    // `x`'s descent stays within the line's descent.
+    let ink_plain = distances(&r("x"), ScriptRoom::Ink);
+    assert!(
+        ink_plain.0 > plain.0 && ink_plain.1 == plain.1,
+        "{ink_plain:?} {plain:?}"
+    );
     // At 10 pt, the scripts are at 7 pt. The superscript rises 750/2048 of 10 pt, to the
     // nearest dot, and its ink reaches 700/1000 of 7 pt above its baseline, with MathLeading,
     // 150/1000 of 10 pt, over it: beyond the line's ascent of 8 pt. The subscript drops
@@ -5051,9 +5193,9 @@ fn gives_a_line_the_room_of_the_ink_of_its_inline_scripts_on_a_target_that_asks(
         (up - plain.0 - dots(above)).abs() <= 1,
         "{up} {plain:?} {above}"
     );
-    assert!((down - plain.1).abs() <= 1, "{down} {plain:?}");
+    assert!((down - ink_plain.1).abs() <= 1, "{down} {ink_plain:?}");
     let (up, down) = distances(&subscript, ScriptRoom::Ink);
-    assert!((up - plain.0).abs() <= 1, "{up} {plain:?}");
+    assert!((up - ink_plain.0).abs() <= 1, "{up} {ink_plain:?}");
     assert!(
         (down - plain.1 - dots(below)).abs() <= 1,
         "{down} {plain:?} {below}"
@@ -5994,6 +6136,28 @@ fn draws_a_taller_root_sign_over_a_fraction_and_raises_a_degree() {
 }
 
 #[test]
+fn fraction_degree_aligns_its_bottom_rather_than_numerator_baseline() {
+    let num = math_run("n");
+    let den = math_run("2");
+    let x = math_run("x");
+    let frac = format!("<m:f><m:num>{num}</m:num><m:den>{den}</m:den></m:f>");
+    let rad = format!("<m:rad><m:deg>{frac}</m:deg><m:e>{x}</m:e></m:rad>");
+    let list = equation_list(&rad, &FakeMath);
+    let (_, _, num_line) = find(&list, '\u{1D45B}');
+    let (_, _, den_line) = find(&list, '2');
+    let (_, _, sign_line) = find(&list, '\u{221A}');
+    // The denominator (not the numerator) sits at 60 % of the sign's ink height above its bottom.
+    let low = sign_line + nearest_dots(points(10) / 4);
+    let high = sign_line - nearest_dots(points(15) / 2);
+    let degree_line = low - (low - high) * 60 / 100;
+    assert!(
+        (den_line - degree_line).abs() <= 2,
+        "den={den_line} num={num_line} target={degree_line}"
+    );
+    assert!(num_line < den_line, "num={num_line} den={den_line}");
+}
+
+#[test]
 fn keeps_the_root_sign_in_a_font_without_the_radical_constants() {
     let root = format!("<m:rad><m:e>{}</m:e></m:rad>", math_run("x"));
     let plain = equation_list(&root, &testing::Fake);
@@ -6046,8 +6210,8 @@ fn a_phantom_that_is_not_shown_draws_no_line_of_its_content() {
 #[test]
 fn the_letter_before_a_phantom_takes_its_italic_correction() {
     use testing::{FakeScripts, MATH_X};
-    // At 10 pt, x, a phantom of x that is not shown and takes no width, then 2: the 2 starts
-    // after the 5 pt of x and its italic correction, 1 pt, as after x alone.
+    // At 10 pt, x followed directly by 2 in the next math run skips the italic correction (5 pt),
+    // while a zero-width hidden phantom closes x's italic box before 2 (6 pt).
     let (x, two) = (math_run("x"), math_run("2"));
     let gap = |between: &str| {
         let list = equation_list(&format!("{x}{between}{two}"), &FakeScripts);
@@ -6056,10 +6220,10 @@ fn the_letter_before_a_phantom_takes_its_italic_correction() {
     let phantom = format!(
         r#"<m:phant><m:phantPr><m:show m:val="0"/><m:zeroWid/></m:phantPr><m:e>{x}</m:e></m:phant>"#
     );
-    for between in ["", &phantom] {
-        let found = gap(between);
-        assert!((found - points(6)).abs() <= DOT, "{between} {found}");
-    }
+    let plain = gap("");
+    assert!((plain - points(5)).abs() <= DOT, "plain {plain}");
+    let boxed = gap(&phantom);
+    assert!((boxed - points(6)).abs() <= DOT, "phantom {boxed}");
 }
 
 #[test]
@@ -6318,16 +6482,117 @@ fn ends_a_bar_and_a_root_past_the_italic_correction_that_a_subscript_on_an_overb
 }
 
 #[test]
-fn keeps_the_italic_correction_before_a_digit_that_starts_the_next_math_run() {
+fn drops_the_italic_correction_before_an_ordinary_run_and_keeps_it_at_structure_boundaries() {
     use testing::{FakeScripts, MATH_X};
-    let step = |equation: &str| {
+    const MATH_Y: char = '\u{1D466}';
+    let step = |equation: &str, ch: char| {
         let list = equation_list(equation, &FakeScripts);
-        find_all(&list, '2')[0].1 - find_all(&list, MATH_X)[0].1
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
     };
-    let plain = step(&math_run("x2"));
-    // Two runs of the same properties, measured as one text, keep x's correction between them.
-    let joined = step(&format!("{}{}", math_run("x"), math_run("2")));
-    assert!(joined - plain > DOT, "{joined} {plain}");
+    let plain = step(&math_run("x2"), '2');
+    // Adjacent math runs share the same italic-correction rule as one run before ordinary glyphs.
+    let joined_digit = step(&format!("{}{}", math_run("x"), math_run("2")), '2');
+    assert_eq!(joined_digit, plain);
+    let plain_word = format!(
+        r#"{}<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>a</m:t></m:r>"#,
+        math_run("x")
+    );
+    assert_eq!(step(&plain_word, 'a'), plain);
+    // Normal text (`m:nor`) inside an equation also drops the italic correction, even in another
+    // font without a MATH table.
+    let normal_other_font = format!(
+        r#"{}<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Plain" w:hAnsi="Plain"/></w:rPr><m:t>a</m:t></m:r>"#,
+        math_run("x")
+    );
+    assert!((step(&normal_other_font, 'a') - plain).abs() <= DOT);
+    // Math structures close the preceding slanted glyph's italic box before their content starts,
+    // and `m:acc` closes its base before the run after it.
+    let bar = format!(
+        r#"{}<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>{}</m:e></m:bar>"#,
+        math_run("x"),
+        math_run("x")
+    );
+    let list = equation_list(&bar, &FakeScripts);
+    let xs = find_all(&list, MATH_X);
+    assert!(xs[1].1 - xs[0].1 - plain > DOT, "{xs:?} {plain}");
+    let after_acc = format!(
+        r#"<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e>{}</m:e></m:acc>{}"#,
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&after_acc, MATH_Y) - plain > DOT);
+    // When `m:acc` serves as a script's base, its trailing shift is handed back to `scripts` so
+    // the subscript does not pick up the italic correction.
+    let sub_of = |base: &str| {
+        let eq = format!(
+            "<m:sSubSup><m:e>{base}</m:e><m:sub>{}</m:sub><m:sup>{}</m:sup></m:sSubSup>",
+            math_run("1"),
+            math_run("2")
+        );
+        step(&eq, '1')
+    };
+    let acc_x = format!(
+        r#"<m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e>{}</m:e></m:acc>"#,
+        math_run("x")
+    );
+    assert_eq!(sub_of(&acc_x), sub_of(&math_run("x")));
+    let before_lim = format!(
+        r"{}<m:limLow><m:e>{}</m:e><m:lim>{}</m:lim></m:limLow>",
+        math_run("x"),
+        math_run("y"),
+        math_run("1")
+    );
+    assert!(step(&before_lim, MATH_Y) - plain > DOT);
+}
+
+#[test]
+fn keeps_the_italic_correction_before_ascii_tilde_caret_and_underscore() {
+    use testing::{FakeScripts, MATH_X};
+    let step = |equation: &str, ch: char| {
+        let list = equation_list(equation, &FakeScripts);
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
+    };
+    let plain = step(&math_run("x2"), '2');
+    for (sym, ch) in [("~", '~'), ("^", '^'), ("_", '_')] {
+        let same = step(&math_run(&format!("x{sym}")), ch);
+        let split = step(&format!("{}{}", math_run("x"), math_run(sym)), ch);
+        assert!(same - plain > DOT, "same-run {sym}");
+        assert_eq!(
+            split, same,
+            "split-run {sym} must not double-apply italic correction"
+        );
+    }
+}
+
+#[test]
+fn keeps_the_italic_correction_at_spre_end_and_matrix_start() {
+    use testing::{FakeScripts, MATH_X};
+    const MATH_Y: char = '\u{1D466}';
+    let step = |equation: &str, ch: char| {
+        let list = equation_list(equation, &FakeScripts);
+        find_all(&list, ch)[0].1 - find_all(&list, MATH_X)[0].1
+    };
+    let plain = step(&format!("{}{}", math_run("x"), math_run("y")), MATH_Y);
+    let spre_end = format!(
+        "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:sPre>{}",
+        math_run("1"),
+        math_run("2"),
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&spre_end, MATH_Y) - plain > DOT);
+    let before_matrix = format!(
+        "{}<m:m><m:mr><m:e>{}</m:e></m:mr></m:m>",
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&before_matrix, MATH_Y) - plain > DOT);
+    let after_matrix = format!(
+        "<m:m><m:mr><m:e>{}</m:e></m:mr></m:m>{}",
+        math_run("x"),
+        math_run("y")
+    );
+    assert!(step(&after_matrix, MATH_Y) - plain > DOT);
 }
 
 #[test]

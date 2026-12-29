@@ -8,7 +8,8 @@ use f_office_paint::{ImageFormat, ImageItem, Item, Page, Painted, PictureCrop};
 use super::{Document, Options};
 use crate::test_fonts::{CARLITO_RUN, carlito};
 
-const NAMESPACES: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#;
+/// The prefixes of DrawingML that the drawing of a run names, each with its namespace.
+pub(super) const NAMESPACES: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#;
 
 /// Half-EMUs in a point.
 const POINT: i64 = super::Length::UNITS_PER_POINT;

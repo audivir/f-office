@@ -345,6 +345,7 @@ fn omits_empty_and_turned_runs_and_preserves_painting_order() {
             clip: None,
             places: GroupPlaces::Own,
             opacity: Opacity::FULL,
+            mask: None,
         }),
         make_run(font, 10, "fourth", vec![glyph(1, 10, 100, 0..6)], None),
     ]);

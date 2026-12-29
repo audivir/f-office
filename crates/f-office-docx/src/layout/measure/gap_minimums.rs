@@ -35,11 +35,19 @@ fn exact_bar_edges(size: Length) -> (Length, Length) {
     )
 }
 
-/// A fraction whose parts are measured: the index of its bar among a paragraph's pieces, the
-/// gap minimum that its parts keep from the bar, and the ranges of the pieces of its numerator
+/// What lies between the parts of a fraction: its bar, by its index among a paragraph's pieces,
+/// or a gap alone, with the face of the fraction.
+#[derive(Clone, Copy)]
+pub(in crate::layout) enum Between {
+    Bar(usize),
+    Gap(FaceIndex),
+}
+
+/// A fraction whose parts are measured: what lies between its parts, the gap minimum that they
+/// keep from the bar or, without one, from each other, and the ranges of the pieces of its numerator
 /// and of its denominator.
 pub(in crate::layout) struct Stacked {
-    pub(in crate::layout) bar: usize,
+    pub(in crate::layout) between: Between,
     pub(in crate::layout) minimum: GapMinimum,
     pub(in crate::layout) numerator: Range<usize>,
     pub(in crate::layout) denominator: Range<usize>,
@@ -58,7 +66,14 @@ pub(in crate::layout) fn keep(
     pieces: &mut [Piece],
     stacked: &Stacked,
 ) {
-    let Some(&Piece::Bar { face, .. }) = pieces.get(stacked.bar) else {
+    let bar = match stacked.between {
+        Between::Bar(bar) => bar,
+        Between::Gap(face) => {
+            keep_apart((shaper, device), pieces, stacked, face);
+            return;
+        }
+    };
+    let Some(&Piece::Bar { face, .. }) = pieces.get(bar) else {
         return;
     };
     let Some(bar) = shaper.faces().get(face) else {
@@ -97,6 +112,47 @@ pub(in crate::layout) fn keep(
         };
         if let Some(part) = pieces.get_mut(range) {
             move_part_exactly(shaper, part, moves);
+        }
+    }
+}
+
+/// Moves the parts of the fraction `stacked` without a bar, whose own face is `face`, away from
+/// each other until the bottom of the ink of the upper one and the top of the box of the lower
+/// one keep the gap minimum at the fraction's size: each by half of what the gap lacks.
+fn keep_apart(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut [Piece],
+    stacked: &Stacked,
+    face: FaceIndex,
+) {
+    let Some(size) = shaper.faces().get(face).map(|face| face.size) else {
+        return;
+    };
+    let (units, em) = match stacked.minimum {
+        GapMinimum::Display => params::MATH_STACK_DISPLAY_GAP_MIN,
+        GapMinimum::Line => params::MATH_STACK_GAP_MIN,
+    };
+    let part = |range: &Range<usize>, side: Side| {
+        let part = pieces.get(range.clone()).unwrap_or(&[]);
+        extent(shaper, Place::Exact, part, side.clear())
+    };
+    let upper = part(&stacked.numerator, Side::Numerator);
+    let lower = part(&stacked.denominator, Side::Denominator);
+    let (Some((bottom, _)), Some((_, top))) = (upper, lower) else {
+        return;
+    };
+    let lacks = (size * units).div_round(em) - (bottom - top);
+    if lacks <= Length::ZERO {
+        return;
+    }
+    let half = lacks.div_round(2);
+    for (range, side) in [
+        (stacked.numerator.clone(), Side::Numerator),
+        (stacked.denominator.clone(), Side::Denominator),
+    ] {
+        let by = side.away(half);
+        if let Some(part) = pieces.get_mut(range) {
+            move_part_exactly(shaper, part, (device.snap(by), by, Length::ZERO));
         }
     }
 }
@@ -229,7 +285,8 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
         Piece::Bar { face, .. }
         | Piece::Vinculum { face, .. }
         | Piece::Diagonal { face, .. }
-        | Piece::Strut(face) => Some(face),
+        | Piece::Strut(face)
+        | Piece::MathStrut(face) => Some(face),
         _ => None,
     }
 }
@@ -260,6 +317,12 @@ pub(super) fn ink(shaper: &Shaper, device: &Device, pieces: &[Piece]) -> Option<
 /// rest.
 pub(super) fn exact_ink(shaper: &Shaper, pieces: &[Piece]) -> Option<(Length, Length)> {
     extent(shaper, Place::Exact, pieces, Clear::Never)
+}
+
+/// As [`exact_ink`], with the white space above a bar that the box of its structure holds, as a
+/// radical's does.
+pub(super) fn exact_box(shaper: &Shaper, pieces: &[Piece]) -> Option<(Length, Length)> {
+    extent(shaper, Place::Exact, pieces, Clear::Every)
 }
 
 /// The lowest and the highest point of `pieces` above the line's baseline as the growth of a
@@ -515,6 +578,18 @@ pub(super) fn lift_part_with_leading(
     });
 }
 
+/// As [`lift_part_with_leading`], for a row of a matrix ([`Shaper::lifted_in_row`]).
+pub(super) fn lift_row(
+    (shaper, device): (&mut Shaper, Device),
+    row: &mut [Piece],
+    by: Length,
+    leading: Length,
+) {
+    move_faces((shaper, device), row, by, |shaper, face, by| {
+        shaper.lifted_in_row(face, by, leading)
+    });
+}
+
 /// As [`lift_part_with_leading`], moving glyphs by `by` (rounded to a dot) while keeping
 /// `exact - by` in their shift rest under `InkRoomShift::Exact`.
 pub(super) fn lift_part_with_leading_exact(
@@ -570,7 +645,8 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         Piece::Bar { face, .. }
         | Piece::Vinculum { face, .. }
         | Piece::Diagonal { face, .. }
-        | Piece::Strut(face) => Some(*face),
+        | Piece::Strut(face)
+        | Piece::MathStrut(face) => Some(*face),
         _ => None,
     }
 }

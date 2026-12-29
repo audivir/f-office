@@ -13,7 +13,7 @@ use super::{
     PdfExportJob, outcome_of,
 };
 use crate::contract::{EditorCommand, EditorSession};
-use crate::doc::{DocSession, build_sample_docx, load_native_system_fonts};
+use crate::doc::{DocSession, build_sample_docx, load_test_fonts};
 
 /// How long a test waits for a lane's answer that must come while another lane is busy.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
@@ -222,7 +222,7 @@ fn a_docx_job_writes_the_committed_revision_without_any_layout() {
 
 #[test]
 fn docx_and_pdf_jobs_on_their_lanes_answer_with_their_revisions() {
-    let (fonts, face_count) = load_native_system_fonts();
+    let (fonts, face_count) = load_test_fonts();
     let paragraphs = vec!["Export lanes".to_owned(), "A second paragraph.".to_owned()];
     let mut doc = DocSession::new(fonts, face_count, paragraphs).expect("the document");
     let opened = DocumentRevision::of(doc.session());

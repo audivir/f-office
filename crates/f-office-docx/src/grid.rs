@@ -31,7 +31,9 @@ mod tables;
 
 pub use heights::LowBaseline;
 pub(crate) use steps::Exact;
-pub use steps::{EdgeCheck, EdgeSteps, EquationRunStep, GlyphExtra, counted_spacing_excess};
+pub use steps::{
+    EdgeCheck, EdgeSteps, EquationBoundary, EquationRunStep, GlyphExtra, counted_spacing_excess,
+};
 
 /// A layout device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -535,11 +537,17 @@ impl Device {
     /// Tells `edge` how its next glyph steps when that glyph is a glyph of an equation's math
     /// text after another glyph of the equation's run (`EquationRunStep`): as a glyph of other
     /// text, or by [`EdgeSteps::at_equation_run_step`].
-    pub(crate) const fn in_equation_run(self, edge: &mut EdgeSteps, step: EquationRunStep) {
+    pub(crate) fn in_equation_run(self, edge: &mut EdgeSteps, step: EquationRunStep) {
+        self.on_equation_run(|| edge.at_equation_run_step(step));
+    }
+
+    /// Runs `apply` when the target steps inside equation runs (`EquationRunSteps::RunChecked`),
+    /// including stepping stacked script parts (`m:sSubSup`) from their base glyph's cursor.
+    pub(crate) fn on_equation_run(self, apply: impl FnOnce()) {
         // quirk: EquationRunSteps (src/quirks.rs)
         match self.quirks.equation_run_steps {
             crate::quirks::EquationRunSteps::Checked => {}
-            crate::quirks::EquationRunSteps::RunChecked => edge.at_equation_run_step(step),
+            crate::quirks::EquationRunSteps::RunChecked => apply(),
         }
     }
 
@@ -1779,6 +1787,60 @@ impl TextObject {
         Length::from_units(div_round(self.exact_start_of(place), THOUSANDTHS))
     }
 
+    /// Where the writer writes the start of an object at `place`, which need not lie on a dot of
+    /// the device, with the writer's digits.
+    pub(crate) fn written_start_between(&self, place: Length) -> Length {
+        let units = self.written_units(place) - place.units();
+        let exact = written_start(place.units(), (units * THOUSANDTHS, units));
+        Length::from_units(div_round(exact, THOUSANDTHS))
+    }
+
+    /// How far the writer has moved on at each glyph of an object that starts at `start`, which
+    /// need not lie on a dot, whose glyphs step by `steps`: each step is the written place of the
+    /// start and the step together less that of the start. From a start just below the half of
+    /// one of the writer's steps, a wide glyph goes one of them further than its own step.
+    /// Nothing for a writer without such steps.
+    pub(crate) fn written_reaches(
+        &self,
+        start: Length,
+        steps: impl Iterator<Item = Length>,
+    ) -> Option<Vec<Length>> {
+        let per_inch = self.steps_per_inch()?;
+        let from = self.written_units(start);
+        let mut count = 0;
+        let reaches = steps.map(|step| {
+            let reach = whole_steps(count, per_inch);
+            let moved = self.written_units(start + step) - from;
+            count += div_round(moved * per_inch, Length::UNITS_PER_INCH);
+            reach
+        });
+        Some(reaches.collect())
+    }
+
+    /// Whether `reach` is a whole number of the writer's steps, to the half-EMU.
+    pub(crate) fn on_steps(&self, reach: Length) -> bool {
+        self.steps_per_inch().is_some_and(|per_inch| {
+            let count = div_round(reach.units() * per_inch, Length::UNITS_PER_INCH);
+            whole_steps(count, per_inch) == reach
+        })
+    }
+
+    /// How many of the writer's steps make an inch, for a writer that offsets a place by them.
+    const fn steps_per_inch(&self) -> Option<i64> {
+        match self.start.0 {
+            f_office_paint::Offset::Page { per_inch, .. } => Some(per_inch),
+            f_office_paint::Offset::None | f_office_paint::Offset::Share { .. } => None,
+        }
+    }
+
+    /// The writer's own place for `place`, in half-EMUs, before its digits: the place moved by
+    /// the page's offset at the place itself, and not at its nearest dot.
+    fn written_units(&self, place: Length) -> i64 {
+        let (offset, page_width) = self.start;
+        let (place, side) = (place.units(), page_width.units());
+        place + between_dots(offset).of(place, side)
+    }
+
     /// The start of [`Self::written_start_of`] exactly, in thousandths of a half-EMU.
     fn exact_start_of(&self, place: Length) -> i64 {
         let (offset, page_width) = self.start;
@@ -1815,11 +1877,17 @@ impl TextObject {
                 .map(|&(place, _)| start + (place - first) * THOUSANDTHS)
                 .collect();
         }
-        // Each step less its glyph's width, in thousandths of a half-EMU.
+        // Each step less its glyph's width, in thousandths of a half-EMU. The writer applies its
+        // page offset to each step as well as to the object's start.
+        let (offset, page_width) = self.start;
+        let step_offset = |step: i64| offset.of_in(step, page_width.units(), THOUSANDTHS);
         let excesses: Vec<i64> = glyphs
             .windows(2)
             .filter_map(|pair| match pair {
-                [(place, width), (next, _)] => Some(THOUSANDTHS * (next - place) - width * size),
+                [(place, width), (next, _)] => {
+                    let step = next - place;
+                    Some(THOUSANDTHS * step + step_offset(step) - width * size)
+                }
                 _ => None,
             })
             .collect();
@@ -1832,6 +1900,7 @@ impl TextObject {
                 glyphs,
                 (self.size.units(), size, ratio),
                 (spacing, written),
+                self.start,
             );
         }
         let mut drawn = vec![start];
@@ -2074,17 +2143,21 @@ fn two_sum_places(
     glyphs: &[(i64, i64)],
     (raw_size, size, x_scale): (i64, i64, Option<(i64, i64)>),
     (spacing, written): (i64, i64),
+    (offset, page_width): (f_office_paint::Offset, Length),
 ) -> Vec<i64> {
     let mut drawn = vec![start];
     let mut at = start;
     let mut count = TwoSums::default();
+    let page_units = page_width.units();
     for pair in glyphs.windows(2) {
         let [(place, width), (next, _)] = pair else {
             continue;
         };
-        let adjustment = count.step_scaled(
+        let step = next - place;
+        let step_offset = offset.of_in(step, page_units, THOUSANDTHS);
+        let adjustment = count.step_scaled_offset(
             width * size + spacing,
-            next - place,
+            (step, step_offset),
             (raw_size, size, x_scale),
         );
         at += (width - adjustment) * size + written;
@@ -2119,26 +2192,44 @@ impl TwoSums {
     /// glyphs lie `step` half-EMUs apart on the device, at the drawn size `raw_size` (and scaled
     /// size `size`, under optional horizontal scale ratio `x_scale`) in half-EMUs, and gives the
     /// adjustment that the writer writes after it in thousandths of the em, 0 when it carries.
-    fn step_scaled(
+    #[cfg(test)]
+    fn step_scaled(&mut self, drawn: i64, step: i64, scale: (i64, i64, Option<(i64, i64)>)) -> i64 {
+        self.step_scaled_offset(drawn, (step, 0), scale)
+    }
+
+    /// Adds a step whose width and spacing draw `drawn` thousandths of a half-EMU and whose
+    /// glyphs lie `step` half-EMUs apart on the device, with `step_offset` (in thousandths of a
+    /// half-EMU) from the writer's page offset added to `step` before converting to points in
+    /// binary32, at the drawn size `raw_size` (and scaled size `size`, under optional horizontal
+    /// scale ratio `x_scale`) in half-EMUs, and gives the adjustment that the writer writes after
+    /// it in thousandths of the em, 0 when it carries.
+    fn step_scaled_offset(
         &mut self,
         drawn: i64,
-        step: i64,
+        (step, step_offset): (i64, i64),
         (raw_size, size, x_scale): (i64, i64, Option<(i64, i64)>),
     ) -> i64 {
         let em = i128::from(THOUSANDTHS) * i128::from(size);
         self.widths = self.widths.plus(Binary32::nearest(drawn.into(), em));
         let inch = Length::UNITS_PER_INCH;
         let in_points =
-            |length: i64| Binary32::nearest(length.into(), inch.into()).times(POINTS_PER_INCH);
+            |length: i128, denom: i128| Binary32::nearest(length, denom).times(POINTS_PER_INCH);
         // The drawn size is a device length too, its whole dots taken through inches and
-        // points as a step is, not the size in points. When a horizontal scale `N / A` is
-        // active, divide the step by the unscaled em and then by `N / A` in binary32 so that
-        // intermediate rounding to half-EMUs does not shift borderline adjustments.
+        // points as a step is, not the size in points. The step carries the writer's page offset
+        // in thousandths of a half-EMU (exact 1/3000 in steps) before converting to points. When
+        // a horizontal scale `N / A` is active, divide the step by the unscaled em and then by
+        // `N / A` in binary32 so that intermediate rounding to half-EMUs does not shift
+        // borderline adjustments.
+        let step_in_points = in_points(
+            i128::from(step) * i128::from(THOUSANDTHS) + i128::from(step_offset),
+            i128::from(inch) * i128::from(THOUSANDTHS),
+        );
+        let size_in_points = in_points(raw_size.into(), inch.into());
         let step_ems = match x_scale {
-            Some((n, a)) => in_points(step)
-                .over(in_points(raw_size))
+            Some((n, a)) => step_in_points
+                .over(size_in_points)
                 .over(Binary32::nearest(n.into(), a.into())),
-            None => in_points(step).over(in_points(raw_size)),
+            None => step_in_points.over(size_in_points),
         };
         self.places = self.places.plus(step_ems);
         let count = self.widths.minus(self.places);
@@ -2504,6 +2595,33 @@ pub fn base_device() -> Device {
 #[cfg(test)]
 pub fn base_quirks() -> crate::quirks::Quirks {
     crate::profile::Profile::base_for_layout().quirks()
+}
+
+/// `count` steps of `1/per_inch` inch, to the nearest half-EMU.
+fn whole_steps(count: i64, per_inch: i64) -> Length {
+    Length::from_units(div_round(count * Length::UNITS_PER_INCH, per_inch))
+}
+
+/// The offset `offset` with its places counted in half-EMUs in place of whole device dots, for a
+/// place between two dots.
+fn between_dots(offset: f_office_paint::Offset) -> f_office_paint::Offset {
+    use f_office_paint::{Offset, OffsetProduct};
+    match offset {
+        Offset::Page {
+            steps,
+            parts,
+            per_inch,
+            product: OffsetProduct::Binary32 { .. },
+        } => Offset::Page {
+            steps,
+            parts,
+            per_inch,
+            product: OffsetProduct::Binary32 {
+                dots_per_inch: Length::UNITS_PER_INCH,
+            },
+        },
+        other => other,
+    }
 }
 
 /// A text object's start, its first glyph's `place` in half-EMUs plus the writer's offset, as
@@ -4092,6 +4210,33 @@ mod tests {
         assert_eq!(step(RightToLeftSteps::Nearest), (None, true));
     }
 
+    /// From a start just below the half of one of the writer's steps, a wide glyph goes one step
+    /// further than its own dots, and from another start it does not.
+    #[test]
+    fn drifts_from_a_start_just_below_the_half_of_a_writer_step() {
+        let points = |points| Length::from_points(points).unwrap();
+        let device = Device::per_inch(600).unwrap();
+        let offset = f_office_paint::Offset::Page {
+            steps: (473_073, 100_000),
+            parts: 16,
+            per_inch: 3_000,
+            product: f_office_paint::OffsetProduct::Binary32 { dots_per_inch: 600 },
+        };
+        let writer = super::TextObject::starting(offset, points(612));
+        let step = |start: Length| {
+            let steps = [device.dots(100), device.dots(100)];
+            let reaches = writer.written_reaches(start, steps.into_iter()).unwrap();
+            assert!(reaches.iter().all(|&reach| writer.on_steps(reach)));
+            reaches[1]
+        };
+        // 966 dots left of the middle of a chart 432 pt wide at the page's margin, and the half of
+        // a unit of 1/14,400 inch: the title of 16 pt that drifts in Word's PDF.
+        let middle = points(288);
+        let start = middle - device.dots(966) + Length::from_units(63);
+        assert_eq!(step(start) - device.dots(100), super::whole_steps(1, 3_000));
+        assert_eq!(step(middle), device.dots(100));
+    }
+
     /// The devices of `RightToLeftPlacements::OwnSpan` and `RightToLeftPlacements::Exact`.
     fn placement_devices() -> (Device, Device) {
         use crate::quirks::RightToLeftPlacements;
@@ -4568,6 +4713,9 @@ mod tests {
             ('\u{1D715}', EquationKind::MathAlphanumeric),
             ('\u{B1}', EquationKind::Alone),
             (',', EquationKind::Alone),
+            ('^', EquationKind::Neutral),
+            ('_', EquationKind::Neutral),
+            ('~', EquationKind::Neutral),
         ];
         for (ch, kind) in kinds {
             assert_eq!(EquationKind::of(ch), kind, "{ch:?}");
@@ -4961,5 +5109,64 @@ mod tests {
             Some((34, 33)),
         );
         assert!((written - excess).abs() <= 1);
+    }
+
+    #[test]
+    fn writer_applies_page_offset_to_each_step() {
+        let dot = 3_048_i64;
+        let a4_width = Length::from_units(4_961 * dot);
+        let letter_width = Length::from_units(5_100 * dot);
+        let offset = f_office_paint::Offset::Page {
+            steps: (472_645, 100_000),
+            parts: 16,
+            per_inch: 3_000,
+            product: f_office_paint::OffsetProduct::Binary32 { dots_per_inch: 600 },
+        };
+        let draw_step = |page_width: Length, size_dots: i64, step_dots: i64| {
+            let size = Length::from_units(size_dots * dot);
+            let mut object = super::TextObject::starting(offset, page_width);
+            push_units(
+                &mut object,
+                0,
+                size.units(),
+                (size.units(), size.units()),
+                Some(1_000),
+            );
+            push_units(
+                &mut object,
+                step_dots * dot,
+                size.units(),
+                (size.units(), size.units()),
+                Some(1_000),
+            );
+            let drawn = drawn_units(&mut object);
+            drawn[1] - drawn[0]
+        };
+        // On A4, a 60 pt (500-dot) step gains +1 step of 1/3,000 in (0.024 pt = 610 half-EMUs);
+        // on Letter, the same 500-dot step gains 0.
+        assert_eq!(draw_step(a4_width, 500, 500) - 500 * dot, 610);
+        assert_eq!(draw_step(letter_width, 500, 500) - 500 * dot, 0);
+        // On A4, a 492-dot step at 48 pt (400 dots) carries n=1 (+1/3,000 in) into TwoSums,
+        // yielding TJ -230 (59.04 pt) instead of TJ -229 (58.992 pt); 491 dots stays at n=0.
+        let mut count = super::TwoSums::default();
+        let a4_492_off = offset.of_in(492 * dot, a4_width.units(), super::THOUSANDTHS);
+        assert_eq!(
+            count.step_scaled_offset(
+                1_000 * 400 * dot,
+                (492 * dot, a4_492_off),
+                (400 * dot, 400 * dot, None),
+            ),
+            -230
+        );
+        let a4_491_off = offset.of_in(491 * dot, a4_width.units(), super::THOUSANDTHS);
+        assert_eq!(a4_491_off, 0);
+        assert_eq!(
+            count.step_scaled_offset(
+                1_000 * 400 * dot,
+                (491 * dot, a4_491_off),
+                (400 * dot, 400 * dot, None),
+            ),
+            -226
+        );
     }
 }

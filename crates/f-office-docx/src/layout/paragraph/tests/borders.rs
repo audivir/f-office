@@ -1752,3 +1752,221 @@ fn math_first_item_lifts_outer_background_and_border_while_inner_runs_use_ink_ba
         - blue_rects.iter().take(12).map(|r| r.x).min().unwrap();
     assert!(eq_border_width > den_border_width);
 }
+
+/// Fonts of the metrics of MS Gothic (`FakeGothic`) and of Times New Roman (`FakeRoman`), for the
+/// height of a character border.
+struct RunBorderMetricsFonts;
+impl crate::Fonts for RunBorderMetricsFonts {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
+        if family.as_str() == "FakeGothic" {
+            // MS Gothic metrics: em=256, win=(220, 36), east_asian=true.
+            // At 10.5 pt (600 dpi -> 88 pels): whole_pixel_heights = (76, 12),
+            // ea_room = round(0.15 * 88) = 13 -> inner = [-89..+25] (114 dots),
+            // outer with sz=4 (4-dot pad) = 122 dots.
+            face.metrics.units_per_em = 256;
+            face.metrics.hhea_ascender = 220;
+            face.metrics.hhea_descender = -36;
+            face.metrics.hhea_line_gap = 0;
+            face.metrics.script_top = 220;
+            face.metrics.line_top = 220;
+            face.metrics.descent = 36;
+            face.metrics.east_asian = true;
+        } else if family.as_str() == "FakeRoman" {
+            // Times New Roman-like metrics without VDMX: em=2048, win=(1825, 443), gap=87.
+            // At 14 pt (600 dpi -> 117 pels): whole_pixel_heights = (104, 25),
+            // leading = round(87 * 117 / 2048) = 5 -> inner height 134 dots with leading,
+            // 129 dots with w:noLeading.
+            face.metrics.units_per_em = 2048;
+            face.metrics.hhea_ascender = 1825;
+            face.metrics.hhea_descender = -443;
+            face.metrics.hhea_line_gap = 87;
+            face.metrics.script_top = 1825;
+            face.metrics.line_top = 1912;
+            face.metrics.descent = 443;
+            face.metrics.east_asian = false;
+        }
+        Some(face)
+    }
+
+    // As MS Gothic does, the font declares an East Asian code page, so that its East Asian
+    // characters keep it (`SubstituteFaces::ByBlock`).
+    fn classification(
+        &self,
+        _: f_office_fonts::FontId,
+    ) -> Option<f_office_fonts::FaceClassification> {
+        Some(f_office_fonts::FaceClassification {
+            east_asian: true,
+            ..f_office_fonts::FaceClassification::default()
+        })
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        crate::layout::testing::Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        crate::layout::testing::Fake.advance(font, glyph)
+    }
+}
+
+#[test]
+fn inline_run_border_uses_whole_pixel_heights_and_east_asian_pixel_room() {
+    use f_office_units::Length;
+
+    let dot = Length::from_units(12 * Length::UNITS_PER_POINT / 100);
+    let box_height_dots = |body: &str, no_leading: bool| -> i64 {
+        let (device, quirks) = crate::layout::testing::target_at(600, |p| {
+            p.with_variant(crate::quirks::LineHeight::TakesTallerLineEastAsianWin)
+                .with_variant(crate::quirks::GridBand::CenteredText)
+        });
+        let mut settings = crate::styles::Settings {
+            mode_rules: crate::mode::ModeRules::of(crate::mode::CompatibilityMode::Mode14),
+            ..crate::styles::Settings::default()
+        };
+        if no_leading {
+            settings.no_leading = crate::styles::CompatFlag::On;
+        }
+        let shaper = crate::text::ShaperSettings::of(&settings, &quirks, device.dot_size());
+        let list = crate::layout::testing::pass_on(
+            body,
+            (NORMAL, Some(14)),
+            None,
+            Numbering::default(),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&RunBorderMetricsFonts as &dyn crate::Fonts, shaper),
+        )
+        .list;
+        let items = list.pages()[0].items();
+        let top = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Rect(r) => Some(r.y),
+                _ => None,
+            })
+            .min()
+            .expect("border top");
+        let bot = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Rect(r) => Some(r.y + r.height),
+                _ => None,
+            })
+            .max()
+            .expect("border bottom");
+        (bot - top).units() / dot.units()
+    };
+
+    // Under a 20 pt docGrid (wide enough not to clip), FakeGothic 10.5 pt inner box is
+    // 89 + 25 = 114 dots, plus 4-dot border top and bottom = 122 dots (previously 120 dots).
+    let ea_body = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        r#"<w:rPr><w:rFonts w:ascii="FakeGothic" w:eastAsia="FakeGothic" w:hAnsi="FakeGothic" w:hint="eastAsia"/><w:sz w:val="21"/></w:rPr></w:pPr>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="FakeGothic" w:eastAsia="FakeGothic" w:hAnsi="FakeGothic" w:hint="eastAsia"/>"#,
+        r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:sz w:val="21"/></w:rPr><w:t>漢</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:docGrid w:type="lines" w:linePitch="400"/></w:sectPr>"#,
+    );
+    assert_eq!(box_height_dots(ea_body, false), 122);
+
+    // FakeRoman 14 pt with sz=4 (4-dot pad): 104 + 5 + 25 + 8 = 142 dots with leading,
+    // and 104 + 25 + 8 = 137 dots when w:noLeading is active.
+    let lat_body = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        r#"<w:rPr><w:rFonts w:ascii="FakeRoman" w:hAnsi="FakeRoman"/><w:sz w:val="28"/></w:rPr></w:pPr>"#,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="FakeRoman" w:hAnsi="FakeRoman"/>"#,
+        r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:sz w:val="28"/></w:rPr><w:t>A</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:docGrid w:type="lines" w:linePitch="400"/></w:sectPr>"#,
+    );
+    assert_eq!(box_height_dots(lat_body, false), 142);
+    assert_eq!(box_height_dots(lat_body, true), 137);
+}
+
+fn run_border_span_dots(body: &str, flag: crate::styles::CompatFlag) -> Option<(i64, i64)> {
+    use f_office_units::Length;
+
+    let dot = Length::from_units(12 * Length::UNITS_PER_POINT / 100);
+    let target = crate::layout::testing::target_at(600, Clone::clone);
+    let list = crate::layout::testing::pass_with_settings(
+        body,
+        Some(15),
+        &|settings| settings.ul_trail_space = flag,
+        target,
+    )
+    .list;
+    let items = list.pages()[0].items();
+    let left = items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Rect(r) => Some(r.x),
+            _ => None,
+        })
+        .min()?;
+    let right = items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Rect(r) => Some(r.x + r.width),
+            _ => None,
+        })
+        .max()?;
+    Some((left.units() / dot.units(), right.units() / dot.units()))
+}
+
+#[test]
+fn inline_run_border_extends_over_trailing_spaces_only_with_ul_trail_space() {
+    use crate::styles::CompatFlag::{Off, On};
+
+    let bdr = r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#;
+    let ctrl = format!("<w:p><w:r><w:rPr>{bdr}</w:rPr><w:t>ab</w:t></w:r></w:p>");
+    let single_trail = format!(
+        r#"<w:p><w:r><w:rPr>{bdr}</w:rPr><w:t xml:space="preserve">ab   </w:t></w:r></w:p>"#
+    );
+    let split_trail = format!(
+        r#"<w:p><w:r><w:rPr>{bdr}</w:rPr><w:t>ab</w:t></w:r><w:r><w:rPr>{bdr}</w:rPr><w:t xml:space="preserve">   </w:t></w:r></w:p>"#
+    );
+    let spaces_only = format!(
+        r#"<w:p><w:r><w:rPr>{bdr}</w:rPr><w:t xml:space="preserve">    </w:t></w:r></w:p>"#
+    );
+
+    let ctrl_span = run_border_span_dots(&ctrl, On).expect("control box");
+    // Without w:ulTrailSpace, trailing spaces are excluded.
+    assert_eq!(run_border_span_dots(&single_trail, Off), Some(ctrl_span));
+    assert_eq!(run_border_span_dots(&split_trail, Off), Some(ctrl_span));
+    // With w:ulTrailSpace, both single-run and split-run trailing spaces extend
+    // the border box identically.
+    let ext_single = run_border_span_dots(&single_trail, On).expect("extended box");
+    let ext_split = run_border_span_dots(&split_trail, On).expect("split extended box");
+    assert!(
+        ext_single.1 > ctrl_span.1,
+        "{ext_single:?} vs {ctrl_span:?}"
+    );
+    assert_eq!(ext_single, ext_split);
+    // A spaces-only bordered line draws no border box even with w:ulTrailSpace set.
+    assert_eq!(run_border_span_dots(&spaces_only, On), None);
+}
+
+#[test]
+fn inline_run_border_clamps_overflowing_trailing_spaces_to_room_right() {
+    use crate::styles::CompatFlag::On;
+    use f_office_units::Length;
+
+    let dot = Length::from_units(12 * Length::UNITS_PER_POINT / 100);
+    // Overflowing trailing spaces clamp the box's outer right edge to room_right regardless of
+    // border width and space padding.
+    let room_right_dots = (12240 - 1440 - 4000) * Length::UNITS_PER_TWIP / dot.units();
+    for bdr_spec in [
+        r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#,
+        r#"<w:bdr w:val="single" w:sz="12" w:space="2" w:color="auto"/>"#,
+    ] {
+        let overflow = format!(
+            r#"<w:p><w:pPr><w:ind w:right="4000"/></w:pPr><w:r><w:rPr>{bdr_spec}</w:rPr><w:t xml:space="preserve">ab{}</w:t></w:r></w:p>"#,
+            " ".repeat(200)
+        );
+        let span = run_border_span_dots(&overflow, On).expect("overflow box");
+        assert_eq!(span.1, room_right_dots, "{bdr_spec}: {span:?}");
+    }
+}

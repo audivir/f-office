@@ -7,7 +7,7 @@ use super::bars::{self, OpenBar};
 use super::border_boxes::{self, OpenBorderBox};
 use super::group_chrs::{self, OpenGroupChr};
 use super::limits::{self, OpenLimit};
-use super::matrices::{self, OpenMatrix};
+use super::matrices::{self, ColumnRoom, OpenMatrix};
 use super::nary::{self, OpenNary};
 use super::phantoms::{self, OpenPhantom};
 use super::radicals::{self, OpenRadical};
@@ -22,7 +22,8 @@ use crate::text::Shaper;
 use f_office_units::Length;
 
 /// The structures of each kind whose end is still to come in a paragraph, the innermost last,
-/// and the index of the shift that ends the last bar structure, with the side of its bar.
+/// and the index of the shift that ends the last bar or accent structure, with the side of its
+/// bar (accents hand back their trailing shift like bottom bars so scripts kern on the base).
 #[derive(Default)]
 pub(in crate::layout) struct OpenStructures {
     radicals: Vec<OpenRadical>,
@@ -41,14 +42,14 @@ pub(in crate::layout) struct OpenStructures {
 
 impl OpenStructures {
     /// Places `content`, a mark of a radical, an accent, a bar structure, a phantom, a matrix or
-    /// scripts, in a paragraph's `pieces`, with the properties `props` of its run, on a target of
-    /// the quirks `quirks`; nothing for other content.
+    /// scripts, in a paragraph's `pieces`, with the properties `props` of its run and the room `room`
+    /// of its column, if it is known, on a target of the quirks `quirks`; nothing for other content.
     pub(in crate::layout) fn mark(
         &mut self,
         (shaper, device, quirks): (&mut Shaper, Device, &Quirks),
         pieces: &mut Vec<Piece>,
         content: &Content,
-        props: &RunProps,
+        (props, room): (&RunProps, Option<ColumnRoom>),
     ) {
         let at = (shaper, device);
         match content {
@@ -56,7 +57,11 @@ impl OpenStructures {
                 let at = (at.0, at.1, quirks);
                 radicals::mark(at, (&mut self.radicals, pieces), *mark, props);
             }
-            Content::Accent(mark) => accents::mark(at, (&mut self.accents, pieces), *mark, props),
+            Content::Accent(mark) => {
+                if let Some(end) = accents::mark(at, (&mut self.accents, pieces), *mark, props) {
+                    self.bar_end = Some(end);
+                }
+            }
             Content::MathBar(mark) => {
                 let at = (at.0, at.1, quirks);
                 if let Some(end) = bars::mark(at, (&mut self.bars, pieces), *mark, props) {
@@ -81,7 +86,9 @@ impl OpenStructures {
             Content::MathPhantom(mark) => {
                 phantoms::mark(at, (&mut self.phantoms, pieces), *mark, props);
             }
-            Content::Matrix(mark) => matrices::mark(at, (&mut self.matrices, pieces), *mark, props),
+            Content::Matrix(mark) => {
+                matrices::mark(at, (&mut self.matrices, pieces), *mark, (props, room));
+            }
             Content::Scripts(mark) => {
                 let ended = self.bar_end.filter(|&(end, _)| end + 1 == pieces.len());
                 scripts::mark(at, (&mut self.scripts, pieces), (*mark, ended), props);
@@ -106,7 +113,7 @@ pub(super) fn ending_glyph(span: &[Piece]) -> Option<usize> {
 pub(super) fn last_italic_correction(shaper: &Shaper, span: &[Piece]) -> Length {
     match ending_glyph(span).and_then(|at| span.get(at)) {
         Some(Piece::Glyph(glyph))
-            if glyph.trailing_italic != crate::text::TrailingItalic::Applied =>
+            if glyph.math_marks.trailing_italic() != crate::text::TrailingItalic::Applied =>
         {
             shaper.trailing_italic_correction(glyph).unwrap_or_default()
         }
@@ -134,13 +141,13 @@ pub(super) fn close_equation_end(shaper: &Shaper, pieces: &mut [Piece]) {
 /// when entering or leaving a math structure box.
 pub(super) fn close_italic_box(shaper: &Shaper, pieces: &mut [Piece]) {
     if let Some(Piece::Glyph(glyph)) = ending_glyph(pieces).and_then(|at| pieces.get_mut(at))
-        && glyph.trailing_italic != crate::text::TrailingItalic::Applied
+        && glyph.math_marks.trailing_italic() != crate::text::TrailingItalic::Applied
     {
         let italic = shaper.trailing_italic_correction(glyph).unwrap_or_default();
         if italic != Length::ZERO {
             shaper.widen_glyph(glyph, italic);
             glyph.math_italic += italic;
-            glyph.trailing_italic = crate::text::TrailingItalic::Applied;
+            glyph.math_marks.set_trailing_applied();
         }
     }
 }
@@ -150,7 +157,9 @@ mod tests {
     use f_office_units::Length;
 
     use super::ending_glyph;
+    use crate::layout::testing::FakeScripts;
     use crate::lines::Piece;
+    use crate::ns::{M, W};
     use crate::text::{FaceIndex, Glyph};
 
     #[test]
@@ -167,5 +176,45 @@ mod tests {
         assert_eq!(ending_glyph(&[letter(), shift]), None);
         assert_eq!(ending_glyph(&[part()]), None);
         assert_eq!(ending_glyph(&[]), None);
+    }
+
+    #[test]
+    fn structures_give_their_line_the_room_of_the_equations_size_once() {
+        // the letters are smaller than the equation, whose size is that of the paragraph.
+        const X: &str = r#"<m:r><w:rPr><w:sz w:val="8"/></w:rPr><m:t>x</m:t></m:r>"#;
+        let struts = |math: &str| {
+            let xml = format!(
+                r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath>{math}</m:oMath></w:p></w:hdr>"#
+            );
+            super::super::tests::measured(&xml, &FakeScripts, Clone::clone, |layout, pieces| {
+                pieces
+                    .iter()
+                    .filter_map(|piece| match piece {
+                        Piece::MathStrut(face) => layout.shaper.faces().get(*face),
+                        _ => None,
+                    })
+                    .map(|face| (face.size, face.rise))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let equation = crate::props::RunProps::default().drawn_half_points();
+        let room = vec![(Length::from_half_points(equation).unwrap(), Length::ZERO)];
+        let bar = |base: &str| format!("<m:bar><m:e>{base}</m:e></m:bar>");
+        let script = |base: &str| format!("<m:sSup><m:e>{base}</m:e><m:sup>{X}</m:sup></m:sSup>");
+        let limit =
+            |base: &str| format!("<m:limLow><m:e>{base}</m:e><m:lim>{X}</m:lim></m:limLow>");
+        let nested = [
+            bar(&bar(X)),
+            script(&bar(X)),
+            bar(&script(X)),
+            limit(&script(X)),
+        ];
+        for math in [bar(X), script(X), limit(X)].iter().chain(&nested) {
+            assert_eq!(struts(math), room, "{math}");
+        }
+        assert_eq!(struts(&(bar(X) + &bar(X))).len(), 2);
+        // plain letters size their line alone, and a delimiter has its signs.
+        assert_eq!(struts(X), []);
+        assert_eq!(struts(&format!("<m:d><m:e>{}</m:e></m:d>", bar(X))), []);
     }
 }

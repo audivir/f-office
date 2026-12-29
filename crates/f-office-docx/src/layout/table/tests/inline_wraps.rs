@@ -7,6 +7,8 @@
 //! the wrap, the table stays and its rows end their room on the page at the wrap's top.
 //! Elsewhere (`InlineTableWraps::AtTop`) the table lies over it.
 
+use std::fmt::Write as _;
+
 use f_office_units::Length;
 
 use crate::layout::testing::{
@@ -311,4 +313,128 @@ fn ends_the_rows_above_a_wrap_across_the_body_bottom_below_a_floating_table_from
         assert!(k.iter().any(|&(page, _, _)| page == 1), "{top}");
         assert_eq!(d[0].0, 1, "{top}");
     }
+}
+
+/// Exact 10 pt line paragraph in Arial 8.5 pt.
+fn exact_line(text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="17"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+    )
+}
+
+/// Filler cell with `count` 10 pt `"q"` lines followed by a 3-line `X / Y / Z` paragraph.
+fn tall_xyz_cell(count: usize) -> String {
+    const XYZ: &str = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="17"/></w:rPr><w:t>X</w:t><w:br/><w:t>Y</w:t><w:br/><w:t>Z</w:t></w:r></w:p>"#;
+    exact_line("q").repeat(count) + XYZ
+}
+
+/// Full-width header shape at `(top_pt, height_pt)` down the page with `wrap`.
+fn full_width_header_wrap((top_pt, height_pt): (i64, i64), wrap: &str) -> String {
+    let drawing = AnchoredShape {
+        across: ("margin", 0),
+        down: ("page", top_pt * PT),
+        size: (468 * PT, height_pt * PT),
+        wrap,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    in_header(&drawing)
+}
+
+/// Single-column full-width table holding `rows`, each `(tr_pr, cell_body)`, followed by `"E"`.
+fn full_width_table(rows: &[(&str, &str)]) -> String {
+    let mut rows_xml = String::new();
+    for (tr_pr, cell) in rows {
+        let _ = write!(
+            rows_xml,
+            r#"<w:tr>{tr_pr}<w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr>{cell}</w:tc></w:tr>"#
+        );
+    }
+    format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>{rows_xml}</w:tbl>{}{LETTER}"#,
+        exact_line("E")
+    )
+}
+
+/// Lays out `body` with `header` in compatibility mode 14 under `InlineTableWraps::InsideHeight`.
+fn mode_14_inside(body: &str, header: &str) -> f_office_paint::DisplayList {
+    lay_out_as(body, Some(header), 14, InlineTableWraps::InsideHeight)
+}
+
+#[test]
+fn mode_14_page_starting_tall_row_above_header_foot_band_splits_without_overflow() {
+    let header = full_width_header_wrap((665, 70), "<wp:wrapTopAndBottom/>");
+    // Regression across all 8 counts (113..=120) from the stack-overflow reproducer.
+    for count in 113..=120 {
+        let cell = tall_xyz_cell(count);
+        let list = mode_14_inside(&full_width_table(&[("", &cell)]), &header);
+        assert!(find(&list, 'E').0 <= 2, "count={count}");
+    }
+    let list = mode_14_inside(&full_width_table(&[("", &tall_xyz_cell(117))]), &header);
+    assert_eq!(['X', 'Y', 'Z', 'E'].map(|c| find(&list, c).0), [1, 2, 2, 2]);
+}
+
+#[test]
+fn mode_14_non_first_tall_row_moves_to_next_page_and_splits_above_header_foot_band() {
+    let header = full_width_header_wrap((665, 70), "<wp:wrapTopAndBottom/>");
+    let cell = tall_xyz_cell(117);
+    let row0 = exact_line("A").repeat(20);
+    for (body, prefix_char) in [
+        (
+            exact_line("P").repeat(3) + &full_width_table(&[("", &cell)]),
+            'P',
+        ),
+        (full_width_table(&[("", &row0), ("", &cell)]), 'A'),
+    ] {
+        let list = mode_14_inside(&body, &header);
+        assert_eq!(find(&list, prefix_char).0, 0);
+        assert_eq!(find_all(&list, 'q')[0].0, 1);
+        assert_eq!(['X', 'Y', 'Z', 'E'].map(|c| find(&list, c).0), [2, 3, 3, 3]);
+    }
+}
+
+#[test]
+fn mode_14_page_starting_row_under_short_below_band_splits_above_band() {
+    let dots = |points: i64| Length::from_points(points).unwrap().units() / crate::grid::DOT;
+    let cell = tall_xyz_cell(117);
+    let short_band = full_width_header_wrap((675, 30), "<wp:wrapTopAndBottom/>");
+    let min_tr = r#"<w:trPr><w:trHeight w:val="720" w:hRule="atLeast"/></w:trPr>"#;
+    let short_list = mode_14_inside(&full_width_table(&[(min_tr, &cell)]), &short_band);
+    assert_eq!(
+        ['X', 'Y', 'Z', 'E'].map(|c| find(&short_list, c).0),
+        [1, 1, 1, 1]
+    );
+    assert!(find(&short_list, 'Z').2 < dots(675));
+    assert!(find(&short_list, 'E').2 > dots(705));
+}
+
+#[test]
+fn mode_14_page_starting_cant_split_and_square_foot_rows_terminate() {
+    let dots = |points: i64| Length::from_points(points).unwrap().units() / crate::grid::DOT;
+    let cant_split = "<w:trPr><w:cantSplit/></w:trPr>";
+    // Mid-page band 300..330 with 50-line w:cantSplit row: moves below 330 and stays on page 1.
+    let cs_mid_list = mode_14_inside(
+        &full_width_table(&[(cant_split, &exact_line("C").repeat(50))]),
+        &full_width_header_wrap((300, 30), "<wp:wrapTopAndBottom/>"),
+    );
+    let c_first = find_all(&cs_mid_list, 'C')[0];
+    assert_eq!(c_first.0, 0);
+    assert!(c_first.2 > dots(330), "{c_first:?}");
+    assert_eq!(find(&cs_mid_list, 'E').0, 1);
+
+    // Foot band 665..735 with 60-line w:cantSplit row and wrapSquare tall row: both terminate.
+    let cs_foot_list = mode_14_inside(
+        &full_width_table(&[(cant_split, &exact_line("C").repeat(60))]),
+        &full_width_header_wrap((665, 70), "<wp:wrapTopAndBottom/>"),
+    );
+    assert_eq!(find_all(&cs_foot_list, 'C')[0].0, 0);
+    assert_eq!(find(&cs_foot_list, 'E').0, 1);
+
+    let sq_list = mode_14_inside(
+        &full_width_table(&[("", &tall_xyz_cell(117))]),
+        &full_width_header_wrap((665, 70), SQUARE_WRAP),
+    );
+    assert_eq!(find_all(&sq_list, 'q')[0].0, 0);
+    assert_eq!(find_all(&sq_list, 'q')[59].0, 1);
 }

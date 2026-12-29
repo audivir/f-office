@@ -22,14 +22,16 @@ use f_office_paint::{Item, Point, Rect, Rgb};
 use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
-use super::bars::{legend_order, reverses_stacked_legend};
+use super::bars::{combo_legend_slots, legend_order, reverses_stacked_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
-    Across, LabelLines, ValueAxis, clamp_span, commands_bounds, layout_edges, legend_entry_props,
-    line_commands, line_width, marker_items, marker_size, path, pattern_item, push_box_border,
-    push_box_fill, rect_commands, resolve_layout_box,
+    Across, BarDirection, BarPaint, LabelLines, ValueAxis, bar_paint_item, clamp_span,
+    commands_bounds, inverted, layout_edges, legend_entry_props, line_commands, line_width,
+    marker_items, marker_size, path, pattern_item, push_box_border, push_box_fill,
+    push_rect_outline, rect_commands, resolve_layout_box,
 };
+use crate::chart::inversions::Inversion;
 use crate::chart::{
     BarPointFill, BarStacking, ChartGroup, Columns, LayoutBox, LegendBox, LegendEntryStyle,
     LegendPlace, LineLook, Marker, SeriesFill, SliceFill, all_digits,
@@ -222,9 +224,13 @@ impl Layout<'_> {
             self.chart_title(title, frame)
                 .map(|lines| items.extend(lines))
         });
-        let axis_titles = self
-            .axis_title_items(chart, (axis, plot), frame)
-            .map(|titles| items.extend(titles));
+        let turned = matches!(&across, Across::Values(x, _) if super::y_turns_away(chart, x));
+        let axis_titles = if turned {
+            self.axis_title_items_beside(chart, (axis, plot, true), frame)
+        } else {
+            self.axis_title_items(chart, (axis, plot), frame)
+        }
+        .map(|titles| items.extend(titles));
         let secondary_title = self
             .secondary_axis_title_items(chart, secondary, plot, frame)
             .map(|titles| items.extend(titles));
@@ -805,6 +811,13 @@ impl Layout<'_> {
         items: &mut Vec<Item>,
     ) -> Option<()> {
         match kind {
+            Keys::Squares if let Some(inversion) = inverted_key(chart, index) => {
+                let theme = &self.shaper.theme().shapes;
+                let outline = legend_series_outline(chart, index).and_then(|look| look.line(theme));
+                let top = middle - side.div_toward_zero(2);
+                self.push_inverted_key(inversion, (fill, outline), (left, top, side), items);
+                Some(())
+            }
             Keys::Squares => self.push_square_key(
                 chart,
                 (index, fill),
@@ -879,6 +892,35 @@ impl Layout<'_> {
             push_box_border(outline, rect, (theme, &self.context.quirks), items);
         }
         Some(())
+    }
+
+    /// Appends the square key of an inverted bar, whose own fill and line are `fill` and `outline`,
+    /// with its top left corner at `left` and `top`.
+    fn push_inverted_key(
+        &self,
+        inversion: &Inversion,
+        (fill, outline): (KeyFill<'_>, Option<inverted::BarLine>),
+        (left, top, side): (Length, Length, Length),
+        items: &mut Vec<Item>,
+    ) {
+        let theme = &self.shaper.theme().shapes;
+        let quirks = &self.context.quirks;
+        let own = (fill.bar_paint((theme, quirks)), outline);
+        let (paint, line) = inverted::paint_and_line(inversion, own, theme);
+        let (across, down) = ((left, left + side), (top, top + side));
+        items.extend(
+            paint.and_then(|paint| bar_paint_item(BarDirection::Up, across, down, (paint, theme))),
+        );
+        if let Some((color, opacity, width)) = line {
+            let edges = Edges {
+                left,
+                top,
+                right: across.1,
+                bottom: down.1,
+            };
+            let paint = decisions::translucent_paint(quirks, (color, opacity));
+            push_rect_outline(edges, paint, width, items);
+        }
     }
 
     /// Appends a line-area key (line+marker or wide bar swatch) for legend entry `index`.
@@ -1127,6 +1169,42 @@ impl Layout<'_> {
     }
 }
 
+/// The inversion of the bar that legend entry `index` names, for a legend that names the points
+/// of the chart's one bar series.
+fn inverted_key(chart: &Columns, index: usize) -> Option<&Inversion> {
+    let [one] = chart.series.as_slice() else {
+        return None;
+    };
+    let value = one.values.get(index).copied().flatten()?;
+    let inversion = inverted::of_bar(chart, (0, index), value)?;
+    category_legend_fills(chart).map(|_| inversion)
+}
+
+/// The series of the legend's entry `index` in the order of [`legend_order`], in a list of the
+/// `count` series that are not of a combination chart.
+fn legend_series_slot(chart: &Columns, index: usize, count: usize) -> Option<usize> {
+    if let ChartGroup::Combo { .. } = chart.group {
+        return combo_legend_slots(chart).get(index).copied();
+    }
+    let reversed = reverses_stacked_legend(chart)
+        || matches!(
+            chart.group,
+            ChartGroup::Bars {
+                stacking: BarStacking::Clustered,
+                ..
+            } | ChartGroup::Columns3D {
+                horizontal: true,
+                stacking: BarStacking::Clustered,
+                ..
+            }
+        );
+    if reversed {
+        count.checked_sub(1 + index)
+    } else {
+        Some(index)
+    }
+}
+
 /// Explicit or style-row outline (`<c:ser><c:spPr><a:ln>`, slice outline, or chart style rows 1/4)
 /// for legend entry `index`, matching the series ordering of [`legend_order`].
 fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
@@ -1149,18 +1227,6 @@ fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
         }
         _ => {}
     }
-    let reversed = reverses_stacked_legend(chart)
-        || matches!(
-            chart.group,
-            ChartGroup::Bars {
-                stacking: BarStacking::Clustered,
-                ..
-            } | ChartGroup::Columns3D {
-                horizontal: true,
-                stacking: BarStacking::Clustered,
-                ..
-            }
-        );
     let outlines = match &chart.group {
         ChartGroup::Areas { outlines, .. } => outlines.as_slice(),
         _ => chart.series_outlines.as_slice(),
@@ -1168,11 +1234,7 @@ fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
     if category_legend_fills(chart).is_some() {
         return outlines.first()?.as_ref();
     }
-    let slot = if reversed {
-        outlines.len().checked_sub(1 + index)?
-    } else {
-        index
-    };
+    let slot = legend_series_slot(chart, index, outlines.len())?;
     outlines.get(slot)?.as_ref()
 }
 
@@ -1293,10 +1355,10 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
             second: crate::chart::ComboSecond::Lines { looks, .. },
             ..
         } => {
-            if index < *bar_count {
-                Some(KeyEntry::WideBar)
-            } else {
-                looks.get(index - *bar_count).map(KeyEntry::Line)
+            let slot = legend_series_slot(chart, index, series_count)?;
+            match slot.checked_sub(*bar_count) {
+                None => Some(KeyEntry::WideBar),
+                Some(line) => looks.get(line).map(KeyEntry::Line),
             }
         }
         ChartGroup::Combo {
@@ -1347,24 +1409,7 @@ fn legend_entry_slot(chart: &Columns, index: usize) -> Option<(usize, Option<usi
     if category_legend_fills(chart).is_some() {
         return Some((0, Some(index)));
     }
-    let reversed = reverses_stacked_legend(chart)
-        || matches!(
-            chart.group,
-            ChartGroup::Bars {
-                stacking: BarStacking::Clustered,
-                ..
-            } | ChartGroup::Columns3D {
-                horizontal: true,
-                stacking: BarStacking::Clustered,
-                ..
-            }
-        );
-    let slot = if reversed {
-        chart.series.len().checked_sub(1 + index)?
-    } else {
-        index
-    };
-    Some((slot, None))
+    legend_series_slot(chart, index, chart.series.len()).map(|slot| (slot, None))
 }
 
 /// Paints a filled legend swatch with chart-style theme gradient (`fillStyleLst`) and 2-D bevel
@@ -1527,6 +1572,17 @@ impl<'a> KeyFill<'a> {
             BarPointFill::Color(color) => Self::Color(color),
             BarPointFill::Pattern(pattern) => Self::Pattern(pattern),
             BarPointFill::None => Self::None,
+        }
+    }
+
+    /// The paint of a bar of this key's fill, or `None` for a key without one.
+    fn bar_paint(self, (theme, quirks): (&ShapeTheme, &Quirks)) -> Option<BarPaint<'a>> {
+        match self {
+            Self::Color(color) => (color.resolve(&theme.colors))
+                .map(|color| BarPaint::Color(decisions::translucent_paint(quirks, color))),
+            Self::Gradient(gradient) => Some(BarPaint::Gradient(Cow::Borrowed(gradient))),
+            Self::Pattern(pattern) => Some(BarPaint::Pattern(Cow::Borrowed(pattern))),
+            Self::Outline(_) | Self::None => None,
         }
     }
 

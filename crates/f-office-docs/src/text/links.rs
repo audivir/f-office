@@ -57,16 +57,18 @@ impl Texts {
         links
     }
 
-    /// The place where the bookmark `name` starts, with the address of its paragraph, in the
-    /// first story text that the shell gave and that holds it. None when none holds it.
+    /// The place where the bookmark `name` starts (matching without regard to Unicode case),
+    /// with the address of its paragraph, in the first story text that the shell gave and that
+    /// holds it. None when none holds it.
     pub(crate) fn bookmark(&self, name: &str) -> Option<(TextPlace, Option<&Address>)> {
+        let wanted = name.to_lowercase();
         self.stories.iter().find_map(|(story, paragraphs)| {
             paragraphs
                 .iter()
                 .enumerate()
                 .find_map(|(index, paragraph)| {
-                    let bookmark =
-                        (paragraph.bookmarks.iter()).find(|bookmark| bookmark.name == name)?;
+                    let bookmark = (paragraph.bookmarks.iter())
+                        .find(|bookmark| bookmark.name.to_lowercase() == wanted)?;
                     let place = TextPlace {
                         story: *story,
                         at: StoryOffset {

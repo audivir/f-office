@@ -1,7 +1,7 @@
 //! `[MS-DOC]` Style Sheet (`STSH`, section 2.9.271, and `STD`, section 2.9.262).
 
 use crate::Error;
-use crate::bytes::{read_u16, slice};
+use crate::bytes::{read_u16, records_that_fit, slice};
 use crate::sprm::{ApplySprm, CharProps, ParaProps};
 use crate::table::TableRowProps;
 
@@ -78,7 +78,9 @@ impl StyleSheet {
             .flatten();
 
         let mut pos = 2 + cb_stshi;
-        let mut styles = Vec::with_capacity(cstd);
+        // Each `LPStd` takes at least its 2-byte `cbStd`.
+        let mut styles =
+            Vec::with_capacity(records_that_fit(cstd, data.len().saturating_sub(pos), 2));
 
         for idx in 0..cstd {
             if pos + 2 > data.len() {

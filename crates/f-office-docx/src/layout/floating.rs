@@ -16,6 +16,7 @@ use crate::floating::{
     TextTurn, Wrap, WrapSides,
 };
 use crate::grid::Rounding;
+use crate::item_sources::{ItemSource, LanguageId, ShownParagraph};
 use crate::lines::Line;
 use crate::params::{COMPOUND_LINE_THICK_PARTS, NARROWEST_WRAP};
 use crate::props::Align;
@@ -23,6 +24,7 @@ use crate::quirks::Quirks;
 
 use super::decisions::SolidPaint;
 use super::output::BodyArea;
+use super::pages::PerPage;
 use super::table::{DOWN, TurnedImages, UP, turn_item};
 use super::{Layout, PlacedLine, TurnedGlyphs, decisions, text_path};
 
@@ -246,7 +248,9 @@ impl Layout<'_> {
     /// the first: each drawing placed down from its line on a target that counts from the line's
     /// top, and each of `later`, drawings placed down from the paragraph whose anchor an earlier
     /// layout of the paragraph found on a later page than its first line. The line that holds
-    /// the mark places each of them ([`Self::floating_on_line`]).
+    /// the mark places each of them ([`Self::floating_on_line`]). The paragraph has the
+    /// properties `props` and the language `language`, and a drawing that shows as a figure is
+    /// a figure of it.
     pub(super) fn floating(
         &mut self,
         paragraph: &Paragraph,
@@ -256,9 +260,11 @@ impl Layout<'_> {
             &crate::props::ParaProps,
             Option<crate::text::FaceIndex>,
         ),
+        language: Option<LanguageId>,
         later: &[usize],
         filter: FloatingFilter,
     ) -> Waiting {
+        let anchor = ShownParagraph::text_of(paragraph.id, (props, language), self.cell_place);
         let para_order = self.output.found.next_legacy_para();
         let column_shift =
             self.legacy_column_wrap_edge(lines.first(), lines.len() == 1, props, mark, para_order);
@@ -283,13 +289,7 @@ impl Layout<'_> {
             } else {
                 column_shift
             };
-            self.place_floating(
-                drawing,
-                origin,
-                para_order,
-                shift,
-                Some((paragraph.id, index)),
-            );
+            self.place_floating(drawing, origin, para_order, shift, (anchor, index));
         }
         Waiting {
             top,
@@ -297,6 +297,7 @@ impl Layout<'_> {
             placed_any,
             part: ((self.output.pages.len(), self.column_index), top),
             para_order,
+            anchor,
         }
     }
 
@@ -362,7 +363,7 @@ impl Layout<'_> {
                 from,
                 waiting.para_order,
                 shift,
-                Some((paragraph.id, mark_index)),
+                (waiting.anchor, mark_index),
             );
         }
         broke
@@ -572,16 +573,21 @@ impl Layout<'_> {
         // A drawing in a story, such as a header, counts from the page that the story is on;
         // there a drawing without wrapping also ends the margins above the page's footnotes,
         // and one that wraps the text does not.
-        let (p, notes, section_bottom) = match self.page {
-            Some(page) if drawing.wrap.is_none() => (page, self.story_notes, self.story_margins.1),
-            Some(page) => (page, Length::ZERO, self.story_margins.1),
+        // A drawing of the body moves down with the part of its page's move at which the page is
+        // laid out, as the text does.
+        let (p, notes, section_bottom, laid) = match self.page {
+            Some(page) if drawing.wrap.is_none() => {
+                (page, self.story_notes, self.story_margins.1, Length::ZERO)
+            }
+            Some(page) => (page, Length::ZERO, self.story_margins.1, Length::ZERO),
             None => {
                 let (frame, notes) = self.body_margins(drawing);
-                (frame, notes, s.bottom)
+                let laid = self.laid_offset(self.output.pages.len());
+                (frame, notes, s.bottom, laid)
             }
         };
         let horizontal = areas(s.width, s.left, s.right);
-        let vertical = areas(p.height, p.top, p.bottom + notes);
+        let vertical = areas(p.height, p.top, p.bottom + notes).moved(laid);
         let size_vertical = Areas {
             end_margin: (p.height - section_bottom, p.height),
             ..vertical
@@ -640,20 +646,28 @@ impl Layout<'_> {
         };
         let (x, y) = self.in_cell(drawing, (x, y), size);
         let x = self.within_page_width(drawing, x, size, s.width);
-        let (y, bottom_clamped) = self.below_top_margin(drawing, y, size, paragraph, p.height);
+        // The page keeps a text box that fits its text by its fitted height.
+        let kept = if drawing.wrap.is_some() {
+            size.with_height(self.drawn_height(drawing, size, (x, y)))
+        } else {
+            size
+        };
+        let (y, bottom_clamped) = self.below_top_margin(drawing, y, kept, paragraph, p.height);
         (size, x, y, p.height, cell_top.is_some(), bottom_clamped)
     }
 
+    /// Places the floating drawing `drawing`, the drawing of the index `anchor.1` among the
+    /// floating drawings of the paragraph `anchor.0`, from the paragraph's place `paragraph`.
     fn place_floating(
         &mut self,
         drawing: &Floating,
         paragraph: Length,
         para_order: usize,
         column_shift: Length,
-        anchor: Option<(ParagraphId, usize)>,
+        anchor: (ShownParagraph, usize),
     ) {
         if let Some(page) = self.upright_page() {
-            self.place_upright(drawing, (paragraph, para_order), &page);
+            self.place_upright(drawing, (paragraph, para_order), &page, anchor.0);
             return;
         }
         let (size, x, y, page_height, from_cell, bottom_clamped) =
@@ -668,9 +682,14 @@ impl Layout<'_> {
             drawing,
             (x, y, size, height, paragraph),
             (upward, pinned),
-            (para_order, bottom_clamped, anchor),
+            (
+                para_order,
+                bottom_clamped,
+                Some((anchor.0.paragraph, anchor.1)),
+            ),
         );
-        self.show_floating((drawing, size), (x, y), (self.section.width, page_height));
+        let page = (self.section.width, page_height);
+        self.show_floating((drawing, size), (x, y), page, Some(anchor.0));
     }
 
     /// Whether this layout is filling a header or footer story.
@@ -1096,12 +1115,14 @@ impl Layout<'_> {
 
     /// Draws a floating drawing with its box of `size`, whose top left corner is at `x` and `y`
     /// on a page of `page` width and height, behind the text, in front of it, or in its table
-    /// cell.
+    /// cell. Its items are a figure of the paragraph `anchor` that anchors it when it shows as
+    /// a figure, and show no paragraph otherwise.
     fn show_floating(
         &mut self,
         (drawing, size): (&Floating, Size),
         (x, y): (Length, Length),
         page: (Length, Length),
+        anchor: Option<ShownParagraph>,
     ) {
         // A box whose edges lie beyond the range of a length is left out with a warning. No file
         // gives one today: every length that a reader takes lies within `Length::FILE_LIMIT`,
@@ -1117,6 +1138,11 @@ impl Layout<'_> {
         }
         // The parts of a drawing group lie at their offsets from the group's corner.
         let items = self.draw_sized((drawing, size), x, y);
+        let source = anchor
+            .filter(|_| !items.is_empty())
+            .map_or(ItemSource::Other, |anchor| {
+                self.floating_source(drawing, anchor)
+            });
         // A floating drawing lies behind the text or in front of it on its page. Only one
         // without a wrap lies behind the text, under the paragraph fills; one that wraps the
         // text lies in front of it, whatever `behindDoc` says. In a table cell it stays among
@@ -1124,17 +1150,30 @@ impl Layout<'_> {
         // still lies above all the page's items.
         let behind = drawing.behind && drawing.wrap.is_none();
         if self.column.cell.is_some() {
+            let outside = self.items.set_source(source);
             self.cell_drawing(items, !behind);
+            self.items.set_source(outside);
         } else {
             self.note_align_float_bottom(bounds.bottom);
+            let stacked = items.into_iter().map(|item| (drawing.stack, item, source));
             if behind {
-                self.behind
-                    .extend(items.into_iter().map(|item| (drawing.stack, item)));
+                self.behind.extend(stacked);
             } else {
-                self.front
-                    .extend(items.into_iter().map(|item| (drawing.stack, item)));
+                self.front.extend(stacked);
             }
         }
+    }
+
+    /// The item source of the items of the floating drawing `drawing` that the paragraph
+    /// `anchor` anchors: a figure of the paragraph, which joins the figures of the pass, when
+    /// the drawing shows as one, and else a source that shows no paragraph.
+    fn floating_source(&mut self, drawing: &Floating, anchor: ShownParagraph) -> ItemSource {
+        drawing
+            .figure()
+            .and_then(|figure| self.output.add_figure(figure))
+            .map_or(ItemSource::Other, |id| {
+                ItemSource::Paragraph(anchor).with_figure(id)
+            })
     }
 
     /// Lowers the bottoms that a table cell's content reaches down to, while a cell is laid
@@ -1194,11 +1233,7 @@ impl Layout<'_> {
             end: s.height - s.bottom,
             notes: Length::ZERO,
         };
-        let body = BodyArea {
-            top: self.page_top(index),
-            end: self.body_bottom_of(index),
-            notes,
-        };
+        let body = self.body_area_of(index, notes);
         let area = decisions::story_margin_area(&self.context.quirks, margins, body);
         if area == body {
             self.output.margin_notes.push((index, notes));
@@ -1732,10 +1767,15 @@ impl Layout<'_> {
         };
         match self.columns(chart, frame) {
             Some((columns, drawn)) => {
+                let shaper = &self.shaper;
+                let writer = super::chart::ChartWriter {
+                    device: &self.device,
+                    width: &|font, glyph| shaper.plain_written_width(font, glyph),
+                };
                 items.extend(decisions::placed_chart_items(
                     &self.context.quirks,
                     columns,
-                    super::chart::in_place,
+                    |items| super::chart::written(items, &writer),
                 ));
                 for feature in drawn.left_out() {
                     self.warn_of_feature(feature, drawing.part.as_str());
@@ -1744,6 +1784,7 @@ impl Layout<'_> {
             None => self.skip(crate::Drawing::Chart, drawing, crate::Reason::NotPlaced),
         }
         items.extend(line);
+        self.warn_unprojected_three_d(drawing);
         items
     }
 
@@ -1783,7 +1824,7 @@ impl Layout<'_> {
             };
         let Edges { top, bottom, .. } = insets;
         text_top += anchor_shift;
-        let mut items = self.shape_and_picture_items(drawing, (x, y), fitted_size);
+        let (mut shape, solo_fill) = self.shape_and_picture_items_raw(drawing, (x, y), fitted_size);
         let area = self.text_area_with_insets(drawing, (tx, ty), tsize, height, insets);
         let story = self.text_box_story(drawing, None, area, in_group);
         let drops = drops_last_line(drawing, in_group);
@@ -1841,17 +1882,27 @@ impl Layout<'_> {
             let page_width = self.page.unwrap_or(s).width;
             text = wrap_box_clipped(text, GroupClip::rect(Length::ZERO, ty, page_width, height));
         }
-        if apply_shape_turn(drawing, (x, y), size.with_height(shape_height), &mut text) {
-            items.extend(text);
-            return items;
+        if self.apply_iso3d_all(
+            drawing,
+            (x, y),
+            fitted_size,
+            (&mut shape, solo_fill),
+            Some(&mut text),
+        ) {
+            shape.extend(text);
+            return shape;
         }
-        items.extend(text);
+        if apply_shape_turn(drawing, (x, y), size.with_height(shape_height), &mut text) {
+            shape.extend(text);
+            return shape;
+        }
+        shape.extend(text);
         self.output.placed.extend(
             lines
                 .into_iter()
                 .filter(|line| !empty_clip && !hidden.contains(&band(line))),
         );
-        items
+        shape
     }
 
     /// Resolves the text-layout origin, size, and insets for a horizontal text box, swapping
@@ -1979,6 +2030,17 @@ impl Layout<'_> {
         })
     }
 
+    /// How much taller than its height in the file the inline DrawingML shape `drawing` is
+    /// drawn: a text box that fits its text (`a:spAutoFit`) takes the room of its fitted height
+    /// on its line. Another drawing gives zero, and a VML shape keeps the height of its style.
+    pub(super) fn inline_box_growth(&mut self, drawing: &crate::body::InlineDrawing) -> Length {
+        if drawing.extent.is_none() {
+            return Length::ZERO;
+        }
+        let size = Size::of(&drawing.shape);
+        self.drawn_height(&drawing.shape, size, (Length::ZERO, Length::ZERO)) - size.height
+    }
+
     /// The height of the floating drawing `drawing` with its box of `size` whose top left
     /// corner is at `x` and `y`, as [`Self::draw_sized`] draws it: for a text box that fits its
     /// text (`a:spAutoFit`) and whose body does not turn its text, from its top to the end of
@@ -2041,7 +2103,8 @@ impl Layout<'_> {
                 TextAnchor::Bottom => room,
             };
         }
-        let mut items = self.shape_and_picture_items(drawing, (x, y), size);
+        let (mut items, _) = self.shape_and_picture_items_raw(drawing, (x, y), size);
+        self.warn_unprojected_three_d(drawing);
         let (mut text, ..) = self.placed_story(&section, &drawing.blocks, text_top, story);
         // The frame's top side turns to the side of the first line, and its start to the start
         // of the lines.
@@ -2260,45 +2323,54 @@ impl Layout<'_> {
         }
     }
 
-    /// The fill and the line of a drawing's shape, in a box of `size` at `x` and `y`. A white
-    /// fill or line is drawn as any other color, so that it covers what lies under it, and a
-    /// color with an opacity takes the target's paint of it ([`decisions::translucent_paint`]):
-    /// each of its solid items lies over what is under it at that opacity, or is mixed with
-    /// white. A shape whose custom path gives a place out of range is left out with
-    /// a warning. A shape that takes a style of the theme, or a part of one, that F-Office does
-    /// not draw warns of it here, where the theme is known. The shape's own outer shadow goes
-    /// before it where the target draws shadows ([`decisions::shape_shadow`]); where it does
-    /// not, or the shape casts nothing, the shadow warns.
-    fn shape_items(
-        &mut self,
-        drawing: &Floating,
-        (x, y): (Length, Length),
-        size: Size,
-    ) -> Vec<Item> {
-        self.shape_parts(drawing, (x, y), size).into_items()
-    }
-
     /// Draws a shape's fill and outer effects, its optional picture fill over its solid fill,
-    /// and its outline and inner shadow over the picture fill.
+    /// and its outline and inner shadow over the picture fill, projecting into isometric 3-D when
+    /// supported.
     fn shape_and_picture_items(
         &mut self,
         drawing: &Floating,
         (x, y): (Length, Length),
         size: Size,
     ) -> Vec<Item> {
-        let Some(picture) = &drawing.picture else {
-            return self.shape_items(drawing, (x, y), size);
-        };
+        let (mut items, solo_fill) = self.shape_and_picture_items_raw(drawing, (x, y), size);
+        self.apply_iso3d_all(drawing, (x, y), size, (&mut items, solo_fill), None);
+        items
+    }
+
+    /// Draws a shape's flat fill, outer effects, optional picture fill, outline, and inner
+    /// shadow without applying isometric 3-D projection. The returned flag is `true` only when
+    /// the output is a single solid fill item with no picture, outline, shadow, or overlay.
+    fn shape_and_picture_items_raw(
+        &mut self,
+        drawing: &Floating,
+        (x, y): (Length, Length),
+        size: Size,
+    ) -> (Vec<Item>, bool) {
         let parts = self.shape_parts(drawing, (x, y), size);
+        let Some(picture) = &drawing.picture else {
+            let solo_fill = parts.under.len() == 1
+                && parts.line.is_empty()
+                && parts.over.is_none()
+                && matches!(parts.under.first(), Some(Item::Path(_)));
+            return (parts.into_items(), solo_fill);
+        };
         let mut items = parts.under;
         items.extend(self.picture_items(picture, x, y));
         items.extend(parts.line);
         items.extend(parts.over);
-        items
+        (items, false)
     }
 
-    /// The items of [`Self::shape_items`] in three parts: those under the shape's line, the
-    /// line's own and an inner shadow over the line.
+    /// The fill and the line of a drawing's shape, in a box of `size` at `x` and `y`, in three
+    /// parts: those under the shape's line, the line's own and an inner shadow over the line.
+    /// A white fill or line is drawn as any other color, so that it covers what lies under it,
+    /// and a color with an opacity takes the target's paint of it
+    /// ([`decisions::translucent_paint`]): each of its solid items lies over what is under it at
+    /// that opacity, or is mixed with white. A shape whose custom path gives a place out of
+    /// range is left out with a warning. A shape that takes a style of the theme, or a part of
+    /// one, that F-Office does not draw warns of it here, where the theme is known. The shape's
+    /// own outer shadow goes before it where the target draws shadows ([`decisions::shape_shadow`]);
+    /// where it does not, or the shape casts nothing, the shadow warns.
     fn shape_parts(
         &mut self,
         drawing: &Floating,
@@ -2397,6 +2469,7 @@ impl Layout<'_> {
             effect_gradient.as_ref(),
             line_effect_gradient.as_ref(),
         );
+        self.apply_shape_bevel(drawing, look, &mut items, fill_items);
         let has_line_gradient = line_effect_gradient.is_some()
             || items
                 .get(fill_items..)
@@ -2431,6 +2504,98 @@ impl Layout<'_> {
                     *item = picture;
                 }
             }
+        }
+    }
+
+    /// Projects a shape's solid fill and optional `text` into isometric 3-D under one decision.
+    /// Returns `true` when projected. When `look.three_d()` is set and any requirement fails
+    /// (picture fill, shape rotation, non-solid/missing fill, outline, shadow/glow/reflection,
+    /// translucent fill, unsupported text item, or `iso3d_item` limit), both body and text stay
+    /// flat and `Feature::ThreeD` is emitted.
+    fn apply_iso3d_all(
+        &mut self,
+        drawing: &Floating,
+        (x, y): (Length, Length),
+        size: Size,
+        (items, solo_fill): (&mut [Item], bool),
+        text: Option<&mut Vec<Item>>,
+    ) -> bool {
+        let Some(look) = drawing.look.as_ref() else {
+            return false;
+        };
+        let Some(three_d) = look.three_d() else {
+            return false;
+        };
+        let projected = (|| {
+            if !solo_fill || look.text_rotation() != 0 || items.len() != 1 {
+                return None;
+            }
+            let Item::Path(fill_path) = items.first()? else {
+                return None;
+            };
+            let frame = Edges::placed(x, y, size.width, size.height)?;
+            let projected_text = match text.as_deref() {
+                Some(t) if !t.is_empty() => {
+                    let proj = super::shadow::IsoProjection::of(three_d, frame);
+                    Some(proj.project_items(self.shaper.fonts(), t)?)
+                }
+                _ => None,
+            };
+            let iso = super::shadow::iso3d_item(
+                three_d,
+                fill_path.color,
+                &fill_path.commands,
+                fill_path.fill_rule,
+            )?;
+            Some((iso, projected_text))
+        })();
+        if let Some((iso, projected_text)) = projected {
+            if let Some(first) = items.first_mut() {
+                *first = iso;
+            }
+            if let (Some(dst), Some(src)) = (text, projected_text) {
+                *dst = src;
+            }
+            return true;
+        }
+        self.warn_unprojected_three_d(drawing);
+        false
+    }
+
+    fn apply_shape_bevel(
+        &mut self,
+        drawing: &Floating,
+        look: &f_office_drawingml::shape::ShapeLook,
+        items: &mut [Item],
+        fill_items: usize,
+    ) {
+        let Some(bevel) = look.bevel().copied() else {
+            return;
+        };
+        if drawing.picture.is_none()
+            && look.is_upright()
+            && fill_items == 1
+            && let Some(first) = items.first_mut()
+            && let Some(beveled) = super::shadow::bevel_item_for(first, bevel)
+        {
+            *first = beveled;
+            return;
+        }
+        self.warn_unprojected_three_d(drawing);
+    }
+
+    fn warn_unprojected_three_d(&mut self, drawing: &Floating) {
+        if drawing
+            .look
+            .as_ref()
+            .is_some_and(|look| look.three_d().is_some() || look.bevel().is_some())
+        {
+            self.output.warnings.push(crate::Warning::DrawingMl {
+                part: drawing.part.clone(),
+                warning: DrawingMlWarning::FeatureNotSupported {
+                    feature: DrawingMlFeature::ThreeD,
+                },
+            });
         }
     }
 
@@ -2756,6 +2921,8 @@ pub(super) struct Waiting {
     part: ((usize, usize), Length),
     /// The paragraph order allocated for legacy reflow pinning.
     para_order: usize,
+    /// The paragraph as the items of its drawings show it.
+    anchor: ShownParagraph,
 }
 
 impl Waiting {
@@ -2773,24 +2940,18 @@ impl Waiting {
 /// The height of the footnotes of each page of a layout pass (**Note heights**), which the
 /// next pass gives the floating drawings of the body that count down the page from the
 /// margins of the body's area, before it knows the footnotes of their page.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NoteHeights(Vec<Length>);
+pub type NoteHeights = PerPage<Length>;
 
-impl NoteHeights {
+impl PerPage<Length> {
     /// The note heights of the pages of `areas`, in the order of the pages.
     pub(super) fn of_areas(areas: &[BodyArea]) -> Self {
-        Self(areas.iter().map(|area| area.notes).collect())
+        Self::of_pages(areas.iter().map(|area| area.notes).collect())
     }
 
     /// The height of the footnotes of the page `page`, or `None` for a page that the pass did
     /// not fill.
     pub(super) fn of(&self, page: usize) -> Option<Length> {
-        self.0.get(page).copied()
-    }
-
-    /// The note heights of the pages from page `first` on, the first of them as page 0.
-    pub(super) fn seen_from_page(&self, first: usize) -> Self {
-        Self(self.0.get(first..).unwrap_or_default().to_vec())
+        self.get(page).copied()
     }
 }
 
@@ -3477,6 +3638,17 @@ struct Areas {
 }
 
 impl Areas {
+    /// These areas moved by `by` along their axis.
+    fn moved(self, by: Length) -> Self {
+        let moved = |(start, end): (Length, Length)| (start + by, end + by);
+        Self {
+            page: moved(self.page),
+            text: moved(self.text),
+            start_margin: moved(self.start_margin),
+            end_margin: moved(self.end_margin),
+        }
+    }
+
     /// The start and the end of the area `area` on this axis, which a position and a relative
     /// size count from alike.
     const fn of(&self, area: PageArea) -> (Length, Length) {

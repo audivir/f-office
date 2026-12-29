@@ -2,7 +2,7 @@
 //! suggestion in Suggesting, no change in Viewing, the acceptance and the rejection of the
 //! listed changes, and the comment threads, each as the person's access allows.
 
-use f_office::transaction::{CommentThread, TrackedChange, TrackedChangeKind};
+use f_office::transaction::{CommentThread, EditRange, TrackedChange, TrackedChangeKind};
 
 use super::*;
 
@@ -12,7 +12,13 @@ const PERSON: &str = "Ana";
 /// A session on a paragraph of the text `Hello world`, whose text shows the tracked changes
 /// inline as the editor's pages do, with the person's name set.
 fn named_session() -> EditorSession {
-    let bytes = package("<w:p><w:r><w:t>Hello world</w:t></w:r></w:p>", &[]);
+    named_session_of("<w:p><w:r><w:t>Hello world</w:t></w:r></w:p>")
+}
+
+/// A session on the body `body`, whose text shows the tracked changes inline, with the
+/// person's name set.
+fn named_session_of(body: &str) -> EditorSession {
+    let bytes = package(body, &[]);
     let mut options = f_office::Options::default();
     options.markup_mode = f_office::MarkupMode::AllMarkup;
     let source = f_office::PreparedDocument::open(&bytes, &options)
@@ -281,4 +287,34 @@ fn a_commenter_rejects_and_removes_only_what_they_wrote() {
     let own = session.tracked_changes()[0].range;
     run(&mut session, EditorCommand::RejectChange(own));
     assert_eq!(session.comment_threads().len(), 1);
+}
+
+#[test]
+fn a_commenter_cannot_reject_a_change_of_the_properties_of_another_person() {
+    let stamp = r#"w:author="Bo" w:date="2026-12-01T00:00:00Z""#;
+    let mut session = named_session_of(&format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblPrChange w:id="1" {stamp}><w:tblPr/></w:tblPrChange></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:jc w:val="center"/><w:pPrChange w:id="2" {stamp}><w:pPr/></w:pPrChange></w:pPr><w:r><w:t>Hello world</w:t></w:r></w:p>"#
+    ));
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    select(&mut session, 0, 4, 4);
+    type_text(&mut session, "!");
+    session.set_editing_access(EditingAccess::Comment);
+    let own = session.tracked_changes()[0].range;
+    assert_eq!(
+        session.dispatch(EditorCommand::RejectChange(own)),
+        Err(EditRefusal::NotAllowed)
+    );
+    let theirs = EditRange::new(place(&session, 1, 0), place(&session, 1, 5));
+    assert_eq!(
+        session.dispatch(EditorCommand::RejectChange(theirs)),
+        Err(EditRefusal::NotAllowed)
+    );
+    assert!(main_xml(&session).contains("w:pPrChange"));
+    session.set_editing_access(EditingAccess::Edit);
+    run(&mut session, EditorCommand::RejectChange(own));
+    assert!(!main_xml(&session).contains("w:tblPrChange"));
+    assert_eq!(text(&session), "Cell\nHello world");
 }

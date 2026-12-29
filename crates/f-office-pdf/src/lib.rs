@@ -46,8 +46,8 @@ use crate::page::{DocState, PageMarks, PagePlace};
 use crate::stream::{CatalogEntries, StreamPdf};
 use crate::structure::Tagging;
 pub use crate::structure::{
-    PdfArtifactKind, PdfItemTag, PdfStructChild, PdfStructId, PdfStructNode, PdfStructRole,
-    PdfStructure, PdfStructureFault,
+    PdfArtifactKind, PdfBox, PdfItemTag, PdfSequence, PdfSequenceTag, PdfStructChild, PdfStructId,
+    PdfStructNode, PdfStructRole, PdfStructure, PdfStructureFault,
 };
 
 /// Why a display list could not be written as PDF.
@@ -242,7 +242,10 @@ pub fn write_pdf_with_structure(
 /// navigation and its logical structure: the language of the text (`/Lang`), and, when the
 /// structure has elements, the structure tree (`/StructTreeRoot` with its `/ParentTree`), the
 /// mark of a tagged PDF (`/MarkInfo`), and the marked content of each page's items, with the
-/// page's key in the parent tree (`/StructParents`) and its tab order along the structure.
+/// page's key in the parent tree (`/StructParents`) and its tab order along the structure. The
+/// items of a group whose tag is [`PdfItemTag::Group`] have their marked content inside the
+/// group's clip. The annotation of each link that an element names by an object reference has
+/// its key in the parent tree (`/StructParent`), after the keys of the pages.
 ///
 /// A page with tags writes its drawing into its own content stream, so that its
 /// marked-content identifiers belong to the page; a page without tags writes it as
@@ -263,7 +266,7 @@ pub fn write_pdf_with_structure_to<W: Write>(
     if pages.is_empty() {
         return Err(Error::NoPages);
     }
-    let tagging = Tagging::check(structure, pages)?;
+    let tagging = Tagging::check(structure, &navigation.links, pages)?;
     let mut pdf = StreamPdf::start(writer)?;
     let pages_ref = pdf.alloc();
     // Pre-allocate every page Ref up front so forward internal link annotations can reference
@@ -271,12 +274,15 @@ pub fn write_pdf_with_structure_to<W: Write>(
     let page_refs: Vec<pdf_writer::Ref> = (0..pages.len()).map(|_| pdf.alloc()).collect();
     let page_heights: Vec<Length> = pages.iter().map(paint::Page::height).collect();
 
-    let mut links_by_page: Vec<Vec<&PdfLink>> = vec![Vec::new(); pages.len()];
-    for link in &navigation.links {
+    // Each link of a page with its place among the links and, when the structure names it, its
+    // key in the parent tree.
+    let mut links_by_page: Vec<Vec<(usize, &PdfLink, Option<i32>)>> = vec![Vec::new(); pages.len()];
+    for (place, link) in navigation.links.iter().enumerate() {
         if let Some(bucket) = links_by_page.get_mut(link.page) {
-            bucket.push(link);
+            bucket.push((place, link, tagging.link_key(place)));
         }
     }
+    let mut annotations: Vec<Option<pdf_writer::Ref>> = vec![None; navigation.links.len()];
 
     let mut state = DocState {
         pdf,
@@ -295,10 +301,15 @@ pub fn write_pdf_with_structure_to<W: Write>(
             page_heights: &page_heights,
         };
         let marks = PageMarks {
+            page: index,
             marks: tagging.page_marks(index),
             struct_parents: tagging.struct_parents(index),
         };
-        page::write_page(page, &place, page_links, &marks, &mut state)?;
+        for (link, annotation) in page::write_page(page, &place, page_links, &marks, &mut state)? {
+            if let Some(slot) = annotations.get_mut(link) {
+                *slot = Some(annotation);
+            }
+        }
     }
     state.fonts.emit_all(&mut state.pdf)?;
     let outlines_ref = navigation::emit_outlines(
@@ -307,7 +318,7 @@ pub fn write_pdf_with_structure_to<W: Write>(
         &page_heights,
         &mut state.pdf,
     )?;
-    let struct_tree_root = tagging.emit_tree(&page_refs, &mut state.pdf)?;
+    let struct_tree_root = tagging.emit_tree(&page_refs, &annotations, &mut state.pdf)?;
     let mut pages_chunk = Chunk::new();
     let count = i32::try_from(page_refs.len())
         .map_err(|_| Error::Write("too many pages for PDF".into()))?;

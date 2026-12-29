@@ -237,7 +237,7 @@ impl Layout<'_> {
         self.column = around.column.clone();
         self.move_to(end);
         self.previous = None;
-        self.cell_start = crate::layout::CellStart::after_table(self.column.cell.is_some());
+        self.follows = crate::layout::Follows::Table;
         let mut resolved: Vec<_> = paragraphs.iter().map(|p| self.resolve(p)).collect();
         self.apply_div_vertical_margins(&mut resolved);
         if resolved.first().is_some_and(starts_page) {
