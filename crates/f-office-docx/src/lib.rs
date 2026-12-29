@@ -332,6 +332,12 @@ pub trait Fonts {
     }
     /// Returns the glyph for a character.
     fn glyph(&self, font: FontId, ch: char) -> Option<u32>;
+    /// Returns the glyph that the font gives for `ch` followed by the variation selector
+    /// `selector`, when it has that variation sequence; else nothing.
+    fn variation_glyph(&self, font: FontId, ch: char, selector: char) -> Option<u32> {
+        let _ = (font, ch, selector);
+        None
+    }
     /// Returns the advance width of a glyph in font units.
     fn advance(&self, font: FontId, glyph: u32) -> Option<u16>;
     /// Returns the vertical origin Y coordinate of a glyph in font units above the horizontal

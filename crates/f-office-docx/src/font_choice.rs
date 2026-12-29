@@ -266,6 +266,13 @@ impl Fonts for FontChoice<'_> {
         }
     }
 
+    fn variation_glyph(&self, font: FontId, ch: char, selector: char) -> Option<u32> {
+        self.symbol_face(font)
+            .is_none()
+            .then(|| self.db.variation_glyph(font, ch, selector))
+            .flatten()
+    }
+
     fn advance(&self, font: FontId, glyph: u32) -> Option<u16> {
         match self.symbol_face(font) {
             Some(face) => face.widths.advance(glyph),

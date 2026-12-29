@@ -295,6 +295,11 @@ impl Fonts for Fake {
         Some(u32::from(ch))
     }
 
+    /// Only "a" followed by U+E0100 has a glyph of its own, the one of "b".
+    fn variation_glyph(&self, _font: FontId, ch: char, selector: char) -> Option<u32> {
+        ((ch, selector) == ('a', '\u{E0100}')).then_some(u32::from('b'))
+    }
+
     fn advance(&self, font: FontId, _glyph: u32) -> Option<u16> {
         Some(if font.index() % 2 == 1 { 600 } else { 500 })
     }

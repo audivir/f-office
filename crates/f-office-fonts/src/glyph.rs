@@ -131,6 +131,18 @@ impl FontDb {
         Some(glyph.to_u32())
     }
 
+    /// Returns the glyph that the font's variation sequences (the `cmap` subtable of format 14)
+    /// give for `ch` followed by the variation selector `selector`, such as another form of an
+    /// ideograph.
+    ///
+    /// Returns `None` for an unknown face and for a sequence that the font does not have.
+    #[must_use]
+    pub fn variation_glyph(&self, id: FontId, ch: char, selector: char) -> Option<u32> {
+        let charmap = self.face(id)?.font()?.charmap();
+        let glyph = charmap.map_unicode_variant(ch, selector)?;
+        Some(glyph.to_u32())
+    }
+
     /// Returns whether the character map of the face `id` gives a glyph for `ch`, as
     /// [`FontDb::glyph_id`] reads it. A face of a font file of a folder whose bytes have not
     /// loaded answers from its `cmap` table alone, which is read once, so that the question

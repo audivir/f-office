@@ -735,6 +735,42 @@ fn outlines_of_empty_and_missing_glyphs() {
     );
 }
 
+/// The font whose character map has the variation sequences of U+E0100 after "A", which gives the
+/// glyph 40, and after "B", which gives the character's own glyph.
+fn font_with_variation_sequences() -> Vec<u8> {
+    use write_fonts::FontBuilder;
+    use write_fonts::tables::cmap::{
+        Cmap, Cmap14, CmapSubtable, DefaultUvs, EncodingRecord, NonDefaultUvs, PlatformId,
+        UnicodeRange, UvsMapping, VariationSelector,
+    };
+    use write_fonts::types::{GlyphId, Uint24};
+    let own = DefaultUvs::new(1, vec![UnicodeRange::new(Uint24::new(0x42), 0)]);
+    let other = NonDefaultUvs::new(1, vec![UvsMapping::new(Uint24::new(0x41), 40)]);
+    let selector = VariationSelector::new(Uint24::new(0xE0100), Some(own), Some(other));
+    // The header of 10 bytes, a record of 11, a range with its count and a mapping with its count.
+    let sequences = Cmap14::new(10 + 11 + 8 + 9, 1, vec![selector]);
+    let mut cmap = Cmap::from_mappings([('A', GlyphId::new(4)), ('B', GlyphId::new(5))]).unwrap();
+    cmap.encoding_records.insert(
+        0,
+        EncodingRecord::new(PlatformId::Unicode, 5, CmapSubtable::Format14(sequences)),
+    );
+    let mut builder = FontBuilder::new();
+    builder.add_table(&cmap).unwrap();
+    builder.copy_missing_tables(write_fonts::read::FontRef::new(CARLITO).unwrap());
+    builder.build()
+}
+
+#[test]
+fn a_variation_selector_chooses_the_glyph_of_the_fonts_sequence() {
+    let mut db = FontDb::new();
+    let id = db.add_font(font_with_variation_sequences()).unwrap()[0];
+    let glyph = |ch, selector| db.variation_glyph(id, ch, selector);
+    assert_eq!(glyph('A', '\u{E0100}'), Some(40));
+    assert_eq!(glyph('B', '\u{E0100}'), db.glyph_id(id, 'B'));
+    assert_eq!(glyph('A', '\u{E0101}'), None);
+    assert_eq!(glyph('C', '\u{E0100}'), None);
+}
+
 /// Carlito with a `BASE` table whose horizontal axis gives `baselines`, by tag, for ideographs.
 fn font_with_baselines(baselines: &[(&[u8; 4], i16)]) -> Vec<u8> {
     use write_fonts::FontBuilder;

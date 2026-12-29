@@ -5491,6 +5491,33 @@ fn sizes_a_line_by_a_joined_variation_selector_where_the_target_joins_it() {
 }
 
 #[test]
+fn a_selector_in_a_run_of_its_own_chooses_the_glyph_before_it() {
+    use super::testing::{NORMAL, on_base_with, pass_on};
+    use crate::quirks::InvisibleCharacters;
+    let joined = InvisibleCharacters::OperatorsDrawnSelectorsJoined;
+    let (device, quirks) = on_base_with(|p| p.with_variant(joined));
+    let settings = crate::text::ShaperSettings::base_with(|p| p.with_variant(joined));
+    let pass = pass_on(
+        "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>\u{E0100}</w:t></w:r><w:r><w:t>a</w:t></w:r></w:p>",
+        (NORMAL, None),
+        None,
+        crate::numbering::Numbering::default(),
+        (device, quirks, super::EarlierPass::default()),
+        &(&super::testing::Fake as &dyn crate::Fonts, settings),
+    );
+    let ids: Vec<u32> = pass.list.pages()[0]
+        .painted()
+        .into_iter()
+        .filter_map(|item| match item {
+            f_office_paint::Painted::Glyphs(run) => Some(run.glyphs.iter().map(|glyph| glyph.id)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(ids, [u32::from('b'), u32::from('a')]);
+}
+
+#[test]
 fn a_blanks_only_line_ending_in_a_manual_break_takes_the_breaks_face() {
     use super::testing::{NORMAL, find, lay_out};
     let measure = |runs: &str| {

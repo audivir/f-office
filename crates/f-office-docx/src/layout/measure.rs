@@ -5081,8 +5081,8 @@ impl Layout<'_> {
         pieces: &mut Vec<Piece>,
     ) {
         // A variation selector that opens its run joins the character before it in the
-        // paragraph, where there is one: it takes no room and draws nothing, and its face
-        // sizes the line.
+        // paragraph, where there is one: it chooses that character's glyph, takes no room and
+        // draws nothing, and its face sizes the line.
         // quirk: InvisibleCharacters::OperatorsDrawnSelectorsJoined (src/quirks.rs)
         let joined = glyphs
             .first()
@@ -5090,7 +5090,10 @@ impl Layout<'_> {
                 crate::text::is_selector(first)
                     && pieces.iter().any(|piece| matches!(piece, Piece::Glyph(_)))
             })
-            .map(|first| Piece::Strut(first.face));
+            .map(|first| (first.ch, first.face));
+        if let (Some((selector, _)), Some(Piece::Glyph(before))) = (joined, pieces.last_mut()) {
+            self.shaper.choose_variant(before, selector);
+        }
         let mut glyphs: Vec<_> = glyphs
             .into_iter()
             .skip(usize::from(joined.is_some()))
@@ -5108,7 +5111,7 @@ impl Layout<'_> {
             self.shaper.kern_across(left, right, runs);
             self.shaper.correct_italic(left, right);
         }
-        pieces.extend(joined);
+        pieces.extend(joined.map(|(_, face)| Piece::Strut(face)));
         pieces.extend(glyphs.into_iter().map(Piece::Glyph));
         self.last_kern_run = pieces
             .iter()

@@ -4222,6 +4222,11 @@ fn draws_the_operators_and_joins_the_selectors_where_the_target_does() {
 /// The glyphs of `text` in a run of a face that has every character, on a target that draws
 /// the invisible operators and joins the variation selectors.
 fn measured_with_selectors_joined(text: &str) -> Vec<super::Glyph> {
+    measured_with_selectors_joined_in(&Joining, text)
+}
+
+/// The glyphs of [`measured_with_selectors_joined`] in the face of `fonts`.
+fn measured_with_selectors_joined_in(fonts: &dyn crate::Fonts, text: &str) -> Vec<super::Glyph> {
     use crate::quirks::InvisibleCharacters;
     let (theme, table) = (
         crate::styles::Theme::default(),
@@ -4230,7 +4235,7 @@ fn measured_with_selectors_joined(text: &str) -> Vec<super::Glyph> {
     let settings = super::ShaperSettings::base_with(|p| {
         p.with_variant(InvisibleCharacters::OperatorsDrawnSelectorsJoined)
     });
-    let mut shaper = super::Shaper::new(&Joining, &theme, &table, &settings);
+    let mut shaper = super::Shaper::new(fonts, &theme, &table, &settings);
     let props = RunProps {
         font_ascii: Some(crate::props::FontRef::Name("Any".into())),
         ..RunProps::default()
@@ -4268,6 +4273,43 @@ fn joins_the_other_selectors_and_draws_the_blank_characters_where_the_target_doe
         .map(|g| (g.id, g.advance))
         .collect();
     assert_eq!(blanks, [(space, Length::ZERO), (space, Length::ZERO)]);
+}
+
+/// The fonts of [`Joining`] with one variation sequence, "a" and U+E0100, whose glyph 500 is wider
+/// than the glyph of "a".
+struct Variation;
+
+impl crate::Fonts for Variation {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Joining.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Joining.glyph(font, ch)
+    }
+
+    fn variation_glyph(
+        &self,
+        _font: f_office_fonts::FontId,
+        ch: char,
+        selector: char,
+    ) -> Option<u32> {
+        ((ch, selector) == ('a', '\u{E0100}')).then_some(500)
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Joining.advance(font, glyph)
+    }
+}
+
+#[test]
+fn a_selector_chooses_the_glyph_of_the_character_before_it() {
+    let glyphs = measured_with_selectors_joined_in(&Variation, "a\u{E0100}b\u{E0100}a\u{E0101}");
+    let ids: Vec<_> = glyphs.iter().map(|glyph| (glyph.ch, glyph.id)).collect();
+    let own = |ch: char| (ch, u32::from(ch));
+    assert_eq!(ids, [('a', 500), own('b'), own('a')]);
+    // The chosen glyph is 150 units wide, and the character's own 100.
+    assert_eq!(glyphs[0].advance * 2, glyphs[2].advance * 3);
 }
 
 /// The fonts of [`Shaping`] without a glyph of the Arabic letter mark, whose shaper gives the

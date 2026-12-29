@@ -5874,9 +5874,10 @@ impl<'a> Shaper<'a> {
 
     /// Adds what the shaper draws for `ch` when it does not draw it as any other character,
     /// and gives whether it does not: a character that it leaves out adds nothing, and a
-    /// variation selector joins the character before it, so that one inside its run adds
-    /// nothing and one that opens its run, whose glyphs start at `start` of `out`, adds its
-    /// face's missing glyph, or a free variation selector its face's blank glyph
+    /// variation selector joins the character before it, so that one inside its run chooses the
+    /// glyph before it ([`Shaper::choose_variant`]) and one that opens its run, whose glyphs
+    /// start at `start` of `out`, adds its face's missing glyph, or a free variation selector its
+    /// face's blank glyph
     /// ([`Shaper::selector_glyph`]). A blank character takes its face as any other character
     /// does, so this adds nothing for it and gives `false`. `format_characters` notes a format
     /// character that it leaves out.
@@ -5888,6 +5889,7 @@ impl<'a> Shaper<'a> {
         start: usize,
         (out, format_characters): (&mut Vec<Glyph>, &mut FormatCharacters),
     ) -> bool {
+        let joins_nothing = out.len() == start;
         match self.settings.invisible(ch, props.math == Some(true)) {
             Invisible::Drawn | Invisible::Blank => false,
             Invisible::Left => {
@@ -5895,8 +5897,9 @@ impl<'a> Shaper<'a> {
                 true
             }
             Invisible::Joined => {
-                if out.len() == start {
-                    out.extend(self.selector_glyph(faces, ch, props));
+                match out.last_mut().filter(|_| !joins_nothing) {
+                    Some(before) => self.choose_variant(before, ch),
+                    None => out.extend(self.selector_glyph(faces, ch, props)),
                 }
                 true
             }
@@ -5916,6 +5919,26 @@ impl<'a> Shaper<'a> {
             return self.blank_glyph(face, ch);
         }
         self.glyph(face, ch)
+    }
+
+    /// Gives `glyph` the glyph that the variation sequences of its face's font give for its
+    /// character followed by the variation selector `selector`, with the advance of that glyph.
+    /// A glyph whose font has no such sequence stays as it is.
+    pub(crate) fn choose_variant(&self, glyph: &mut Glyph, selector: char) {
+        let Some(f) = self.faces().get(glyph.face).filter(|_| !glyph.part) else {
+            return;
+        };
+        let Some(id) = self.fonts.variation_glyph(f.font, glyph.ch, selector) else {
+            return;
+        };
+        let units = |id| i64::from(self.advance_units(f.font, glyph.ch, id));
+        let (before, after) = (units(glyph.id), units(id));
+        glyph.id = id;
+        if before != after {
+            glyph.advance += f.scale(after) - f.scale(before);
+            glyph.written = self.written_width(f, id);
+            glyph.fit_rounding = self.fit_rounding(glyph, false);
+        }
     }
 
     /// The blank glyph of the character `ch` in the face `face`: the face's space glyph without
