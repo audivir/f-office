@@ -2764,6 +2764,10 @@ value = "FormWidth"
 [quirks.FormatBalloons]
 value = "Shown"
 
+# Languages have their whole names in those words, such as "English (United Kingdom)".
+[quirks.LanguageNames]
+value = "Whole"
+
 # A print with markup draws each balloon with round corners and a line 0.48 pt wide, from 30.87 pt
 # right of the text column, a 224.00 pt text width, and a dotted line from its anchor in the text
 # to it; the gray markup area starts 7.11 pt right of the text column. Word's own words in a
@@ -2771,6 +2775,11 @@ value = "Shown"
 # heights.
 [quirks.BalloonShape]
 value = "Round"
+
+# Word's own words in a balloon step by whole dots of the paper that the markup shrinks the page
+# to, and their lines leave out the font's leading.
+[quirks.BalloonSteps]
+value = "Paper"
 
 # A print with all markup fills a comment's range on each of its lines over the box of the line's
 # text, from its tallest run's ascent to its deepest run's descent, or over the whole box of a

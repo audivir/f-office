@@ -152,7 +152,7 @@ pub enum FormatBalloons {
     Hidden,
     /// A balloon in the markup area for each change of a run's, a paragraph mark's or a
     /// paragraph's properties that changes what the text shows: the label "Formatted:" in the
-    /// bold face of the balloon font and Word's words for the change in its regular face, or
+    /// bold face of the labels' font ([`CommentLabel`]) and Word's words for the change in its regular face, or
     /// the bare label "Formatted" where Word has no words for it. Adjacent runs with the same
     /// change share one balloon; the change of removed text has none. The paragraph's balloon
     /// stands at its first line, before the runs' balloons of that line, a run's at the line of
@@ -163,6 +163,82 @@ pub enum FormatBalloons {
     Shown,
 }
 quirk!(FormatBalloons: Hidden, Shown);
+
+/// The language and the unit of measurement of Word's words for a tracked change of formatting,
+/// which are those of the machine that prints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FormatWords {
+    /// English (United Kingdom) and centimetres.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    #[default]
+    UnitedKingdom,
+    /// English (United States) and inches, with two spaces before most values.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    UnitedStates,
+}
+quirk!(FormatWords: UnitedKingdom, UnitedStates);
+
+/// The unit of the lengths in Word's words for a tracked change of formatting, which is that of
+/// the regional settings of the machine that prints, whatever the language of Word is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FormatUnit {
+    /// The unit of the country of the words ([`FormatWords`]).
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    #[default]
+    OfWords,
+    /// Centimetres.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Centimeters,
+    /// Inches.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Inches,
+}
+quirk!(FormatUnit: OfWords, Centimeters, Inches);
+
+/// The names of languages in Word's words for a tracked change of formatting, which are those of
+/// the system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LanguageNames {
+    /// The whole name of the country, such as "English (United Kingdom)".
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    #[default]
+    Whole,
+    /// The short name of the country where it has one, such as "English (UK)".
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Short,
+}
+quirk!(LanguageNames: Whole, Short);
+
+/// Where a print with all markup shows the text that a tracked change deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeletionBalloons {
+    /// In its place in the text, with a line through it.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    InText,
+    /// In a balloon in the markup area with the label "Deleted:", at the line where the text
+    /// stood, which the lines leave out, as with Word's choice "Show Revisions in Balloons".
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Shown,
+}
+quirk!(DeletionBalloons: InText, Shown);
 
 /// How a print with markup draws its markup area, its balloons and the lines from their anchors
 /// in the text to them.
@@ -205,8 +281,52 @@ pub enum BalloonShape {
     /// - class: undocumented
     /// - status: measured
     Round,
+    /// The shapes of the variant `Round` at places on the device's dots: the gray markup area
+    /// from `MARKUP_GRAY_START`, each balloon from `BALLOON_START` right of the text column and
+    /// `BALLOON_WIDTH` wide, with `DOTTED_BALLOON_BOTTOM` below its last line, corners of radius
+    /// `DOTTED_BALLOON_RADIUS`, and `DOTTED_BALLOON_GAP` between two balloons. A connector's
+    /// dashes are `DOTTED_CONNECTOR_DASH` long and as far apart, and one dot wide; a change mark is
+    /// `DOTTED_CHANGE_MARK_HEIGHT` high, with its base on the level line and a line of one dot
+    /// about it. All of them shrink with the page.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    RoundOnDots,
 }
-quirk!(BalloonShape: Square, Round);
+quirk!(BalloonShape: Square, Round, RoundOnDots);
+
+/// The dots by which the letters of a balloon's text step, on a page that a print with markup
+/// shrinks to its paper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BalloonSteps {
+    /// The dots of the page before it shrinks, as in the body.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Page,
+    /// The dots of the paper for the balloons that hold only words that Word writes itself: a
+    /// change of formatting and deleted cells. The size on the paper counts in whole twips and
+    /// then in whole dots per em, and each letter steps by its font's device width at that size.
+    /// The text breaks into lines by those widths, and its lines leave out the font's external
+    /// leading and round down to whole dots of 1/600 inch of the page. Comments and deleted
+    /// text, with their labels, take the dots of the page. A line of 9 pt text at a scale of
+    /// 452/600, 57 dots per em for 56.5, is 0.9% wider than by the dots of the page. For a device
+    /// whose letters step by whole dots (`GridAdvances::RightEdgeSteps`).
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Paper,
+    /// Whole dots of 1/600 inch of the page before it shrinks, for the same balloons: 9 pt text
+    /// takes 75 dots per em, where the page's other text takes 38 dots of 1/300 inch. Each letter
+    /// steps by the width that the font's `hdmx` table lists for that size, or else by its
+    /// advance in whole dots, and pairs kern by whole dots. The lines leave out the leading and
+    /// round down as those of `Paper` do, and break by the dots of the page.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    FinePage,
+}
+quirk!(BalloonSteps: Page, Paper, FinePage);
 
 /// Where a print with all markup fills a comment's range on each body line that holds a part of
 /// it (**Comment fill**): across, from the left edge of the part's first glyph to the right
@@ -13379,8 +13499,18 @@ pub struct Quirks {
     pub(crate) markup_paper: MarkupPaper,
     /// See [`FormatBalloons`].
     pub(crate) format_balloons: FormatBalloons,
+    /// See [`FormatWords`].
+    pub(crate) format_words: FormatWords,
+    /// See [`FormatUnit`].
+    pub(crate) format_unit: FormatUnit,
+    /// See [`LanguageNames`].
+    pub(crate) language_names: LanguageNames,
+    /// See [`DeletionBalloons`].
+    pub(crate) deletion_balloons: DeletionBalloons,
     /// See [`BalloonShape`].
     pub(crate) balloon_shape: BalloonShape,
+    /// See [`BalloonSteps`].
+    pub(crate) balloon_steps: BalloonSteps,
     /// See [`TextOutlineColor`].
     pub(crate) text_outline_color: TextOutlineColor,
     /// See [`FloatingBreakTop`].
@@ -13924,7 +14054,12 @@ pub const NAMES: &[&str] = &[
     MoveMarks::NAME,
     MarkupPaper::NAME,
     FormatBalloons::NAME,
+    FormatWords::NAME,
+    FormatUnit::NAME,
+    LanguageNames::NAME,
+    DeletionBalloons::NAME,
     BalloonShape::NAME,
+    BalloonSteps::NAME,
     TextOutlineColor::NAME,
     FloatingBreakTop::NAME,
     FitRoomPlace::NAME,
@@ -14485,7 +14620,12 @@ impl Quirks {
             move_marks: one(variant)?,
             markup_paper: one(variant)?,
             format_balloons: one(variant)?,
+            format_words: one(variant)?,
+            format_unit: one(variant)?,
+            language_names: one(variant)?,
+            deletion_balloons: one(variant)?,
             balloon_shape: one(variant)?,
+            balloon_steps: one(variant)?,
             text_outline_color: one(variant)?,
             floating_break_top: one(variant)?,
             fit_room_place: one(variant)?,
@@ -15014,7 +15154,12 @@ impl Quirks {
             |quirks| chosen(quirks.move_marks),
             |quirks| chosen(quirks.markup_paper),
             |quirks| chosen(quirks.format_balloons),
+            |quirks| chosen(quirks.format_words),
+            |quirks| chosen(quirks.format_unit),
+            |quirks| chosen(quirks.language_names),
+            |quirks| chosen(quirks.deletion_balloons),
             |quirks| chosen(quirks.balloon_shape),
+            |quirks| chosen(quirks.balloon_steps),
             |quirks| chosen(quirks.text_outline_color),
             |quirks| chosen(quirks.floating_break_top),
             |quirks| chosen(quirks.fit_room_place),

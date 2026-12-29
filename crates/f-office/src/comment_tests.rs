@@ -86,7 +86,12 @@ fn prints_a_page_without_comment_references_at_full_size() {
 fn two_comments() -> Page {
     let body = paragraph("text", Some("0")) + &paragraph("more", Some("1"));
     let comments = comment("0", "first") + &comment("1", "second");
-    let document = Document::open(&docx(&body, Some(&comments)), &carlito(), &Options::base())
+    // the places below are those of the square balloons.
+    let options = Options {
+        overrides: crate::suite::profile::Overrides::default().with_quirk("BalloonShape", "Square"),
+        ..Options::base()
+    };
+    let document = Document::open(&docx(&body, Some(&comments)), &carlito(), &options)
         .unwrap()
         .value;
     document.pages()[0].clone()
@@ -151,8 +156,9 @@ fn shades_a_commented_range_where_the_page_prints_it() {
     let page = &document.pages()[0];
     let body_x = runs(page).iter().find(|r| r.0 == "marked").unwrap().1;
     // The shade lies behind the text, in the author's pale color, from the left edge of the
-    // text as the paper shows it, and as high as the line on the paper, at 224/300; the
-    // balloons lie right of the text column, which ends at 540 pt on the page.
+    // text as the paper shows it, and as high as the line's text on the paper, whose ascent and
+    // descent take 61 device dots, at 224/300, and not as high as the line; the balloons
+    // lie right of the text column, which ends at 540 pt on the page.
     let column_end = 4 * DOT + 540 * POINT * 224 / 300;
     let shade = page
         .items()
@@ -166,11 +172,9 @@ fn shades_a_commented_range_where_the_page_prints_it() {
         .unwrap();
     let (shade_x, shade_height) = shade;
     assert_eq!(shade_x, body_x);
-    assert!(
-        (shade_height - full_height * 224 / 300).abs() <= 1,
-        "{shade_height} {}",
-        full_height * 224 / 300
-    );
+    let text_height = 61 * DOT * 224 / 300;
+    assert!((shade_height - text_height).abs() <= 1, "{shade_height}");
+    assert!(shade_height < full_height * 224 / 300);
 }
 
 #[test]

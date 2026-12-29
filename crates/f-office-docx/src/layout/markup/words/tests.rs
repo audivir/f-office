@@ -3,12 +3,13 @@
 
 use f_office_units::Length;
 
-use super::{Description, Side, list_words, paragraph_words, run_words};
+use super::{Description, Side, Wording, list_words, paragraph_words, run_words};
 use crate::numbering::{Format, LabelAlign, Level};
 use crate::props::{
     Alignment, Color, FontRef, LineSpacing, ParaProps, RunProps, TabKind, TabMark, TabStop,
     Underline, VerticalAlign,
 };
+use crate::quirks::{FormatWords, LanguageNames};
 
 /// The properties of the plain text of the designs: Calibri 11 pt for the Latin and the complex
 /// script, with no East Asian font.
@@ -418,14 +419,14 @@ fn words_of_numbers_and_bullets() {
         picture: None,
     };
     assert_eq!(
-        list_words('.', &level(Format::Decimal), 0).as_deref(),
+        list_words(Wording::default(), &level(Format::Decimal), 0).as_deref(),
         Some(
             "Numbered + Level: 1 + Numbering Style: 1, 2, 3, \u{2026} + Start at: 1 + \
              Alignment: Left + Aligned at:  0.63 cm + Indent at:  1.27 cm"
         )
     );
     assert_eq!(
-        list_words('.', &level(Format::Bullet), 0).as_deref(),
+        list_words(Wording::default(), &level(Format::Bullet), 0).as_deref(),
         Some("Bulleted + Level: 1 + Aligned at:  0.63 cm + Indent at:  1.27 cm")
     );
 }
@@ -467,7 +468,7 @@ fn names_underline_before_color_and_drops_repeated_space_label() {
 #[test]
 fn uses_the_machines_decimal_mark_and_rounds_centimetres_half_toward_zero() {
     let twips = |count: i64| Length::from_units(count * Length::UNITS_PER_TWIP);
-    let texts = [100, 333, 360, 500, -100].map(|n| super::centimetres('.', twips(n)));
+    let texts = [100, 333, 360, 500, -100].map(|n| super::measure(Wording::default(), twips(n)));
     // 0.176, 0.587, 0.635, 0.882 and -0.176 cm.
     assert_eq!(
         texts,
@@ -482,7 +483,10 @@ fn uses_the_machines_decimal_mark_and_rounds_centimetres_half_toward_zero() {
     assert_eq!(
         words(&paragraph_words(
             sides(&ParaProps::default(), &new_para),
-            Description::with_decimal_mark(','),
+            Description::of(Wording {
+                decimal_mark: ',',
+                ..Wording::default()
+            }),
         )),
         "Formatted: Indent: Left:  1,27 cm, Space Before:  10,5 pt, Line spacing:  1,5 lines"
     );
@@ -494,9 +498,104 @@ fn uses_the_machines_decimal_mark_and_rounds_centimetres_half_toward_zero() {
     assert_eq!(
         words(&run_words(
             sides(&plain(), &new_run),
-            Description::with_decimal_mark(','),
+            Description::of(Wording {
+                decimal_mark: ',',
+                ..Wording::default()
+            }),
             &family,
         )),
         "Formatted: Font: 13,5 pt, Font colour: Grey"
+    );
+}
+
+#[test]
+fn words_of_a_machine_in_the_united_states() {
+    type Change = fn(&mut ParaProps);
+    let american = || {
+        Description::of(Wording {
+            words: FormatWords::UnitedStates,
+            centimeters: false,
+            names: LanguageNames::Short,
+            ..Wording::default()
+        })
+    };
+    let words_of = |change: Change| {
+        let new = paragraph_with(change);
+        words(&paragraph_words(
+            sides(&ParaProps::default(), &new),
+            american(),
+        ))
+    };
+    let cases: [(Change, &str); 5] = [
+        (|p| p.alignment = Some(Alignment::Center), "Centered"),
+        (
+            |p| {
+                p.indent_left = twips(567);
+                p.indent_first = twips(100);
+                p.indent_right = twips(333);
+            },
+            "Indent: Left:  0.39\", First line:  0.07\", Right:  0.23\"",
+        ),
+        (
+            |p| {
+                p.before = twips(100);
+                p.after = twips(160);
+            },
+            "Space Before:  5 pt, After:  8 pt",
+        ),
+        (
+            |p| p.line = Some(LineSpacing::Auto(480)),
+            "Line spacing:  Double",
+        ),
+        (
+            |p| p.tabs = [stop(1440, TabKind::Center, None)].into(),
+            "Tab stops:  1\", Centered",
+        ),
+    ];
+    for (change, expected) in cases {
+        assert_eq!(words_of(change), format!("Formatted: {expected}"));
+    }
+    let run_words_of = |color: [u8; 3]| {
+        let new = run_with(|p| p.color = Some(Color::Rgb(color)));
+        words(&run_words(sides(&plain(), &new), american(), &family))
+    };
+    assert_eq!(
+        run_words_of([0xC0, 0, 0]),
+        "Formatted: Font color: Dark Red"
+    );
+    assert_eq!(
+        run_words_of([18, 52, 86]),
+        "Formatted: Font color: Custom Color(RGB(18,52,86))"
+    );
+}
+
+#[test]
+fn lengths_and_numbers_follow_the_regional_settings_and_not_the_words() {
+    let metric = || {
+        Description::of(Wording {
+            words: FormatWords::UnitedStates,
+            decimal_mark: ',',
+            ..Wording::default()
+        })
+    };
+    let new = paragraph_with(|p| {
+        p.indent_left = twips(720);
+        p.line = Some(LineSpacing::Auto(360));
+        p.before = twips(210);
+    });
+    assert_eq!(
+        words(&paragraph_words(
+            sides(&ParaProps::default(), &new),
+            metric()
+        )),
+        "Formatted: Indent: Left:  1,27 cm, Space Before:  10,5 pt, Line spacing:  1,5 lines"
+    );
+    let new = run_with(|p| {
+        p.size = Some(27);
+        p.lang = Some("en-GB".into());
+    });
+    assert_eq!(
+        words(&run_words(sides(&plain(), &new), metric(), &family)),
+        "Formatted: Font: 13,5 pt, English (United Kingdom)"
     );
 }

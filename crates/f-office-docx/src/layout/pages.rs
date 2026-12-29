@@ -1276,12 +1276,16 @@ impl<'a> Layout<'a> {
     /// where the target writes those words for the paper.
     fn story_shaper(&self, kind: &StoryKind) -> crate::text::Shaper<'a> {
         let mut shaper = self.shaper.fork();
-        if let StoryKind::BalloonWords { steps } = *kind
-            && decisions::round_balloons(&self.context.quirks).is_some()
-        {
-            shaper.leave_out_leading();
-            shaper.round_lines_to_device(self.device.dots(1));
-            if let Some((per_em, parts)) = steps {
+        if let StoryKind::BalloonWords { steps } = *kind {
+            let written = decisions::words_steps(&self.context.quirks);
+            if written != decisions::WordsSteps::Page {
+                shaper.leave_out_leading();
+                shaper.round_lines_to_device(match written {
+                    decisions::WordsSteps::FineDots => super::markup::FINE_DOT,
+                    _ => self.device.dots(1),
+                });
+            }
+            if let (decisions::WordsSteps::PaperDots, Some((per_em, parts))) = (written, steps) {
                 shaper.step_in_dots(per_em, parts);
             }
         }

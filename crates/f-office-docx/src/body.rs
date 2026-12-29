@@ -1088,6 +1088,41 @@ pub struct PageRef {
     pub code: Option<CodeRun>,
 }
 
+/// The tracked deletion of a run (`w:del`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Deletion {
+    /// The author of the change.
+    pub(crate) author: String,
+    /// The text that a balloon shows; empty while the run holds it.
+    pub(crate) text: String,
+}
+
+/// Takes the deleted text of `blocks` out of its runs for the balloons that show it. A run that
+/// holds more than text keeps it in its place.
+fn take_deletions(blocks: &mut [Block]) {
+    for paragraph in paragraphs_mut(blocks) {
+        for run in &mut paragraph.runs {
+            let Some(deletion) = run.deletion.as_deref_mut() else {
+                continue;
+            };
+            let texts: Option<Vec<&str>> = run
+                .content
+                .iter()
+                .map(|item| match item {
+                    Content::Text(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let taken = texts.unwrap_or_default().concat();
+            if !taken.is_empty() {
+                run.buffer_only.characters += crate::buffers::characters(&taken);
+                run.content.clear();
+                deletion.text = taken;
+            }
+        }
+    }
+}
+
 /// The first run of a field's code: its character style and its direct properties.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodeRun {
@@ -1189,6 +1224,9 @@ pub struct Run {
     /// The tracked change of the run's properties (`w:rPrChange`), but for a run of removed
     /// text, whose change no balloon shows.
     pub(crate) format_change: Option<Box<RunChange>>,
+    /// The tracked deletion that holds the run, whose balloon shows its text where the target
+    /// leaves that out of the text.
+    pub(crate) deletion: Option<Box<Deletion>>,
     /// The IDs of the comments whose range (from `w:commentRangeStart` to
     /// `w:commentRangeEnd`, also across paragraphs) holds the run, in the order in which the
     /// ranges start. Only the print with markup reads them, for the comments' fills.
@@ -1402,6 +1440,7 @@ impl Run {
             links: Vec::new(),
             display_align: self.display_align,
             format_change: self.format_change.clone(),
+            deletion: self.deletion.clone(),
             comments: self.comments.clone(),
             label: self.label,
             nested_paragraph: None,
@@ -1685,6 +1724,9 @@ impl Body {
         };
         fields::resolve_fields_with(reader, &mut out.blocks, updates, &bookmarked);
         fields::keep_stored_properties(&mut out.blocks);
+        if settings.deletions_in_balloons() {
+            take_deletions(&mut out.blocks);
+        }
         out
     }
 
@@ -1778,6 +1820,9 @@ impl Body {
                 out.table_of_contents = toc::read(&out.blocks);
                 fields::resolve_fields_with(part_reader, &mut out.blocks, updates, &bookmarked);
                 fields::keep_stored_properties(&mut out.blocks);
+                if settings.deletions_in_balloons() {
+                    take_deletions(&mut out.blocks);
+                }
             },
         );
         Ok(out)
@@ -2055,6 +2100,9 @@ impl ChildBlocks {
         };
         let asked = fields::resolve_fields_asking(reader, blocks, updates, &bookmarked);
         fields::keep_stored_properties(blocks);
+        if settings.deletions_in_balloons() {
+            take_deletions(blocks);
+        }
         asked
     }
 

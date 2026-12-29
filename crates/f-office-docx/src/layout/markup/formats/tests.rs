@@ -96,17 +96,6 @@ fn shows_a_balloon_for_each_change_that_changes_what_the_text_shows() {
     }
 }
 
-#[test]
-fn shows_no_balloon_for_the_change_of_removed_text() {
-    let body = format!(
-        r#"<w:p><w:del w:id="3" w:author="Ann" w:date="2026-12-09T00:00:00Z"><w:r><w:rPr><w:b/><w:rPrChange w:id="1" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:delText>gone</w:delText></w:r></w:del>{}</w:p>"#,
-        "<w:r><w:t>kept</w:t></w:r>"
-    );
-    for target in crate::Target::all() {
-        assert_eq!(balloons(&body, target, Some("Shown")), 0, "{target:?}");
-    }
-}
-
 /// The top of the first balloon beside a changed run on a line of the spacing `rule` of 30 pt, in
 /// the variant `fill` of `CommentFill` on `target`.
 fn balloon_top(target: crate::Target, rule: &str, fill: &str) -> Length {
@@ -114,10 +103,12 @@ fn balloon_top(target: crate::Target, rule: &str, fill: &str) -> Length {
         r#"<w:p><w:pPr><w:spacing w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
         changed_run("<w:b/>", "Ann", "bold")
     );
-    let overrides = crate::profile::Overrides::default()
-        .with_quirk("FormatBalloons", "Shown")
-        .with_quirk("CommentFill", fill);
-    let tops = first_page(&body, crate::Configuration::of(target), overrides)
+    let overrides = crate::profile::Overrides::default().with_quirk("CommentFill", fill);
+    let configuration = crate::Configuration {
+        format_balloons: Some(true),
+        ..crate::Configuration::of(target)
+    };
+    let tops = first_page(&body, configuration, overrides)
         .into_iter()
         .filter_map(|item| match item {
             Item::Rect(rect) if rect.color == Rgb::WHITE => Some(rect.y),
@@ -142,14 +133,76 @@ fn starts_a_balloon_at_the_top_of_the_text_and_not_of_the_room_of_at_least_spaci
 }
 
 #[test]
+fn shows_no_balloon_for_the_change_of_removed_text() {
+    let body = format!(
+        r#"<w:p><w:del w:id="3" w:author="Ann" w:date="2026-12-09T00:00:00Z"><w:r><w:rPr><w:b/><w:rPrChange w:id="1" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:delText>gone</w:delText></w:r></w:del>{}</w:p>"#,
+        "<w:r><w:t>kept</w:t></w:r>"
+    );
+    for target in crate::Target::all() {
+        assert_eq!(balloons(&body, target, Some("Shown")), 0, "{target:?}");
+    }
+}
+
+#[test]
+fn shows_balloons_as_the_configuration_says_before_the_target() {
+    let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
+    for target in crate::Target::all() {
+        for (shown, count) in [(true, 1), (false, 0)] {
+            let configuration = crate::Configuration {
+                format_balloons: Some(shown),
+                ..crate::Configuration::of(target)
+            };
+            let overrides = crate::profile::Overrides::default();
+            assert_eq!(
+                balloons_with(&body, configuration, overrides),
+                count,
+                "{target:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shows_deleted_text_in_a_balloon_and_not_in_its_line_as_the_configuration_says() {
+    let run = |text: &str, tag: &str| format!("<w:r><w:{tag}>{text}</w:{tag}></w:r>");
+    let deleted = |text: &str, author: &str| {
+        format!(
+            r#"<w:del w:id="1" w:author="{author}" w:date="2026-01-01T00:00:00Z">{}</w:del>"#,
+            run(text, "delText")
+        )
+    };
+    let body = format!(
+        "<w:p>{}{}{}{}</w:p><w:p>{}{}</w:p>",
+        run("before", "t"),
+        deleted("one", "Ann") + &deleted("two", "Ann"),
+        run("between", "t"),
+        deleted("three", "Ann"),
+        deleted("four", "Ann"),
+        deleted("five", "Ben"),
+    );
+    for target in crate::Target::all() {
+        for (shown, count) in [(None, 0), (Some(false), 0), (Some(true), 4)] {
+            let configuration = crate::Configuration {
+                deletion_balloons: shown,
+                ..crate::Configuration::of(target)
+            };
+            let overrides = crate::profile::Overrides::default();
+            assert_eq!(
+                balloons_with(&body, configuration, overrides),
+                count,
+                "{target:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn steps_the_words_of_a_change_by_whole_dots_of_the_paper_as_the_quirk_says() {
     let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
-    // Whether each letter of the label starts a whole number of dots after the last one, within
-    // half-EMU rounding, and where the label starts.
-    let label = |shape: &str| {
-        let overrides = crate::profile::Overrides::default()
-            .with_quirk("FormatBalloons", "Shown")
-            .with_quirk("BalloonShape", shape);
+    // whether each letter of the label starts a whole number of dots after the last one, but
+    // for the rounding of places to half-EMUs, and where the label starts.
+    let label = |steps: &str| {
+        let overrides = crate::profile::Overrides::default().with_quirk("BalloonSteps", steps);
         let items = first_page(
             &body,
             crate::Configuration::of(crate::Target::default()),
@@ -163,11 +216,33 @@ fn steps_the_words_of_a_change_by_whole_dots_of_the_paper_as_the_quirk_says() {
             })
             .unwrap();
         let dot = crate::grid::DOT / 2;
-        run.glyphs.windows(2).all(|pair| {
+        let whole = run.glyphs.windows(2).all(|pair| {
             let rest = (pair[1].x - pair[0].x).units().rem_euclid(dot);
             rest.min(dot - rest) <= 2
-        })
+        });
+        (whole, run.glyphs[0].x)
     };
-    assert!(!label("Square"));
-    assert!(label("Round"));
+    let (on_page, start) = label("Page");
+    assert!(!on_page);
+    assert_eq!(label("Paper"), (true, start));
+}
+
+#[test]
+fn steps_the_words_of_a_change_by_the_fine_dots_of_the_page_as_the_quirk_says() {
+    let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
+    let overrides = crate::profile::Overrides::default().with_quirk("BalloonSteps", "FinePage");
+    let configuration = crate::Configuration::of(crate::Target::default());
+    let items = first_page(&body, configuration, overrides);
+    let mut runs = items.iter().filter_map(|item| match item {
+        Item::Glyphs(run) if run.text.starts_with("Formatted") => Some(run),
+        _ => None,
+    });
+    let run = runs.next().unwrap();
+    // 75 dots per em shrink with the page, and each letter's whole dots shrink as much.
+    let dot = run.size.units() / 75;
+    for pair in run.glyphs.windows(2) {
+        let step = (pair[1].x - pair[0].x).units();
+        let rest = step.rem_euclid(dot);
+        assert!(rest.min(dot - rest) <= 60, "{step} in dots of {dot}");
+    }
 }

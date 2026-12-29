@@ -16,7 +16,7 @@ mod formats;
 mod round;
 mod stack;
 mod words;
-use super::decisions::{BracketBar, MarkupFit};
+use super::decisions::{BracketBar, MarkupFit, WordsSteps};
 use crate::body::{Block, Content, ParagraphId, Run};
 use crate::comments::Comments;
 use crate::grid::{DOT, Device, Rounding};
@@ -778,7 +778,11 @@ impl Layout<'_> {
             let balloon = self.comment_markup.formats.get(&a.paragraph)?.get(a.slot)?;
             Some(Balloon {
                 anchor: a.line,
-                kind: BalloonKind::Change,
+                kind: if balloon.own.is_some() {
+                    BalloonKind::Deletion
+                } else {
+                    BalloonKind::Change
+                },
                 blocks: self.format_balloon_text(balloon),
                 fill: Rgb::WHITE,
                 line: balloon.color,
@@ -804,7 +808,7 @@ impl Layout<'_> {
         let mut found = Vec::with_capacity(balloons.len());
         let mut needs = Vec::with_capacity(balloons.len());
         let mut bottom: Option<Length> = None;
-        // Comments keep the dots of the page; balloons holding only Word's own words step on paper.
+        // the letters of a comment and of deleted text keep the dots of the page.
         let steps = |kind: BalloonKind| paper.filter(|_| kind.holds_words_only());
         for balloon in balloons {
             let anchor = balloon.anchor.top;
@@ -917,7 +921,7 @@ impl Layout<'_> {
         labels: &[String],
         (t, round): (Transform, super::decisions::RoundPlaces),
     ) -> Vec<Item> {
-        let sizes = round::RoundSizes::of(t);
+        let sizes = round::RoundSizes::of(t, round.strokes);
         let mut items = Vec::new();
         let left = right + round.left;
         let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
@@ -946,7 +950,7 @@ impl Layout<'_> {
             } = balloon;
             let line = match kind {
                 BalloonKind::DeletedCell => rgb(crate::params::DELETED_CELL_COLOR),
-                BalloonKind::Comment | BalloonKind::Change => line,
+                BalloonKind::Comment | BalloonKind::Change | BalloonKind::Deletion => line,
             };
             let marked = kind != BalloonKind::Comment;
             if draw_connectors {
@@ -960,7 +964,7 @@ impl Layout<'_> {
                 ));
             }
             let edges = (left, top, left + round.width, end + room.below);
-            items.extend(round::balloon(edges, sizes, (color, line)));
+            items.extend(round::balloon(edges, (round.radius, sizes), (color, line)));
             items.extend(text);
             if cut {
                 let button = round::button_edges((edges.2, edges.3));
@@ -973,28 +977,30 @@ impl Layout<'_> {
     }
 
     /// The items `text` of a balloon that holds only Word's own words and that this layout laid
-    /// out, written for the paper that holds the page by `t` under
-    /// [`BalloonShape::Round`](crate::quirks::BalloonShape::Round): each line keeps its start,
-    /// and each glyph follows the one before it by that one's width in whole paper dots.
-    pub(super) fn on_paper(&self, mut text: Vec<Item>, t: Transform) -> Vec<Item> {
-        if super::decisions::round_balloons(&self.context.quirks).is_none() {
-            return text;
-        }
+    /// out, written for the paper that holds the page by `t` as the target says
+    /// ([`BalloonSteps`](crate::quirks::BalloonSteps)): each line keeps its start, and each
+    /// glyph follows the one before it by that one's width.
+    pub(super) fn on_paper(&mut self, mut text: Vec<Item>, t: Transform) -> Vec<Item> {
+        let steps = super::decisions::words_steps(&self.context.quirks);
         let Some(size) = self.balloon_size() else {
             return text;
         };
-        // the baseline and the end of the glyph before.
-        let mut before: Option<(Length, Length)> = None;
+        // the baseline, the end and the glyph of the glyph before.
+        let mut before: Option<(Length, Length, (FontId, u32))> = None;
         for item in &mut text {
             let Item::Glyphs(run) = item else { continue };
+            if steps == WordsSteps::FineDots {
+                run.size = FINE_DOT * fine_dots(size);
+            }
             for glyph in &mut run.glyphs {
-                if let Some((baseline, end)) = before
+                let this = (run.font, glyph.id);
+                if let Some((baseline, end, last)) = before
                     && baseline == glyph.y
                 {
-                    glyph.x = end;
+                    glyph.x = end + self.kerning_on_paper(steps, (last, this), size);
                 }
-                before = (self.width_on_paper((run.font, glyph.id), size, t))
-                    .map(|width| (glyph.y, glyph.x + width));
+                before = (self.width_on_paper(steps, this, size, t))
+                    .map(|width| (glyph.y, glyph.x + width, this));
             }
         }
         text
@@ -1013,17 +1019,41 @@ impl Layout<'_> {
         self.device.count(size, Rounding::HalfUp)
     }
 
-    /// The width on the page of the glyph `glyph` of the font `font` at the size `size` as
-    /// round balloons step Word's own words on the paper that holds the page by `t`.
+    /// The width on the page of the glyph `glyph` of the font `font` at the size `size` as the
+    /// target steps Word's own words on the paper that holds the page by `t`.
     fn width_on_paper(
         &self,
+        steps: WordsSteps,
         (font, glyph): (FontId, u32),
         size: Length,
         t: Transform,
     ) -> Option<Length> {
-        let per_em = self.paper_dots(size, t);
-        let dots = self.shaper.width_in_dots(font, glyph, per_em)?;
-        Some(t.page_len(self.device.dots(dots)))
+        match steps {
+            WordsSteps::Page => None,
+            WordsSteps::PaperDots => {
+                let per_em = self.paper_dots(size, t);
+                let dots = self.shaper.width_in_dots(font, glyph, per_em)?;
+                Some(t.page_len(self.device.dots(dots)))
+            }
+            WordsSteps::FineDots => (self.shaper)
+                .listed_width(font, glyph, fine_dots(size))
+                .map(|dots| FINE_DOT * dots),
+        }
+    }
+
+    /// The kerning on the page between two glyphs of one font at the size `size`, where the
+    /// target kerns Word's own words.
+    fn kerning_on_paper(
+        &self,
+        steps: WordsSteps,
+        ((font, left), (other, right)): ((FontId, u32), (FontId, u32)),
+        size: Length,
+    ) -> Length {
+        if steps != WordsSteps::FineDots || font != other {
+            return Length::ZERO;
+        }
+        let per_em = fine_dots(size);
+        FINE_DOT * self.shaper.kerning_in_dots(font, (left, right), per_em)
     }
 
     /// The story of the balloon of the kind `kind`, with the steps of Word's own words on `paper`.
@@ -1191,6 +1221,8 @@ pub(crate) struct BalloonKinds {
     pub(crate) labels: bool,
     /// Tracked changes of formatting, whose balloons say the change.
     pub(crate) formats: bool,
+    /// Deleted text, which balloons show where the target takes it out of the text.
+    pub(crate) deletions: bool,
 }
 
 /// The properties of the text that the layout writes itself into the balloons of `kinds` in a
@@ -1207,7 +1239,11 @@ pub(crate) fn balloon_text_props(
     let label = (kinds.labels).then(|| super::decisions::comment_label(quirks).family);
     let format = (kinds.formats)
         .then(|| super::decisions::format_balloon_font(quirks))
-        .flatten();
+        .flatten()
+        .or_else(|| {
+            (kinds.deletions && quirks.deletion_balloons == crate::quirks::DeletionBalloons::Shown)
+                .then(|| super::decisions::comment_label(quirks).family)
+        });
     let button = (kinds.labels)
         .then(|| super::decisions::round_balloons(quirks))
         .flatten()
@@ -1342,6 +1378,8 @@ enum BalloonKind {
     /// A change of formatting of a run, of a paragraph mark or of a paragraph, whose anchor
     /// has a triangle.
     Change,
+    /// Deleted text, whose anchor has a triangle.
+    Deletion,
     /// A deleted table cell, whose anchor has a triangle, and which takes the color
     /// `DELETED_CELL_COLOR` on a page of round balloons.
     DeletedCell,
@@ -1383,6 +1421,15 @@ const BALLOON: super::Story = super::Story {
     numbers: super::StoryNumbers::PAGE_ONE,
     list_start: None,
 };
+
+/// The dot of [`WordsSteps::FineDots`]: 1/600 inch.
+pub(super) const FINE_DOT: Length =
+    Length::from_units(Length::UNITS_PER_INCH / crate::params::BALLOON_WORDS_DOTS_PER_INCH);
+
+/// The whole dots of [`FINE_DOT`] nearest to `size`.
+fn fine_dots(size: Length) -> i64 {
+    div_round(size.units(), FINE_DOT.units())
+}
 
 /// Connects a comment anchor at the text column's right edge `right` to the balloon's left edge
 /// `left`, stepping vertically at the gray markup area boundary when the balloon sits below or
@@ -1895,7 +1942,11 @@ mod tests {
         // text ends at the page's bottom margin ends above the paper's bottom.
         let paper = Length::from_units(11 * Length::UNITS_PER_INCH);
         for target in crate::Target::all() {
-            for (shape, button) in [("Round", (1, 3)), ("Square", (0, 0))] {
+            for (shape, button) in [
+                ("Round", (1, 3)),
+                ("RoundOnDots", (1, 3)),
+                ("Square", (0, 0)),
+            ] {
                 let overrides = crate::profile::Overrides::default()
                     .with_quirk("BalloonShape", shape)
                     .with_quirk("CommentLabel", "SegoeLabel");

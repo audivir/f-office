@@ -5824,8 +5824,8 @@ fn starts_a_piece_at_each_256th_character_of_a_run_or_of_a_page() {
 
 #[test]
 fn sizes_a_line_on_the_layout_device_where_the_shaper_says_so() {
-    // Segoe UI at 9 pt (75 ppem at 600 dpi): round(2210 * 75 / 2048) + round(514 * 75 / 2048)
-    // = 81 + 19 = 100 dots (12.00 pt), while Tahoma at 10 pt (83 ppem) gives 83 + 17 = 100 dots.
+    // At 600 dpi the line of Segoe UI at 9 pt is 99.76 dots, of which 99 are whole, and that of
+    // Tahoma at 10 pt is 100.59 dots, of which 100 are whole.
     let dot = Length::from_units(Length::UNITS_PER_INCH / 600);
     let segoe = crate::FaceMetrics {
         units_per_em: 2_048,
@@ -5841,10 +5841,10 @@ fn sizes_a_line_on_the_layout_device_where_the_shaper_says_so() {
         Length::from_units(9 * Length::UNITS_PER_POINT),
         LineHeight::TakesTallerLine,
     );
-    assert!(face.line_height() < dot * 100);
+    assert!(face.line_height() > dot * 99);
     assert!(face.whole_line().is_some());
     face.single_line = face.single_line.in_dots(dot);
-    assert_eq!(face.line_height(), dot * 100);
+    assert_eq!(face.line_height(), dot * 99);
     assert_eq!(face.whole_line(), None);
 
     let tahoma = crate::FaceMetrics {

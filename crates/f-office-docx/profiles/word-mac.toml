@@ -190,28 +190,52 @@ value = "DoubleLinesInGreen"
 [quirks.MarkupPaper]
 value = "PageInSteps"
 
-# A tracked change of formatting shows no balloon.
+# A print with all markup shows each tracked change of formatting that changes what the text
+# shows in a balloon: "Formatted:" and Word's words for the change, in Times New Roman.
 [quirks.FormatBalloons]
-value = "Hidden"
+value = "Shown"
 
-# A print with markup draws each balloon as a square box of one-dot lines, with a solid line from
-# the text column's right edge to it, and steps balloon text in page dots.
+# The words for a change of formatting are those of a machine in the United Kingdom.
+[quirks.FormatWords]
+value = "UnitedKingdom"
+
+# The lengths in those words are in the unit of the country of the words.
+[quirks.FormatUnit]
+value = "OfWords"
+
+# Languages have the short names of macOS, such as "English (UK)".
+[quirks.LanguageNames]
+value = "Short"
+
+# Deleted text stands in the text with a line through it.
+[quirks.DeletionBalloons]
+value = "InText"
+
+# A print with markup draws each balloon with round corners, and a dotted line from its anchor in
+# the text to it, at places on the device's dots.
 [quirks.BalloonShape]
-value = "Square"
+value = "RoundOnDots"
 
-# A print with all markup fills a comment's range over the box of each of its lines.
+# Word's own words in a balloon take whole dots of 1/600 inch, where the page's other text takes
+# dots of 1/300 inch, and their lines leave out the font's leading.
+[quirks.BalloonSteps]
+value = "FinePage"
+
+# A print with all markup fills a comment's range over the box of each line's text, and over the
+# whole box of a line of exact spacing.
 [quirks.CommentFill]
-value = "LineBox"
+value = "TextBox"
 
 # The label of a balloon is in Times New Roman Bold where the document has no "Balloon Text"
 # style, and a run of the comment's text that sizes its line as the text does.
 [quirks.CommentLabel]
 value = "TimesText"
 
-# The brackets of a comment's range are bars one dot wide over the line's box, inside the fill's
-# edges.
+# The brackets of a comment's range are bars outside the fill's edges, between the line's heights
+# in whole pixels of the layout device a little inside them, with a short slanted serif at each
+# end; the bar and the serifs are as wide as a line of the paper.
 [quirks.CommentBracket]
-value = "LineBoxDot"
+value = "PixelBar"
 
 # The line along a run's glyphs whose solid fill names a color of the theme is yellow, whatever
 # the color.

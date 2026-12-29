@@ -128,6 +128,10 @@ fn every_field() -> Configuration {
         number_separators: Some(NumberSeparators::new(',', '.').unwrap()),
         region: Some(Region::EnUs),
         proofing_languages: Some(["de".to_owned(), "en".to_owned()].into()),
+        format_balloons: Some(false),
+        format_words: Some(crate::configuration::FormatLanguage::UnitedStates),
+        format_unit: Some(crate::configuration::FormatLengthUnit::Centimeters),
+        deletion_balloons: Some(true),
         fonts: Fonts {
             installed: [("Comic Sans MS".to_owned(), true)].into(),
             uses: [("Aptos".to_owned(), "Carlito".to_owned())].into(),
@@ -154,6 +158,10 @@ fn gives_each_field_a_path_of_its_keys_in_their_order_and_merges_each_one() {
             "number_separators",
             "region",
             "proofing_languages",
+            "format_balloons",
+            "format_words",
+            "format_unit",
+            "deletion_balloons",
             r#"fonts.installed."Comic Sans MS""#,
             "fonts.use.Aptos",
         ]

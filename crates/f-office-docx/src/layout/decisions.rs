@@ -56,7 +56,7 @@ use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkCompound;
 use crate::quirks::UnhungMarkReach;
-use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
+use crate::quirks::{BalloonShape, BalloonSteps, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts, LinkPlaces, TextRules};
 
 use super::line::height::{StepsBand, WholeDots};
@@ -5968,12 +5968,24 @@ pub(in crate::layout) struct RoundPlaces {
     /// The distance from the middle of a balloon's bottom line to the middle of the top line of
     /// the balloon stacked below it.
     pub(in crate::layout) gap: Length,
-    /// The room between the bottom of a balloon's last line and the middle of its bottom line:
-    /// the room above its first line, `BALLOON_TOP`.
+    /// The room between the bottom of a balloon's last line and the middle of its bottom line.
     pub(in crate::layout) bottom: Length,
+    /// The radius of a balloon's corners at the middle of its line.
+    pub(in crate::layout) radius: Length,
     /// The family of the text "..." of the button of a balloon that shows only a part of its
     /// text.
     pub(in crate::layout) button_face: &'static str,
+    /// The strokes of the connectors and the change marks.
+    pub(in crate::layout) strokes: RoundStrokes,
+}
+
+/// The strokes of the connectors of round balloons and of the change marks at their ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum RoundStrokes {
+    /// Squares, and lines about the marks, of fixed sizes on the paper.
+    Paper,
+    /// Dashes, and lines about the marks, of the device's dots on the page.
+    PageDots,
 }
 
 /// The places of the round balloons, joined to their anchors by dotted connectors, of a print
@@ -5989,9 +6001,48 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             width: params::ROUND_BALLOON_WIDTH,
             text_width: params::ROUND_BALLOON_TEXT_WIDTH,
             gap: params::ROUND_BALLOON_GAP,
+            // the room above a balloon's first line.
             bottom: Length::from_units(params::BALLOON_TOP * crate::grid::DOT),
+            radius: params::ROUND_BALLOON_RADIUS,
             button_face: SEGOE_UI,
+            strokes: RoundStrokes::Paper,
         }),
+        // quirk: BalloonShape::RoundOnDots (src/quirks.rs)
+        BalloonShape::RoundOnDots => Some(RoundPlaces {
+            gray_start: Length::from_units(params::MARKUP_GRAY_START * crate::grid::DOT),
+            left: Length::from_units(params::BALLOON_START * crate::grid::DOT),
+            width: Length::from_units(params::BALLOON_WIDTH * crate::grid::DOT),
+            text_width: Length::from_units(
+                (params::BALLOON_WIDTH - 2 * params::BALLOON_PADDING) * crate::grid::DOT,
+            ),
+            gap: Length::from_units(params::DOTTED_BALLOON_GAP * crate::grid::DOT),
+            bottom: Length::from_units(params::DOTTED_BALLOON_BOTTOM * crate::grid::DOT),
+            radius: Length::from_units(params::DOTTED_BALLOON_RADIUS * crate::grid::DOT),
+            button_face: comment_label(quirks).family,
+            strokes: RoundStrokes::PageDots,
+        }),
+    }
+}
+
+/// How the words that Word writes itself in a balloon step on a page that the paper shrinks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum WordsSteps {
+    /// As the text of the body, on the page.
+    Page,
+    /// By whole dots of the paper, at the size on it in whole twips.
+    PaperDots,
+    /// By whole dots of 1/600 inch of the page.
+    FineDots,
+}
+
+/// How the words that Word writes itself in a balloon step (`BalloonSteps`).
+pub(in crate::layout) const fn words_steps(quirks: &Quirks) -> WordsSteps {
+    match quirks.balloon_steps {
+        BalloonSteps::Page => WordsSteps::Page,
+        // quirk: BalloonSteps::Paper (src/quirks.rs)
+        BalloonSteps::Paper => WordsSteps::PaperDots,
+        // quirk: BalloonSteps::FinePage (src/quirks.rs)
+        BalloonSteps::FinePage => WordsSteps::FineDots,
     }
 }
 
@@ -6002,7 +6053,7 @@ pub(in crate::layout) const fn format_balloon_font(quirks: &Quirks) -> Option<&'
     match quirks.format_balloons {
         FormatBalloons::Hidden => None,
         // quirk: FormatBalloons::Shown (src/quirks.rs)
-        FormatBalloons::Shown => Some(SEGOE_UI),
+        FormatBalloons::Shown => Some(comment_label(quirks).family),
     }
 }
 

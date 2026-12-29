@@ -1734,16 +1734,12 @@ impl SingleLine {
         }
     }
 
-    /// The height of a line of a face of `m` at `size`, in whole device dots when this rule
-    /// sizes lines on the layout device (`dot` set): `round(script_top * pels / em) +
-    /// round(descent * pels / em)` dots at `pels = round(size / dot)`.
+    /// The height of a line of a face of `m` at `size` where this rule sizes lines on the layout
+    /// device (`dot` set): its single line in the whole dots that fit into it.
     pub(crate) fn device_line_height(self, m: &FaceMetrics, size: Length) -> Option<Length> {
         let dot = self.dot?;
-        let pels = f_office_units::div_round(size.units(), dot.units().max(1));
-        let em = i64::from(m.units_per_em.max(1));
-        let ascent = f_office_units::div_round(i64::from(m.script_top) * pels, em);
-        let descent = f_office_units::div_round(i64::from(m.descent) * pels, em);
-        Some(dot * (ascent + descent))
+        let height = self.line_height(m, size).units();
+        Some(dot * height.div_euclid(dot.units().max(1)))
     }
 
     /// Specializes this single-line rule for a face whose pitch is fixed when `fixed_pitch` holds.

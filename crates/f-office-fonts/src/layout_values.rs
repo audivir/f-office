@@ -46,6 +46,8 @@ pub enum ValueKind {
     BiLevelAdvance,
     /// Each character's device width at each size ([`FontDb::device_width`]).
     DeviceWidth,
+    /// Each character's width that `hdmx` lists at each size ([`FontDb::listed_width`]).
+    ListedWidth,
     /// The standard ligatures of each sequence of characters that the face joins
     /// ([`FontDb::ligatures`]): where each starts, how many characters it takes, and its
     /// glyph's advance and box.
@@ -68,7 +70,7 @@ pub enum ValueKind {
 
 impl ValueKind {
     /// Every value kind in canonical order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Characters,
         Self::Advance,
         Self::Box,
@@ -79,6 +81,7 @@ impl ValueKind {
         Self::PixelHeights,
         Self::BiLevelAdvance,
         Self::DeviceWidth,
+        Self::ListedWidth,
         Self::Ligatures,
         Self::Forms,
         Self::Math,
@@ -99,6 +102,7 @@ impl ValueKind {
             Self::PixelHeights => "pixel-heights",
             Self::BiLevelAdvance => "bi-level",
             Self::DeviceWidth => "device-width",
+            Self::ListedWidth => "listed-width",
             Self::Ligatures => "ligatures",
             Self::Forms => "forms",
             Self::Math => "math",
@@ -445,7 +449,7 @@ impl Reader<'_> {
     }
 
     /// The values in pixels at each size: the heights of `VDMX`, and each character's
-    /// bi-level advance and device width.
+    /// bi-level advance, device width and listed width.
     fn pixels(&mut self, sizes: &[u16]) {
         for &size in sizes {
             if let Some((above, below)) = self.db.device_heights(self.id, size) {
@@ -455,15 +459,26 @@ impl Reader<'_> {
         }
         for (glyph, characters) in self.characters_of() {
             for &size in sizes {
-                let bi_level = self.db.bi_level_advance(self.id, glyph, size);
-                let device = self.db.device_width(self.id, glyph, size);
+                let widths = [
+                    (
+                        ValueKind::BiLevelAdvance,
+                        self.db.bi_level_advance(self.id, glyph, size),
+                    ),
+                    (
+                        ValueKind::DeviceWidth,
+                        self.db.device_width(self.id, glyph, size),
+                    ),
+                    (
+                        ValueKind::ListedWidth,
+                        self.db.listed_width(self.id, glyph, size).map(i32::from),
+                    ),
+                ];
                 for &c in &characters {
-                    let at = Place::CharacterAt(c, size);
-                    if let Some(width) = bi_level {
-                        self.put(ValueKind::BiLevelAdvance, at.clone(), vec![number(width)]);
-                    }
-                    if let Some(width) = device {
-                        self.put(ValueKind::DeviceWidth, at, vec![number(width)]);
+                    for (kind, width) in widths {
+                        let values = width.map(|width| vec![number(width)]);
+                        if let Some(values) = values {
+                            self.put(kind, Place::CharacterAt(c, size), values);
+                        }
                     }
                 }
             }

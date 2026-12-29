@@ -2511,9 +2511,8 @@ impl<'a> Shaper<'a> {
         self.settings.no_leading = crate::styles::CompatFlag::On;
     }
 
-    /// Sizes the lines of the text that the shaper shapes from now on in whole dots of the
-    /// layout device of the length `dot` (rounded ascent plus rounded descent at the device
-    /// pixels per em, without external leading).
+    /// Sizes the lines of the text that the shaper shapes from now on in the whole dots
+    /// of the layout device, of the length `dot`, that fit into them, without external leading.
     pub(crate) const fn round_lines_to_device(&mut self, dot: Length) {
         self.settings.line_dot = Some(dot);
     }
@@ -2522,6 +2521,28 @@ impl<'a> Shaper<'a> {
     /// size takes `per_em` of them, which are as long as `parts` thousandths of the size.
     pub(crate) const fn step_in_dots(&mut self, per_em: i64, parts: i64) {
         self.settings.dot_steps = Some((per_em, parts));
+    }
+
+    /// The width of `glyph` of the font `font` at `per_em` dots per em in whole dots: the one that
+    /// the font's `hdmx` table lists, else the advance rounded.
+    pub(crate) fn listed_width(&self, font: FontId, glyph: u32, per_em: i64) -> Option<i64> {
+        let listed = (u16::try_from(per_em).ok())
+            .and_then(|per_em| self.fonts.listed_width(font, glyph, per_em));
+        listed.map_or_else(
+            || self.width_in_dots(font, glyph, per_em),
+            |w| Some(w.into()),
+        )
+    }
+
+    /// The kerning of a pair of glyphs of the font `font` at `per_em` dots per em, in whole dots.
+    pub(crate) fn kerning_in_dots(&self, font: FontId, pair: (u32, u32), per_em: i64) -> i64 {
+        let table = crate::KerningTable::FaceSource;
+        let units = i64::from(self.fonts.kerning(font, pair.0, pair.1, table));
+        let face = self.faces.iter().find(|face| face.font == font);
+        face.map_or(0, |face| {
+            let em = i64::from(face.metrics.units_per_em.max(1));
+            f_office_units::div_round(units * per_em, em)
+        })
     }
 
     /// The advance that a glyph's font gives it at its face's size, in half-EMUs, which the

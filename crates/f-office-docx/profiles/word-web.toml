@@ -273,6 +273,19 @@ value = "Unfilled"
 [quirks.SubstituteFaces]
 value = "EastAsianList"
 
+# A tracked change of formatting shows no balloon.
+[quirks.FormatBalloons]
+value = "Hidden"
+
+# A print with markup draws each balloon as a square box of one-dot lines, with a solid line from
+# the text column's right edge to it.
+[quirks.BalloonShape]
+value = "Square"
+
+# The words of a balloon step by the dots of the page, as in the body.
+[quirks.BalloonSteps]
+value = "Page"
+
 [quirks.TableIndent]
 value = "ExplicitTextStart"
 
@@ -333,3 +346,7 @@ value = "Drawn"
 # An emoji without a color glyph in its own font takes the emoji font of Windows.
 [quirks.EmojiFont]
 value = "SegoeUiEmoji"
+
+# Languages have their whole names, such as "English (United Kingdom)".
+[quirks.LanguageNames]
+value = "Whole"

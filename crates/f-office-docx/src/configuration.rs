@@ -54,6 +54,23 @@ pub struct Configuration {
     /// such as `"en"`, `"de"`, `"it"`). When unset, the target profile's default set applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proofing_languages: Option<BTreeSet<String>>,
+    /// Whether a print with all markup shows tracked changes of formatting in balloons. With
+    /// `false`, the text shows them alone, as with Word's choice "Show All Revisions Inline".
+    /// When unset, the target decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_balloons: Option<bool>,
+    /// The language, and without `format_unit` the unit of measurement, of the words in those balloons, which Word takes
+    /// from the machine that prints. When unset, the target decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_words: Option<FormatLanguage>,
+    /// The unit of the lengths in those balloons, which Word takes from the regional settings of
+    /// the machine that prints. When unset, the language of the words decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_unit: Option<FormatLengthUnit>,
+    /// Whether a print with all markup shows deleted text in balloons and leaves it out of the
+    /// text, as with Word's choice "Show Revisions in Balloons". When unset, the target decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion_balloons: Option<bool>,
     /// The fonts of Word's machine and of this computer.
     #[serde(default, skip_serializing_if = "is_default")]
     pub fonts: Fonts,
@@ -325,9 +342,33 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 /// A path of keys from the top of a configuration, such as `["printer", "dots_per_inch"]`.
 type Keys = Vec<String>;
 
+/// The language and the unit of measurement of Word's words for tracked changes of formatting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "development", derive(schemars::JsonSchema))]
+pub enum FormatLanguage {
+    /// English (United Kingdom) and centimetres.
+    #[serde(rename = "en-GB")]
+    UnitedKingdom,
+    /// English (United States) and inches.
+    #[serde(rename = "en-US")]
+    UnitedStates,
+}
+
+/// The unit of the lengths in Word's words for tracked changes of formatting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "development", derive(schemars::JsonSchema))]
+pub enum FormatLengthUnit {
+    /// Centimetres.
+    #[serde(rename = "cm")]
+    Centimeters,
+    /// Inches.
+    #[serde(rename = "in")]
+    Inches,
+}
+
 /// The keys of the configuration in the order of its fields: each the path of a value, or of a
 /// table of values by family name, such as `fonts.installed`.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 15] = [
     "target",
     "printer.dots_per_inch",
     "printer.page_offset",
@@ -337,6 +378,10 @@ const KEYS: [&str; 11] = [
     "number_separators",
     "region",
     "proofing_languages",
+    "format_balloons",
+    "format_words",
+    "format_unit",
+    "deletion_balloons",
     "fonts.installed",
     "fonts.use",
 ];

@@ -879,8 +879,7 @@ impl Face {
     /// instead of half-EMUs, for a face whose units per em divide
     /// `params::WHOLE_HEIGHT_UNITS_PER_EM` (such as 256, 1,024 and 2,048) whose run is neither
     /// raised nor lowered and whose shadow takes no room; `None` for another face, or where the
-    /// parts are not whole, which a size in half points never gives, or where the line's height
-    /// rounds down to dots.
+    /// parts are not whole, which a size in half points never gives.
     #[must_use]
     pub fn whole_line(&self) -> Option<(i64, i64)> {
         if !crate::params::WHOLE_HEIGHT_UNITS_PER_EM

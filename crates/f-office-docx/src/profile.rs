@@ -627,6 +627,44 @@ fn parse_proofing_languages(
     Ok((Some(langs), sea))
 }
 
+/// Sets the quirks of the words in balloons that `configuration` decides.
+const fn wording_quirks(configuration: &crate::Configuration, quirks: &mut crate::quirks::Quirks) {
+    use crate::configuration::{FormatLanguage, FormatLengthUnit};
+    use crate::quirks::{FormatUnit, FormatWords};
+    if let Some(language) = configuration.format_words {
+        quirks.format_words = match language {
+            FormatLanguage::UnitedKingdom => FormatWords::UnitedKingdom,
+            FormatLanguage::UnitedStates => FormatWords::UnitedStates,
+        };
+    }
+    if let Some(unit) = configuration.format_unit {
+        quirks.format_unit = match unit {
+            FormatLengthUnit::Centimeters => FormatUnit::Centimeters,
+            FormatLengthUnit::Inches => FormatUnit::Inches,
+        };
+    }
+}
+
+/// Sets the quirks of the balloons that `configuration` decides.
+fn balloon_quirks(configuration: &crate::Configuration, quirks: &mut crate::quirks::Quirks) {
+    use crate::quirks::{DeletionBalloons, FormatBalloons};
+    if let Some(shown) = configuration.format_balloons {
+        quirks.format_balloons = if shown {
+            FormatBalloons::Shown
+        } else {
+            FormatBalloons::Hidden
+        };
+    }
+    wording_quirks(configuration, quirks);
+    if let Some(shown) = configuration.deletion_balloons {
+        quirks.deletion_balloons = if shown {
+            DeletionBalloons::Shown
+        } else {
+            DeletionBalloons::InText
+        };
+    }
+}
+
 impl Profile {
     /// The profile of a target with its own defaults, merged along its chain, once in a process.
     ///
@@ -718,7 +756,8 @@ impl Profile {
     ) -> Result<Self, Error> {
         let own = &merged.layer;
         let (layout, writer) = (&own.layout, &own.writer);
-        let quirks = quirks(own)?;
+        let mut quirks = quirks(own)?;
+        balloon_quirks(&own.configuration, &mut quirks);
         let printer = own.configuration.printer;
         let dots = printer
             .dots_per_inch
